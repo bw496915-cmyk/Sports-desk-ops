@@ -85,6 +85,10 @@ export async function fetchManagerJson(
 ): Promise<BunResponse> {
   return await fetch(url, {
     ...init,
+    // Env proxies are opt-in here: a stray HTTP(S)_PROXY (notably socks5://)
+    // otherwise takes every Manager Tools request down. Callers can still pass
+    // an explicit proxy in `init`.
+    proxy: init?.proxy ?? false,
     headers: {
       accept: "application/json",
       cookie,
@@ -105,6 +109,7 @@ export async function postManagerJson(
 ): Promise<BunResponse> {
   return await fetch(url, {
     ...init,
+    proxy: init?.proxy ?? false,
     method: "POST",
     headers: {
       accept: "application/json",

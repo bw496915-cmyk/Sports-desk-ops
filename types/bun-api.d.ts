@@ -14,7 +14,10 @@
  */
 
 export type BunResponse = Response;
-export type BunRequestInit = RequestInit;
+export type BunRequestInit = RequestInit & {
+  /** Bun's documented proxy override; `false` forces a direct connection. */
+  proxy?: Bun.FetchProxyOption | undefined;
+};
 export type BunFile = File;
 export type BunReadableStream = ReadableStream<Uint8Array>;
 export type BunUint8Array = Uint8Array<ArrayBufferLike>;

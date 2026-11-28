@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { BunRequestInit } from "../types/bun-api.ts";
 import {
   assertBunFloor,
   assertJsonResponse,
@@ -6,6 +7,7 @@ import {
   BUN_FLOOR_BOUNDARY,
   fetchManagerJson,
   fetchWithRetry,
+  postManagerJson,
   requireGsid,
   writeJsonFile,
   writeJsonFileIfChanged,
@@ -305,5 +307,33 @@ describe("fetchManagerJson + writeJsonFile (local server)", () => {
     expect(await Bun.file(path).json()).toEqual({ a: 1 });
     const { rm } = await import("node:fs/promises");
     await rm("tests/.tmp-manager-fetch", { recursive: true, force: true });
+  });
+});
+
+describe("manager fetch proxy isolation", () => {
+  test("defaults to proxy:false and keeps an explicit proxy", async () => {
+    const original = globalThis.fetch;
+    const seen: Array<BunRequestInit | undefined> = [];
+    globalThis.fetch = (async (
+      _input: Parameters<typeof fetch>[0],
+      init?: BunRequestInit,
+    ): Promise<Response> => {
+      seen.push(init);
+      return new Response("{}", {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      await fetchManagerJson("https://example.test/x", "GSID=x");
+      await postManagerJson("https://example.test/x", "GSID=x", { a: 1 });
+      await fetchManagerJson("https://example.test/x", "GSID=x", {
+        proxy: "http://127.0.0.1:8080",
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(seen[0]?.proxy).toBe(false);
+    expect(seen[1]?.proxy).toBe(false);
+    expect(seen[2]?.proxy).toBe("http://127.0.0.1:8080");
   });
 });
