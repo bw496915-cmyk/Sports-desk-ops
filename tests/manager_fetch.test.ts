@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { BunRequestInit } from "../types/bun-api.ts";
 import {
   assertBunFloor,
@@ -7,7 +10,7 @@ import {
   BUN_FLOOR_BOUNDARY,
   fetchManagerJson,
   fetchWithRetry,
-  postManagerJson,
+  managerFetchPolicy,
   requireGsid,
   writeJsonFile,
   writeJsonFileIfChanged,
@@ -310,30 +313,71 @@ describe("fetchManagerJson + writeJsonFile (local server)", () => {
   });
 });
 
-describe("manager fetch proxy isolation", () => {
-  test("defaults to proxy:false and keeps an explicit proxy", async () => {
-    const original = globalThis.fetch;
-    const seen: Array<BunRequestInit | undefined> = [];
-    globalThis.fetch = (async (
-      _input: Parameters<typeof fetch>[0],
-      init?: BunRequestInit,
-    ): Promise<Response> => {
-      seen.push(init);
-      return new Response("{}", {
-        headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch;
-    try {
-      await fetchManagerJson("https://example.test/x", "GSID=x");
-      await postManagerJson("https://example.test/x", "GSID=x", { a: 1 });
-      await fetchManagerJson("https://example.test/x", "GSID=x", {
-        proxy: "http://127.0.0.1:8080",
-      });
-    } finally {
-      globalThis.fetch = original;
-    }
-    expect(seen[0]?.proxy).toBe(false);
-    expect(seen[1]?.proxy).toBe(false);
-    expect(seen[2]?.proxy).toBe("http://127.0.0.1:8080");
+describe("manager fetch policy", () => {
+  test("pins TLS and defaults proxy to false", () => {
+    expect(managerFetchPolicy()).toEqual({
+      tls: { rejectUnauthorized: true },
+      proxy: false,
+    });
+    const proxy = "http://127.0.0.1:8080";
+    expect(managerFetchPolicy({ proxy }).proxy).toBe(proxy);
+    expect(managerFetchPolicy({ proxy, tls: { ca: "target-ca" } }).tls).toEqual(
+      { ca: "target-ca", rejectUnauthorized: true },
+    );
   });
+
+  test("NODE_TLS_REJECT_UNAUTHORIZED=0 cannot weaken manager fetch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "manager-tls-"));
+    const keyPath = join(dir, "key.pem");
+    const certPath = join(dir, "cert.pem");
+    const generated = Bun.spawnSync(
+      [
+        "openssl",
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        keyPath,
+        "-out",
+        certPath,
+        "-days",
+        "1",
+        "-subj",
+        "/CN=localhost",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    if (generated.exitCode !== 0) {
+      rmSync(dir, { recursive: true, force: true });
+      throw new Error(
+        `openssl failed: ${new TextDecoder().decode(generated.stderr)}`,
+      );
+    }
+    const server = Bun.serve({
+      port: 0,
+      tls: {
+        cert: readFileSync(certPath, "utf8"),
+        key: readFileSync(keyPath, "utf8"),
+      },
+      fetch: () => Response.json({ ok: true }),
+    });
+    const previous = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+    try {
+      // Control: the env var is live for unpinned fetches.
+      expect((await fetch(server.url)).status).toBe(200);
+      // The manager session pins verification, so the self-signed cert fails.
+      await expect(
+        fetchManagerJson(server.url.href, "GSID=x"),
+      ).rejects.toThrow();
+    } finally {
+      if (previous === undefined)
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previous;
+      server.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

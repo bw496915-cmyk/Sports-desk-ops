@@ -17,6 +17,8 @@ export type BunResponse = Response;
 export type BunRequestInit = RequestInit & {
   /** Bun's documented proxy override; `false` forces a direct connection. */
   proxy?: Bun.FetchProxyOption | undefined;
+  /** Per-request TLS options; `rejectUnauthorized` must stay `true` in manager code. */
+  tls?: BunFetchRequestInitTLS | undefined;
 };
 export type BunFile = File;
 export type BunReadableStream = ReadableStream<Uint8Array>;

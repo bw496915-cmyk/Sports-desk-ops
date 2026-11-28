@@ -24,6 +24,7 @@ describe("capture network warm-up", () => {
   test("capture TLS paths never disable certificate verification", async () => {
     for (const path of [
       "lib/preflight.ts",
+      "lib/manager_fetch.ts",
       "scripts/capture/session.ts",
       "lib/f402_replay_transport.ts",
       "services/sportsdesk_telegram_bot.ts",

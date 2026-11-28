@@ -16,6 +16,45 @@ export const MANAGER_USER_AGENT =
 
 export const MANAGER_REFERER = "https://plive.sportswidgets.pro/manager-tools/";
 
+/** Never inherit the process-wide TLS opt-out; every manager fetch pins verification. */
+const MANAGER_TLS: BunFetchRequestInitTLS = { rejectUnauthorized: true };
+
+/** Direct connection, TLS pinned, connection pool shared across manager calls. */
+const DIRECT_SESSION = new Bun.FetchSession({
+  tls: MANAGER_TLS,
+  proxy: false,
+});
+
+export function managerFetchPolicy(init?: BunRequestInit): {
+  readonly tls: BunFetchRequestInitTLS;
+  readonly proxy: Bun.FetchProxyOption;
+} {
+  return {
+    tls: { ...init?.tls, rejectUnauthorized: true },
+    proxy: init?.proxy ?? false,
+  };
+}
+
+async function managerFetch(
+  url: string,
+  init: BunRequestInit,
+): Promise<BunResponse> {
+  const policy = managerFetchPolicy(init);
+  if (policy.proxy === false) {
+    return await DIRECT_SESSION.fetch(url, { ...init, ...policy });
+  }
+  // An explicit proxy gets its own short-lived session; TLS stays pinned.
+  const session = new Bun.FetchSession({
+    tls: policy.tls,
+    proxy: policy.proxy,
+  });
+  try {
+    return await session.fetch(url, { ...init, ...policy });
+  } finally {
+    session.close();
+  }
+}
+
 /** Minimum runtime our scripts rely on (`wrapAnsi`, `stripANSI`, `inspect.table`, …). */
 export const BUN_FLOOR = ">=1.4.4-0";
 
@@ -83,12 +122,8 @@ export async function fetchManagerJson(
   cookie: string,
   init?: BunRequestInit,
 ): Promise<BunResponse> {
-  return await fetch(url, {
+  return await managerFetch(url, {
     ...init,
-    // Env proxies are opt-in here: a stray HTTP(S)_PROXY (notably socks5://)
-    // otherwise takes every Manager Tools request down. Callers can still pass
-    // an explicit proxy in `init`.
-    proxy: init?.proxy ?? false,
     headers: {
       accept: "application/json",
       cookie,
@@ -107,9 +142,8 @@ export async function postManagerJson(
   body: unknown,
   init?: BunRequestInit,
 ): Promise<BunResponse> {
-  return await fetch(url, {
+  return await managerFetch(url, {
     ...init,
-    proxy: init?.proxy ?? false,
     method: "POST",
     headers: {
       accept: "application/json",
