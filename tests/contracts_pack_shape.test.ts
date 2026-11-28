@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,9 +45,23 @@ describe("contracts pack shape", () => {
       }),
     );
 
+    // Isolate the pack from the host's global ~/.bunfig.toml (e.g. a machine-wide
+    // [install] ignoreScripts), which would skip prepack and mask the assertion.
+    const childEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(Bun.env)) {
+      if (value !== undefined) childEnv[key] = value;
+    }
+    delete childEnv["NPM_CONFIG_IGNORE_SCRIPTS"];
+    const home = join(temp, "home");
+    const xdg = join(temp, "xdg");
+    childEnv["HOME"] = home;
+    childEnv["XDG_CONFIG_HOME"] = xdg;
+    await mkdir(home, { recursive: true });
+    await mkdir(xdg, { recursive: true });
+
     const pack = Bun.spawnSync(
       [process.execPath, "pm", "pack", "--destination", temp, "--quiet"],
-      { cwd: copy, stdout: "pipe", stderr: "pipe" },
+      { cwd: copy, env: childEnv, stdout: "pipe", stderr: "pipe" },
     );
     if (pack.exitCode !== 0) {
       throw new Error(
