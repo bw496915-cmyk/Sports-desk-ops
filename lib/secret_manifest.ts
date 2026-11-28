@@ -6,14 +6,17 @@
  *
  * Naming (see AGENTS.md): environment variables are `UPPER_SNAKE_CASE` following
  * `<SYSTEM>_<NOUN>_<KIND>`; names a tool fixes (wrangler, the S3 SDK, Telegram) stay as they are.
- * Keychain entries use the same name as the variable, except F402, whose scripts store
- * `f402-agent-id` / `f402-password` (kebab-case) and read them themselves. Service is always
+ * Keychain entries use the same name as the variable, except F402 (`f402-agent-id` /
+ * `f402-password`) and Telegram (`com.bookdeskops.telegram.*`, UTI-style). Service is always
  * `com.bookdeskops.sportsdesk`; `sportsdesk-ops` is read only as a legacy fallback in
- * `lib/secrets.ts`.
+ * `lib/secrets.ts`, and `lib/telegram_credentials.ts` additionally checks the pre-migration
+ * Telegram services.
  *
  * Optional vs required lives in `types/env.d.ts` (`readonly NAME?: string`): a secret that is
  * required only when its feature runs cannot be expressed there, so this file does not claim it.
  */
+
+import { TELEGRAM_KEYCHAIN_NAMES } from "./telegram_secret_names.ts";
 
 export type SecretGroup =
   | "r2"
@@ -40,6 +43,8 @@ export interface SecretDefinition {
   readonly inject: boolean;
   /** Pre-rename names, still read and never written. */
   readonly aliases?: readonly string[];
+  /** Pre-UTI keychain entry names, still read as a fallback and never written. */
+  readonly legacyKeychainNames?: readonly string[];
   readonly description: string;
 }
 
@@ -137,21 +142,24 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
   },
   {
     envName: "TELEGRAM_BOT_TOKEN",
-    keychainName: "TELEGRAM_BOT_TOKEN",
+    keychainName: TELEGRAM_KEYCHAIN_NAMES.botToken,
+    legacyKeychainNames: ["TELEGRAM_BOT_TOKEN"],
     groups: ["telegram"],
     inject: true,
     description: "Telegram Bot API token (Telegram fixes the name)",
   },
   {
     envName: "TELEGRAM_WEBHOOK_SECRET",
-    keychainName: "TELEGRAM_WEBHOOK_SECRET",
+    keychainName: TELEGRAM_KEYCHAIN_NAMES.webhookSecret,
+    legacyKeychainNames: ["TELEGRAM_WEBHOOK_SECRET"],
     groups: ["telegram"],
     inject: true,
     description: "Secret the Telegram webhook must present",
   },
   {
     envName: "TELEGRAM_CHAT_ID",
-    keychainName: "TELEGRAM_CHAT_ID",
+    keychainName: TELEGRAM_KEYCHAIN_NAMES.chatId,
+    legacyKeychainNames: ["TELEGRAM_CHAT_ID"],
     groups: ["telegram"],
     inject: true,
     description:
@@ -159,7 +167,8 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
   },
   {
     envName: "TELEGRAM_WEBHOOK_URL",
-    keychainName: "TELEGRAM_WEBHOOK_URL",
+    keychainName: TELEGRAM_KEYCHAIN_NAMES.webhookUrl,
+    legacyKeychainNames: ["TELEGRAM_WEBHOOK_URL"],
     groups: ["telegram"],
     inject: true,
     description:
@@ -167,7 +176,8 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
   },
   {
     envName: "TELEGRAM_MINIAPP_URL",
-    keychainName: "TELEGRAM_MINIAPP_URL",
+    keychainName: TELEGRAM_KEYCHAIN_NAMES.miniappUrl,
+    legacyKeychainNames: ["TELEGRAM_MINIAPP_URL"],
     groups: ["telegram"],
     inject: true,
     description:

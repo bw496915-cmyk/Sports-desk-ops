@@ -13,6 +13,7 @@ import {
   CANONICAL_SECRETS_SERVICE,
   LEGACY_SECRETS_SERVICE,
 } from "../lib/secrets.ts";
+import { TELEGRAM_KEYCHAIN_NAMES } from "../lib/telegram_secret_names.ts";
 import { UsageError } from "../lib/usage_error.ts";
 
 const ROOT = path.join(import.meta.dir, "..");
@@ -122,6 +123,38 @@ describe("resolveSecretEnv", () => {
     });
     expect(result.env["GSLIVE_SESSION_ID"]).toBe("from-keychain");
     expect(describeSource(result.report[0]!.source)).toBe("keychain");
+  });
+
+  test("a pre-UTI Telegram keychain name still injects, and the UTI name wins", async () => {
+    const legacyOnly = await resolveSecretEnv(["TELEGRAM_BOT_TOKEN"], {
+      env: {},
+      read: fakeKeychain({
+        TELEGRAM_BOT_TOKEN: {
+          value: "legacy-token",
+          service: CANONICAL_SECRETS_SERVICE,
+        },
+      }),
+    });
+    expect(legacyOnly.env["TELEGRAM_BOT_TOKEN"]).toBe("legacy-token");
+    expect(describeSource(legacyOnly.report[0]!.source)).toBe(
+      "keychain (as TELEGRAM_BOT_TOKEN)",
+    );
+
+    const both = await resolveSecretEnv(["TELEGRAM_BOT_TOKEN"], {
+      env: {},
+      read: fakeKeychain({
+        [TELEGRAM_KEYCHAIN_NAMES.botToken]: {
+          value: "uti-token",
+          service: CANONICAL_SECRETS_SERVICE,
+        },
+        TELEGRAM_BOT_TOKEN: {
+          value: "legacy-token",
+          service: CANONICAL_SECRETS_SERVICE,
+        },
+      }),
+    });
+    expect(both.env["TELEGRAM_BOT_TOKEN"]).toBe("uti-token");
+    expect(describeSource(both.report[0]!.source)).toBe("keychain");
   });
 
   test("a legacy-service hit is reported as legacy", async () => {

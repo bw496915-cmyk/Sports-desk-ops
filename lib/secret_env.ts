@@ -140,7 +140,8 @@ type KeychainRead = NonNullable<ResolveSecretEnvOptions["read"]>;
 
 /**
  * Where one variable's value would come from: the environment (the name, then any pre-rename
- * alias), then the keychain entry the manifest names (then the alias as a keychain name).
+ * alias), then the keychain entry the manifest names, then any declared pre-UTI keychain name,
+ * then any alias as a keychain name.
  */
 async function lookup(
   name: string,
@@ -158,7 +159,11 @@ async function lookup(
   const keychainName =
     definition === undefined ? name : definition.keychainName;
   if (keychainName === null) return { kind: "unset" };
-  const entries = [keychainName, ...aliases];
+  const entries = [
+    keychainName,
+    ...(definition?.legacyKeychainNames ?? []),
+    ...aliases,
+  ];
   for (const entry of entries) {
     const stored = await read(entry);
     if (stored !== null) {

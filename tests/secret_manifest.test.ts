@@ -81,7 +81,9 @@ describe("secret manifest invariants", () => {
     );
     for (const secret of getSecretsForGroup("telegram")) {
       expect(secret.inject).toBe(true);
-      expect(secret.keychainName).toBe(String(secret.envName));
+      // UTI keychain names, with the pre-UTI name declared as a read-only fallback.
+      expect(secret.keychainName).toMatch(/^com\.bookdeskops\.telegram\./);
+      expect(secret.legacyKeychainNames).toEqual([secret.envName]);
     }
   });
 

@@ -4,9 +4,10 @@
  *
  * Contract: `Scratch/bet-flags/BUILD-CONTRACT.md` (section "lib/telegram_alert_sender.ts").
  *
- * - Credentials: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` from the environment first, then
- *   `Bun.secrets` services `bookdeskops.desk`, `sportsdesk-ops`, `4c-odds-integration` (the same
- *   order `scripts/live_positions_cron.ts` uses). No new env names.
+ * - Credentials: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` from the environment first, then the
+ *   canonical UTI keychain names (`com.bookdeskops.telegram.*` on
+ *   `com.bookdeskops.sportsdesk`), then the legacy `TELEGRAM_*` names on the pre-migration
+ *   services. See `lib/telegram_credentials.ts`. No new env names.
  * - Dedupe: `Scratch/watchlist-autobet/alert-state.json` (gitignored), schemaVersion 1, atomic
  *   tmp+rename write, 7-day TTL. A corrupt state file fails open (reset to empty) rather than
  *   dropping every alert; the reset itself is not a delivery outcome, so it never appears as a
@@ -28,12 +29,14 @@ import { dirname } from "node:path";
 import { SportsDeskTelegramService } from "../services/sportsdesk_telegram_bot.ts";
 import { FLAG_SEVERITIES } from "./bet_flags.ts";
 import type { BetFlagFinding, FlagSeverity } from "./bet_flags.ts";
-import { getSecretBounded, KeychainTimeoutError } from "./secrets.ts";
 import {
   appendAlertAuditRows,
   messageDigest,
   type TelegramAlertAuditRow,
 } from "./telegram_alert_audit.ts";
+import { resolveTelegramCredentials } from "./telegram_credentials.ts";
+
+export { resolveTelegramCredentials };
 
 /* -------------------------------------------------------------------------- */
 /* Public shapes (frozen by the build contract)                                */
@@ -106,74 +109,7 @@ export const ALERT_DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const TELEGRAM_TEXT_LIMIT = 4096;
 /** Per-message character budget; leaves headroom below the hard limit. */
 export const ALERT_MESSAGE_CHAR_BUDGET = 3800;
-/** Placeholders that mean "not configured"; treated as absent, never as a secret. */
-const UNCONFIGURED_VALUES: ReadonlySet<string> = new Set([
-  "SET_BEFORE_PRODUCTION",
-  "CHANGEME",
-  "TODO",
-]);
-const TELEGRAM_SECRET_SERVICES: readonly string[] = [
-  "bookdeskops.desk",
-  "sportsdesk-ops",
-  "4c-odds-integration",
-];
 const SEND_TIMEOUT_MS = 10_000;
-
-/* -------------------------------------------------------------------------- */
-/* Credentials                                                                 */
-/* -------------------------------------------------------------------------- */
-
-function cleanCredential(value: string | undefined): string {
-  const trimmed = (value ?? "").trim();
-  return UNCONFIGURED_VALUES.has(trimmed) ? "" : trimmed;
-}
-
-async function keychainSecret(name: string): Promise<string> {
-  for (const service of TELEGRAM_SECRET_SERVICES) {
-    try {
-      const raw = await getSecretBounded(Bun.secrets, { service, name });
-      const cleaned = cleanCredential(raw ?? undefined);
-      if (cleaned !== "") return cleaned;
-    } catch (err) {
-      // A missing/locked/timed-out keychain entry is "not configured here", not a crash at the CLI edge.
-      if (err instanceof KeychainTimeoutError) return "";
-    }
-  }
-  return "";
-}
-
-/**
- * Environment first (fully configured env wins without touching the keychain), then the three
- * documented `Bun.secrets` services. `source` names where the values actually came from;
- * `"none"` means at least one of the pair is still missing.
- */
-export async function resolveTelegramCredentials(
-  env?: Readonly<Record<string, string | undefined>>,
-): Promise<{
-  botToken: string;
-  chatId: string;
-  source: "env" | "keychain" | "none";
-}> {
-  const effectiveEnv = env ?? Bun.env;
-  let botToken = cleanCredential(effectiveEnv.TELEGRAM_BOT_TOKEN);
-  let chatId = cleanCredential(effectiveEnv.TELEGRAM_CHAT_ID);
-  if (botToken !== "" && chatId !== "") {
-    return { botToken, chatId, source: "env" };
-  }
-  let usedKeychain = false;
-  if (botToken === "") {
-    botToken = await keychainSecret("TELEGRAM_BOT_TOKEN");
-    usedKeychain = botToken !== "";
-  }
-  if (chatId === "") {
-    chatId = await keychainSecret("TELEGRAM_CHAT_ID");
-    usedKeychain = usedKeychain || chatId !== "";
-  }
-  if (botToken === "" || chatId === "") {
-    return { botToken, chatId, source: "none" };
-  }
-  return { botToken, chatId, source: usedKeychain ? "keychain" : "env" };
-}
 
 /* -------------------------------------------------------------------------- */
 /* Rendering (Telegram HTML parse mode)                                        */

@@ -9,13 +9,26 @@ banner.
 [lib/secret_manifest.ts](../../lib/secret_manifest.ts) places all five variables in the `telegram`
 group (`inject: true`, canonical service `com.bookdeskops.sportsdesk`):
 
-| Variable                  | What it is                                                                                       |
-| :------------------------ | :----------------------------------------------------------------------------------------------- |
-| `TELEGRAM_BOT_TOKEN`      | Bot API token (Telegram fixes the name).                                                         |
-| `TELEGRAM_WEBHOOK_SECRET` | Secret Telegram must echo in `X-Telegram-Bot-Api-Secret-Token`. `setWebhook` refuses without it. |
-| `TELEGRAM_CHAT_ID`        | Default destination chat the bot sends to.                                                       |
-| `TELEGRAM_WEBHOOK_URL`    | Public https URL Telegram POSTs updates to.                                                      |
-| `TELEGRAM_MINIAPP_URL`    | Public https URL of the `/miniapp` page (also the deep-link base for `web_app` buttons).         |
+| Variable                  | Keychain name                             | What it is                                                                                       |
+| :------------------------ | :---------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| `TELEGRAM_BOT_TOKEN`      | `com.bookdeskops.telegram.bot-token`      | Bot API token (Telegram fixes the env name).                                                     |
+| `TELEGRAM_WEBHOOK_SECRET` | `com.bookdeskops.telegram.webhook-secret` | Secret Telegram must echo in `X-Telegram-Bot-Api-Secret-Token`. `setWebhook` refuses without it. |
+| `TELEGRAM_CHAT_ID`        | `com.bookdeskops.telegram.chat-id`        | Default destination chat the bot sends to.                                                       |
+| `TELEGRAM_WEBHOOK_URL`    | `com.bookdeskops.telegram.webhook-url`    | Public https URL Telegram POSTs updates to.                                                      |
+| `TELEGRAM_MINIAPP_URL`    | `com.bookdeskops.telegram.miniapp-url`    | Public https URL of the `/miniapp` page (also the deep-link base for `web_app` buttons).         |
+
+The env names stay `TELEGRAM_*` because POSIX names cannot contain dots or hyphens. The keychain and
+1Password identifiers are UTI/reverse-DNS (`com.bookdeskops.telegram.<field>`), so the same
+`com.bookdeskops.telegram` item can hold every field:
+
+```sh
+op read 'op://SportsDesk/com.bookdeskops.telegram/bot-token'
+op read 'op://SportsDesk/com.bookdeskops.telegram/chat-id'
+```
+
+Pre-UTI keychain entries named `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` on
+`bookdeskops.desk`, `sportsdesk-ops`, or `4c-odds-integration` are still read as a fallback; the
+canonical name on `com.bookdeskops.sportsdesk` wins.
 
 ## Store (values on stdin, never argv)
 

@@ -12,9 +12,9 @@
  *      to compute exact 10m / 1h / 24h / cumulative volume updates (deduplicating `ALERT` mirrors and `BLOCKED` rows).
  *   3. Summarizes open positions by Sport, Market/WagerType, Channel (`GSLIVE`, `GSBUILDER`, `Internet`), Top Sub-Agents,
  *      and Top Active Accounts cross-referenced against the DOD6 v5.4 binary spine (`customerCount` read from header).
- *   4. Sends a formatted HTML summary message every 10 minutes via `SportsDeskTelegramService` (checking both `Bun.env`
- *      and `Bun.secrets` keychain `bookdeskops.desk`) and logs every run to `scratch/live-positions-cron.jsonl`
- *      and `reports/live-positions-summary.json`.
+ *   4. Sends a formatted HTML summary message every 10 minutes via `SportsDeskTelegramService` (resolving
+ *      credentials from `Bun.env`, then the UTI keychain names on `com.bookdeskops.sportsdesk`, then legacy
+ *      entries) and logs every run to `scratch/live-positions-cron.jsonl` and `reports/live-positions-summary.json`.
  */
 
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { writtenUint8Prefix } from "../lib/jsonl_stream_replay.ts";
+import { resolveTelegramCredentials } from "../lib/telegram_credentials.ts";
 import {
   formatCronScheduleLine,
   installOsCronJob,
@@ -521,46 +522,6 @@ function toPendingRowFromLiveWager(
       ? { Team1RotNum: rotNum, Team2RotNum: rotNum + 1 }
       : {}),
   };
-}
-
-async function resolveTelegramCredentials(): Promise<{
-  botToken: string;
-  chatId: string;
-}> {
-  let botToken = (Bun.env.TELEGRAM_BOT_TOKEN ?? "").trim();
-  let chatId = (Bun.env.TELEGRAM_CHAT_ID ?? "").trim();
-
-  if (!botToken || botToken === "SET_BEFORE_PRODUCTION") {
-    for (const service of [
-      "bookdeskops.desk",
-      "sportsdesk-ops",
-      "4c-odds-integration",
-    ]) {
-      const val = await Bun.secrets
-        .get({ service, name: "TELEGRAM_BOT_TOKEN" })
-        .catch(() => null);
-      if (val && val.trim() && val.trim() !== "SET_BEFORE_PRODUCTION") {
-        botToken = val.trim();
-        break;
-      }
-    }
-  }
-  if (!chatId || chatId === "SET_BEFORE_PRODUCTION") {
-    for (const service of [
-      "bookdeskops.desk",
-      "sportsdesk-ops",
-      "4c-odds-integration",
-    ]) {
-      const val = await Bun.secrets
-        .get({ service, name: "TELEGRAM_CHAT_ID" })
-        .catch(() => null);
-      if (val && val.trim() && val.trim() !== "SET_BEFORE_PRODUCTION") {
-        chatId = val.trim();
-        break;
-      }
-    }
-  }
-  return { botToken, chatId };
 }
 
 export function formatTelegramPulseHtml(

@@ -214,10 +214,11 @@ To ensure seamless embedding inside Telegram Web (`https://web.telegram.org`), T
 
 ### Telegram Bot Seeding
 
-Every Telegram variable the bot reads is in one `--with telegram` group, so the daemon can be launched with the five values injected from the OS keychain (`com.bookdeskops.sportsdesk`) without writing them to a file or the shell. See [`docs/runbooks/telegram_seeding.md`](docs/runbooks/telegram_seeding.md) for the full flow; the one-line summary:
+Every Telegram variable the bot reads is in one `--with telegram` group, so the daemon can be launched with the five values injected from the OS keychain (service `com.bookdeskops.sportsdesk`, UTI names `com.bookdeskops.telegram.*`) without writing them to a file or the shell. See [`docs/runbooks/telegram_seeding.md`](docs/runbooks/telegram_seeding.md) for the full flow; the one-line summary:
 
 ```sh
-# Store each secret (values on stdin, never argv; keychain service com.bookdeskops.sportsdesk):
+# Store each secret (values on stdin, never argv; keychain service com.bookdeskops.sportsdesk,
+# entry names com.bookdeskops.telegram.bot-token / .chat-id / …):
 printf %s "$BOT_TOKEN"       | bun run secrets:env set TELEGRAM_BOT_TOKEN
 printf %s "$WEBHOOK_SECRET"  | bun run secrets:env set TELEGRAM_WEBHOOK_SECRET
 printf %s "$CHAT_ID"         | bun run secrets:env set TELEGRAM_CHAT_ID
