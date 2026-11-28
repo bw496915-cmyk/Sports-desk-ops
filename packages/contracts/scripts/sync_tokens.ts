@@ -24,6 +24,12 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 /** Returns true when the package copy was rewritten. Idempotent. */
 export async function syncTokensToml(): Promise<boolean> {
+  // A clean package copy (vendored package, packaged checkout) has no repo-root
+  // `design/`; the shipped src/tokens.toml is the source of truth there.
+  if (!(await Bun.file(ROOT_TOML).exists())) {
+    if (await Bun.file(PACKAGE_TOML).exists()) return false;
+    throw new Error(`missing ${ROOT_TOML} and ${PACKAGE_TOML}`);
+  }
   const source = await Bun.file(ROOT_TOML).bytes();
   if (await Bun.file(PACKAGE_TOML).exists()) {
     const current = await Bun.file(PACKAGE_TOML).bytes();
