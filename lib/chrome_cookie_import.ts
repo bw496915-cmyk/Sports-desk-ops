@@ -43,7 +43,7 @@ export interface ChromeCookieImportOptions {
   /** Test seam; defaults to `~/Library/Application Support/Google/Chrome`. */
   readonly chromeRoot?: string | undefined;
   /** Test seam; defaults to the macOS `Chrome Safe Storage` keychain item. */
-  readonly safeStoragePassword?: string | undefined;
+  readonly safeStoragePassword?: string | (() => Promise<string>) | undefined;
 }
 
 interface RawCookieRow {
@@ -147,8 +147,9 @@ function deriveCookieKey(password: string): Buffer {
 }
 
 async function chromeSafeStoragePassword(
-  override: string | undefined,
+  override: string | (() => Promise<string>) | undefined,
 ): Promise<string> {
+  if (typeof override === "function") return await override();
   if (override !== undefined && override !== "") return override;
   const value = await Bun.secrets.get(CHROME_SAFE_STORAGE);
   if (value === null || value.trim() === "") {
@@ -227,16 +228,24 @@ export async function readChromeGsliveCandidates(
 ): Promise<readonly ChromeCookieCandidate[]> {
   const dbs = resolveChromeCookieDbs(options);
   let key: Buffer | null = null;
+  let keyError: unknown = null;
   const out: ChromeCookieCandidate[] = [];
   for (const db of dbs) {
     const rows = readRows(db.cookieDbPath);
     const needsDecrypt = rows.some(
       (row) => row.value === "" && row.encrypted_value.length > 3,
     );
-    if (needsDecrypt && key === null) {
-      key = deriveCookieKey(
-        await chromeSafeStoragePassword(options.safeStoragePassword),
-      );
+    if (needsDecrypt && key === null && keyError === null) {
+      // A locked/denied keychain must not abort profiles that still have
+      // plaintext cookies; remember the failure and rethrow only if no
+      // profile produced a candidate.
+      try {
+        key = deriveCookieKey(
+          await chromeSafeStoragePassword(options.safeStoragePassword),
+        );
+      } catch (error) {
+        keyError = error;
+      }
     }
     try {
       const cookieHeader = buildCookieHeader(rows, key);
@@ -253,6 +262,9 @@ export async function readChromeGsliveCandidates(
     } catch {
       // A profile without a usable GSID is skipped; callers receive only candidates.
     }
+  }
+  if (out.length === 0 && keyError !== null) {
+    throw keyError instanceof Error ? keyError : new Error(String(keyError));
   }
   return out;
 }

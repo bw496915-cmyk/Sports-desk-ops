@@ -145,4 +145,58 @@ describe("Chrome GSLive cookie import", () => {
     const dbs = resolveChromeCookieDbs({ chromeRoot });
     expect(dbs.map((db) => db.label).sort()).toEqual(["Default", "Profile 92"]);
   });
+
+  test("a locked keychain does not abort plaintext profiles", async () => {
+    const chromeRoot = join(root, "chrome-locked-mixed");
+    createCookieDb(join(chromeRoot, "Profile 94", "Cookies"), [
+      {
+        host_key: "plive.sportswidgets.pro",
+        name: "GSID",
+        value: "",
+        path: "/",
+        encrypted_value: Buffer.from("v10not-a-real-ciphertext"),
+      },
+    ]);
+    createCookieDb(join(chromeRoot, "Profile 95", "Cookies"), [
+      {
+        host_key: "plive.sportswidgets.pro",
+        name: "GSID",
+        value: "plain-gsid",
+        path: "/",
+      },
+    ]);
+    const candidates = await readChromeGsliveCandidates({
+      chromeRoot,
+      safeStoragePassword: async () => {
+        throw new Error("keychain locked");
+      },
+    });
+    expect(candidates.map((candidate) => candidate.profilePath)).toEqual([
+      "Profile 95",
+    ]);
+    expect(new Bun.CookieMap(candidates[0]!.cookieHeader).get("GSID")).toBe(
+      "plain-gsid",
+    );
+  });
+
+  test("rethrows the keychain error when no profile has plaintext cookies", async () => {
+    const chromeRoot = join(root, "chrome-locked-only");
+    createCookieDb(join(chromeRoot, "Profile 96", "Cookies"), [
+      {
+        host_key: "plive.sportswidgets.pro",
+        name: "GSID",
+        value: "",
+        path: "/",
+        encrypted_value: Buffer.from("v10not-a-real-ciphertext"),
+      },
+    ]);
+    await expect(
+      readChromeGsliveCandidates({
+        chromeRoot,
+        safeStoragePassword: async () => {
+          throw new Error("keychain locked");
+        },
+      }),
+    ).rejects.toThrow("keychain locked");
+  });
 });
