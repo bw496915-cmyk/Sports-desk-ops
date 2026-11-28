@@ -1,0 +1,31 @@
+{
+  "title": "com.bookdeskops.telegram",
+  "category": "API_CREDENTIAL",
+  "fields": [
+    {
+      "id": "bot-token",
+      "type": "CONCEALED",
+      "label": "bot-token",
+      "value": ""
+    },
+    { "id": "chat-id", "type": "STRING", "label": "chat-id", "value": "" },
+    {
+      "id": "webhook-secret",
+      "type": "CONCEALED",
+      "label": "webhook-secret",
+      "value": ""
+    },
+    {
+      "id": "webhook-url",
+      "type": "STRING",
+      "label": "webhook-url",
+      "value": ""
+    },
+    {
+      "id": "miniapp-url",
+      "type": "STRING",
+      "label": "miniapp-url",
+      "value": ""
+    }
+  ]
+}

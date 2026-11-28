@@ -30,6 +30,29 @@ Pre-UTI keychain entries named `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` on
 `bookdeskops.desk`, `sportsdesk-ops`, or `4c-odds-integration` are still read as a fallback; the
 canonical name on `com.bookdeskops.sportsdesk` wins.
 
+## Seed the 1Password item (optional)
+
+The item shape lives in
+[`infra/onepassword/com.bookdeskops.telegram.template.json`](../../infra/onepassword/com.bookdeskops.telegram.template.json).
+`secrets:telegram:op` reads the five keychain values, fills a `chmod 0600` template in a temp
+directory, and runs `op item create` or `op item edit`; values never enter argv and the temp file is
+removed on exit.
+
+```sh
+bun run secrets:telegram:op --dry-run                  # names the fields, writes nothing
+bun run secrets:telegram:op --vault SportsDesk         # create or update
+bun run secrets:telegram:op --vault SportsDesk --favorite
+```
+
+Requires `OP_SERVICE_ACCOUNT_TOKEN` with **Read/Write** on the vault. A read-only service account
+fails with `(101) You do not have permission`; create the item in the app instead, or grant write
+access.
+
+The app has no template importer and the CLI has no icon flag. To set the icon, open the item in
+1Password → **Edit** → the arrow under the icon → **Choose New Icon** →
+[`infra/onepassword/icons/com.bookdeskops.telegram.png`](../../infra/onepassword/icons/com.bookdeskops.telegram.png)
+(512×512) → **Save**.
+
 ## Store (values on stdin, never argv)
 
 ```sh

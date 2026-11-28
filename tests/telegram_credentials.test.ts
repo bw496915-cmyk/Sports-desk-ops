@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  readTelegramKeychainSecret,
   resolveTelegramCredentials,
   TELEGRAM_KEYCHAIN_SERVICES,
 } from "../lib/telegram_credentials.ts";
@@ -89,6 +90,17 @@ describe("telegram secret identifiers", () => {
       chatId: "uti-chat",
       source: "keychain",
     });
+  });
+
+  test("readTelegramKeychainSecret reads the UTI name without consulting env", async () => {
+    const value = await readTelegramKeychainSecret(
+      TELEGRAM_ENV_NAMES.botToken,
+      keychainWith({
+        [`${CANONICAL_SECRETS_SERVICE}/${TELEGRAM_KEYCHAIN_NAMES.botToken}`]:
+          "uti-bot",
+      }),
+    );
+    expect(value).toBe("uti-bot");
   });
 
   test("legacy service and name still resolve during migration", async () => {

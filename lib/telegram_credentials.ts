@@ -66,6 +66,18 @@ async function keychainSecret(
 }
 
 /**
+ * Read one Telegram secret from the keychain (the environment is not
+ * consulted): canonical UTI name on the canonical service first, then the
+ * legacy names/services. Empty means "not stored here".
+ */
+export async function readTelegramKeychainSecret(
+  envName: string,
+  provider: SecretsProvider = Bun.secrets,
+): Promise<string> {
+  return keychainSecret(envName, provider);
+}
+
+/**
  * Environment first (fully configured env wins without touching the keychain),
  * then the canonical UTI names on the canonical service, then the legacy
  * names/services. `source` names where the values actually came from;
