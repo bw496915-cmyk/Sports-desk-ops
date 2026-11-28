@@ -145,4 +145,15 @@ describe("Chrome GSLive cookie import", () => {
     const dbs = resolveChromeCookieDbs({ chromeRoot });
     expect(dbs.map((db) => db.label).sort()).toEqual(["Default", "Profile 92"]);
   });
+
+  test("allProfiles: false limits discovery to Default", () => {
+    const chromeRoot = join(root, "chrome-root-default-only");
+    createCookieDb(join(chromeRoot, "Default", "Cookies"), []);
+    createCookieDb(join(chromeRoot, "Profile 93", "Cookies"), []);
+    expect(
+      resolveChromeCookieDbs({ chromeRoot, allProfiles: false }).map(
+        (db) => db.label,
+      ),
+    ).toEqual(["Default"]);
+  });
 });

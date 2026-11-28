@@ -99,11 +99,15 @@ export function resolveChromeCookieDbs(
   );
   if (!existsSync(root))
     throw new Error(`Chrome user-data directory does not exist: ${root}`);
+  const scanAll = options.allProfiles !== false;
   const out: { label: string; cookieDbPath: string }[] = [];
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (entry.name !== "Default" && !entry.name.startsWith("Profile "))
       continue;
+    // `allProfiles: false` limits discovery to the Default profile; omitting
+    // the option keeps the historical scan-every-profile behavior.
+    if (!scanAll && entry.name !== "Default") continue;
     const dir = join(root, entry.name);
     for (const cookieDbPath of chromeCookieDbCandidates(dir)) {
       out.push({ label: entry.name, cookieDbPath });
