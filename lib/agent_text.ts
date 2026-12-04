@@ -52,7 +52,7 @@ export interface AgentTextRepo {
   readonly isIgnored: (path: string) => boolean;
 }
 
-/** Byte ceilings for text that is injected or loaded by trigger. Raise only with an ablation result. */
+/** Byte ceilings for text that is injected or loaded by trigger. */
 export const AGENT_TEXT_BUDGETS = {
   rootInstructions: 6_500,
   skill: 6_000,
