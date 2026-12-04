@@ -145,3 +145,28 @@ describe("AgentText gates", () => {
     expect(commands.has("status")).toBe(false);
   });
 });
+
+describe("agent text names only real desk MCP tools", () => {
+  test("every backticked sportsdesk_* tool in AGENTS.md and skills is served or deliberately closed", async () => {
+    const { DESK_MCP_TOOL_NAMES, DESK_MCP_CLOSED_TOOLS } =
+      await import("../scripts/mcp_desk_server.ts");
+    const known = new Set<string>([
+      ...DESK_MCP_TOOL_NAMES,
+      ...DESK_MCP_CLOSED_TOOLS,
+    ]);
+    const files = [
+      "AGENTS.md",
+      ...["skills", ".cursor/skills", ".agents/skills"].flatMap((root) => [
+        ...new Bun.Glob(`${root}/**/*.md`).scanSync({ dot: true }),
+      ]),
+    ];
+    expect(files.length).toBeGreaterThan(1);
+    const unknown: string[] = [];
+    for (const file of files) {
+      const text = await Bun.file(file).text();
+      for (const m of text.matchAll(/`(sportsdesk_[a-z_]+)`/g))
+        if (!known.has(m[1] as string)) unknown.push(`${file}: ${m[1]}`);
+    }
+    expect(unknown).toEqual([]);
+  });
+});
