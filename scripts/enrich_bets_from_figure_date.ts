@@ -3,7 +3,7 @@
  * @file scripts/enrich_bets_from_figure_date.ts
  * @description Streaming enrichment engine joining f402-bets.jsonl with /cloud/api/Report/getWagersByFigureDate.
  *
- * Adheres strictly to AGENTS.md data-handling budgets:
+ * Adheres to the data-handling budgets (tests/tally_allocation_invariant.test.ts):
  * - Settled batch rows indexed in memory by composite match key (< 5 MB budget).
  * - Live ticker JSONL processed strictly via line-by-line stream (never loads whole file into memory).
  *

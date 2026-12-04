@@ -6,7 +6,7 @@
  *   Level 3: Period per SubSport (`PeriodCode` + `portalPeriodNumber` + `allowsPointBuys`)
  *   Level 4: Market (`MarketCode`)
  *
- * Adheres strictly to AGENTS.md data-handling budgets:
+ * Adheres to the data-handling budgets (tests/tally_allocation_invariant.test.ts):
  *  - Dense Uint8 integer indices + 16-bit period validity bitmasks
  *  - Object.create(null) lookup tables (zero Map, Set, boolean[], Array.from, or .filter().map())
  */
