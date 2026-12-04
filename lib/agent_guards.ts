@@ -13,7 +13,8 @@ export type AgentGuardRule =
   | "bun-runtime-flag-after-entry"
   | "bun-check-multi-entry"
   | "bun-x-declared-bin"
-  | "bun-profile-cpu-flag";
+  | "bun-profile-cpu-flag"
+  | "bun-glob-brace-slash";
 
 export interface AgentGuardFile {
   readonly path: string;
@@ -58,6 +59,11 @@ export const AGENT_GUARD_ALLOWLIST: readonly AgentGuardAllowance[] = [
     path: "scripts/deploy/deploy_docs.sh",
     reason:
       "Fallback only when bin/wrangler is absent: it wants the Cloudflare wrangler registry package.",
+  },
+  {
+    rule: "bun-glob-brace-slash",
+    path: "tests/bun_v144_hardened_surfaces.test.ts",
+    reason: "Asserts Glob.match() on brace globstars; it never scans.",
   },
 ];
 
@@ -397,6 +403,30 @@ export class AgentGuards {
     return out;
   }
 
+  /**
+   * `Glob.scan*()` yields nothing when a `{…}` alternative contains `/`
+   * (`{skills,.agents/skills}/*.md` → 0 files on 1.4.5 and 1.4.6) although `match()` accepts
+   * the same pattern, so a gate built on it passes vacuously.
+   */
+  static bunGlobBraceSlash(file: AgentGuardFile): AgentGuardViolation[] {
+    if (!isCode(file.path)) return [];
+    const out: AgentGuardViolation[] = [];
+    const re = /new\s+(?:Bun\.)?Glob\(\s*([`"'])((?:(?!\1).)*)\1/g;
+    for (const m of file.text.matchAll(re)) {
+      const pattern = m[2] ?? "";
+      const braces = pattern.replace(/\$\{[^}]*\}/g, "").match(/\{[^{}]*\}/g);
+      if (!braces?.some((b) => b.includes("/"))) continue;
+      out.push({
+        rule: "bun-glob-brace-slash",
+        path: file.path,
+        line: lineOf(file.text, m.index),
+        excerpt: excerptAt(file.text, m.index),
+        fix: "scan one Glob per root (`for (const root of roots) new Bun.Glob(`${root}/**`)`); keep `/` out of brace alternatives",
+      });
+    }
+    return out;
+  }
+
   static scan(
     files: readonly AgentGuardFile[],
     declaredBins: ReadonlySet<string>,
@@ -416,6 +446,7 @@ export class AgentGuards {
         ...AgentGuards.bunCheckMultiEntry(file),
         ...AgentGuards.bunXDeclaredBin(file, declaredBins),
         ...AgentGuards.bunProfileCpuFlag(file),
+        ...AgentGuards.bunGlobBraceSlash(file),
       );
     }
     const allowed = (v: AgentGuardViolation): boolean =>

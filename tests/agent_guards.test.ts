@@ -167,6 +167,22 @@ describe("AgentGuards", () => {
     expect(rules([pkg({ a: "./bin/dx run --profile-cpu x.ts" })])).toEqual([]);
   });
 
+  test("a slash inside a Glob brace alternative is rejected, because scan() then yields nothing", () => {
+    const bad =
+      '[...new Bun.Glob("{skills,.agents/skills}/*/SKILL.md").scanSync()]';
+    expect([...new Bun.Glob("{lib,tests/x}/*.ts").scanSync(".")]).toEqual([]);
+    expect(rules([{ path: "lib/a.ts", text: bad }])).toEqual([
+      "bun-glob-brace-slash",
+    ]);
+    expect(
+      rules([
+        { path: "lib/a.ts", text: "new Glob(`${root}/**/*.{ts,tsx}`)" },
+        { path: "lib/b.ts", text: "new Bun.Glob('src/{a,b}/*.md')" },
+        { path: "docs/a.md", text: bad },
+      ]),
+    ).toEqual([]);
+  });
+
   test("an allowance suppresses only its rule/file and goes stale when the hit disappears", () => {
     const allow = [
       { rule: "npm-semver-import" as const, path: "lib/a.ts", reason: "t" },
