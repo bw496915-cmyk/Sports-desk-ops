@@ -1009,13 +1009,21 @@ async function main(): Promise<number> {
       "scripts/check_tracked_ignored.ts",
     ]),
   );
-  // Rules that used to be AGENTS.md prose: semver floors, verbose fetch, `.env` reads, Bun flag
-  // order, `bun x` on a declared bin.
+  // Agent rules as checks: semver floors, verbose fetch, `.env` reads, Bun flag order, `bun x` on
+  // a declared bin, Glob braces; agent-facing text must resolve and stay within its byte budget.
   tasks.push(
     runTask("check:agent-guards", [
       "bun",
       "run",
       "scripts/check_agent_guards.ts",
+    ]),
+  );
+  tasks.push(
+    runTask("check:agent-text", [
+      "bun",
+      "run",
+      "scripts/agent_text.ts",
+      "--check",
     ]),
   );
 

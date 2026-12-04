@@ -52,9 +52,12 @@ export interface AgentTextRepo {
   readonly isIgnored: (path: string) => boolean;
 }
 
-/** Byte ceilings for text that is injected or loaded by trigger. */
+/**
+ * Byte ceilings for text that is injected or loaded by trigger. The root ceiling is a ratchet:
+ * a rule that needs more room is a candidate for `check:agent-guards`, not for AGENTS.md.
+ */
 export const AGENT_TEXT_BUDGETS = {
-  rootInstructions: 6_500,
+  rootInstructions: 1_500,
   skill: 6_000,
 } as const;
 

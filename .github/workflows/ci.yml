@@ -198,6 +198,9 @@ jobs:
       - name: Agent guards
         timeout-minutes: 1
         run: bun run check:agent-guards
+      - name: Agent-facing text (references, budgets, skill frontmatter)
+        timeout-minutes: 1
+        run: bun run check:agent-text
       - name: Closing keywords (PR body and branch commits)
         if: github.event_name == 'pull_request'
         timeout-minutes: 1
@@ -444,6 +447,9 @@ jobs:
       - name: Agent guards
         timeout-minutes: 1
         run: bun run check:agent-guards
+      - name: Agent-facing text (references, budgets, skill frontmatter)
+        timeout-minutes: 1
+        run: bun run check:agent-text
       - name: Closing keywords (PR body and branch commits)
         if: github.event_name == 'pull_request'
         timeout-minutes: 1
