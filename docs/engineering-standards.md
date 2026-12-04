@@ -13,38 +13,18 @@ they were taken on 1.4.5, and do not leave “the repo pins 1.4.4” as a curren
 
 ## `Bun.semver` (standing)
 
-All versioning, semver comparisons, and range checks in first-party code must use
-native `Bun.semver` (`Bun.semver.satisfies`, `Bun.semver.order`). Do not hand-roll
-version parsing for comparisons, and do not add a third-party semver dependency for
-desk code.
+First-party version comparisons use native `Bun.semver`. The tuple-bound prerelease
+behavior, the ignored third argument, the devDependency pin, and the single import
+allowlist (`tests/market_index.test.ts`) are locked by
+[`tests/bun_semver_policy.test.ts`](../tests/bun_semver_policy.test.ts). A floor gate
+that must admit a newer prerelease uses `Bun.semver.order` (`lib/manager_fetch.ts`).
 
-Known shape (also in [AGENTS.md](../AGENTS.md)):
-
-- `Bun.semver.satisfies` takes only `(version, range)`. A third options argument
-  such as `{ includePrerelease: true }` is ignored.
-- A range is tuple-bound for prereleases:
-  `satisfies("1.4.5-canary.1", ">=1.4.4-0")` is `false` even though that build is
-  newer than the floor. Gate a floor with `Bun.semver.order(v, "1.4.4-0") >= 0`
-  (see `lib/manager_fetch.ts`).
-
-**Documented exception (do not swap out):** the npm `semver` package in
-`devDependencies` is required by `tests/market_index.test.ts` so the Discover
-catalog’s `engines.dsh` check matches upstream Harness install behaviour
-(`includePrerelease: true`). That is a test-only compatibility shim, not a
-precedent for application code. Measured on stable Bun 1.4.5: for the catalog’s
-`">=0.2.0-0 <0.3.0-0"` range, `semver.satisfies("0.2.2-rc.1", range,
-{ includePrerelease: true })` is `true` while `Bun.semver.satisfies("0.2.2-rc.1",
-range)` is `false`, so the two are not interchangeable here.
-
-**Not comparators (leave alone):** the `^\d+\.\d+\.\d+…` regexes in
-`lib/pm_policy.ts` (exact-version check), `lib/build_constants.ts` and
-`scripts/build_signed.ts` (build-stamp shape), `scripts/nsh_desk_cli.ts` (extracts
-the version string, then compares with `Bun.semver`), and
-`packages/contracts/src/bun_release_channel.ts` (canary-token classifier) validate
-or extract a version and never order two. Integer format versions
+These validate or extract a version and do not order two, so the import scan leaves
+them alone: `lib/pm_policy.ts`, `lib/build_constants.ts`, `scripts/build_signed.ts`,
+`scripts/nsh_desk_cli.ts` (extract, then `Bun.semver`), and
+`packages/contracts/src/bun_release_channel.ts`. Integer format versions
 (`lib/schema_binary.ts`, `lib/schema_prod_dump.ts`, `lib/webp_metadata.ts`) and the
-`ClvSlab` wire `major.minor` schema header are not package versions and are
-compared as integers.
+`ClvSlab` wire `major.minor` header are compared as integers.
 
 ## Gate and audit script map
 

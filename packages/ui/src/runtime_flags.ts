@@ -2,8 +2,8 @@
  * @file src/dashboard/runtime_flags.ts
  * @description Compile-time bun:bundle feature evaluation for the SportsDesk Dashboard.
  *
- * AST Constraint (AGENTS.md): `feature()` from `"bun:bundle"` MUST appear ONLY
- * directly inside an `if` condition or ternary condition (`feature("FLAG") ? a : b`).
+ * `feature()` from `"bun:bundle"` has to be the condition of an `if` or a ternary.
+ * `tests/feature_bundle_ast.test.ts` locks the parse error.
  */
 
 import { feature } from "bun:bundle";

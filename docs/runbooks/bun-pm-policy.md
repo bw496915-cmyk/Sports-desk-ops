@@ -432,7 +432,7 @@ Other workspace packages are not publishable yet: `api`, `backend` and `ui` depe
 | Local CI replay         | `bun run ci:local`                                         | Omits the install step (`bun ci`) unless `--install`                                                                                                                                            |
 | Policy gate before push | Maintainer                                                 | `bun run pm:doctor` (or `./bin/dx deps check`)                                                                                                                                                  |
 
-GitHub Actions cannot start on this private repo; the local chain in `AGENTS.md` plus `ci:local` is the proof surface.
+GitHub Actions cannot start on this private repo; `bun run ci:local` is the proof surface. It reads `.github/workflows/ci.yml`.
 
 ### When installs fail (quick triage)
 
@@ -545,7 +545,7 @@ Each case builds a temp monorepo, runs **`bun install`** with empty global confi
 | ---------------------------- | -------------------------------------------------------------------- |
 | Git prepush (`prepush-gate`) | **No** frozen install; runs catalog contract + typecheck (fast mode) |
 | `.github/workflows/ci.yml`   | **`bun ci --no-env-file`** at job start                              |
-| Local full chain             | `AGENTS.md` fragments + `bun run ci:local --install`                 |
+| Local full chain             | `bun run ci:local --install`                                         |
 
 Run **`bun run pm:doctor`** before push on maintainer machines; it is not wired into prepush.
 

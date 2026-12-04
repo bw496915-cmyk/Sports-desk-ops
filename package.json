@@ -185,6 +185,7 @@
     "check:home-paths": "bun run scripts/check_home_paths.ts",
     "check:tracked-ignored": "bun run scripts/check_tracked_ignored.ts",
     "check:signal-honesty": "bun run bin/check-signal-honesty.ts",
+    "check:closing-keywords": "bun run bin/check-closing-keywords.ts",
     "probe:bun": "bun scripts/probe_bun.ts --check tests/bun_baseline.json",
     "ci:local": "bun scripts/ci_local.ts",
     "agent:doctor": "bun run scripts/agent_env_doctor.ts",

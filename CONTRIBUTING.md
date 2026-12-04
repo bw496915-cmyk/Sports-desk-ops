@@ -51,8 +51,8 @@ Three gates, in order, with the downloaded binary:
 2. `bun run scripts/run_check_spec_citations.ts`
 3. `bun run verify:fast`
 
-It answers "does this upstream build still pass the desk's gates?" — it is not a substitute for CI
-on `main`, which is the full chain in [AGENTS.md](AGENTS.md).
+It answers "does this upstream build still pass the desk's gates?" The full chain is
+`bun run ci:local --list`, which reads `.github/workflows/ci.yml`.
 
 ### Prerequisites
 
@@ -66,7 +66,7 @@ on `main`, which is the full chain in [AGENTS.md](AGENTS.md).
 ## Sending a change here
 
 - Keep the fast loop: `bun run verify:fast` (format, typecheck, scoped lint, path-triggered gates
-  and `test:changed`). The full chain before merge is listed in [AGENTS.md](AGENTS.md).
+  and `test:changed`). The full chain before merge is `bun run ci:local --list`.
 - A behaviour change arrives with its regression test in the same pull request. A test that fails
   against the old code is the evidence the fix was needed.
 - A change that regenerates a derived artifact — the shape catalogue, its runbook, the Bun docs
