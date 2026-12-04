@@ -93,7 +93,7 @@ export interface R2ProbeTransport {
 
 /**
  * Resolve the transport once per run. `clientFactory` is injectable because tests must never
- * reach the real keychain (AGENTS.md: "Tests never read the real keychain").
+ * reach the real keychain; tests never read the real keychain.
  */
 export async function resolveR2ProbeTransport(
   fetchImpl?: R2ProbeFetcher,

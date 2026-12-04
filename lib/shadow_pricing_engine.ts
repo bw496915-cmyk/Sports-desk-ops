@@ -3,7 +3,7 @@
  * @description Arena-backed Hierarchical Taxonomy Cube (Sport -> SubSport -> Period per SubSport -> Market)
  * and counterfactual point-buy shadow-pricing & retail elasticity engine (#135).
  *
- * Adheres to AGENTS.md data-handling budgets & Signal Honesty invariants:
+ * Adheres to the data-handling budgets & Signal Honesty invariants (docs/architecture/signal-honesty.md):
  *  - Fixed-capacity TypedArray Structure-of-Arrays (SoA) leg arena + Uint32Array bitsets
  *  - Zero Map, Set, boolean[], Array.from, .filter().map(), or sync fs calls on hot aggregation paths
  *  - Explicit Signal Honesty provenance ("live_db" vs "fixture")

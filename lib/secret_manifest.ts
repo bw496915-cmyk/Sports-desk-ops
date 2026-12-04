@@ -4,7 +4,7 @@
  * inject it. `lib/secret_env.ts`, `scripts/secrets_env.ts` and `scripts/audit_secrets.ts` all derive
  * from this file, so a name added here shows up in status, injection and the audit at once.
  *
- * Naming (see AGENTS.md): environment variables are `UPPER_SNAKE_CASE` following
+ * Naming: environment variables are `UPPER_SNAKE_CASE` following
  * `<SYSTEM>_<NOUN>_<KIND>`; names a tool fixes (wrangler, the S3 SDK, Telegram) stay as they are.
  * Keychain entries use the same name as the variable, except F402, whose scripts store
  * `f402-agent-id` / `f402-password` (kebab-case) and read them themselves. Service is always

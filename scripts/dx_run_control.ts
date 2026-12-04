@@ -69,7 +69,7 @@ export interface ActiveSecretCheck {
 }
 
 /**
- * Enforces AGENTS.md hard rule: never allow `BUN_CONFIG_VERBOSE_FETCH` when any registered
+ * Never allow `BUN_CONFIG_VERBOSE_FETCH` when any registered
  * secret/token/cookie is present in the process environment.
  */
 export function checkVerboseFetchSecretSafety(
