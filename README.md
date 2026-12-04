@@ -159,9 +159,10 @@ is only a convenience pointer.
 
 ## Engineering standards
 
-Standards a gate cannot check — fail-closed validation, static helper classes and the
-core-vs-brand separation rule — are in [AGENTS.md](AGENTS.md). Everything else is a gate:
-`./bin/dx scripts [substring]` lists them, and the module headers document landed code.
+Mechanical standards are gates: `./bin/dx scripts [substring]` lists them, and the module headers
+document landed code. Three review conventions have no gate: validation fails closed with a named
+error code, helpers are grouped as classes with static methods, and new core code adds no brand or
+tenant identifiers.
 
 ## Pinned Bun compatibility tests
 
