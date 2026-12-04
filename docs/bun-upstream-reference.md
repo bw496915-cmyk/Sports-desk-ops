@@ -790,8 +790,8 @@ adds or removes an alias fails that test instead of leaving this section stale.
   `AotReport` is the `aotExplain` build option's report names (`bun.d.ts` on `main`,
   `type AotReport = "text" | "json" | "guards" | …`); it is **not** shimmed, because nothing here uses it,
   and `import type { AotReport } from "bun"` fails `bun check` until the pin exports it. `int32` is
-  shimmed locally in [`types/bun-int32.d.ts`](../types/bun-int32.d.ts) (see
-  [`engineering-standards.md`](./engineering-standards.md)).
+  shimmed locally in [`types/bun-int32.d.ts`](../types/bun-int32.d.ts) (tested in
+  `tests/bun_int32.test.ts`).
 - **Installed but not on the page's Types list (13):** `Platform`, `Architecture`, `UncaughtExceptionListener`, `UnhandledRejectionListener`, `MultipleResolveListener`, `ServeOptions`, `SQLQuery`, `SQLTransactionContextCallback`, `SQLSavepointContextCallback`, `SQLOptions`, `Errorlike`, `ShellFunction`, `ReadableIO`. They are exported by the
   installed `declare module "bun"` today (deprecated names, SQL and shell helper types, process-event
   listener aliases), so the 82 is a floor for the installed side, not its size: `@types/bun@1.4.5`

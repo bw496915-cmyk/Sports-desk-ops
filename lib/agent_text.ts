@@ -88,12 +88,8 @@ export class AgentText {
     if (path.startsWith("docs/runbooks/")) return "runbook";
     if (path.startsWith("docs/evidence/") || path.startsWith("verification/"))
       return "evidence";
-    if (
-      /^docs\/(?:architecture|design|decisions)\//.test(path) ||
-      path === "docs/engineering-standards.md"
-    ) {
+    if (/^docs\/(?:architecture|design|decisions)\//.test(path))
       return "architecture";
-    }
     if (/(?:^|\/)README\.md$/.test(path) && path !== "README.md")
       return "package-readme";
     return "doc";
