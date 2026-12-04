@@ -100,3 +100,15 @@ Only **weblog** uses an empty `requiredEnv` array; credentials are **corpus pres
 - Closed gaps governed by this ADR: #93 (wagers cron wired in `reporting_scheduler_service`), #94 (bridge3c `--timeout` wired), #78 (KPI data-age vs publish-age separated in `r2_pipeline_kpis`), #96 (generic throws and silent catches banned via `bin/check-signal-honesty.ts`); #91 (weblog producer: `weblog:sentinel` OS cron)
 - Enforcement: `bin/check-signal-honesty.ts` gate (generic `throw new Error("failed"|"error"|…)` and silent catches banned)
 - Weblog producer (#91): `weblog:sentinel` OS cron reminds at 08:00 when today's JSONL is missing (manual export; no Mode A fetch)
+
+## Contract history (moved out of AGENTS.md, 2026-12-04)
+
+Do not re-litigate these without reading the linked PR/ADR record:
+
+1. **#69 / #85** — Fixture isolation; `jobFailure()` must not swallow child stdout.
+2. **#73 / #74** — KPI provenance: pending vs fixture vs live.
+3. **#75** — Replay transport 401 retry.
+4. **#87** — `--fetch-mode` wired; session/bearer fallback for getWebLog.
+5. **#88** — `resolveF402BetsJsonlPath` (env → operator default).
+6. **#89** — Reject weblog Mode B/I (shared-IP ≠ activity stream).
+7. **#90 / #92** — Weblog cron `--from` + three-tier corpus; publish data-window log line.
