@@ -67,16 +67,11 @@ New resolvers should follow the same shape; do not add silent defaults without l
 
 External fetch CLIs may honor operator verbose flags (for example `F402_FETCH_VERBOSE`) to log URL, status, and a short body prefix **without** secrets (`Authorization`, `Cookie`, GSID).
 
-## Cron `requiredEnv` audit (2026-11-09)
+## Cron `requiredEnv`
 
-| Job        | `requiredEnv`                  | Notes                                                                                         |
-| ---------- | ------------------------------ | --------------------------------------------------------------------------------------------- |
-| `bridge3a` | `F402_AGENT_ID`                | + keychain probe for bearer                                                                   |
-| `bridge3b` | F402 credential env set        | pending bets rollup                                                                           |
-| `bridge3c` | `GSLIVE_SESSION_ID`, `GSID`, … | manager session                                                                               |
-| `weblog`   | `[]`                           | Corpus via `resolveBridgeWeblogCorpusFrom` + `bridgeWeblogCorpusPresent`; not “needs nothing” |
-
-Only **weblog** uses an empty `requiredEnv` array; credentials are **corpus presence**, not GSID.
+`tests/bridge_rollup_cron.test.ts` locks every job's `requiredEnv` against
+`BRIDGE_ROLLUP_JOBS` in `lib/bridge_rollup_cron.ts`. An empty array still has a
+prerequisite: weblog's is corpus presence (`bridgeWeblogCorpusPresent`).
 
 ## Operator triage matrix
 

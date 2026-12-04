@@ -1009,6 +1009,17 @@ async function main(): Promise<number> {
       "scripts/check_tracked_ignored.ts",
     ]),
   );
+  // Orientation prose that restates a compiler or a GitHub parser. Cheap, and a
+  // docs-only edit is invisible to `bun test --changed`.
+  tasks.push(
+    runTask("agent-prose contracts", [
+      "bun",
+      "test",
+      "tests/closing_keywords.test.ts",
+      "tests/bun_semver_policy.test.ts",
+      "tests/feature_bundle_ast.test.ts",
+    ]),
+  );
 
   if (lintTargets.length > 0 && lintCmd === null && !values["no-lint"]) {
     console.error(
