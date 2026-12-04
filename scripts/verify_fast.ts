@@ -48,6 +48,7 @@ export const NON_MODULE_PATHS: readonly string[] = [
   "design/",
   "schema/",
   "config/",
+  "infra/launchd/",
 ];
 
 /** Root files with the same property (nothing imports them). */
@@ -68,6 +69,7 @@ const DATA_EXTENSIONS: readonly string[] = [
   ".yml",
   ".yaml",
   ".xml",
+  ".plist",
   ".sql",
 ];
 
@@ -169,6 +171,9 @@ export function ownerHint(file: string): string | null {
   if (file === ".bun-version") return "bun test tests/bun_runtime_pin.test.ts";
   if (file === "bunfig.toml") return "bun test tests/bun_config_policy.test.ts";
   if (file.startsWith("schema/")) return "bun run schema:gate";
+  if (file.startsWith("infra/launchd/")) {
+    return "bun test tests/launchd_plist_xml.test.ts tests/launchd_agent_alignment.test.ts";
+  }
   const snapOwner = snapshotOwnerTestFile(file);
   if (snapOwner !== null) return `bun test ${snapOwner}`;
   if (file.startsWith("tests/fixtures/")) {
@@ -292,9 +297,15 @@ export function dataReaderTestFiles(
       }
       continue;
     }
-    for (const hit of grep(file)) {
-      if (hit.endsWith(".test.ts") || hit.endsWith(".test.tsx"))
-        readers.add(hit);
+    const hits = grep(file).filter(
+      (hit) => hit.endsWith(".test.ts") || hit.endsWith(".test.tsx"),
+    );
+    for (const hit of hits) readers.add(hit);
+    // Templates and similar data files are often read through a glob (`infra/launchd/*.plist`)
+    // rather than by name, so `git grep` finds no reader. Fall back to the explicit owner map;
+    // without it only main's full chain catches a stale template expectation (#616).
+    if (hits.length === 0) {
+      for (const hit of inferTestsForFiles([file], root)) readers.add(hit);
     }
   }
   return [...readers].sort();
@@ -584,6 +595,15 @@ export function inferTestsForFiles(
 
     if (f.startsWith("packages/nsh-desk/")) {
       candidates.push("tests/nsh_desk_contract.test.ts");
+    }
+
+    // Launchagents are read through the filesystem, not imported: a template edit reached no
+    // suite on #616, so main's full chain alone caught the stale label expectation.
+    if (f.startsWith("infra/launchd/")) {
+      candidates.push(
+        "tests/launchd_plist_xml.test.ts",
+        "tests/launchd_agent_alignment.test.ts",
+      );
     }
 
     // A `bin` map edit reaches three surfaces that no stem-matching test covers: the root and

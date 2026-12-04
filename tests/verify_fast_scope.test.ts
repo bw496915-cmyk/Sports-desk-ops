@@ -132,6 +132,12 @@ describe("verify_fast workspace scoping", () => {
     expect(
       inferTestsForFiles(["packages/ui/src/panels/CustomersTabPanel.tsx"]),
     ).toContain("tests/dashboard_ui_panels.test.tsx");
+    expect(inferTestsForFiles(["infra/launchd/x.plist"])).toEqual(
+      expect.arrayContaining([
+        "tests/launchd_plist_xml.test.ts",
+        "tests/launchd_agent_alignment.test.ts",
+      ]),
+    );
   });
 });
 
@@ -160,6 +166,7 @@ describe("verify_fast changed-test selection warning", () => {
         "design/tokens.toml",
         "schema/foo.json",
         "config/test-timings.json",
+        "infra/launchd/x.plist",
         "bunfig.toml",
       ]),
     ).toEqual([
@@ -168,6 +175,7 @@ describe("verify_fast changed-test selection warning", () => {
       "design/tokens.toml",
       "schema/foo.json",
       "config/test-timings.json",
+      "infra/launchd/x.plist",
       "bunfig.toml",
     ]);
   });
@@ -226,6 +234,9 @@ describe("non-module paths", () => {
     expect(ownerHint("schema/dod6-v54.schema.json")).toBe(
       "bun run schema:gate",
     );
+    expect(ownerHint("infra/launchd/x.plist")).toContain(
+      "launchd_plist_xml.test.ts",
+    );
     expect(ownerHint("data/live-bets.json")).toBeNull();
   });
 });
@@ -251,6 +262,21 @@ describe("reader recovery for non-imported paths", () => {
       "tests/a.test.ts",
       "tests/b.test.ts",
     ]);
+  });
+
+  test("falls back to inferred owners when no test names the path", () => {
+    expect(
+      dataReaderTestFiles(
+        ["infra/launchd/x.plist"],
+        join(import.meta.dir, ".."),
+        () => [],
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "tests/launchd_plist_xml.test.ts",
+        "tests/launchd_agent_alignment.test.ts",
+      ]),
+    );
   });
 
   test("plans none, run, and both warning reasons", () => {

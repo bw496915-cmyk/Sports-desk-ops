@@ -105,7 +105,9 @@ describe("infra/launchd templates", () => {
     async (rel) => {
       const dict = parseLaunchdPlist(await Bun.file(join(ROOT, rel)).text());
       const file = rel.split("/").pop()!;
-      expect(dict["Label"]).toBe(file.replace(/\.plist$/, ""));
+      expect(dict["Label"]).toBe(
+        file.replace(/\.plist$/, "").replace(/\.(op|env)$/, ""),
+      );
       expect(typeof dict["WorkingDirectory"]).toBe("string");
       expect(dict["RunAtLoad"]).toBe(true);
       expect(Array.isArray(dict["ProgramArguments"])).toBe(true);
