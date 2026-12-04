@@ -20,8 +20,10 @@ name: r2-staleness-alert
 # pure library, swap the runner wrapper).
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  # Schedule retired 2026-12-04: the repository R2 read credentials are absent, so every scheduled
+  # run fell back to anonymous and failed 401 every 15 minutes (96/day) without monitoring
+  # anything. Restore the cron once R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY exist; manual
+  # dispatches stay available for a credentialed probe.
   workflow_dispatch:
     inputs:
       dry_run:
