@@ -206,7 +206,7 @@ jobs:
         timeout-minutes: 1
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          CI_BASE_BRANCH: ${{ github.base_ref }}
+          CI_BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: bun run check:closing-keywords --env PR_BODY --range "origin/${CI_BASE_BRANCH}..HEAD"
       # Native `bun lint` runs in the `lint-native` job (canary) rather than on pinned 1.4.5.
       - name: Derived contract pins
@@ -455,7 +455,7 @@ jobs:
         timeout-minutes: 1
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          CI_BASE_BRANCH: ${{ github.base_ref }}
+          CI_BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: bun run check:closing-keywords --env PR_BODY --range "origin/${CI_BASE_BRANCH}..HEAD"
       # Native `bun lint` runs in the `lint-native` job (canary) rather than on pinned 1.4.5.
       - name: Derived contract pins

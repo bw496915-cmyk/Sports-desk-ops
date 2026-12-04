@@ -666,10 +666,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "data",
     heading: "Bun.Glob",
     evidence: [
+      "test:tests/agent_guards.test.ts",
+      "test:tests/agent_text.test.ts",
       "test:tests/audit_bun_glob_scan.test.ts",
       "test:tests/bun_builtin_replacements.test.ts",
-      "test:tests/bun_capabilities.test.ts",
-      "test:tests/bun_reference_symbols.test.ts",
     ],
   },
   {
@@ -746,10 +746,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "data",
     heading: "Bun.semver",
     evidence: [
+      "test:tests/agent_guards.test.ts",
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_cli_flags.test.ts",
       "test:tests/bun_compile_build.test.ts",
-      "test:tests/bun_config_policy.test.ts",
     ],
   },
   {
@@ -1638,7 +1638,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/wagers_capture_config.test.ts",
       "test:scripts/gslive_wagers_by_state.test.ts",
       "test:scripts/wagers_by_state_history.test.ts",
-      "test:tests/agent_tree_hierarchy.test.ts",
+      "test:tests/agent_guards.test.ts",
     ],
   },
   {
@@ -1673,8 +1673,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:lib/f402_portal_runtime_pin.test.ts",
       "test:scripts/wagers_by_state_capture.test.ts",
+      "test:tests/agent_guards.test.ts",
       "test:tests/blob_ingest.test.ts",
-      "test:tests/build_constants_registry.test.ts",
     ],
   },
   {
