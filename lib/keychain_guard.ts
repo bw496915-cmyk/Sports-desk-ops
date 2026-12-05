@@ -11,7 +11,7 @@
  * swallows the error (a "locked keychain is null" fallback) still fails the test that reached it.
  * The static half is the `test-real-keychain` rule in `lib/agent_guards.ts`.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 
@@ -169,14 +169,8 @@ export class KeychainGuard {
   }
 
   static isFakePath(path: string, repoRoot: string): boolean {
-    const roots = [
-      tmpdir(),
-      "/tmp",
-      "/private/tmp",
-      process.env["TMPDIR"] ?? "",
-    ]
-      .filter(Boolean)
-      .map((r) => resolve(r));
+    const temp = tmpdir();
+    const roots = [temp, realpathSync(temp)].map((r) => resolve(r));
     roots.push(resolve(repoRoot, "tests/fixtures"));
     const abs = resolve(path);
     return roots.some((root) => abs.startsWith(`${root}/`));
