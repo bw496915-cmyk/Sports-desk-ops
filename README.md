@@ -83,7 +83,7 @@ SPORTSDESK_LIVE_INGEST=1 ./bin/dx deploy
 - `./bin/dx flags --file=<capture>` (rule catalog `--rules`, review ledger `--review` / `--record` / `--review-report` / `--review-status` / `--review-export`), `./bin/dx bet-flags <cmd>`, `./bin/dx layoff-risk <scan|seed|daemon>` and `./bin/dx queue [--limit N]` — anomaly signatures, incoming-bet rules, layoff-risk scanning, and the ranked triage queue.
 - `./bin/dx fetch-config`, `fetch-i18n`, `fetch-common` — Manager Tools config, i18n and common data into local JSON (need `GSLIVE_SESSION_ID`); `./bin/dx ticket <wagerNumber>|--list` reads one ticket or every ticket's leg count; `./bin/dx enrich`, `taxonomy`, `shadow-price` join, normalize and re-price wager data (flags in `./bin/dx help`).
 - `./bin/dx image-meta <file>`, `assets [--write]`, `shot-clip`, `blob-formdata <file>`, `xml-parse <file>` and `sql [--url <u>] <sql>` — `Bun.Image` metadata, repo image-asset audit and WebP siblings, clipboard-screenshot-to-R2, `FormData` and `Bun.XML` parsing, and a read-only `Bun.SQL` inspector.
-- Gate and audit scripts that are not listed here are in [docs/engineering-standards.md](docs/engineering-standards.md#gate-and-audit-script-map).
+- Gate and audit scripts that are not listed here: `./bin/dx scripts [substring]` (`--workspaces` for workspace scripts).
 - `bun run sportsdesk rank-all` — 30-day batched sharp bettor rankings ($269.5M handle, 9,141 accounts, Gini stake inequality, tiering).
 - `bun run sportsdesk quarantine` — sliding-window syndicate steam burst quarantine engine (`autoExecute: false`).
 - `bun run sportsdesk conduits` — audit 21 single-bettor proxy sub-agents (concentration $\ge 80\%$).
@@ -159,13 +159,10 @@ is only a convenience pointer.
 
 ## Engineering standards
 
-Landed desk standards — Bun 1.4.5 pin, native `Bun.semver`, fail-closed
-static helper classes, the core-vs-brand separation rule, the `int32` module type,
-the `ClvSlab` contiguous arena slab, WebP metadata validation,
-Keychain codesigning and object-style `--define`, the 11-tool MCP discovery registry,
-and the F402 / PLIVE unified read-only pipelines — are recorded in
-**[docs/engineering-standards.md](docs/engineering-standards.md)**. Agent-facing
-notes live in [AGENTS.md](AGENTS.md).
+Mechanical standards are gates: `./bin/dx scripts [substring]` lists them, and the module headers
+document landed code. Three review conventions have no gate: validation fails closed with a named
+error code, helpers are grouped as classes with static methods, and new core code adds no brand or
+tenant identifiers.
 
 ## Pinned Bun compatibility tests
 
@@ -410,7 +407,6 @@ See **[ROOT_LAYOUT.md](ROOT_LAYOUT.md)** for the full map. At a glance:
 
 See [docs/runbooks/README.md](docs/runbooks/README.md) for the full index. Highlights:
 
-- [Engineering standards](docs/engineering-standards.md) — Bun 1.4.5 pin, `Bun.semver`, landed MCP / WebP / signing / read-only pipeline standards.
 - [Bun Server Runtime Shapes Runbook](docs/runbooks/bun_server_runtime_shapes_runbook.md) — `Server extends Disposable`, `WebSocketHandler<T>`, and `TLSOptions`.
 - [Token Architecture & Verification Runbook](docs/runbooks/token_architecture_and_verification_runbook.md) — CIEDE2000, WCAG contrast, and token code generation.
 - [Cloudflare R2 & API Runbook](docs/runbooks/cloudflare_r2_and_api_runbook.md) — Cloudflare API & R2 storage guide.

@@ -45,7 +45,7 @@ export const BUN_FLOOR_BOUNDARY = "1.4.4-0";
 export function assertBunFloor(tool: string): void {
   if (Bun.semver.order(Bun.version, BUN_FLOOR_BOUNDARY) < 0) {
     throw new Error(
-      `${tool}: requires Bun ${BUN_FLOOR} (have ${Bun.version}) — see AGENTS.md floor`,
+      `${tool}: requires Bun ${BUN_FLOOR} (have ${Bun.version}) — see .bun-version`,
     );
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * @file scripts/mcp_desk_server.ts
- * @description stdio MCP server for the three read-only desk tools an agent
+ * @description stdio MCP server for the read-only desk tools an agent
  * should call instead of scraping `./bin/dx` stdout.
  *
  * Launch (Cursor expands the prefix; do not use `bun run`, which resolves
