@@ -260,6 +260,7 @@ interface RootBunfigShape {
   };
   readonly test: {
     readonly pathIgnorePatterns: readonly string[];
+    readonly preload: readonly string[];
     readonly coverageReporter: readonly string[];
     readonly coverageDir: string;
     readonly coverageSkipTestFiles: boolean;
