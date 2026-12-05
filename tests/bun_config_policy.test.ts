@@ -382,6 +382,9 @@ describe("root bunfig.toml contract", () => {
     ]) {
       expect(parsedBunfig.test.pathIgnorePatterns).toContain(pattern);
     }
+    expect(parsedBunfig.test.preload).toContain(
+      "./tests/support/keychain_guard_preload.ts",
+    );
     expect(parsedBunfig.test.coverageReporter).toEqual(["text", "lcov"]);
     expect(parsedBunfig.test.coverageDir).toBe("coverage");
     expect(parsedBunfig.test.coverageSkipTestFiles).toBe(true);

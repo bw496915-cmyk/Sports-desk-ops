@@ -6,7 +6,7 @@
  * entries were never migrated, so a bare `Bun.secrets.get({ service: SECRETS_SERVICE, ... })`
  * with the legacy constant is the bug that makes a missing credential look like a wrong one.
  *
- * Everything here reads through an injectable provider so tests never touch the real keychain.
+ * Reads go through an injectable provider; under `bun test` the real keychain throws (keychain_guard.ts).
  */
 
 /** Where new entries are written. */

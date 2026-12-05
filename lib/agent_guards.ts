@@ -14,7 +14,8 @@ export type AgentGuardRule =
   | "bun-check-multi-entry"
   | "bun-x-declared-bin"
   | "bun-profile-cpu-flag"
-  | "bun-glob-brace-slash";
+  | "bun-glob-brace-slash"
+  | "test-real-keychain";
 
 export interface AgentGuardFile {
   readonly path: string;
@@ -64,6 +65,24 @@ export const AGENT_GUARD_ALLOWLIST: readonly AgentGuardAllowance[] = [
     rule: "bun-glob-brace-slash",
     path: "tests/bun_v144_hardened_surfaces.test.ts",
     reason: "Asserts Glob.match() on brace globstars; it never scans.",
+  },
+  {
+    rule: "test-real-keychain",
+    path: "tests/bun_eval_patterns.test.ts",
+    reason:
+      "macOS-only Bun.secrets capability probe on the credential-free `dx-probe` service (KEYCHAIN_PROBE_SERVICE).",
+  },
+  {
+    rule: "test-real-keychain",
+    path: "tests/support/capabilities.ts",
+    reason:
+      "hasSecretsWrite probe for that test: same `dx-probe` service, darwin and non-CI only.",
+  },
+  {
+    rule: "test-real-keychain",
+    path: "tests/keychain_guard.test.ts",
+    reason:
+      "Rule fixtures and the mutation proof; every call there runs under the runtime guard and must be denied.",
   },
 ];
 
@@ -427,6 +446,43 @@ export class AgentGuards {
     return out;
   }
 
+  /**
+   * Tests never read the real keychain: a test injects a fake provider instead of calling
+   * `Bun.secrets` (or `secrets` from "bun"), passing it as the provider, or running the
+   * `security` / `op` CLIs. The runtime half is lib/keychain_guard.ts (bunfig test preload).
+   */
+  static testRealKeychain(file: AgentGuardFile): AgentGuardViolation[] {
+    if (!isCode(file.path) || !TEST_PATH.test(file.path)) return [];
+    if (file.path.startsWith("tests/support/keychain_guard")) return [];
+    const patterns: RegExp[] = [
+      /\bBun\.secrets\.(?:get|set|delete)\s*\(/g,
+      /(?<!\bto(?:Be|Equal|StrictEqual)\()(?<=[(,]\s*)Bun\.secrets(?=\s*[,)])/g,
+      /=\s*Bun\.secrets\s*[;,)\n]/g,
+      /(?:\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync)\s*\(\s*\[?|\bcmd:\s*\[)\s*["'`](?:\/usr\/bin\/)?security\b/g,
+      /(?:\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*\[?|\bcmd:\s*\[)\s*["'`](?:[\w./-]*\/)?op["'`]\s*,\s*\[?\s*["'`](?:read|run|inject|item|document|signin|whoami)["'`]/g,
+      /\b(?:exec|execSync)\s*\(\s*["'`]op\s+(?:read|run|inject|item)\b/g,
+      /\$`\s*(?:\/usr\/bin\/)?(?:security\s+[a-z]|op\s+(?:read|run|inject|item)\b)/g,
+    ];
+    if (
+      /import\s*\{[^}]*\bsecrets\b[^}]*\}\s*from\s*["']bun["']/.test(file.text)
+    ) {
+      patterns.push(/(?<![.\w])secrets\.(?:get|set|delete)\s*\(/g);
+    }
+    const out: AgentGuardViolation[] = [];
+    for (const re of patterns) {
+      for (const m of file.text.matchAll(re)) {
+        out.push({
+          rule: "test-real-keychain",
+          path: file.path,
+          line: lineOf(file.text, m.index),
+          excerpt: excerptAt(file.text, m.index),
+          fix: "inject a fake provider (`{ get: async () => … }`) or a fake runner; the real keychain throws ERR_TEST_REAL_KEYCHAIN under bun test",
+        });
+      }
+    }
+    return out.sort((a, b) => a.line - b.line);
+  }
+
   static scan(
     files: readonly AgentGuardFile[],
     declaredBins: ReadonlySet<string>,
@@ -447,6 +503,7 @@ export class AgentGuards {
         ...AgentGuards.bunXDeclaredBin(file, declaredBins),
         ...AgentGuards.bunProfileCpuFlag(file),
         ...AgentGuards.bunGlobBraceSlash(file),
+        ...AgentGuards.testRealKeychain(file),
       );
     }
     const allowed = (v: AgentGuardViolation): boolean =>
