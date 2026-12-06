@@ -41,29 +41,33 @@ deleted=$(
 
 if [[ -n "${deleted}" ]]; then
   echo "test-changed: deleted module(s) not reachable through --changed:"
-  printf '  %s\n' ${deleted}
+  printf '%s\n' "${deleted}" | sed 's/^/  /'
 
-  importers=""
+  importers=()
   while IFS= read -r file; do
     [[ -z "${file}" ]] && continue
     stem=$(basename "${file}")
     stem="${stem%.*}"
     escaped=$(printf '%s' "${stem}" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
     hits=$(
+      # All tracked tests, including the colocated suites under lib/, scripts/, services/ and cli/.
       git grep -l -E "[\"'][^\"']*/${escaped}(\\.[a-z]+)?[\"']" -- \
-        ':(glob)tests/**/*.test.ts' ':(glob)tests/**/*.test.tsx' 2>/dev/null || true
+        '*.test.ts' '*.test.tsx' 2>/dev/null || true
     )
     while IFS= read -r hit; do
-      [[ -n "${hit}" ]] && importers="${importers}${hit}"$'\n'
+      [[ -n "${hit}" ]] && importers+=("${hit}")
     done <<< "${hits}"
   done <<< "${deleted}"
 
-  importers=$(printf '%s' "${importers}" | sort -u | sed '/^$/d')
-  if [[ -n "${importers}" ]]; then
+  deduped=()
+  while IFS= read -r hit; do
+    [[ -n "${hit}" ]] && deduped+=("${hit}")
+  done < <(printf '%s\n' "${importers[@]}" | sort -u)
+
+  if [[ ${#deduped[@]} -gt 0 ]]; then
     echo "test-changed: running importer tests for the deletions:"
-    printf '  %s\n' ${importers}
-    # shellcheck disable=SC2086 # newline list -> argv
-    exec env PRETEST_SKIP=1 bun test --parallel ${importers}
+    printf '%s\n' "${deduped[@]}" | sed 's/^/  /'
+    exec env PRETEST_SKIP=1 bun test --parallel "${deduped[@]}"
   fi
 
   echo "test-changed: no importer tests found for the deletions; running the full suite" >&2

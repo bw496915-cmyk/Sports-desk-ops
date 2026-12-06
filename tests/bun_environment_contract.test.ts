@@ -4,7 +4,7 @@
  * `Bun.env` aliases documented on the pinned Bun environment-variables page.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -32,8 +32,18 @@ const KEYS = [
   "STAGINGLOCAL",
 ] as const;
 
+const ISOLATED_HOME = mkdtempSync(join(tmpdir(), "bun-env-home-"));
+mkdirSync(join(ISOLATED_HOME, ".config"));
+mkdirSync(join(ISOLATED_HOME, ".cache"));
+const dirs: string[] = [ISOLATED_HOME];
+
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
 function project(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "bun-env-contract-"));
+  dirs.push(dir);
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, name), content);
   }
@@ -42,7 +52,21 @@ function project(files: Record<string, string>): string {
 
 function cleanEnv(): Record<string, string> {
   const env = { ...process.env } as Record<string, string>;
-  delete env.NODE_ENV;
+  for (const name of [
+    "NODE_ENV",
+    "BUN_OPTIONS",
+    "BUN_INSTALL",
+    "BUN_CONFIG_REGISTRY",
+    "BUN_CONFIG_TOKEN",
+    "NPM_CONFIG_REGISTRY",
+    "NPM_CONFIG_TOKEN",
+    "NPM_CONFIG_USERCONFIG",
+  ]) {
+    delete env[name];
+  }
+  env.HOME = ISOLATED_HOME;
+  env.XDG_CONFIG_HOME = join(ISOLATED_HOME, ".config");
+  env.XDG_CACHE_HOME = join(ISOLATED_HOME, ".cache");
   return env;
 }
 
@@ -263,7 +287,9 @@ describe("Bun.env aliases", () => {
       expect(result.stdout.toString().trim()).toBe("undefined");
     },
   );
+});
 
+describe("environment mutation and tooling", () => {
   test("BUN_OPTIONS prepends arguments", () => {
     const dir = project({ ".env.opt": "OPT=from-options\n" });
     const result = Bun.spawnSync(
@@ -497,7 +523,13 @@ parentPort?.postMessage({ worker: process.env.PIPEONLY ?? "unset" });`,
           "a.test.ts",
           "b.test.ts",
         ],
-        { cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+        {
+          cwd: dir,
+          env: cleanEnv(),
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
       );
       proc.stdin.write("PARVAR=from-pipe\n");
       proc.stdin.end();

@@ -10,6 +10,11 @@
  *
  * Typed as `typeof Bun.spawnSync` so callers keep the overloads and the
  * `stdout: "pipe"` -> `Buffer` narrowing.
+ *
+ * Environment: when the caller does not pass `env`, the helper forwards the **current**
+ * `process.env` (Bun's own default is the launch-time snapshot). A runtime PATH change is
+ * therefore visible to the child, and so is any secret added to `process.env` after launch;
+ * pass an explicit `env` to prune it.
  */
 
 export const SPAWN_SYNC_TIMEOUT_MS = 600_000;

@@ -70,6 +70,12 @@ function createRepo(): string {
       'import { test, expect } from "bun:test";\nimport { a } from "../src/a";\ntest("a", () => expect(a).toBe(1));\n',
     "tests/b.test.ts":
       'import { test, expect } from "bun:test";\nimport { b } from "../src/b";\ntest("b", () => expect(b).toBe(1));\n',
+    "lib/c.ts": "export const c = 1;\n",
+    "lib/c.test.ts":
+      'import { test, expect } from "bun:test";\nimport { c } from "./c";\ntest("c", () => expect(c).toBe(1));\n',
+    // Only mentions the path; the colocated test above is the real importer.
+    "tests/mention.test.ts":
+      'import { test, expect } from "bun:test";\ntest("mention", () => expect("../lib/c").toContain("c"));\n',
   };
   for (const [relative, content] of Object.entries(files)) {
     const target = join(dir, relative);
@@ -162,6 +168,27 @@ describe("bun test --changed gate semantics (measured 2026-12-06)", () => {
       "deleted module(s) not reachable through --changed",
     );
     expect(output).toContain("tests/b.test.ts");
+    expect(output).toContain("Cannot find module");
+  });
+
+  test("a deleted module runs colocated importer tests too", () => {
+    const dir = createRepo();
+    git(dir, ["rm", "-q", "lib/c.ts"]);
+    git(dir, ["commit", "-qm", "test: delete c"]);
+
+    mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+    writeFileSync(join(dir, "scripts/ci/test-changed.sh"), GATE_SCRIPT);
+
+    const script = Bun.spawnSync(["bash", "scripts/ci/test-changed.sh"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, ...GIT_ENV, CI_BASE_REF: "HEAD~1", NO_COLOR: "1" },
+    });
+    const output = script.stdout.toString() + script.stderr.toString();
+
+    expect(script.exitCode).not.toBe(0);
+    expect(output).toContain("lib/c.test.ts");
     expect(output).toContain("Cannot find module");
   });
 });

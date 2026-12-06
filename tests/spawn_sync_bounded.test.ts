@@ -48,3 +48,23 @@ test("bounds output with maxBuffer", () => {
   expect(control.stdout.length).toBe(100_000);
   expect(capped.stdout.length).toBeLessThan(control.stdout.length);
 });
+
+test("forwards the current environment by default and honors an explicit env", () => {
+  const name = `BUN_BOUNDED_ENV_${process.pid}`;
+  process.env[name] = "late";
+  try {
+    const script = `process.stdout.write(process.env.${name} ?? "unset")`;
+    const inherited = spawnSyncBounded([process.execPath, "-e", script], {
+      stdout: "pipe",
+    });
+    expect(inherited.stdout.toString()).toBe("late");
+
+    const pruned = spawnSyncBounded([process.execPath, "-e", script], {
+      stdout: "pipe",
+      env: {},
+    });
+    expect(pruned.stdout.toString()).toBe("unset");
+  } finally {
+    delete process.env[name];
+  }
+});

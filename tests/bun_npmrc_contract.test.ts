@@ -13,6 +13,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ type Recorded = { port: number; path: string; auth: string | null };
 
 const requests: Recorded[] = [];
 const servers: ReturnType<typeof Bun.serve>[] = [];
+const roots: string[] = [];
 
 function startRegistry(): number {
   const server = Bun.serve({
@@ -41,6 +43,7 @@ function startRegistry(): number {
 
 afterAll(() => {
   for (const server of servers) server.stop(true);
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
 function cleanEnv(home: string, cache: string): Record<string, string> {
@@ -48,16 +51,23 @@ function cleanEnv(home: string, cache: string): Record<string, string> {
   for (const name of [
     "BUN_CONFIG_REGISTRY",
     "BUN_CONFIG_TOKEN",
+    "BUN_INSTALL",
+    "BUN_OPTIONS",
     "NPM_CONFIG_REGISTRY",
     "NPM_CONFIG_TOKEN",
     "NPM_CONFIG_USERCONFIG",
     "NPM_CONFIG_IGNORE_SCRIPTS",
+    "XDG_CACHE_HOME",
     "npm_config_ignore_scripts",
+    "npm_config_registry",
+    "npm_config_token",
+    "npm_config_userconfig",
   ]) {
     delete env[name];
   }
   env.HOME = home;
   env.XDG_CONFIG_HOME = join(home, ".config");
+  env.XDG_CACHE_HOME = join(home, ".cache");
   env.BUN_INSTALL_CACHE_DIR = cache;
   return env;
 }
@@ -67,6 +77,7 @@ function project(
   homeFiles: Record<string, string> = {},
 ): { root: string; home: string; proj: string; cache: string } {
   const root = mkdtempSync(join(tmpdir(), "bun-npmrc-contract-"));
+  roots.push(root);
   const home = join(root, "home");
   const proj = join(root, "proj");
   mkdirSync(home);
@@ -107,6 +118,8 @@ async function install(
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",
+    timeout: 20_000,
+    killSignal: "SIGKILL",
   });
   const [stdout, stderr] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -305,15 +318,11 @@ describe(".npmrc values and credentials", () => {
 describe(".npmrc option translation", () => {
   function fileDeps(): Record<string, string> {
     const root = mkdtempSync(join(tmpdir(), "bun-npmrc-deps-"));
+    roots.push(root);
     const depA = join(root, "depA");
     const depB = join(root, "depB");
-    for (const [name, version] of [
-      ["depA", "depa"],
-      ["depB", "depb"],
-    ] as const) {
-      mkdirSync(depA === join(root, name) ? depA : depB, { recursive: true });
-      void version;
-    }
+    mkdirSync(depA, { recursive: true });
+    mkdirSync(depB, { recursive: true });
     writeFileSync(
       join(depA, "package.json"),
       JSON.stringify({ name: "depa", version: "1.0.0" }),
@@ -363,142 +372,135 @@ describe(".npmrc option translation", () => {
     expect(existsSync(join(context.proj, "relcache"))).toBe(true);
     expect(existsSync(join(context.proj, "node_modules", "depa"))).toBe(true);
   });
+});
 
-  describe("bunfig scopes and registries", () => {
-    function scopedContext(bunfig: string, npmrc = "") {
-      const port = startRegistry();
-      const context = project({
-        "package.json": JSON.stringify({
-          name: "scope-probe",
-          version: "1.0.0",
-          dependencies: { "@test/missing-pkg": "1.0.0" },
-        }),
-        "bunfig.toml": bunfig.replaceAll("$PORT", String(port)),
-        ".npmrc": npmrc.replaceAll("$PORT", String(port)),
-      });
-      return { context, port };
-    }
-
-    test("scope URL credentials are percent-decoded", async () => {
-      const { context } = scopedContext(
-        '[install.scopes]\n"@test" = "http://u:p%40ss@127.0.0.1:$PORT/"\n',
-      );
-      await install(context);
-      // base64("u:p@ss")
-      expect(lastRequest()?.auth).toBe("Basic dTpwQHNz");
-    });
-
-    test("scope username/password fields are sent as written", async () => {
-      const { context } = scopedContext(
-        '[install.scopes]\n"@test" = { username = "u", password = "p@ss", url = "http://127.0.0.1:$PORT/" }\n',
-      );
-      await install(context);
-      expect(lastRequest()?.auth).toBe("Basic dTpwQHNz");
-    });
-
-    test("scope URL credentials decode and env refs are sent as written", async () => {
-      const port = startRegistry();
-      const pkg = JSON.stringify({
+describe("bunfig scopes and registries", () => {
+  function scopedContext(bunfig: string, npmrc = "") {
+    const port = startRegistry();
+    const context = project({
+      "package.json": JSON.stringify({
         name: "scope-probe",
         version: "1.0.0",
         dependencies: { "@test/missing-pkg": "1.0.0" },
-      });
+      }),
+      "bunfig.toml": bunfig.replaceAll("$PORT", String(port)),
+      ".npmrc": npmrc.replaceAll("$PORT", String(port)),
+    });
+    return { context, port };
+  }
 
-      const plain = project({
-        "package.json": pkg,
-        "bunfig.toml": `[install.scopes]\n"@test" = "http://u:p@127.0.0.1:${port}/"\n`,
-      });
-      await install(plain);
-      expect(lastRequest()?.auth).toBe("Basic dTpw");
+  test("scope URL credentials are percent-decoded", async () => {
+    const { context } = scopedContext(
+      '[install.scopes]\n"@test" = "http://u:p%40ss@127.0.0.1:$PORT/"\n',
+    );
+    await install(context);
+    // base64("u:p@ss")
+    expect(lastRequest()?.auth).toBe("Basic dTpwQHNz");
+  });
 
-      const encoded = project({
-        "package.json": pkg,
-        "bunfig.toml": `[install.scopes]\n"@test" = "http://u%40x:p@127.0.0.1:${port}/"\n`,
-      });
-      await install(encoded);
-      expect(lastRequest()?.auth).toBe("Basic dUB4OnA=");
+  test("scope username/password fields are sent as written", async () => {
+    const { context } = scopedContext(
+      '[install.scopes]\n"@test" = { username = "u", password = "p@ss", url = "http://127.0.0.1:$PORT/" }\n',
+    );
+    await install(context);
+    expect(lastRequest()?.auth).toBe("Basic dTpwQHNz");
+  });
 
-      const envRefs = project({
-        "package.json": pkg,
-        "bunfig.toml": `[install.scopes]\n"@test" = { username = "$SUSER", password = "$SPASS", url = "http://127.0.0.1:${port}/" }\n`,
-      });
-      await install(envRefs, [], { SUSER: "u2", SPASS: "p2" });
-      expect(lastRequest()?.auth).toBe("Basic dTI6cDI=");
+  test("scope URL credentials decode and env refs are sent as written", async () => {
+    const port = startRegistry();
+    const pkg = JSON.stringify({
+      name: "scope-probe",
+      version: "1.0.0",
+      dependencies: { "@test/missing-pkg": "1.0.0" },
     });
 
-    test("a missing scope password falls back to .npmrc basic credentials", async () => {
-      const port = startRegistry();
-      const context = project({
-        "package.json": JSON.stringify({
-          name: "scope-probe",
-          version: "1.0.0",
-          dependencies: { "@test/missing-pkg": "1.0.0" },
-        }),
-        "bunfig.toml": `[install.scopes]\n"@test" = { username = "u", password = "$MISSING_PASS", url = "http://127.0.0.1:${port}/" }\n`,
-        ".npmrc": `//127.0.0.1:${port}/:username=nu\n//127.0.0.1:${port}/:_password=bnA=\n`,
-      });
-      const result = await install(context);
-      expect(result.stderr).toContain(
-        "registry password references unset variable $MISSING_PASS",
-      );
-      expect(lastRequest()?.auth).toBe("Basic bnU6bnA=");
+    const plain = project({
+      "package.json": pkg,
+      "bunfig.toml": `[install.scopes]\n"@test" = "http://u:p@127.0.0.1:${port}/"\n`,
     });
+    await install(plain);
+    expect(lastRequest()?.auth).toBe("Basic dTpw");
 
-    test("multiple scopes route to their own registries", async () => {
-      const first = startRegistry();
-      const second = startRegistry();
-      const context = project({
-        "package.json": JSON.stringify({
-          name: "scope-probe",
-          version: "1.0.0",
-          dependencies: {
-            "@test/missing-pkg": "1.0.0",
-            "@other/other-pkg": "1.0.0",
-          },
-        }),
-        "bunfig.toml": `[install.scopes]\n"@test" = "http://127.0.0.1:${first}/"\n"@other" = "http://127.0.0.1:${second}/"\n`,
-      });
-      await install(context);
-      expect(requests.map((row) => row.port).sort()).toEqual(
-        [first, second].sort(),
-      );
+    const encoded = project({
+      "package.json": pkg,
+      "bunfig.toml": `[install.scopes]\n"@test" = "http://u%40x:p@127.0.0.1:${port}/"\n`,
     });
+    await install(encoded);
+    expect(lastRequest()?.auth).toBe("Basic dUB4OnA=");
 
-    test("unset scope token warns and falls back to .npmrc credentials", async () => {
-      const { context, port } = scopedContext(
-        '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
-        `//127.0.0.1:4895/:_authToken=npmrc-fallback\n`,
-      );
-      // The fallback key must match the actual port.
-      writeFileSync(
-        join(context.proj, ".npmrc"),
-        `//127.0.0.1:${port}/:_authToken=npmrc-fallback\n`,
-      );
-      const result = await install(context);
-      expect(result.stderr).toContain(
-        "registry token references unset variable $MISSING_TOKEN, ignoring credential",
-      );
-      expect(lastRequest()?.auth).toBe("Bearer npmrc-fallback");
+    const envRefs = project({
+      "package.json": pkg,
+      "bunfig.toml": `[install.scopes]\n"@test" = { username = "$SUSER", password = "$SPASS", url = "http://127.0.0.1:${port}/" }\n`,
     });
+    await install(envRefs, [], { SUSER: "u2", SPASS: "p2" });
+    expect(lastRequest()?.auth).toBe("Basic dTI6cDI=");
+  });
 
-    test("unset scope token without .npmrc sends no credential", async () => {
-      const { context } = scopedContext(
-        '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
-      );
-      const result = await install(context);
-      expect(result.stderr).toContain(
-        "registry token references unset variable",
-      );
-      expect(lastRequest()?.auth).toBeNull();
+  test("a missing scope password falls back to .npmrc basic credentials", async () => {
+    const port = startRegistry();
+    const context = project({
+      "package.json": JSON.stringify({
+        name: "scope-probe",
+        version: "1.0.0",
+        dependencies: { "@test/missing-pkg": "1.0.0" },
+      }),
+      "bunfig.toml": `[install.scopes]\n"@test" = { username = "u", password = "$MISSING_PASS", url = "http://127.0.0.1:${port}/" }\n`,
+      ".npmrc": `//127.0.0.1:${port}/:username=nu\n//127.0.0.1:${port}/:_password=bnA=\n`,
     });
+    const result = await install(context);
+    expect(result.stderr).toContain(
+      "registry password references unset variable $MISSING_PASS",
+    );
+    expect(lastRequest()?.auth).toBe("Basic bnU6bnA=");
+  });
 
-    test("a set environment token is sent", async () => {
-      const { context } = scopedContext(
-        '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
-      );
-      const result = await install(context, [], { MISSING_TOKEN: "env-token" });
-      expect(result.stderr).not.toContain("references unset variable");
-      expect(lastRequest()?.auth).toBe("Bearer env-token");
+  test("multiple scopes route to their own registries", async () => {
+    const first = startRegistry();
+    const second = startRegistry();
+    const context = project({
+      "package.json": JSON.stringify({
+        name: "scope-probe",
+        version: "1.0.0",
+        dependencies: {
+          "@test/missing-pkg": "1.0.0",
+          "@other/other-pkg": "1.0.0",
+        },
+      }),
+      "bunfig.toml": `[install.scopes]\n"@test" = "http://127.0.0.1:${first}/"\n"@other" = "http://127.0.0.1:${second}/"\n`,
     });
+    await install(context);
+    expect(requests.map((row) => row.port).sort()).toEqual(
+      [first, second].sort(),
+    );
+  });
+
+  test("unset scope token warns and falls back to .npmrc credentials", async () => {
+    const { context } = scopedContext(
+      '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
+      "//127.0.0.1:$PORT/:_authToken=npmrc-fallback\n",
+    );
+    const result = await install(context);
+    expect(result.stderr).toContain(
+      "registry token references unset variable $MISSING_TOKEN, ignoring credential",
+    );
+    expect(lastRequest()?.auth).toBe("Bearer npmrc-fallback");
+  });
+
+  test("unset scope token without .npmrc sends no credential", async () => {
+    const { context } = scopedContext(
+      '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
+    );
+    const result = await install(context);
+    expect(result.stderr).toContain("registry token references unset variable");
+    expect(lastRequest()?.auth).toBeNull();
+  });
+
+  test("a set environment token is sent", async () => {
+    const { context } = scopedContext(
+      '[install.scopes]\n"@test" = { token = "$MISSING_TOKEN", url = "http://127.0.0.1:$PORT/" }\n',
+    );
+    const result = await install(context, [], { MISSING_TOKEN: "env-token" });
+    expect(result.stderr).not.toContain("references unset variable");
+    expect(lastRequest()?.auth).toBe("Bearer env-token");
   });
 });

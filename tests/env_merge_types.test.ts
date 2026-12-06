@@ -5,33 +5,35 @@
  */
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("Env interface merging adds a non-optional property to both env objects", () => {
-  const dir = mkdtempSync(join(tmpdir(), "bun-env-merge-"));
-  symlinkSync(
-    join(import.meta.dir, "..", "node_modules"),
-    join(dir, "node_modules"),
-    "dir",
-  );
-  writeFileSync(
-    join(dir, "tsconfig.json"),
-    JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        noEmit: true,
-        skipLibCheck: true,
-        types: ["bun"],
-      },
-      include: ["*.ts"],
-    }),
-  );
-  mkdirSync(join(dir, "src"));
-  writeFileSync(
-    join(dir, "main.ts"),
-    `declare module "bun" {
+test.skipIf(process.platform === "win32")(
+  "Env interface merging adds a non-optional property to both env objects",
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-env-merge-"));
+    try {
+      symlinkSync(
+        join(import.meta.dir, "..", "node_modules"),
+        join(dir, "node_modules"),
+        "dir",
+      );
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+            types: ["bun"],
+          },
+          include: ["*.ts"],
+        }),
+      );
+      writeFileSync(
+        join(dir, "main.ts"),
+        `declare module "bun" {
   interface Env {
     MERGED: string;
   }
@@ -40,15 +42,19 @@ const fromProcess: string = process.env.MERGED;
 const fromBun: string = Bun.env.MERGED;
 console.log(fromProcess, fromBun);
 `,
-  );
+      );
 
-  const result = Bun.spawnSync([process.execPath, "check"], {
-    cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString() + result.stderr.toString()).toContain(
-    "No type errors",
-  );
-});
+      const result = Bun.spawnSync([process.execPath, "check"], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString() + result.stderr.toString()).toContain(
+        "No type errors",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
