@@ -270,29 +270,33 @@ Not measured: project-listed vs package-only tarball URLs, the no-scope-name rul
 | options                     | `omit=dev` drops dev dependencies and `include=dev` restores them; `dry-run=true` leaves no `node_modules` or `bun.lock`; `node-linker=isolated` creates `node_modules/.bun` and symlinks; `cache=./relcache` is relative to the project `.npmrc`; `ignore-scripts` treats `true`/`1`/`True`/empty as on and `false`/`0` as off |
 | `save-exact`                | `bun add` wrote `^1.0.0` by default and with `save-exact=false`; `save-exact=true` wrote `1.0.0`                                                                                                                                                                                                                                |
 | `link-workspace-packages`   | default/true symlinked the workspace package; false resolved the registry copy into `.bun/wsdep@1.0.0`, even when the workspace version did not satisfy the range; `bunfig` `install.linkWorkspacePackages=false` matched                                                                                                       |
-| `cafile`                    | a self-signed HTTPS registry failed with `DEPTH_ZERO_SELF_SIGNED_CERT` without it, and installed with an absolute or `.npmrc`-relative `cafile`; inline `ca` was not measured                                                                                                                                                   |
+| `cafile`                    | a self-signed HTTPS registry failed with `DEPTH_ZERO_SELF_SIGNED_CERT` without it, and installed with an absolute or `.npmrc`-relative `cafile`                                                                                                                                                                                 |
+| inline `ca`                 | a certificate written into `.npmrc` (escaped `\n` or a quoted multiline value) was trusted; an invalid `ca` alone failed with `HTTPThread: the CA is invalid`, and with a valid `cafile` present the bad `ca` was ignored                                                                                                       |
+| `disableManifest`           | an `.npmrc` `disableManifest=true` was ignored; `bunfig` `[install.cache] disableManifest = true` refetched metadata and installed `1.0.1`, while the default reused the cached manifest (zero requests, `1.0.0`) after the registry advertised `1.0.1`                                                                         |
 | `NPM_CONFIG_IGNORE_SCRIPTS` | `=1` skipped the trusted postinstall; `=0` ran it                                                                                                                                                                                                                                                                               |
 | linker aliases              | `node-linker=pnpm` / `install-strategy=linked` produced `.bun` + symlinks; `node-modules` / `hoisted` produced a flat `node_modules`                                                                                                                                                                                            |
 | `public-hoist-pattern`      | under `node-linker=isolated`, `public-hoist-pattern=*depb*` exposed the transitive `depb` as a root `node_modules/depb` symlink; without it the root entry stayed absent                                                                                                                                                        |
 
-Not measured: inline `ca`, the `hoist=false` / `hoist-pattern` fallback, `disableManifest`,
-project-listed vs package-only tarball URLs, the no-scope-name rule, port normalization
-(`:443`/`:80`), and auto-install's use of `.npmrc` registries.
+Not measured: the `hoist=false` / `hoist-pattern` fallback (a file: dependency graph did not
+create the `.bun/node_modules` fallback this probe needed), project-listed vs package-only
+tarball URLs, the no-scope-name rule, port normalization (`:443`/`:80`), and auto-install's use
+of `.npmrc` registries.
 
 ## Global package cache (measured 2026-12-06)
 
 Measured on a mock registry serving a packed tarball; installs used isolated HOME/XDG paths.
 
-| Probe           | Measured                                                                                                                                                                                                                                            |
-| :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| location        | `BUN_INSTALL_CACHE_DIR` wins; otherwise the observed default was `$XDG_CACHE_HOME/.bun/install/cache` (the page says `~/.bun/install/cache`). A set `BUN_INSTALL` also shifts the default; the sandbox could not write the operator's real cache    |
-| directory name  | `name@version@@host__hash@@@1` plus a metadata `.npm` file. The page's `${name}@${version}` is only the prefix: the registry and a content hash follow. A prerelease/build suffix becomes a 16-hex hash (`1.0.0-beta.0` → `1.0.0-f904297ec5ea90bd`) |
-| reuse           | after deleting `node_modules`, a second install made zero registry requests: the cached manifest and package satisfied it                                                                                                                           |
-| macOS copying   | the default backend gave different cache/node_modules inodes (`clonefile`); `--backend hardlink` gave the same inode; `--backend symlink` made `node_modules/<pkg>/<file>` a symlink into the cache                                                 |
-| `cache=false`   | extracted under `node_modules/.cache/<same cache dir name>` and added no new global-cache entries                                                                                                                                                   |
-| `file:` folders | a source edit followed by `bun install` updated the installed copy (the page's reinstall-on-change rule)                                                                                                                                            |
+| Probe             | Measured                                                                                                                                                                                                                                            |
+| :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| location          | `BUN_INSTALL_CACHE_DIR` wins; otherwise the observed default was `$XDG_CACHE_HOME/.bun/install/cache` (the page says `~/.bun/install/cache`). A set `BUN_INSTALL` also shifts the default; the sandbox could not write the operator's real cache    |
+| directory name    | `name@version@@host__hash@@@1` plus a metadata `.npm` file. The page's `${name}@${version}` is only the prefix: the registry and a content hash follow. A prerelease/build suffix becomes a 16-hex hash (`1.0.0-beta.0` → `1.0.0-f904297ec5ea90bd`) |
+| reuse             | after deleting `node_modules`, a second install made zero registry requests: the cached manifest and package satisfied it                                                                                                                           |
+| `disableManifest` | `[install.cache] disableManifest = true` bypassed the cached manifest and installed the newly advertised `1.0.1`; the default reused the cached `1.0.0` with zero registry requests after the fixture advertised `1.0.1`                            |
+| macOS copying     | the default backend gave different cache/node_modules inodes (`clonefile`); `--backend hardlink` gave the same inode; `--backend symlink` made `node_modules/<pkg>/<file>` a symlink into the cache                                                 |
+| `cache=false`     | extracted under `node_modules/.cache/<same cache dir name>` and added no new global-cache entries                                                                                                                                                   |
+| `file:` folders   | a source edit followed by `bun install` updated the installed copy (the page's reinstall-on-change rule)                                                                                                                                            |
 
-Not measured: Linux/Windows hardlinks, `clonefile_each_dir` speed, `disableManifest`, cross-device
+Not measured: Linux/Windows hardlinks, `clonefile_each_dir` speed, cross-device
 fallback, `--preserve-symlinks` in the runtime, and the default path when `XDG_CACHE_HOME` is unset.
 
 ## `bun install` flag compatibility (measured 2026-11-18)
