@@ -7,7 +7,7 @@
  *   bun scripts/deployment_lab.ts matrix [--json]
  *   bun scripts/deployment_lab.ts questions [--json]
  *   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
- *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--fail-on-blocked] [--no-state] [--no-audit]
+ *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit]
  *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
  *   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
  *   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -24,7 +24,13 @@ import {
   SIGNAL_IDS,
   TIER_IDS,
 } from "../lib/deployment_lab/contracts.ts";
-import { collectLiveEvidence } from "../lib/deployment_lab/evidence.ts";
+import { issueDeployLease } from "../lib/deployment_lab/deploy_lease.ts";
+import { DeploymentLabFault } from "../lib/deployment_lab/errors.ts";
+import {
+  collectLiveEvidence,
+  sha256Hex,
+  stableStringify,
+} from "../lib/deployment_lab/evidence.ts";
 import { evaluate } from "../lib/deployment_lab/evaluate.ts";
 import { DeploymentLabR2Store } from "../lib/deployment_lab/r2_store.ts";
 import {
@@ -45,7 +51,7 @@ Usage:
   bun scripts/deployment_lab.ts matrix [--json]
   bun scripts/deployment_lab.ts questions [--json]
   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
-  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--fail-on-blocked] [--no-state] [--no-audit]
+  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit]
   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -58,6 +64,8 @@ Live persistence:
   and appends an audit row to the audit manifest. Both CAS writes use strict
   If-Match / If-None-Match and fail on HTTP 412 with zero rebases.
   --fixture is restricted to tests/fixtures and never writes R2.
+  evaluate --issue-lease issues a signed 120s lease only for deploy_now=YES and
+  persists it through the R2 lease CAS; the signing secret is never printed.
 
 Examples:
   bun scripts/deployment_lab.ts evaluate --manifest manifests/deployment-lab-evidence/latest --at 2026-12-06T22:00:00Z
@@ -174,9 +182,13 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
     throw new Error("pass exactly one of --manifest or --fixture");
   }
   let evaluation;
+  let liveStore: DeploymentLabR2Store | null = null;
+  let liveEvidenceManifestHash: string | null = null;
   if (manifestKey !== undefined) {
     const store = DeploymentLabR2Store.fromEnv();
+    liveStore = store;
     const evidence = await store.loadEvidence(manifestKey);
+    liveEvidenceManifestHash = sha256Hex(stableStringify(evidence.manifest));
     const loadedState = has(args, "--no-state")
       ? null
       : await loadLiveState(store);
@@ -201,6 +213,30 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
     evaluation = await replayEvidenceFile(evidencePath, { now });
   } else {
     throw new Error("pass exactly one of --manifest or --fixture");
+  }
+  if (has(args, "--issue-lease")) {
+    if (liveStore === null || liveEvidenceManifestHash === null) {
+      throw new DeploymentLabFault(
+        "ERR_DEPLOY_LEASE_INVALID",
+        "--issue-lease requires --manifest (R2 evidence), not --fixture",
+      );
+    }
+    const target = flag(args, "--target-sha");
+    if (target === undefined || target.trim() === "") {
+      throw new DeploymentLabFault(
+        "ERR_DEPLOY_LEASE_INVALID",
+        "--target-sha is required with --issue-lease",
+      );
+    }
+    const lease = issueDeployLease({
+      evaluation,
+      targetGitSha: target,
+      evidenceManifestHash: liveEvidenceManifestHash,
+      secret: Bun.env.SPORTSDESK_DEPLOY_LEASE_SECRET ?? "",
+    });
+    await liveStore.persistLease(lease);
+    console.log(JSON.stringify(lease, null, 2));
+    return 0;
   }
   if (has(args, "--explain")) {
     process.stdout.write(formatProofTrace(evaluation));
@@ -328,6 +364,9 @@ try {
   console.error(
     `deployment-lab: ${error instanceof Error ? error.message : String(error)}`,
   );
+  if (error instanceof DeploymentLabFault) {
+    process.exit(error.exitCode);
+  }
   console.error(USAGE);
   process.exit(2);
 }

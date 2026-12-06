@@ -269,6 +269,14 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
       "When 1 in production, explicitly disable operator session authentication",
   },
   {
+    envName: "SPORTSDESK_DEPLOY_LEASE_SECRET",
+    keychainName: "SPORTSDESK_DEPLOY_LEASE_SECRET",
+    groups: ["deploy"],
+    inject: true,
+    description:
+      "HMAC signing key for the short-lived DeployLease gate (never printed or stored in R2)",
+  },
+  {
     envName: "SPORTSDESK_CSRF_SECRET",
     keychainName: null,
     groups: ["db", "deploy"],

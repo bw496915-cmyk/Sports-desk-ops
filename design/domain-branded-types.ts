@@ -675,6 +675,7 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   clockSkewToleranceMs: 30000,
   edgeCacheMaxAgeSeconds: 60,
   liveWatermarkMaxAgeMs: 1800000,
+  leaseTtlMs: 120000,
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {
