@@ -59,7 +59,7 @@ Live persistence:
   --fixture is restricted to tests/fixtures and never writes R2.
 
 Examples:
-  bun scripts/deployment_lab.ts evaluate --manifest deployment-lab/manifests/evidence/latest --at 2026-12-06T22:00:00Z
+  bun scripts/deployment_lab.ts evaluate --manifest manifests/deployment-lab-evidence/latest --at 2026-12-06T22:00:00Z
   bun scripts/deployment_lab.ts replay --fixture tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl --at 2026-12-06T22:00:00Z
   bun scripts/deployment_lab.ts record --json
 

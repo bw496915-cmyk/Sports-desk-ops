@@ -27,13 +27,13 @@ import { R2PreconditionFailedError } from "../r2_s3_client.ts";
 
 export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
 export const EVIDENCE_MANIFEST_KEY =
-  `${DEPLOYMENT_LAB_PREFIX}/manifests/evidence/latest` as const;
+  `manifests/deployment-lab-evidence/latest` as const;
 export const STATE_MANIFEST_KEY =
-  `${DEPLOYMENT_LAB_PREFIX}/state/latest` as const;
+  `manifests/deployment-lab-state/latest` as const;
 export const AUDIT_MANIFEST_KEY =
-  `${DEPLOYMENT_LAB_PREFIX}/manifests/audit/latest` as const;
+  `manifests/deployment-lab-audit/latest` as const;
 export const DEPLOYMENT_MANIFEST_KEY =
-  `${DEPLOYMENT_LAB_PREFIX}/deployment-manifest/latest` as const;
+  `manifests/deployment-lab/latest` as const;
 
 const evidenceRefSchema = z
   .object({

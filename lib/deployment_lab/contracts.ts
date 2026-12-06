@@ -49,7 +49,15 @@ export const DECISION_IDS = [
 export type DecisionId = (typeof DECISION_IDS)[number];
 
 export type DecisionAnswer =
-  "YES" | "NO" | "UNKNOWN" | "HEALTHY" | "DEGRADED" | "UNREACHABLE";
+  | "YES"
+  | "NO"
+  | "UNKNOWN"
+  | "HEALTHY"
+  | "DEGRADED"
+  | "UNREACHABLE"
+  | "PROCEED"
+  | "HOLD_AND_RESOLVE"
+  | "COLLECT_EVIDENCE";
 
 export const isoTimestamp = z
   .string()
@@ -187,6 +195,13 @@ export const FRESHNESS_SLO_MS = {
   deployment: 7 * 24 * 60 * 60 * 1000,
 } as const satisfies Record<EvidenceSource, number>;
 
+export const FAILURE_DOMAIN_LEGEND = {
+  control: "Rex socket / Remote Control",
+  delivery: "Pages token / Scalar / docs / R2",
+  runtime: "daemon / VPS / build",
+  data: "live-bets",
+} as const satisfies Record<TierId, string>;
+
 export const REQUIRED_SIGNALS: readonly SignalId[] = SIGNAL_IDS;
 
 export const DECISION_CATALOG = [
@@ -209,7 +224,7 @@ export const DECISION_CATALOG = [
     question: "Which failure domains are active?",
     cost: "Wrong domain sends the operator to the wrong runbook and lengthens MTTR.",
     answerHint:
-      "Return categories control, delivery, runtime, data; an empty list means none. Report known failures even if another source is unknown.",
+      "Return categories control, delivery, runtime, data; an empty list means none. Include a domain when any signal in it is DEGRADED or STALE, even if another source is unknown.",
   },
   {
     id: "build_matches",
@@ -230,7 +245,7 @@ export const DECISION_CATALOG = [
     question: "What is the next safe action?",
     cost: "Acting on the wrong signal can publish placeholder data or rotate a healthy credential.",
     answerHint:
-      "HEALTHY when deploy_now is YES; DEGRADED when deploy_now is NO; UNKNOWN only when deploy_now is UNKNOWN.",
+      "PROCEED when deploy_now is YES; HOLD_AND_RESOLVE when deploy_now is NO; COLLECT_EVIDENCE when deploy_now is UNKNOWN.",
   },
 ] as const satisfies readonly {
   readonly id: DecisionId;
