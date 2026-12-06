@@ -1,0 +1,415 @@
+/**
+ * @file lib/deployment_lab/r2_store.ts
+ * @description Content-addressed R2 persistence for live evidence, replay state, audit rows
+ * and the deployment manifest. Manifests use the repository's promoted generation + strict
+ * `If-None-Match: *` / `If-Match` CAS path: HTTP 412 fails with zero rebases.
+ */
+
+import { z } from "zod";
+
+import {
+  deploymentManifestSchema,
+  evaluationStateSchema,
+  rawEvidenceSchema,
+  type DeploymentManifest,
+  type EvaluationState,
+  type RawEvidence,
+} from "./contracts.ts";
+import { sha256Hex, stableStringify, verifyEvidence } from "./evidence.ts";
+import {
+  createScopedR2S3Client,
+  normalizeStrongETag,
+  promoteCanonicalManifestWithCas,
+  R2_BUCKET,
+  type CasR2ClientLike,
+} from "../r2_manifest_cas.ts";
+import { R2PreconditionFailedError } from "../r2_s3_client.ts";
+
+export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
+export const EVIDENCE_MANIFEST_KEY =
+  `${DEPLOYMENT_LAB_PREFIX}/manifests/evidence/latest` as const;
+export const STATE_MANIFEST_KEY =
+  `${DEPLOYMENT_LAB_PREFIX}/state/latest` as const;
+export const AUDIT_MANIFEST_KEY =
+  `${DEPLOYMENT_LAB_PREFIX}/manifests/audit/latest` as const;
+export const DEPLOYMENT_MANIFEST_KEY =
+  `${DEPLOYMENT_LAB_PREFIX}/deployment-manifest/latest` as const;
+
+const evidenceRefSchema = z
+  .object({
+    id: z.string().min(1),
+    source: z.string().min(1),
+    subject: z.string().min(1),
+    observedAt: z.string().min(1),
+    contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+    objectHash: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1),
+  })
+  .strict();
+
+const evidenceManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("evidence"),
+    recordedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    previousEtag: z.string().nullable(),
+    r2GenerationKey: z.string().min(1),
+    rows: z.array(evidenceRefSchema),
+  })
+  .strict();
+
+export type EvidenceManifest = z.infer<typeof evidenceManifestSchema>;
+
+const stateRefSchema = z
+  .object({
+    stateHash: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1),
+  })
+  .strict();
+
+const stateManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("state"),
+    updatedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    previousEtag: z.string().nullable(),
+    r2GenerationKey: z.string().min(1),
+    state: stateRefSchema,
+  })
+  .strict();
+
+export type StateManifest = z.infer<typeof stateManifestSchema>;
+
+const auditRefSchema = z
+  .object({
+    evaluationHash: z.string().regex(/^[a-f0-9]{64}$/),
+    objectHash: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1),
+    appendedAt: z.string().min(1),
+  })
+  .strict();
+
+const auditManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("audit"),
+    updatedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    previousEtag: z.string().nullable(),
+    r2GenerationKey: z.string().min(1),
+    rows: z.array(auditRefSchema),
+  })
+  .strict();
+
+export type AuditManifest = z.infer<typeof auditManifestSchema>;
+
+interface ManifestRead<T> {
+  readonly payload: T;
+  readonly etag: string;
+  readonly generationU32: number;
+  readonly r2GenerationKey: string;
+}
+
+interface PromotionResult {
+  readonly etag: string | null;
+  readonly generationU32: number;
+  readonly r2GenerationKey: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function objectKey(kind: "evidence" | "state" | "audit", hash: string): string {
+  return `${DEPLOYMENT_LAB_PREFIX}/${kind}/${hash}.json`;
+}
+
+function assertContentKey(
+  key: string,
+  kind: "evidence" | "state" | "audit",
+): void {
+  const prefix = `${DEPLOYMENT_LAB_PREFIX}/${kind}/`;
+  if (!key.startsWith(prefix) || !key.endsWith(".json")) {
+    throw new Error(`ERR_DEPLOYMENT_LAB_INVALID_KEY: ${key}`);
+  }
+}
+
+export class DeploymentLabR2Store {
+  constructor(private readonly client: CasR2ClientLike) {}
+
+  static fromEnv(
+    env: Readonly<Record<string, string | undefined>> = Bun.env,
+  ): DeploymentLabR2Store {
+    // Lock the bucket named by the runbook; an ambient R2_BUCKET_NAME cannot redirect writes.
+    const client = createScopedR2S3Client({
+      ...env,
+      R2_BUCKET_NAME: R2_BUCKET,
+    });
+    return new DeploymentLabR2Store(client);
+  }
+
+  private async readManifest<T>(
+    key: string,
+    schema: z.ZodType<T>,
+  ): Promise<ManifestRead<T> | null> {
+    const etag = normalizeStrongETag(await this.client.headEtag(key));
+    if (etag === null) return null;
+    const text = await this.client.file(key).text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new Error(`ERR_DEPLOYMENT_LAB_MANIFEST_JSON: ${key}`, {
+        cause: error,
+      });
+    }
+    const payload = schema.parse(parsed);
+    if (!isRecord(payload)) {
+      throw new Error(`ERR_DEPLOYMENT_LAB_MANIFEST_SHAPE: ${key}`);
+    }
+    const record = payload;
+    return {
+      payload,
+      etag,
+      generationU32:
+        typeof record["generationU32"] === "number"
+          ? record["generationU32"]
+          : 1,
+      r2GenerationKey:
+        typeof record["r2GenerationKey"] === "string"
+          ? record["r2GenerationKey"]
+          : "",
+    };
+  }
+
+  private async putContent(
+    kind: "evidence" | "state" | "audit",
+    body: string,
+  ): Promise<{ readonly key: string; readonly hash: string }> {
+    const hash = sha256Hex(body);
+    const key = objectKey(kind, hash);
+    if (normalizeStrongETag(await this.client.headEtag(key)) !== null) {
+      return { key, hash };
+    }
+    try {
+      await this.client.writeWithMetadata(key, body, {
+        type: "application/json",
+        ifNoneMatch: "*",
+      });
+    } catch (error) {
+      // Another writer may have created the content-addressed object first. Same hash,
+      // same bytes: that is the intended immutable identity, not a manifest rebase.
+      if (!(error instanceof R2PreconditionFailedError)) throw error;
+    }
+    return { key, hash };
+  }
+
+  private async promote(
+    sinkId: string,
+    manifestKey: string,
+    payload: Readonly<Record<string, unknown>>,
+    current: ManifestRead<unknown> | null,
+    expectedEtag?: string | null,
+  ): Promise<PromotionResult> {
+    const generationU32 = Math.max(1, (current?.generationU32 ?? 0) + 1);
+    const previousEtag =
+      expectedEtag === undefined
+        ? (current?.etag ?? null)
+        : normalizeStrongETag(expectedEtag);
+    const base = {
+      ...payload,
+      generationU32,
+      previousEtag,
+    };
+    const merkleRootSha256 = sha256Hex(stableStringify(base));
+    const r2GenerationKey = `generations/${sinkId}/gen-${generationU32}-${merkleRootSha256.slice(0, 16)}`;
+    const manifest = { ...base, r2GenerationKey };
+    const result = await promoteCanonicalManifestWithCas({
+      client: this.client,
+      sinkId,
+      manifestKey,
+      prevETag: previousEtag,
+      nextGenerationU32: generationU32,
+      merkleRootSha256,
+      manifest,
+      unresolvedGapCents: "0",
+    });
+    return {
+      etag: result.newETag,
+      generationU32,
+      r2GenerationKey,
+    };
+  }
+
+  async recordEvidence(evidence: readonly RawEvidence[]): Promise<{
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+    readonly rows: number;
+  }> {
+    if (evidence.length === 0)
+      throw new Error("ERR_DEPLOYMENT_LAB_NO_EVIDENCE");
+    for (const row of evidence) verifyEvidence(row);
+    const refs = [];
+    for (const row of evidence) {
+      const body = JSON.stringify(row);
+      const content = await this.putContent("evidence", body);
+      refs.push({
+        id: row.id,
+        source: row.source,
+        subject: row.subject,
+        observedAt: row.observedAt,
+        contentHash: row.contentHash,
+        objectHash: content.hash,
+        key: content.key,
+      });
+    }
+    const current = await this.readManifest(
+      EVIDENCE_MANIFEST_KEY,
+      evidenceManifestSchema,
+    );
+    const result = await this.promote(
+      "deployment-lab-evidence",
+      EVIDENCE_MANIFEST_KEY,
+      {
+        schemaVersion: 1,
+        kind: "evidence",
+        recordedAt: new Date().toISOString(),
+        rows: refs,
+      },
+      current,
+    );
+    return {
+      manifestKey: EVIDENCE_MANIFEST_KEY,
+      etag: result.etag,
+      generationU32: result.generationU32,
+      r2GenerationKey: result.r2GenerationKey,
+      rows: refs.length,
+    };
+  }
+
+  async loadEvidence(manifestKey: string = EVIDENCE_MANIFEST_KEY): Promise<{
+    readonly rows: readonly RawEvidence[];
+    readonly manifest: EvidenceManifest;
+    readonly etag: string;
+  }> {
+    const read = await this.readManifest(manifestKey, evidenceManifestSchema);
+    if (read === null)
+      throw new Error(`ERR_DEPLOYMENT_LAB_EVIDENCE_MISSING: ${manifestKey}`);
+    const rows: RawEvidence[] = [];
+    for (const ref of read.payload.rows) {
+      assertContentKey(ref.key, "evidence");
+      const text = await this.client.file(ref.key).text();
+      const parsed: unknown = JSON.parse(text);
+      const row = rawEvidenceSchema.parse(parsed);
+      verifyEvidence(row);
+      if (row.contentHash !== ref.contentHash) {
+        throw new Error(`ERR_DEPLOYMENT_LAB_EVIDENCE_HASH: ${ref.id}`);
+      }
+      rows.push(row);
+    }
+    return { rows, manifest: read.payload, etag: read.etag };
+  }
+
+  async loadState(): Promise<{
+    readonly state: EvaluationState;
+    readonly etag: string;
+    readonly manifest: StateManifest;
+  } | null> {
+    const read = await this.readManifest(
+      STATE_MANIFEST_KEY,
+      stateManifestSchema,
+    );
+    if (read === null) return null;
+    assertContentKey(read.payload.state.key, "state");
+    const text = await this.client.file(read.payload.state.key).text();
+    if (sha256Hex(text) !== read.payload.state.stateHash) {
+      throw new Error("ERR_DEPLOYMENT_LAB_STATE_HASH");
+    }
+    return {
+      state: evaluationStateSchema.parse(JSON.parse(text)),
+      etag: read.etag,
+      manifest: read.payload,
+    };
+  }
+
+  async persistState(
+    state: EvaluationState,
+    expectedEtag?: string | null,
+  ): Promise<PromotionResult & { readonly manifestKey: string }> {
+    const body = JSON.stringify(state);
+    const content = await this.putContent("state", body);
+    const current = await this.readManifest(
+      STATE_MANIFEST_KEY,
+      stateManifestSchema,
+    );
+    const result = await this.promote(
+      "deployment-lab-state",
+      STATE_MANIFEST_KEY,
+      {
+        schemaVersion: 1,
+        kind: "state",
+        updatedAt: state.updatedAt,
+        state: { stateHash: content.hash, key: content.key },
+      },
+      current,
+      expectedEtag,
+    );
+    return { ...result, manifestKey: STATE_MANIFEST_KEY };
+  }
+
+  async appendAudit(
+    row: unknown,
+    evaluationHash: string,
+  ): Promise<{
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+  }> {
+    const appendedAt = new Date().toISOString();
+    const body = stableStringify({ schemaVersion: 1, appendedAt, row });
+    const content = await this.putContent("audit", body);
+    const current = await this.readManifest(
+      AUDIT_MANIFEST_KEY,
+      auditManifestSchema,
+    );
+    const priorRows = current?.payload.rows ?? [];
+    const result = await this.promote(
+      "deployment-lab-audit",
+      AUDIT_MANIFEST_KEY,
+      {
+        schemaVersion: 1,
+        kind: "audit",
+        updatedAt: appendedAt,
+        rows: [
+          ...priorRows,
+          {
+            evaluationHash,
+            objectHash: content.hash,
+            key: content.key,
+            appendedAt,
+          },
+        ],
+      },
+      current,
+    );
+    return {
+      manifestKey: AUDIT_MANIFEST_KEY,
+      etag: result.etag,
+      generationU32: result.generationU32,
+      r2GenerationKey: result.r2GenerationKey,
+    };
+  }
+
+  async readDeploymentManifest(): Promise<DeploymentManifest | null> {
+    const read = await this.readManifest(
+      DEPLOYMENT_MANIFEST_KEY,
+      deploymentManifestSchema,
+    );
+    return read?.payload ?? null;
+  }
+}

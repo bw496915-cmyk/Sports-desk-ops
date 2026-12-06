@@ -106,6 +106,45 @@ export interface TierState {
   readonly signals: readonly Signal[];
 }
 
+export const persistedTierStateSchema = z
+  .object({
+    state: z.enum(STATE_NAMES),
+    okStreak: z.number().int().min(0),
+  })
+  .strict();
+
+export const evaluationStateSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    updatedAt: isoTimestamp,
+    tiers: z
+      .object({
+        control: persistedTierStateSchema,
+        delivery: persistedTierStateSchema,
+        runtime: persistedTierStateSchema,
+        data: persistedTierStateSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
+export type EvaluationState = z.infer<typeof evaluationStateSchema>;
+export type PersistedTierState = z.infer<typeof persistedTierStateSchema>;
+
+export const deploymentManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    gitSha: z.string().min(1),
+    artifactHash: z.string().min(1),
+    source: z.string().min(1),
+    deployedAt: isoTimestamp,
+    r2GenerationKey: z.string().min(1),
+    previousEtag: z.string().nullable(),
+  })
+  .strict();
+
+export type DeploymentManifest = z.infer<typeof deploymentManifestSchema>;
+
 export interface Decision {
   readonly id: DecisionId;
   readonly question: string;
@@ -155,36 +194,49 @@ export const DECISION_CATALOG = [
     id: "deploy_now",
     question: "Can we deploy now?",
     cost: "A false YES ships a bad build; a false NO blocks a good release.",
+    answerHint:
+      "YES only when all tiers are OK, evidence is fresh and build is verified; NO on any known failure or stale tier; UNKNOWN when evidence is missing/unknown and no known failure exists.",
   },
   {
     id: "production_health",
     question: "Is production healthy, merely reachable, or unreachable?",
     cost: "Conflating HTTP 200 with health hides auth, staleness and degraded data.",
+    answerHint:
+      "HEALTHY only with fresh delivery, daemon and live data all OK; DEGRADED for fresh evidence of failure; UNREACHABLE when the daemon HTTP probe failed; UNKNOWN when the daemon reading is stale or missing.",
   },
   {
     id: "active_failure_domains",
     question: "Which failure domains are active?",
     cost: "Wrong domain sends the operator to the wrong runbook and lengthens MTTR.",
+    answerHint:
+      "Return categories control, delivery, runtime, data; an empty list means none. Report known failures even if another source is unknown.",
   },
   {
     id: "build_matches",
     question: "Is the running build the build we think it is?",
     cost: "A stale daemon makes every health and rollback judgement about the wrong code.",
+    answerHint:
+      "YES only when an independent deployment artifact matches local git and the daemon; NO on drift; UNKNOWN when the daemon SHA has no independent artifact.",
   },
   {
     id: "evidence_fresh",
     question: "Is this reading fresh, stale, or unknown?",
     cost: "A stale snapshot after an incident is worse than no snapshot.",
+    answerHint:
+      "YES when every signal is fresh; NO when any signal is older than its SLO; UNKNOWN when evidence is missing or unverified.",
   },
   {
     id: "next_action",
     question: "What is the next safe action?",
     cost: "Acting on the wrong signal can publish placeholder data or rotate a healthy credential.",
+    answerHint:
+      "HEALTHY when deploy_now is YES; DEGRADED when deploy_now is NO; UNKNOWN only when deploy_now is UNKNOWN.",
   },
 ] as const satisfies readonly {
   readonly id: DecisionId;
   readonly question: string;
   readonly cost: string;
+  readonly answerHint: string;
 }[];
 
 export const RED_TEAM_FAILURE = {

@@ -1,20 +1,20 @@
 #!/usr/bin/env bun
 /**
- * @file scripts/deployment_lab.ts
- * @description CLI for the deployment decision system. It evaluates raw evidence only;
- * no command deploys, rotates a credential, or follows an access redirect.
+ * @description Evidence-first deployment decisions. Live evidence, replay state, audit rows
+ * and the deployment manifest live in content-addressed R2; local JSONL is test fixtures only.
  *
  * Usage:
  *   bun scripts/deployment_lab.ts matrix [--json]
- *   bun scripts/deployment_lab.ts questions
- *   bun scripts/deployment_lab.ts evaluate --evidence FILE [--at ISO] [--state FILE] [--audit FILE] [--json] [--fail-on-blocked]
- *   bun scripts/deployment_lab.ts replay --evidence FILE --at ISO [--expect HASH]
- *   bun scripts/deployment_lab.ts record --out FILE [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT]
- *   bun scripts/deployment_lab.ts red-team
+ *   bun scripts/deployment_lab.ts questions [--json]
+ *   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
+ *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--fail-on-blocked] [--no-state] [--no-audit]
+ *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--fail-on-blocked]
+ *   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
+ *   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
+ *   bun scripts/deployment_lab.ts red-team [--json]
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { resolve, sep } from "node:path";
 
 import {
   DECISION_CATALOG,
@@ -26,37 +26,47 @@ import {
 } from "../lib/deployment_lab/contracts.ts";
 import { collectLiveEvidence } from "../lib/deployment_lab/evidence.ts";
 import { evaluate } from "../lib/deployment_lab/evaluate.ts";
+import { DeploymentLabR2Store } from "../lib/deployment_lab/r2_store.ts";
 import {
-  appendAudit,
+  appendLiveAudit,
   decisionAnswers,
-  evidenceJsonl,
   formatEvaluation,
-  loadEvaluationState,
-  persistEvaluationState,
+  loadLiveState,
+  persistLiveState,
   previousFromState,
   replayEvidenceFile,
+  stateFromEvaluation,
 } from "../lib/deployment_lab/replay.ts";
-import { loadEvidenceJsonl } from "../lib/deployment_lab/evidence.ts";
 
 const USAGE = `deployment-lab: evidence-first deployment decisions
 
 Usage:
   bun scripts/deployment_lab.ts matrix [--json]
   bun scripts/deployment_lab.ts questions [--json]
-  bun scripts/deployment_lab.ts evaluate --evidence FILE [--at ISO] [--state FILE] [--audit FILE] [--json] [--fail-on-blocked]
-  bun scripts/deployment_lab.ts replay --evidence FILE --at ISO [--expect HASH]
-  bun scripts/deployment_lab.ts record --out FILE [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT]
+  bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
+  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--fail-on-blocked] [--no-state] [--no-audit]
+  bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--fail-on-blocked]
+  bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
+  bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts red-team [--json]
 
+Live persistence:
+  record writes evidence objects plus the evidence manifest to
+  sportsdesk-ops-reports under deployment-lab/.
+  evaluate --manifest loads the evidence manifest, CAS-updates the state manifest,
+  and appends an audit row to the audit manifest. Both CAS writes use strict
+  If-Match / If-None-Match and fail on HTTP 412 with zero rebases.
+  --fixture is restricted to tests/fixtures and never writes R2.
+
 Examples:
-  bun scripts/deployment_lab.ts evaluate --evidence tests/fixtures/deployment-lab/baseline.evidence.jsonl --at 2026-12-06T22:00:00Z
-  bun scripts/deployment_lab.ts replay --evidence tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl --at 2026-12-06T22:00:00Z
-  bun scripts/deployment_lab.ts record --out /tmp/deployment-evidence.jsonl --repo .
+  bun scripts/deployment_lab.ts evaluate --manifest deployment-lab/manifests/evidence/latest --at 2026-12-06T22:00:00Z
+  bun scripts/deployment_lab.ts replay --fixture tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl --at 2026-12-06T22:00:00Z
+  bun scripts/deployment_lab.ts record --json
 
 Exit codes:
   0  command completed; decisions are in the output
   1  --fail-on-blocked was set and deploy_now is not YES
-  2  invalid command line
+  2  invalid command line or a required R2/evidence operation failed
 `;
 
 function flag(args: readonly string[], name: string): string | undefined {
@@ -76,9 +86,22 @@ function has(args: readonly string[], name: string): boolean {
 function atInstant(args: readonly string[]): Date {
   const value = flag(args, "--at") ?? new Date().toISOString();
   const date = new Date(value);
-  if (Number.isNaN(date.getTime()))
+  if (Number.isNaN(date.getTime())) {
     throw new Error(`--at is not an ISO timestamp: ${value}`);
+  }
   return date;
+}
+
+function fixturePath(args: readonly string[]): string | undefined {
+  const value = flag(args, "--fixture");
+  if (value === undefined) return undefined;
+  const absolute = resolve(value);
+  if (!absolute.includes(`${sep}tests${sep}fixtures${sep}`)) {
+    throw new Error(
+      "--fixture is restricted to tests/fixtures; live evidence must use --manifest",
+    );
+  }
+  return absolute;
 }
 
 function printMatrix(json: boolean): void {
@@ -99,6 +122,7 @@ function printMatrix(json: boolean): void {
   for (const row of DECISION_CATALOG) {
     console.log(`  ${row.id}: ${row.question}`);
     console.log(`    cost: ${row.cost}`);
+    console.log(`    answer: ${row.answerHint}`);
   }
   console.log("\nSIGNALS");
   for (const id of SIGNAL_IDS) console.log(`  ${id}`);
@@ -119,24 +143,64 @@ function printQuestions(json: boolean): void {
   for (const row of DECISION_CATALOG) console.log(`${row.id}\t${row.question}`);
 }
 
+function printRecordResult(
+  result: {
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+    readonly rows: number;
+  },
+  json: boolean,
+): void {
+  if (json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  console.log(`evidence manifest: ${result.manifestKey}`);
+  console.log(`rows: ${result.rows}`);
+  console.log(
+    `generation: ${result.generationU32} (${result.r2GenerationKey})`,
+  );
+  console.log(`etag: ${result.etag ?? "(none)"}`);
+}
+
 async function evaluateCommand(args: readonly string[]): Promise<number> {
-  const evidencePath = flag(args, "--evidence");
-  if (evidencePath === undefined) throw new Error("--evidence is required");
-  const text = await Bun.file(evidencePath).text();
-  const evidence = loadEvidenceJsonl(text);
-  const statePath = flag(args, "--state");
-  const previous =
-    statePath === undefined
-      ? undefined
-      : previousFromState(await loadEvaluationState(statePath));
-  const evaluation = evaluate(evidence, {
-    now: atInstant(args),
-    ...(previous === undefined ? {} : { previous }),
-  });
-  if (statePath !== undefined)
-    await persistEvaluationState(statePath, evaluation);
-  const auditPath = flag(args, "--audit");
-  if (auditPath !== undefined) await appendAudit(auditPath, evaluation);
+  const now = atInstant(args);
+  const manifestKey = flag(args, "--manifest");
+  const evidencePath = fixturePath(args);
+  if ((manifestKey === undefined) === (evidencePath === undefined)) {
+    throw new Error("pass exactly one of --manifest or --fixture");
+  }
+  let evaluation;
+  if (manifestKey !== undefined) {
+    const store = DeploymentLabR2Store.fromEnv();
+    const evidence = await store.loadEvidence(manifestKey);
+    const loadedState = has(args, "--no-state")
+      ? null
+      : await loadLiveState(store);
+    const previous =
+      loadedState === null ? undefined : previousFromState(loadedState.state);
+    evaluation = evaluate(evidence.rows, {
+      now,
+      ...(previous === undefined ? {} : { previous }),
+    });
+    if (!has(args, "--no-state")) {
+      await persistLiveState(
+        store,
+        stateFromEvaluation(evaluation),
+        loadedState?.etag ?? null,
+      );
+    }
+    if (!has(args, "--no-audit")) {
+      await appendLiveAudit(store, evaluation);
+    }
+  } else if (evidencePath !== undefined) {
+    // Test/fixture path only. It never persists local state or audit rows.
+    evaluation = await replayEvidenceFile(evidencePath, { now });
+  } else {
+    throw new Error("pass exactly one of --manifest or --fixture");
+  }
   if (has(args, "--json")) {
     console.log(JSON.stringify(evaluation, null, 2));
   } else {
@@ -152,15 +216,29 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
 }
 
 async function replayCommand(args: readonly string[]): Promise<number> {
-  const evidencePath = flag(args, "--evidence");
-  if (evidencePath === undefined) throw new Error("--evidence is required");
   const now = atInstant(args);
-  const evaluation = await replayEvidenceFile(evidencePath, { now });
-  const second = await replayEvidenceFile(evidencePath, { now });
-  if (evaluation.evaluationHash !== second.evaluationHash) {
-    throw new Error(
-      "replay is not deterministic: two evaluations produced different hashes",
-    );
+  const manifestKey = flag(args, "--manifest");
+  const evidencePath = fixturePath(args);
+  if ((manifestKey === undefined) === (evidencePath === undefined)) {
+    throw new Error("pass exactly one of --manifest or --fixture");
+  }
+  let evaluation;
+  if (manifestKey !== undefined) {
+    const store = DeploymentLabR2Store.fromEnv();
+    const evidence = await store.loadEvidence(manifestKey);
+    evaluation = evaluate(evidence.rows, { now });
+    const second = evaluate(evidence.rows, { now });
+    if (evaluation.evaluationHash !== second.evaluationHash) {
+      throw new Error("replay is not deterministic");
+    }
+  } else if (evidencePath !== undefined) {
+    evaluation = await replayEvidenceFile(evidencePath, { now });
+    const second = await replayEvidenceFile(evidencePath, { now });
+    if (evaluation.evaluationHash !== second.evaluationHash) {
+      throw new Error("replay is not deterministic");
+    }
+  } else {
+    throw new Error("pass exactly one of --manifest or --fixture");
   }
   const expected = flag(args, "--expect");
   if (expected !== undefined && expected !== evaluation.evaluationHash) {
@@ -171,7 +249,6 @@ async function replayCommand(args: readonly string[]): Promise<number> {
   console.log(
     JSON.stringify(
       {
-        evidence: evidencePath,
         at: now.toISOString(),
         evaluationHash: evaluation.evaluationHash,
         deployNow: decisionAnswers(evaluation)["deploy_now"],
@@ -187,19 +264,19 @@ async function replayCommand(args: readonly string[]): Promise<number> {
 }
 
 async function recordCommand(args: readonly string[]): Promise<number> {
-  const out = flag(args, "--out");
-  if (out === undefined) throw new Error("--out is required");
   const repo = flag(args, "--repo") ?? process.cwd();
   const daemon = flag(args, "--daemon") ?? "http://127.0.0.1:4020";
   const rexEndpoint = flag(args, "--rex-endpoint");
+  const store = DeploymentLabR2Store.fromEnv();
+  const deploymentManifest = await store.readDeploymentManifest();
   const evidence = await collectLiveEvidence({
     repo,
     daemonOrigin: daemon,
     ...(rexEndpoint === undefined ? {} : { rexEndpoint }),
+    deploymentManifest,
   });
-  await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, evidenceJsonl(evidence), { mode: 0o600 });
-  console.log(`recorded ${evidence.length} raw evidence rows -> ${out}`);
+  const result = await store.recordEvidence(evidence);
+  printRecordResult(result, has(args, "--json"));
   return 0;
 }
 

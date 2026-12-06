@@ -13,6 +13,7 @@ import {
   degradedEvidence,
   redTeamAccessEvidence,
   redTeamAccessOnlyEvidence,
+  staleDaemonEvidence,
   staleEvidence,
   unknownEvidence,
 } from "../tests/support/deployment_lab_fixtures.ts";
@@ -25,6 +26,7 @@ const scenarios = {
   "red-team-access-200.evidence.jsonl": redTeamAccessEvidence(),
   "red-team-access-only.evidence.jsonl": redTeamAccessOnlyEvidence(),
   "stale.evidence.jsonl": staleEvidence(),
+  "stale-daemon.evidence.jsonl": staleDaemonEvidence(),
   "unknown.evidence.jsonl": unknownEvidence(),
 } as const;
 for (const [name, rows] of Object.entries(scenarios)) {

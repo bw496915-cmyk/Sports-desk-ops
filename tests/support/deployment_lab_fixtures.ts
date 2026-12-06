@@ -271,6 +271,12 @@ export function staleEvidence(): RawEvidence[] {
   return baselineEvidence(STALE_AT);
 }
 
+export function staleDaemonEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) =>
+    row.id === "daemon-health" ? healthyDaemon("abc1234", STALE_AT) : row,
+  );
+}
+
 export function unknownEvidence(): RawEvidence[] {
   return [
     rexEvidence(
