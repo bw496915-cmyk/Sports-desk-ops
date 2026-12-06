@@ -372,6 +372,26 @@ describe(".npmrc option translation", () => {
     expect(existsSync(join(context.proj, "relcache"))).toBe(true);
     expect(existsSync(join(context.proj, "node_modules", "depa"))).toBe(true);
   });
+
+  test("node-linker and install-strategy aliases map to isolated/hoisted", async () => {
+    const cases: Array<[string, boolean]> = [
+      ["node-linker=pnpm", true],
+      ["install-strategy=linked", true],
+      ["node-linker=node-modules", false],
+      ["install-strategy=hoisted", false],
+    ];
+    for (const [config, isolated] of cases) {
+      const context = project(fileDeps());
+      writeFileSync(join(context.proj, ".npmrc"), `${config}\n`);
+      await install(context);
+      expect(
+        lstatSync(join(context.proj, "node_modules", "depa")).isSymbolicLink(),
+      ).toBe(isolated);
+      expect(existsSync(join(context.proj, "node_modules", ".bun"))).toBe(
+        isolated,
+      );
+    }
+  });
 });
 
 describe("bunfig scopes and registries", () => {
