@@ -132,13 +132,17 @@ applicable, content hash.
 Recovery is no longer just "two clean samples":
 
 - **Spacing:** a recovery sample must arrive at least `RECOVERY_MIN_SPACING_MS`
-  (30 s default) after the previous sample.
-- **Distinctness:** the tier sample hash must advance; a repeated cached sample
-  with the same signal/evidence identity cannot count as a second clean sample.
-- **Quarantine:** more than three OK/non-OK transitions inside 15 minutes latches
-  the tier as `QUARANTINED_FLAPPING`. Deploy remains `NO`; the tier clears only
-  after the 15-minute soak and a new clean sequence. The transition ring is
-  persisted in replay state.
+  after the previous sample.
+- **Distinctness:** the tier sample hash must advance based on the upstream
+  payload/watermark, not the local poll `collectedAt`; a repeated cached
+  response cannot count as a second clean sample.
+- **Quarantine:** more than the configured flap limit of OK/non-OK transitions
+  inside the flap window latches the tier as `QUARANTINED_FLAPPING`. Deploy remains `NO`; the tier clears only
+  after the configured quarantine soak and a new clean sequence. The transition
+  ring is persisted in replay state. The 30 s spacing, 15-minute window, three
+  transitions, 30 s skew tolerance, 60 s edge-cache age and 30-minute watermark
+  age are compiled into `DEPLOYMENT_LAB_THRESHOLDS` from `design/tokens.toml`
+  (`[layout]`); the evaluator imports that generated module.
 
 ## 5. Placement and packaging
 
@@ -207,7 +211,7 @@ monitor.
 | Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **37 pass, 0 fail**.
+`bun test tests/deployment_lab.test.ts` → **38 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and

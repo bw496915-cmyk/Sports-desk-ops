@@ -54,6 +54,12 @@ export type TokensLayoutToml = {
   readonly radius_badge_px: number;
   readonly radius_card_px: number;
   readonly radius_modal_px: number;
+  readonly recovery_min_spacing_ms?: number;
+  readonly flap_window_ms?: number;
+  readonly flap_limit?: number;
+  readonly clock_skew_tolerance_ms?: number;
+  readonly edge_cache_max_age_seconds?: number;
+  readonly live_watermark_max_age_ms?: number;
 };
 
 export type TokensMotionToml = {
@@ -504,6 +510,50 @@ function parseLayout(raw: unknown): TokensLayoutToml | undefined {
     radius_badge_px: reqPositiveInt(raw, "radius_badge_px", "layout"),
     radius_card_px: reqPositiveInt(raw, "radius_card_px", "layout"),
     radius_modal_px: reqPositiveInt(raw, "radius_modal_px", "layout"),
+    ...(raw.recovery_min_spacing_ms === undefined
+      ? {}
+      : {
+          recovery_min_spacing_ms: reqPositiveInt(
+            raw,
+            "recovery_min_spacing_ms",
+            "layout",
+          ),
+        }),
+    ...(raw.flap_window_ms === undefined
+      ? {}
+      : {
+          flap_window_ms: reqPositiveInt(raw, "flap_window_ms", "layout"),
+        }),
+    ...(raw.flap_limit === undefined
+      ? {}
+      : { flap_limit: reqPositiveInt(raw, "flap_limit", "layout") }),
+    ...(raw.clock_skew_tolerance_ms === undefined
+      ? {}
+      : {
+          clock_skew_tolerance_ms: reqPositiveInt(
+            raw,
+            "clock_skew_tolerance_ms",
+            "layout",
+          ),
+        }),
+    ...(raw.edge_cache_max_age_seconds === undefined
+      ? {}
+      : {
+          edge_cache_max_age_seconds: reqPositiveInt(
+            raw,
+            "edge_cache_max_age_seconds",
+            "layout",
+          ),
+        }),
+    ...(raw.live_watermark_max_age_ms === undefined
+      ? {}
+      : {
+          live_watermark_max_age_ms: reqPositiveInt(
+            raw,
+            "live_watermark_max_age_ms",
+            "layout",
+          ),
+        }),
   };
 }
 

@@ -5,6 +5,7 @@ import type { TokensSsot } from "./tokens_ssot.ts";
 export function renderDomainBrandedSection7(ssot: TokensSsot): string {
   const {
     gates,
+    layout,
     surfaces,
     ui,
     sla,
@@ -64,6 +65,15 @@ ${
     ? `  minAdjacentChannelDeltaE00Milli: ${gates.min_adjacent_channel_delta_e00_milli},\n`
     : ""
 }} as const;
+
+export const DEPLOYMENT_LAB_THRESHOLDS = {
+  recoveryMinSpacingMs: ${layout?.recovery_min_spacing_ms ?? 30000},
+  flapWindowMs: ${layout?.flap_window_ms ?? 900000},
+  flapLimit: ${layout?.flap_limit ?? 3},
+  clockSkewToleranceMs: ${layout?.clock_skew_tolerance_ms ?? 30000},
+  edgeCacheMaxAgeSeconds: ${layout?.edge_cache_max_age_seconds ?? 60},
+  liveWatermarkMaxAgeMs: ${layout?.live_watermark_max_age_ms ?? 1800000},
+} as const;
 
 export const SOURCE_BRIDGE_IDS = {
 `;

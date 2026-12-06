@@ -27,6 +27,13 @@ min_adjacent_channel_delta_e00_milli = 10000 # 10.00 CIEDE2000 between adjacent 
 # Zero-Float Layout, Focus Geometry & Coalesce Timing Constants (Integer px / ms)
 # ------------------------------------------------------------------------------
 [layout]
+# Deployment Lab decision/recovery thresholds (compiled into domain-branded-types.ts).
+recovery_min_spacing_ms = 30000
+flap_window_ms = 900000
+flap_limit = 3
+clock_skew_tolerance_ms = 30000
+edge_cache_max_age_seconds = 60
+live_watermark_max_age_ms = 1800000
 grid_unit_px = 4
 card_padding_px = 12
 row_height_compact_px = 28

@@ -53,6 +53,7 @@ import {
   frozenWatermarkEvidence,
   redTeamAccessEvidence,
   redTeamAccessOnlyEvidence,
+  reconciliationGapEvidence,
   silentTruncationEvidence,
   staleDaemonEvidence,
   staleEvidence,
@@ -134,6 +135,7 @@ describe("raw evidence integrity", () => {
       "red-team-frozen-watermark.evidence.jsonl",
       "red-team-edge-cache-hit.evidence.jsonl",
       "red-team-silent-truncation.evidence.jsonl",
+      "red-team-reconciliation-gap.evidence.jsonl",
       "red-team-clock-skew.evidence.jsonl",
       "red-team-version-skew.evidence.jsonl",
       "red-team-access-302-loop.evidence.jsonl",
@@ -149,7 +151,7 @@ describe("raw evidence integrity", () => {
 
   test("HTTP evidence redacts headers and signed query params before hashing", () => {
     const row = httpEvidence("http-redaction", "scalar-docs", {
-      url: "https://fixture.invalid/scalar?token=super-secret&sig=signature-value&ok=1",
+      url: "https://fixture.invalid/scalar?token=super-secret&sig=signature-value&X-Amz-Signature=sigv4-signature&X-Amz-Credential=sigv4-credential&X-Amz-Security-Token=sigv4-session&ok=1",
       status: 200,
       headers: {
         Authorization: "Bearer secret",
@@ -168,6 +170,9 @@ describe("raw evidence integrity", () => {
     expect(serialized).not.toContain("session=secret");
     expect(serialized).not.toContain("jwt-secret");
     expect(serialized).not.toContain("client-secret");
+    expect(serialized).not.toContain("sigv4-signature");
+    expect(serialized).not.toContain("sigv4-credential");
+    expect(serialized).not.toContain("sigv4-session");
     expect(serialized).toContain("REDACTED");
     expect(row.provenance.headers?.["content-type"]).toBe("application/json");
     verifyEvidence(row);
@@ -292,6 +297,16 @@ describe("decision scenarios", () => {
     expectNoFalseGreen(evaluation);
   });
 
+  test("red team: reconciliation gap alone trips without zero rows", () => {
+    const evaluation = evaluateFixture(reconciliationGapEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "production_health")).toBe("DEGRADED");
+    const live = evaluation.signals.find((row) => row.id === "data.liveBets");
+    expect(live?.state).toBe("DEGRADED");
+    expect(live?.summary).toContain("unresolved reconciliation gap");
+    expectNoFalseGreen(evaluation);
+  });
+
   test("red team: clock skew is UNKNOWN freshness and blocks deploy", () => {
     const evaluation = evaluateFixture(clockSkewEvidence());
     expect(answer(evaluation, "deploy_now")).toBe("NO");
@@ -374,6 +389,7 @@ describe("decision scenarios", () => {
       "red-team-frozen-watermark.evidence.jsonl",
       "red-team-edge-cache-hit.evidence.jsonl",
       "red-team-silent-truncation.evidence.jsonl",
+      "red-team-reconciliation-gap.evidence.jsonl",
       "red-team-clock-skew.evidence.jsonl",
       "red-team-version-skew.evidence.jsonl",
       "red-team-access-302-loop.evidence.jsonl",
@@ -393,7 +409,7 @@ describe("state machine", () => {
     expect(degraded.tiers.runtime.state).toBe("DEGRADED");
 
     const t1 = new Date(NOW.getTime() + 31_000);
-    const recovery1 = evaluate(baselineEvidence(t1.toISOString()), {
+    const recovery1 = evaluate(baselineEvidence(t1.toISOString(), "sample-1"), {
       now: t1,
       previous: previousOf(degraded),
     });
@@ -401,7 +417,7 @@ describe("state machine", () => {
     expect(recovery1.tiers.runtime.okStreak).toBe(1);
 
     const t2 = new Date(t1.getTime() + 31_000);
-    const recovery2 = evaluate(baselineEvidence(t2.toISOString()), {
+    const recovery2 = evaluate(baselineEvidence(t2.toISOString(), "sample-2"), {
       now: t2,
       previous: previousOf(recovery1),
     });
@@ -423,14 +439,14 @@ describe("state machine", () => {
   test("spaced and distinct clean samples recover", () => {
     const degraded = evaluateFixture(degradedEvidence());
     const t1 = new Date(NOW.getTime() + 31_000);
-    const first = evaluate(baselineEvidence(t1.toISOString()), {
+    const first = evaluate(baselineEvidence(t1.toISOString(), "sample-1"), {
       now: t1,
       previous: previousOf(degraded),
     });
     expect(first.tiers.runtime.state).toBe("DEGRADED");
     expect(first.tiers.runtime.okStreak).toBe(1);
     const t2 = new Date(t1.getTime() + 31_000);
-    const second = evaluate(baselineEvidence(t2.toISOString()), {
+    const second = evaluate(baselineEvidence(t2.toISOString(), "sample-2"), {
       now: t2,
       previous: previousOf(first),
     });
@@ -563,9 +579,17 @@ describe("replay and audit", () => {
       },
       rawText: "ok",
     });
-    await expect(store.recordEvidence([row])).rejects.toThrow(
-      "ERR_DEPLOYMENT_LAB_SECRET_IN_EVIDENCE",
-    );
+    const failure = await store
+      .recordEvidence([row])
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    if (failure instanceof Error) {
+      expect(failure.message).toContain(
+        "ERR_DEPLOYMENT_LAB_SECRET_IN_EVIDENCE",
+      );
+      expect(failure.message).not.toContain("raw-secret");
+      expect(failure.cause).toBeUndefined();
+    }
     expect(client.objects.size).toBe(0);
   });
 

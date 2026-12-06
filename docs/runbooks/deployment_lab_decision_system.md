@@ -51,8 +51,10 @@ This collects:
 
 It writes content-addressed evidence objects and promotes
 `manifests/deployment-lab-evidence/latest` with strict If-Match CAS. HTTP
-headers/cookies and signed query parameters are redacted before hashing; the R2
-store rejects any unredacted secret header/query as a second boundary. The
+headers/cookies and signed query parameters (including SigV4
+`X-Amz-Signature`/`X-Amz-Credential`/`X-Amz-Security-Token`) are redacted before
+hashing; the R2 store rejects any unredacted secret header/query as a second
+boundary without echoing the value. The
 deployment artifact is read from `manifests/deployment-lab/latest`; state and
 audit pointers use `manifests/deployment-lab-state/latest` and
 `manifests/deployment-lab-audit/latest`. All use the canonical
@@ -205,7 +207,8 @@ The additional false-green fixtures are:
 
 ```sh
 for f in red-team-frozen-watermark red-team-edge-cache-hit \
-  red-team-silent-truncation red-team-clock-skew \
+  red-team-silent-truncation red-team-reconciliation-gap \
+  red-team-clock-skew \
   red-team-version-skew red-team-access-302-loop; do
   bun scripts/deployment_lab.ts evaluate \
     --fixture "tests/fixtures/deployment-lab/$f.evidence.jsonl" \

@@ -38,7 +38,11 @@ function http(
   });
 }
 
-function healthyDaemon(gitSha = "abc1234", observedAt = FRESH_AT): RawEvidence {
+function healthyDaemon(
+  gitSha = "abc1234",
+  observedAt = FRESH_AT,
+  sample = "sample-0",
+): RawEvidence {
   return daemonEvidence(
     {
       status: "ok",
@@ -47,6 +51,7 @@ function healthyDaemon(gitSha = "abc1234", observedAt = FRESH_AT): RawEvidence {
       degradedReasons: [],
       checks: { pipelines: { r2Fresh: 4, r2Total: 4 } },
       version: { gitSha },
+      upstreamSample: sample,
     },
     200,
     observedAt,
@@ -72,7 +77,10 @@ function healthyLive(
   );
 }
 
-export function baselineEvidence(observedAt = FRESH_AT): RawEvidence[] {
+export function baselineEvidence(
+  observedAt = FRESH_AT,
+  sample = "sample-0",
+): RawEvidence[] {
   return [
     rexEvidence(
       {
@@ -125,7 +133,7 @@ export function baselineEvidence(observedAt = FRESH_AT): RawEvidence[] {
       observedAt,
       observedAt,
     ),
-    healthyDaemon("abc1234", observedAt),
+    healthyDaemon("abc1234", observedAt, sample),
     healthyLive(observedAt, observedAt),
     gitEvidence("abc1234", observedAt, observedAt),
     journalEvidence(
@@ -311,6 +319,26 @@ export function silentTruncationEvidence(): RawEvidence[] {
             fallbackUsed: false,
             activeSlate: true,
             pendingCount: 0,
+            unresolvedGapCents: "0",
+            provenance: { generatedAt: FRESH_AT, capturedAt: FRESH_AT },
+          },
+          200,
+          FRESH_AT,
+          FRESH_AT,
+        )
+      : row,
+  );
+}
+
+export function reconciliationGapEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) =>
+    row.id === "live-bets"
+      ? liveBetsEvidence(
+          {
+            dataSource: "db",
+            fallbackUsed: false,
+            activeSlate: true,
+            pendingCount: 42,
             unresolvedGapCents: "7",
             provenance: { generatedAt: FRESH_AT, capturedAt: FRESH_AT },
           },

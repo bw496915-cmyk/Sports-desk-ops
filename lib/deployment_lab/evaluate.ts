@@ -6,6 +6,8 @@
 
 import { z } from "zod";
 
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+
 import {
   DECISION_CATALOG,
   EVALUATOR_VERSION,
@@ -168,9 +170,11 @@ const STATE_RANK: Readonly<Record<StateName, number>> = {
   QUARANTINED_FLAPPING: 4,
 };
 
-const CLOCK_SKEW_TOLERANCE_MS = 30_000;
-const EDGE_CACHE_MAX_AGE_SECONDS = 60;
-const LIVE_WATERMARK_MAX_AGE_MS = 30 * 60 * 1000;
+const CLOCK_SKEW_TOLERANCE_MS = DEPLOYMENT_LAB_THRESHOLDS.clockSkewToleranceMs;
+const EDGE_CACHE_MAX_AGE_SECONDS =
+  DEPLOYMENT_LAB_THRESHOLDS.edgeCacheMaxAgeSeconds;
+const LIVE_WATERMARK_MAX_AGE_MS =
+  DEPLOYMENT_LAB_THRESHOLDS.liveWatermarkMaxAgeMs;
 
 function worstState(states: readonly StateName[]): StateName {
   let worst: StateName = "OK";
@@ -247,6 +251,10 @@ function signal(
     observedAt: selected?.evidence.observedAt ?? null,
     ageMs: selected?.ageMs ?? null,
     sloMs: selected === null ? 0 : FRESHNESS_SLO_MS[selected.evidence.source],
+    upstreamHash:
+      selected === null
+        ? null
+        : sha256Hex(stableStringify(selected.evidence.payload)),
     evidenceIds: selected === null ? [] : [selected.evidence.id],
   };
 }
@@ -364,6 +372,11 @@ function combinedSignal(
     observedAt: freshest?.observedAt ?? null,
     ageMs: freshest?.ageMs ?? null,
     sloMs: freshest?.sloMs ?? 0,
+    upstreamHash: sha256Hex(
+      stableStringify(
+        parts.map((part) => part.upstreamHash).filter((hash) => hash !== null),
+      ),
+    ),
     evidenceIds: parts.flatMap((part) => part.evidenceIds),
   };
 }
@@ -557,12 +570,22 @@ function applyHysteresis(
 ): TierState {
   const prior = previous?.[tier];
   const nowMs = now.getTime();
-  const spacingMs = Math.max(0, options.recoveryMinSpacingMs ?? 30_000);
-  const flapWindowMs = Math.max(0, options.flapWindowMs ?? 15 * 60_000);
-  const flapLimit = Math.max(1, options.flapLimit ?? 3);
+  const spacingMs = Math.max(
+    0,
+    options.recoveryMinSpacingMs ??
+      DEPLOYMENT_LAB_THRESHOLDS.recoveryMinSpacingMs,
+  );
+  const flapWindowMs = Math.max(
+    0,
+    options.flapWindowMs ?? DEPLOYMENT_LAB_THRESHOLDS.flapWindowMs,
+  );
+  const flapLimit = Math.max(
+    1,
+    options.flapLimit ?? DEPLOYMENT_LAB_THRESHOLDS.flapLimit,
+  );
   const quarantineClearMs = Math.max(
     flapWindowMs,
-    options.quarantineClearMs ?? 15 * 60_000,
+    options.quarantineClearMs ?? DEPLOYMENT_LAB_THRESHOLDS.flapWindowMs,
   );
   const priorTransitions = (prior?.transitions ?? [])
     .filter((transition) => nowMs - Date.parse(transition.at) <= flapWindowMs)
@@ -684,8 +707,7 @@ function tierSampleHash(tier: TierId, signals: readonly Signal[]): string {
         .map((signal) => ({
           id: signal.id,
           state: signal.state,
-          observedAt: signal.observedAt,
-          evidenceIds: signal.evidenceIds,
+          upstreamHash: signal.upstreamHash,
         })),
     ),
   );
