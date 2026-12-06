@@ -77,7 +77,67 @@ so this list is not maintained by hand.
   — and the generated row is `#### Bun.XML` in the
   [shape catalog](./runbooks/bun_shape_contracts_runbook.md).
 - Evidence: `bun test tests/xml_feed_spine_hydrator.test.ts tests/xml_parse_sportsdesk_ops_cli.test.ts`.
+- Re-measured on Bun 1.4.5 (2026-12-04), `tests/bun_xml_contract.test.ts`. `<paid/>` and
+  `<paid></paid>` are both `""`. Hand-formatted text keeps its whitespace; whitespace that is
+  only layout between elements is dropped. Values stay strings, and `\r\n` in text becomes `\n`.
+  An undeclared entity with no DTD throws `Entity '…' is not declared`. A `SYSTEM` or `PUBLIC`
+  external DTD is not fetched, so `&nbsp;` stays `&nbsp;`, unless `standalone="yes"`, which
+  throws. `#FIXED` and enumeration mismatches are accepted. `version="1.1"` parses and `&#1;`
+  is still rejected. `version="2.0"` throws `Unsupported XML version '2.0' (this is an XML 1.0 parser)`.
+  A broken internal subset, an undeclared entity, and the amplification limit are `SyntaxError`s.
+  A `SYSTEM` entity whose replacement is `file:///etc/passwd` stays the characters `&e;`.
+  `tests/fixtures/bun-rss-channel.synthetic.xml` is the bun.com RSS shape: a repeated `item` is an
+  array, one `atom:link` stays an object, `@xmlns:atom` is an ordinary attribute, `ttl` stays the
+  string `"60"`, and `&#x27;` / `&amp;` / `&lt;&gt;` expand into the description text. It is a
+  synthetic shape/entity fixture, not a feed snapshot: its v1.4.5 description is invented to carry
+  those entities. The faithful dated snapshot is `tests/fixtures/bun-rss-channel.2026-12-06.xml`
+  with a `.sha256` sidecar (182 items; v1.4.5 is the latest; its description is the security-release
+  text). Layout whitespace
+  survives in the tree and in `XML.stringify` of that tree; the compact object drops it. The
+  default import and the named `rss` import both equal `Bun.XML.parse` of the file.
+  `scripts/reconcile_bun_rss_versions.ts` joins the blog feed to release tags: GitHub releases are
+  authoritative, versions normalize (`Bun 1.4` ↔ `bun-v1.4.0`), and releases without a version post
+  are reported but tolerated (45 on 2026-12-06, including 1.0.35 / 1.1.12 / 1.1.15 / 1.1.20 / 1.1.24 /
+  1.1.36). A blog version with no release, or a duplicate version, exits 1. Blog descriptions are
+  prose and mutable — v1.4.5 was updated to the security-release text — so never use them as version
+  identity; join on the link/tag. The committed 2026-12-06 pair is `bun-rss-channel.2026-12-06.xml`
+  plus `bun-releases.2026-12-06.json` (the `{tag_name, published_at, prerelease}` projection of
+  `gh api repos/oven-sh/bun/releases --paginate`); `tests/bun_rss_reconcile.test.ts` pins 182 items /
+  211 version tags / 45 releases without posts / 0 blog-only. Refresh the feed and hash with
+  `bun scripts/record_bun_rss_snapshot.ts --date YYYY-MM-DD` (it refuses to overwrite without
+  `--force`).
+  The translated suite at `a7733435` (`test/js/bun/xml/xml-test-suite.test.ts`) was run on this
+  binary: 1,995 tests, 0 failures, 5,581 expects. That file's own scope is 927 must-reject plus
+  752 must-accept (the page's 1,679) plus 316 cases whose verdict depends on processor class.
+  It does not include 1 XML 1.1 case, 310 edition 1–4 cases, or 6 large `japanese/pr-xml-*`
+  samples. Its canonical check drops comments and keeps processing instructions.
 
+Two serialization traps, measured 2026-12-06 on 1.4.5 and 1.4.6-canary: a node's `children` must
+be an array (the documented type's single `NodeInput`/`Comment`/`ProcessingInstruction` form throws
+`XML.stringify: a node's children must be an array`; a lone scalar does too), and a node with
+neither `attributes` nor `children` is read as a compact document (`{ name: "a" }` → `<name>a</name>`;
+pass `attributes: null` or `children: null` for `<a/>`).
+The `{ compact: false }` overload returns `{ name, attributes, children }` for every declared input:
+string, `ArrayBuffer`, `SharedArrayBuffer`, `Blob`, `DataView`, and any `TypedArray` view. A view's
+`byteOffset`/`byteLength` are honored whatever its element size, so a UTF-16LE `Uint16Array` decodes
+correctly (measured 2026-12-06, 1.4.5 and 1.4.6-canary). `compact` must be a boolean
+(`TypeError: The "compact" property must be of type boolean, got number`); unknown option keys are
+ignored, and malformed input throws `SyntaxError` in both shapes.
+Fixture validation can hand an R2 `arrayBuffer()` window (or a `Blob` from `get`) straight to
+`Bun.XML.parse`: a `DataView`/`Uint8Array` with `byteOffset`/`byteLength` is parsed as-is, so no slice
+and no string intermediate is needed on the validation side. That removes a copy, not a source of
+truth: a parsed tree is not byte-stable, so snapshot gates still need the original bytes. The
+two-point record across the canary boundary lives in `bench/snapshots/bun-xml-window-parse.json`
+(`1.4.5+a7733435c` and `1.4.6-canary.1+fc61a737b`); the keys are the CLI's `--revision` output,
+because `Bun.version` and `process.versions.bun` are `package_json_version` and drop the canary tag.
+The contract test spawns `process.execPath --revision` once, asserts a recorded version, and skips an
+unrecorded one, so a mismatch on a recorded pin is attributable rather than ambient. The snapshot
+holds 14 probes — the window matrix, UTF-16 and `SharedArrayBuffer` trees, compact key order, CDATA
+merge, attribute normalization, an empty PI, the compact-document and single-child traps, and the
+strict-boolean and BOM-conflict errors — and `bun scripts/record_bun_xml_snapshot.ts` writes the
+running build's entry, so adding a new pin is one command. Three tests guard the record itself: the
+repo `.bun-version` must have an entry, every entry must carry the full probe shape, and every key
+must be a CLI identity (never `Bun.version`).
 <!-- bun-behavior: bun-x-catalog -->
 
 ### `bun x` — the bin catalogue
@@ -121,6 +181,112 @@ so this list is not maintained by hand.
   `bun run test:pm-contracts`, `bun run pm:doctor`, `bun run check:pm-state`.
 
 <!-- bun-behavior: install-flags -->
+
+## Environment variables and Bun Shell (measured 2026-12-06)
+
+`tests/bun_environment_contract.test.ts` re-measures the `.env` page; `tests/bun_shell_contract.test.ts`
+re-measures the shell rows below.
+
+| Environment probe         | Measured                                                                                                                                                                                                                                                                                                                                                     |
+| :------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| automatic order           | `.env` < `.env.<NODE_ENV>` < `.env.local` < `.env.<NODE_ENV>.local`; with `NODE_ENV` unset Bun behaves like `development`, and `NODE_ENV=test` skips `.env.local`                                                                                                                                                                                            |
+| precedence                | a variable already in the shell environment wins over every `.env` file                                                                                                                                                                                                                                                                                      |
+| `NODE_ENV` fallback       | any value other than `production` or `test` selects the development files; `.env.staging` is ignored, and an empty `NODE_ENV` behaves like unset                                                                                                                                                                                                             |
+| `--env-file`              | replaces the default set (not additive); with repeated flags the later file wins                                                                                                                                                                                                                                                                             |
+| `--no-env-file`           | disables defaults; an explicit `--env-file` still loads                                                                                                                                                                                                                                                                                                      |
+| relative paths            | resolved against the directory after `--cwd`                                                                                                                                                                                                                                                                                                                 |
+| non-files                 | a pipe (`--env-file=/dev/stdin`) and a FIFO are both read to EOF                                                                                                                                                                                                                                                                                             |
+| quotes                    | single, double and backtick forms all expand `$VAR` (Bun expands inside single quotes too); `\$VAR` is literal; `${VAR}` works; an undefined `$VAR` becomes empty                                                                                                                                                                                            |
+| file syntax               | a later `export NAME=…` line wins; `#` comments and surrounding whitespace are stripped; a quoted value can span lines                                                                                                                                                                                                                                       |
+| aliases                   | `Bun.env` and `process.env` are the same object (assignment and `delete` are visible both ways); in scripts `import.meta.env` is also `process.env`, but under `bun test` 1.4.6-canary exposes a separate env object with Vite's `MODE: "test"`, `DEV: true`, `PROD: false`, `SSR: true`, `BASE_URL: "/"` (91 keys against 84), while 1.4.5 has no Vite keys |
+| node mode                 | invoked through a `node` symlink, automatic `.env` loading is disabled                                                                                                                                                                                                                                                                                       |
+| `bun install --env-file`  | loads the file; `.npmrc` `$VAR`/`${VAR}` substitution works (mock registry request), bunfig `[install.scopes]` `token = "$TOKEN"` sends `Authorization: Bearer …`, and a trusted dependency's postinstall sees the value. A bunfig `[install] registry` URL is not substituted: `$PORT`/`${PORT}` stay literal and fail as `InvalidURL`                      |
+| registry precedence       | `BUN_CONFIG_REGISTRY` overrides bunfig/`.npmrc`; `--registry` overrides the environment. On this machine the global bunfig sets `[install] ignoreScripts = true`, so lifecycle scripts stay blocked unless the config is isolated                                                                                                                            |
+| `bun test --parallel`     | workers reuse a value loaded from a piped `--env-file` (both files printed `PARVAR=from-pipe`)                                                                                                                                                                                                                                                               |
+| programmatic assignment   | `process.env.X = 42`/`true`/`undefined`/`null` stores the strings `"42"`/`"true"`/`"undefined"`/`"null"`; a default `Bun.spawn` child keeps the launch snapshot and sees none of them, while `env: process.env` does                                                                                                                                         |
+| empty values              | `EMPTY=` and a whitespace-only value are both the empty string                                                                                                                                                                                                                                                                                               |
+| `bun run` / `bun test`    | both load `.env` automatically; a package script sees the file's variables                                                                                                                                                                                                                                                                                   |
+| `BUN_OPTIONS`             | prepends arguments: `--env-file=.env.opt` and `--print` both took effect                                                                                                                                                                                                                                                                                     |
+| bunfig `env = false`      | disables automatic loading; an explicit `--env-file` still loads                                                                                                                                                                                                                                                                                             |
+| transpiler cache          | files over 4 KB create a `.pile` under `BUN_RUNTIME_TRANSPILER_CACHE_PATH`; identical content under another filename adds no second entry (content-addressed), `"0"` writes none, and files at or below 4 KB are not cached                                                                                                                                  |
+| `bun --print process.env` | prints an inspected `ProcessEnv { … }` object, not the `KEY=value` lines the page shows                                                                                                                                                                                                                                                                      |
+| worker threads            | a `Worker` started by a process using a piped `--env-file` sees the loaded values                                                                                                                                                                                                                                                                            |
+| watch reload              | `--watch` with a piped `--env-file` prints the value on the first run and `undefined` after reload: the pipe is read once                                                                                                                                                                                                                                    |
+| TypeScript                | interface merging (`declare module "bun" { interface Env { X: string } }`) makes both `process.env.X` and `Bun.env.X` `string`; `bun check` and `tsc` 7 both accept it                                                                                                                                                                                       |
+
+The pinned page at `a7733435` has 15 configuration rows; the current page adds `NODE_USE_SYSTEM_CA`,
+`BUN_CONFIG_HTTP_IDLE_TIMEOUT` and `BUN_CONFIG_CONNECT_ATTEMPT_DELAY_MS`. `--use-system-ca` and
+`--use-openssl-ca` exist on both builds (the help text differs). `BUN_CONFIG_HTTP_IDLE_TIMEOUT=1`
+did not fire against a server that never sent headers on 1.4.5 or 1.4.6-canary — the client
+`AbortSignal.timeout(4000)` ended the request instead — so that row is ahead of both builds. The
+other two rows were not measured. Not inspected: sourcemap content inside `.pile`; the security scanner path was not exercised.
+
+| Shell probe     | Measured                                                                                                                                                                |
+| :-------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| redirection     | `>`, `>>`, `2>`, `&>`, `2>&1` and `1>&2` all route as documented                                                                                                        |
+| JS redirection  | `>` accepts `Buffer`/typed arrays and `Bun.file`; `<` accepts `Response`; the target buffer keeps its trailing NUL bytes after a short write                            |
+| substitution    | `$(…)` inserts text; backticks stay literal (the page's note is correct)                                                                                                |
+| output          | `.json()` parses stdout; `.blob()` size is byte-exact, but its `type` is `""`, not `text/plain` as the page's comment shows                                             |
+| builtins        | `pwd`, `cd`, `which`, `true`, `false` work; a `cd` inside `cd … && pwd` persists for that command                                                                       |
+| utilities       | `$.braces("echo {1,2,3}")` returns the three strings; `$.escape(…)` returns escaped text wrapped in double quotes (the quotes are content); `{ raw: … }` skips escaping |
+| `.sh`           | `bun ./script.sh` executes through Bun Shell; a script's `$(pwd)` resolves the real path of a symlinked temp dir, while `.cwd(dir)` `pwd` echoes the path as given      |
+| `bun exec`      | runs one string through Bun Shell (inline `FOO=… cmd`, redirection); `false` exits 1, `exit 7` exits 7, and bash-only `[[ … ]]` / `$(( … ))` fail with exit 1           |
+| `bun run` shell | on POSIX it uses the system shell (`[[ … ]]` and `$(( … ))` work); the page's Windows claim that `bun run` scripts use Bun Shell was not testable here                  |
+
+## Scopes and registries (measured 2026-12-06)
+
+Measured with isolated HOME/XDG and local mock registries, so the operator's
+`BUN_CONFIG_REGISTRY` and global bunfig cannot interfere.
+
+| Probe                     | Measured                                                                                                                                                                                                                                                                      |
+| :------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| default registry          | `[install] registry` accepts a string, a `{ url, token }` object and `https://user:password@…` URL credentials; the object/URL credential wins over a `//host/` `.npmrc` line                                                                                                 |
+| scope keys                | `[install.scopes]` accepts both `"@test" = …` and `test = …`; the scoped registry is used for `@test/*`                                                                                                                                                                       |
+| scope credential env refs | `token = "$MISSING_TOKEN"`, `username = "$MISSING_USER"` and `password = "$MISSING_PASS"` warn with `registry <field> references unset variable $NAME, ignoring credential`; the whole credential is dropped, then `.npmrc` credentials for that registry are used if present |
+| URL encoding              | credentials written in a URL are percent-decoded before sending: `u:p%40ss` → Basic `u:p@ss`, `u%40x:p` → Basic `u@x:p`; the `username`/`password`/`token` fields are sent as written                                                                                         |
+| precedence                | a credential configured beside the registry URL (bunfig `token`/URL userinfo, or `BUN_CONFIG_TOKEN` / `NPM_CONFIG_TOKEN`) beats a `//host/` `.npmrc` line                                                                                                                     |
+| scope URL credentials     | a scope string like `"@test" = "http://u:p@host/"` sends Basic `u:p`; `username`/`password` env refs expand (`$SUSER`/`$SPASS` → Basic `u2:p2`)                                                                                                                               |
+| missing basic field       | a missing scope password warns and drops the whole credential, then uses `.npmrc` `username` + base64 `_password` for that host (Basic `nu:np`)                                                                                                                               |
+| multiple scopes           | two scopes in one `[install.scopes]` route their packages to their own registries independently                                                                                                                                                                               |
+| `publishConfig.registry`  | `bun publish` targets it, but over HTTP a matching `.npmrc` credential is not used (`missing authentication`, no request); over HTTPS the `//host/` line sends `Bearer`. Environment variables in that URL are not expanded                                                   |
+| tarball routing           | a same-origin tarball gets the registry's credentials; a cross-origin tarball over HTTP gets none even with a host line; over HTTPS its own `//host/` line is sent                                                                                                            |
+
+Not measured: project-listed vs package-only tarball URLs, the no-scope-name rule, and port normalization (`:443`/`:80`).
+
+## `.npmrc` support (measured 2026-12-06)
+
+`tests/bun_npmrc_contract.test.ts` runs isolated installs against in-process mock registries
+(isolated HOME/XDG and cache, so a global `BUN_CONFIG_REGISTRY` cannot leak in).
+
+| Probe        | Measured                                                                                                                                                                                                                                                                                                                        |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| load order   | user `.npmrc` < project `.npmrc` < `bunfig.toml` < `BUN_CONFIG_REGISTRY` < `--registry`; `NPM_CONFIG_USERCONFIG` replaces `~/.npmrc`, and a project `.npmrc` still beats it                                                                                                                                                     |
+| substitution | `${NAME}` expands when set and stays literal when unset; `${NAME?}` becomes an empty value (the request then carries no `Authorization`)                                                                                                                                                                                        |
+| parsing      | an unquoted value ends at `#`; `\#` and `\;` keep the character; surrounding whitespace is trimmed                                                                                                                                                                                                                              |
+| credentials  | `_authToken` → `Bearer`; `_auth` → `Basic` as written; `username` + base64 `_password` → `Basic base64(user:password)`                                                                                                                                                                                                          |
+| matching     | credentials are looked up by dropping path segments: `/team/a/` → `/team/` → `/`                                                                                                                                                                                                                                                |
+| precedence   | `bunfig` `token`, `BUN_CONFIG_TOKEN` / `NPM_CONFIG_TOKEN` beat a `//host/` line; a matching `//host/` line replaces credentials embedded in a `.npmrc` `registry=` URL                                                                                                                                                          |
+| scopes       | `@scope:registry` wins for that scope; an empty scope registry falls back to the default                                                                                                                                                                                                                                        |
+| options      | `omit=dev` drops dev dependencies and `include=dev` restores them; `dry-run=true` leaves no `node_modules` or `bun.lock`; `node-linker=isolated` creates `node_modules/.bun` and symlinks; `cache=./relcache` is relative to the project `.npmrc`; `ignore-scripts` treats `true`/`1`/`True`/empty as on and `false`/`0` as off |
+
+Not measured: `ca`/`cafile`, `save-exact`, `link-workspace-packages`, public-hoist patterns,
+port normalization (`:443`/`:80`), and auto-install's use of `.npmrc` registries.
+
+## Global package cache (measured 2026-12-06)
+
+Measured on a mock registry serving a packed tarball; installs used isolated HOME/XDG paths.
+
+| Probe           | Measured                                                                                                                                                                                                                                            |
+| :-------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| location        | `BUN_INSTALL_CACHE_DIR` wins; otherwise the observed default was `$XDG_CACHE_HOME/.bun/install/cache` (the page says `~/.bun/install/cache`). A set `BUN_INSTALL` also shifts the default; the sandbox could not write the operator's real cache    |
+| directory name  | `name@version@@host__hash@@@1` plus a metadata `.npm` file. The page's `${name}@${version}` is only the prefix: the registry and a content hash follow. A prerelease/build suffix becomes a 16-hex hash (`1.0.0-beta.0` → `1.0.0-f904297ec5ea90bd`) |
+| reuse           | after deleting `node_modules`, a second install made zero registry requests: the cached manifest and package satisfied it                                                                                                                           |
+| macOS copying   | the default backend gave different cache/node_modules inodes (`clonefile`); `--backend hardlink` gave the same inode; `--backend symlink` made `node_modules/<pkg>/<file>` a symlink into the cache                                                 |
+| `cache=false`   | extracted under `node_modules/.cache/<same cache dir name>` and added no new global-cache entries                                                                                                                                                   |
+| `file:` folders | a source edit followed by `bun install` updated the installed copy (the page's reinstall-on-change rule)                                                                                                                                            |
+
+Not measured: Linux/Windows hardlinks, `clonefile_each_dir` speed, `disableManifest`, cross-device
+fallback, `--preserve-symlinks` in the runtime, and the default path when `XDG_CACHE_HOME` is unset.
 
 ## `bun install` flag compatibility (measured 2026-11-18)
 
@@ -209,9 +375,9 @@ empty directory:
 
 ## `bun check` and `bun --check` (re-measured 2026-12-04)
 
-`tests/bun_check_contract.test.ts` re-measures only the rows in the two tables below, on whatever
-binary runs the test. `check:staged --no-follow-imports` filters one-line diagnostics itself; that
-flag is not part of the re-measured rows.
+`tests/bun_check_contract.test.ts` re-measures the rows in the two tables below and in the
+2026-12-06 subsection, on whatever binary runs the test. `check:staged --no-follow-imports` filters
+one-line diagnostics itself; that flag is not part of the re-measured rows.
 
 | Surface                        | Re-measured                                                                                             | Consequence in this repo                                                                                   |
 | :----------------------------- | :------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- |
@@ -228,11 +394,110 @@ flag is not part of the re-measured rows.
 | `bun build --check`                      | a type error exits before any output is written                         |
 | `Bun.build({ check: true })`             | `success` is false and a log message contains the TypeScript error code |
 
-Historical, not re-measured by that test, so not claimed for the 1.4.5 pin: an empty `@list`
-falling back to the whole project, `--no-follow-imports`, `bun check --aot`, `bun compile`,
-`bun --check` on a file or on stdin, `--watch` re-checks, `--filter` / `--parallel` /
-`--sequential` project pre-checks, `--conditions`, HTML page entries and their per-page
-`tsconfig.json`, `checkJs`, and AOT package-strictness rules.
+### Parity, counts and platform probes (measured 2026-12-06)
+
+Measured on the 1.4.5 pin, macOS arm64 (M4) unless marked; `typescript@7.0.2` is npm's `latest`,
+the version `process.versions.typescript` reports.
+
+| Probe                                                   | Measured                                                                                                                                                                                                                                                                                                                                                                                    |
+| :------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun check` vs `tsc --noEmit -p .`, 15 option scenarios | identical diagnostics: `checkJs`, `resolveJsonModule`, `paths`, `verbatimModuleSyntax`, `noPropertyAccessFromIndexSignature`, `noUncheckedSideEffectImports`, `moduleSuffixes`, `allowImportingTsExtensions`, `isolatedModules`, `erasableSyntaxOnly`, `useUnknownInCatchVariables`, `noImplicitReturns`, `noFallthroughCasesInSwitch`, `noImplicitThis`, and `allowUnreachableCode: false` |
+| `bun check` vs `tsc` on this repo                       | the same 89 errors in the same order; 0.72 s against 5.20 s for `tsc`                                                                                                                                                                                                                                                                                                                       |
+| `--threads=1` against `--threads=10`                    | byte-identical output, same order                                                                                                                                                                                                                                                                                                                                                           |
+| "checked N files" with a `tsconfig.json`                | includes the bundled `lib.*.d.ts`: 2 source files report 84 files, while the same project without a tsconfig reports 2                                                                                                                                                                                                                                                                      |
+| `--check index.html`                                    | checks the module(s) named by `<script src>` and reports their paths                                                                                                                                                                                                                                                                                                                        |
+| `--check --conditions=custom`                           | resolves the `custom` export condition and reports errors from its `types` target                                                                                                                                                                                                                                                                                                           |
+| `--watch --check` and `--hot --check`                   | re-check before each restart; only the entrypoint's import graph is watched, and editing `tsconfig.json` does not trigger a check                                                                                                                                                                                                                                                           |
+| Windows 1.4.5 on `windows-latest`                       | forward-slash and backslash file arguments both resolve; exit codes and the empty-project failure match macOS                                                                                                                                                                                                                                                                               |
+| Yarn PnP project                                        | unsupported: `TS2307` for a PnP-installed package; `nodeLinker: node-modules` resolves it                                                                                                                                                                                                                                                                                                   |
+
+Canary-only rows (`Unknown flag` on 1.4.5; measured on 1.4.6-canary): `--no-follow-imports`,
+`--aot`, `--explain`, and the slowest-files list from `--timing`.
+
+| Canary probe                           | Measured                                                                                                         |
+| :------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| `--aot` with package TypeScript errors | one `TS100308` warning and exit 0; `--aot --all` lists them and exits 1                                          |
+| `--aot` package `compilerOptions`      | the package is checked under its own options; a `strict` mismatch produces no warning                            |
+| `--aot` package `.d.ts` errors         | not checked; plain `bun check` reports them only when `skipLibCheck` is false                                    |
+| `--define`                             | prunes the removed code; `--define` without `--aot` errors                                                       |
+| `--no-follow-imports`                  | named file's errors only; ambient errors in that file are still reported                                         |
+| `--explain`                            | accepts `text`, `json`, `guards`, `guards-json`, `trim`, `allocations`, `forms`, `statistics`; `slow` is invalid |
+
+On the 1.4.5 pin, `tests/bun_check_contract.test.ts` skips the tsc-parity and canary rows; they run
+when the workspace `typescript` matches `process.versions.typescript` and the binary ships the
+flags. (Encoded 2026-12-06: `--aot --all` lists package errors and exits 1; only the warning path
+exits 0.)
+
+Editor: the VS Code on this machine bundles TypeScript 6.0.3, which accepts all eight removed options
+(`baseUrl`, `moduleResolution: node`, `target: es5`, `module: amd`, `downlevelIteration`, `outFile`,
+`esModuleInterop: false`, `alwaysStrict: false`) that `bun check` rejects. The editor and the gate
+disagree until the workspace TypeScript matches `process.versions.typescript`.
+
+Historical, not re-measured, so not claimed for the 1.4.5 pin: an empty `@list` falling back to the
+whole project, `bun compile`, `bun --check` on stdin, `--filter` / `--parallel` / `--sequential`
+project pre-checks, and a per-page `tsconfig.json` for HTML entries.
+
+<!-- bun-behavior: bun-subprocess -->
+
+## `Bun.Subprocess` members (measured 2026-12-04)
+
+The reference lists `[Symbol.asyncDispose]`, `disconnect`, `exitCode`, `exited`, `kill`, `killed`,
+`pid`, `readable`, `ref`, `resourceUsage`, `send`, `signalCode`, `stderr`, `stdin`, `stdio`,
+`stdout`, `terminal`, and `unref`. Measured on 1.4.5 with `tests/bun_subprocess_contract.test.ts`.
+
+| Member                  | Measured                                                                                                                                                              |
+| :---------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[Symbol.asyncDispose]` | returns after the process has been reaped; a running `sleep` ends with `signalCode` `"SIGTERM"`                                                                       |
+| `disconnect`            | with no IPC channel, returns `undefined` and does not throw. After `disconnect()`, `send` throws                                                                      |
+| `exitCode`              | `null` while running and after a signal. A normal exit stores that code                                                                                               |
+| `exited`                | a `Promise`. A normal exit resolves to the code. `SIGTERM` resolves to `143` and `SIGKILL` to `137`, while `exitCode` stays `null`                                    |
+| `kill`                  | returns `undefined`. `killed` is still `false` on the next line                                                                                                       |
+| `killed`                | `false` while the process is running. `true` after every exit, including exit code `0`. It does not mean "this process was killed"                                    |
+| `pid`                   | a number                                                                                                                                                              |
+| `readable`              | the same object as `stdout`                                                                                                                                           |
+| `ref`                   | returns `undefined`. Called after `unref()`, the parent waits for the child again                                                                                     |
+| `resourceUsage`         | `undefined` until exit. Afterwards `cpuTime.user`, `cpuTime.system`, and `cpuTime.total` are bigint microseconds and `total` is the sum. `maxRSS` is a number         |
+| `send`                  | with no IPC channel, throws `Subprocess.send() can only be used if an IPC channel is open.` With IPC, returns `true` and the child receives the message               |
+| `signalCode`            | `null` for a normal exit. `"SIGTERM"` or `"SIGKILL"` after that signal reaps the process                                                                              |
+| `stderr`                | `undefined` by default. A `ReadableStream` when `stderr` is `"pipe"`                                                                                                  |
+| `stdin`                 | `undefined` by default. A `FileSink` when `stdin` is `"pipe"`                                                                                                         |
+| `stdio`                 | `[null, null, null]` for the three standard streams, even when they are pipes. An extra `"pipe"` slot is a number, and a second read returns the same number          |
+| `stdout`                | a `ReadableStream` by default                                                                                                                                         |
+| `terminal`              | `undefined` unless the process was spawned with `terminal`. Then it is a `Terminal`, and `stdin`, `stdout`, `stderr`, and `readable` are `null`. The child sees a TTY |
+| `unref`                 | returns `undefined`. The parent exits without waiting for the child                                                                                                   |
+
+The prototype also has `connected` and `writable`, which that list does not show. `connected` is
+`true` while an IPC channel is open. `writable` is the same object as `stdin`.
+`Symbol.toStringTag` is `"Subprocess"`.
+
+`Bun.spawnSync` exposes `resourceUsage` as an object, not a function. Passing `terminal` to
+`spawnSync` throws `terminal option is only supported for Bun.spawn, not Bun.spawnSync`.
+
+On macOS, `cgroup: "/no/such/cgroup"` is ignored and the child still runs. Linux was not
+re-measured.
+
+### `Bun.spawn` option semantics (measured 2026-12-06)
+
+| Probe                                      | Measured                                                                                                                                                                                       |
+| :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stdout`/`stderr` omitted or `undefined`   | a `ReadableStream` (pipe); `stdin` omitted or `undefined` is `undefined` (ignore)                                                                                                              |
+| `stdout: new Uint8Array(…)`                | throws before the child starts: `TypeError: ArrayBufferView cannot be used for stdout/stderr yet`; `stderr` is the same                                                                        |
+| pre-aborted `signal`                       | synchronous throw: `name` `AbortError`, message `The operation was aborted`, `cause` is `signal.reason`. Aborting after the call resolves `exited` with `143` / `SIGTERM` instead              |
+| `env`                                      | launch-time snapshot: a runtime `process.env` mutation is invisible unless passed (`env: process.env`). `lib/spawn_sync_bounded.ts` now defaults to the current environment                    |
+| `maxBuffer` overflow                       | the child is killed with `killSignal` (default `SIGTERM`): `exited` `143`, `exitCode` `null`, `killed` `true`; output is not truncated                                                         |
+| `spawnSync` with `onExit` / `onDisconnect` | accepted and never delivered (0 calls)                                                                                                                                                         |
+| callback arguments                         | `onExit(subprocess, exitCode, signalCode, null)` — four; `ipc(message, subprocess, null)` — three. The published signatures hide the trailing `null`                                           |
+| IPC serialization                          | `"json"` round-trips with a real `node` child in both directions; `"advanced"` delivers to a Bun child but a `node` child silently receives nothing. Without `ipc`, `serialization` is ignored |
+| `argv0`                                    | overrides the child's `argv[0]` (`fake-bun`)                                                                                                                                                   |
+| `Bun.file`                                 | works as `stdin` and as `stdout` (writes the file)                                                                                                                                             |
+| `socket-fd` at `stdio[3]`                  | returns a numeric fd (4 on macOS)                                                                                                                                                              |
+| `uid`                                      | the current uid works; `uid: 0` as non-root throws `EPERM` from `posix_spawn`. macOS is POSIX; `ENOTSUP` is the non-POSIX path                                                                 |
+| `terminal`                                 | not re-measured here: this sandbox refuses PTYs (`Failed to open PTY`). The PTY claims (null streams, `isTTY`) remain unverified by this test file                                             |
+| `lazy`                                     | `pid` is a number, `stdin` is `undefined`, the child exits normally; deferred-spawn semantics were not measured                                                                                |
+| `cmd`                                      | required, even though the published interface dumps omit it                                                                                                                                    |
+
+`serialization: "json"` is the Node-compatible path; the "only compatible with other bun instances"
+JSDoc applies to `"advanced"`.
 
 <!-- bun-behavior: publish-recursive -->
 
@@ -916,17 +1181,17 @@ The v1.4.4 Bun APIs changelog confirms the refusal behaviour the Pass-2 sweep ta
 runtime floor is `>=1.4.4`; [`tests/bun_v144_hardened_surfaces.test.ts`](../tests/bun_v144_hardened_surfaces.test.ts)
 and [`tests/bun_runtime_contracts.test.ts`](../tests/bun_runtime_contracts.test.ts) pin it.
 
-| Surface                                                  | Confirmed v1.4.4 behaviour                                                                                                                                    | Refusal class   | Contract                                                                        |
-| :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------- | :------------------------------------------------------------------------------ |
-| `Bun.hash` / `crypto.hash` / `Bun.SHA*` / `CryptoHasher` | `Bun.file()`, S3 file and build-output blobs now throw; `null`, `undefined` and the no-argument call throw instead of hashing `""` / `"undefined"` / `"null"` | `TypeError`     | `bun_v144_hardened_surfaces`, `bun_runtime_contracts`                           |
-| `Bun.indexOfLine`                                        | Non-buffer first argument throws                                                                                                                              | `TypeError`     | [`bun_index_of_line.test.ts`](../tests/bun_index_of_line.test.ts)               |
-| `Bun.Glob.match`                                         | `**` inside `{...}` matches recursively; patterns with >10 brace groups or nesting depth now work (the old silent `false` threshold was 10/10)                | —               | `bun_v144_hardened_surfaces`                                                    |
-| `Glob.scan` / `scanSync`                                 | Truthy non-`true` options are honoured: `{ dot: 1 }` includes dotfiles, `{ onlyFiles: 1 }` lists files only                                                   | —               | `bun_v144_hardened_surfaces`                                                    |
-| `gzipSync` / `deflateSync`                               | `memLevel` (1..9) and `strategy` (0..4) are honoured; out-of-range values throw                                                                               | `RangeError`    | [`bun_compression_contract.test.ts`](../tests/bun_compression_contract.test.ts) |
-| `dns.prefetch`                                           | A `NaN` port throws                                                                                                                                           | `RangeError`    | [`bun_dns.test.ts`](../tests/bun_dns.test.ts)                                   |
-| `Bun.CSRF.generate` / `verify`                           | `expiresIn: NaN` / `maxAge: NaN` throw; `generate(undefined, options)` keeps the default secret                                                               | `RangeError`    | [`bun_csrf_contract.test.ts`](../tests/bun_csrf_contract.test.ts)               |
-| `Bun.$.escape`                                           | Non-string arguments are coerced: `null` → `"null"`, `true` → `"true"`, boxed strings → contents                                                              | string coercion | `bun_v144_hardened_surfaces`                                                    |
-| `Bun.TOML.parse` / `Bun.YAML.parse`                      | Unhydrated `Bun.file()`/S3 file handles throw instead of returning `{}`/`null`                                                                                | `TypeError`     | `bun_runtime_contracts`                                                         |
+| Surface                                                  | Confirmed v1.4.4 behaviour                                                                                                                                           | Refusal class   | Contract                                                                        |
+| :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------- | :------------------------------------------------------------------------------ |
+| `Bun.hash` / `crypto.hash` / `Bun.SHA*` / `CryptoHasher` | `Bun.file()`, S3 file and build-output blobs now throw; `null`, `undefined` and the no-argument call throw instead of hashing `""` / `"undefined"` / `"null"`        | `TypeError`     | `bun_v144_hardened_surfaces`, `bun_runtime_contracts`                           |
+| `Bun.indexOfLine`                                        | Non-buffer first argument throws                                                                                                                                     | `TypeError`     | [`bun_index_of_line.test.ts`](../tests/bun_index_of_line.test.ts)               |
+| `Bun.Glob.match`                                         | `**` inside `{...}` matches recursively; patterns with >10 brace groups or nesting depth now work (the old silent `false` threshold was 10/10)                       | —               | `bun_v144_hardened_surfaces`                                                    |
+| `Glob.scan` / `scanSync`                                 | Truthy non-`true` options are honoured: `{ dot: 1 }` includes dotfiles, `{ onlyFiles: 1 }` lists files only                                                          | —               | `bun_v144_hardened_surfaces`                                                    |
+| `gzipSync` / `deflateSync`                               | `memLevel` (1..9) and `strategy` (0..4) are honoured; out-of-range values throw                                                                                      | `RangeError`    | [`bun_compression_contract.test.ts`](../tests/bun_compression_contract.test.ts) |
+| `dns.prefetch`                                           | A `NaN` port throws                                                                                                                                                  | `RangeError`    | [`bun_dns.test.ts`](../tests/bun_dns.test.ts)                                   |
+| `Bun.CSRF.generate` / `verify`                           | `expiresIn: NaN` / `maxAge: NaN` throw; `generate(undefined, options)` keeps the default secret                                                                      | `RangeError`    | [`bun_csrf_contract.test.ts`](../tests/bun_csrf_contract.test.ts)               |
+| `Bun.$.escape`                                           | Non-string arguments are coerced: `null` → `"null"`, `true` → `"true"`, boxed strings → contents                                                                     | string coercion | `bun_v144_hardened_surfaces`                                                    |
+| `Bun.TOML.parse` / `Bun.YAML.parse` / `Bun.XML.parse`    | A file-backed `Bun.file()` throws `File blob cannot be used here` before a document exists. An in-memory `Blob` is parsed. `YAML` and `XML` are not globals on 1.4.5 | `TypeError`     | `bun_runtime_contracts`                                                         |
 
 ### Refusal taxonomy
 
@@ -1025,3 +1290,71 @@ token `"null"`. Validate the type before escaping, and never use escape as a cre
 | `lib/f402_bet_ticker_jsonl.ts:169`   | `handle.read(buffer, read, length - read, …)`   | `writtenUint8Prefix(buffer, read)` exposes only the written prefix                              |
 | `scripts/live_positions_cron.ts:375` | `bytesRead = readSync(fd, buf, 0, len, offset)` | `decoder.decode(buf.subarray(0, bytesRead))` slices to `bytesRead`                              |
 | `lib/gslive_tally_rollup.ts:432-679` | SoA `Uint8Array` columns                        | Only indices `0..groupCount-1` / `0..cellCount-1` are read after insert paths write every field |
+
+<!-- bun-behavior: bun-test-changed-gate -->
+
+## `bun test --changed` gate semantics (measured 2026-12-06)
+
+Measured on the 1.4.5 pin in throwaway git repos. `--changed` filters the **working tree** against
+`HEAD`; it does not read the CI diff. A clean checkout therefore selects nothing, and the gate must
+name a base. `scripts/ci/test-changed.sh` does that and adds deletion recovery.
+
+| Case                                   | Invocation                                                | Measured                                                                                                                  |
+| :------------------------------------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| Clean checkout                         | `bun test --changed`                                      | `--changed: no changed files, nothing to run`; 0 files, exit 0                                                            |
+| Clean checkout, base = HEAD            | `bun test --changed=HEAD`                                 | 0 files, exit 0                                                                                                           |
+| Committed change, base = previous head | `bun test --changed=HEAD~1`                               | Runs the changed module's importer (`tests/a.test.ts`), skips the unrelated test                                          |
+| Deleted imported module                | `bun test --changed`                                      | 0 files, exit 0 — the import graph has no edge left for the deleted file                                                  |
+| Deleted module through the gate script | `CI_BASE_REF=origin/main bash scripts/ci/test-changed.sh` | Locates the deleted module's importer tests from the diff and runs them; with no importer it falls back to the full suite |
+
+Watch mode is a different contract: the graph is built once at startup, so a new test file is
+invisible (creation and later edits produce no rerun) until restart, an edit to an unimported source
+produces nothing, and reverting a change reruns the previous selection instead of clearing it. The
+one-shot rows are encoded in `tests/bun_test_changed_gate.test.ts`; the watch rows were measured by
+hand and are not encoded because they depend on filesystem event timing.
+
+```sh
+# CI: name the base, or the job runs zero tests
+CI_BASE_REF=origin/main bash scripts/ci/test-changed.sh
+```
+
+<!-- bun-behavior: bun-154-api-deltas -->
+
+## WebCrypto, `Blob` and `ws+unix://` deltas on 1.4.5 (measured 2026-12-06)
+
+Release-note prose is external and dated; these are the 1.4.5 behaviors worth encoding. Measured in
+child processes on the pin and cross-checked against node:crypto where an independent value exists.
+
+| Surface                    | Measured on 1.4.5                                                                                                                                                                                                |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SHA3-224 in `node:crypto`  | `createHash` / `createHmac` produce correct digests and `getHashes()` lists it                                                                                                                                   |
+| SHA3-224 in Web Crypto     | `subtle.digest` and an HMAC key hashed with it throw `NotSupportedError` (not a WebCrypto algorithm; Node rejects it too)                                                                                        |
+| SHA3-256/384/512           | `subtle.digest` and `subtle.sign`/`verify` agree byte-for-byte with `createHash` / `createHmac`                                                                                                                  |
+| X25519 `deriveBits` length | `256` and `null` → 32 bytes; `0` → 0 bytes; `1` → 1 byte; `255` → 32 bytes; `264` → `OperationError`                                                                                                             |
+| X25519 small-order keys    | all-zero and order-8 public keys derive to `OperationError`; a 31-byte key fails import with `DataError`                                                                                                         |
+| ML-KEM                     | `ML-KEM-768` / `ML-KEM-1024` generate, encapsulate and decapsulate (ciphertext 1088/1568 B, secret 32 B); a tampered ciphertext returns a different secret without throwing; `ML-KEM-512` is `NotSupportedError` |
+| ML-DSA                     | `ML-DSA-44/65/87` sign and verify (signature 2420/3309/4627 B); `raw` export is unsupported, `spki` works                                                                                                        |
+| `Blob` parts               | Accepts only a real Array; `Set`, generator and Proxy throw `TypeError: new Blob() expects an Array`; a part appended by a getter or `toString` during conversion is not included                                |
+| `Blob` typed-array part    | `new Blob(new Uint8Array([97]))` → size 1 (`"a"`), not the 2-byte `"97"` Node produces                                                                                                                           |
+| `ws+unix://`               | `ws+unix:///abs.sock` defaults to path `/`, Host `localhost`; `:/path?x=1` splits on the first colon; a relative socket path or `#fragment` throws `SyntaxError`; a socket path containing `:` is unaddressable  |
+| `wss+unix://`              | Completes a TLS handshake over the socket; a self-signed server needs `{ tls: { rejectUnauthorized: false } }`                                                                                                   |
+
+```ts
+import crypto from "node:crypto";
+
+// SHA3-224 has no WebCrypto implementation; use node:crypto for all four variants.
+const hasher = crypto
+  .createHash("sha3-224")
+  .update("Hello, world!")
+  .digest("hex");
+
+// X25519: null means "full secret"; 0 means "zero bits".
+const bits = await crypto.subtle.deriveBits(
+  { name: "X25519", public: remoteKeyPair.publicKey },
+  keyPair.privateKey,
+  null,
+);
+
+// Blob takes an Array, not any iterable.
+const blob = new Blob(["a", new Uint8Array([98])]);
+```

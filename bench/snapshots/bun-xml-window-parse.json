@@ -1,0 +1,174 @@
+{
+  "what": "Bun.XML.parse of windowed byte views and option invariants",
+  "measured": "2026-12-06",
+  "host": "macOS arm64 (Apple M4)",
+  "recorded_by": "bun test tests/bun_xml_contract.test.ts",
+  "versions": {
+    "1.4.5+a7733435c": {
+      "r2WindowNode": {
+        "name": "a",
+        "attributes": {
+          "x": "1"
+        },
+        "children": [
+          "t",
+          {
+            "name": "b",
+            "attributes": {},
+            "children": []
+          },
+          "u"
+        ]
+      },
+      "r2WindowCompact": {
+        "a": {
+          "@x": "1",
+          "#text": "tu",
+          "b": ""
+        }
+      },
+      "uint16Node": {
+        "name": "a",
+        "attributes": {},
+        "children": ["é"]
+      },
+      "sharedNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["é"]
+      },
+      "compactKeyOrder": {
+        "r": {
+          "@z": "1",
+          "b": "2",
+          "#text": "text",
+          "a": "3"
+        }
+      },
+      "cdataCompact": {
+        "a": "onetwothree"
+      },
+      "cdataNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["onetwothree"]
+      },
+      "attrNormalization": {
+        "a": {
+          "@x": "1 2 3"
+        }
+      },
+      "piEmpty": {
+        "name": "a",
+        "attributes": {},
+        "children": [
+          {
+            "target": "go",
+            "data": ""
+          }
+        ]
+      },
+      "compactDocumentTrap": "<name>a</name>",
+      "strictBoolean": {
+        "name": "TypeError",
+        "message": "The \"compact\" property must be of type boolean, got number"
+      },
+      "singleChild": {
+        "name": "Error",
+        "message": "XML.stringify: a node's children must be an array"
+      },
+      "bomConflict": {
+        "name": "SyntaxError",
+        "message": "XML Parse error: Document is UTF-16 but declares encoding 'UTF-8'"
+      },
+      "unknownKeyNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["1"]
+      }
+    },
+    "1.4.6-canary.1+fc61a737b": {
+      "r2WindowNode": {
+        "name": "a",
+        "attributes": {
+          "x": "1"
+        },
+        "children": [
+          "t",
+          {
+            "name": "b",
+            "attributes": {},
+            "children": []
+          },
+          "u"
+        ]
+      },
+      "r2WindowCompact": {
+        "a": {
+          "@x": "1",
+          "#text": "tu",
+          "b": ""
+        }
+      },
+      "uint16Node": {
+        "name": "a",
+        "attributes": {},
+        "children": ["é"]
+      },
+      "sharedNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["é"]
+      },
+      "compactKeyOrder": {
+        "r": {
+          "@z": "1",
+          "b": "2",
+          "#text": "text",
+          "a": "3"
+        }
+      },
+      "cdataCompact": {
+        "a": "onetwothree"
+      },
+      "cdataNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["onetwothree"]
+      },
+      "attrNormalization": {
+        "a": {
+          "@x": "1 2 3"
+        }
+      },
+      "piEmpty": {
+        "name": "a",
+        "attributes": {},
+        "children": [
+          {
+            "target": "go",
+            "data": ""
+          }
+        ]
+      },
+      "compactDocumentTrap": "<name>a</name>",
+      "strictBoolean": {
+        "name": "TypeError",
+        "message": "The \"compact\" property must be of type boolean, got number"
+      },
+      "singleChild": {
+        "name": "Error",
+        "message": "XML.stringify: a node's children must be an array"
+      },
+      "bomConflict": {
+        "name": "SyntaxError",
+        "message": "XML Parse error: Document is UTF-16 but declares encoding 'UTF-8'"
+      },
+      "unknownKeyNode": {
+        "name": "a",
+        "attributes": {},
+        "children": ["1"]
+      }
+    }
+  }
+}

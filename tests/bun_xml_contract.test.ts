@@ -1,9 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import rssFixture from "./fixtures/bun-xml-golden-ast/rss-multi-item-channel-semver.xml";
+import bunRss from "./fixtures/bun-rss-channel.synthetic.xml";
+import {
+  bunVersionKey,
+  currentSnapshot,
+  r2BodyWindow,
+  type BunXmlSnapshot,
+} from "./support/bun_xml_snapshot";
 
 /**
  * Pins the documented `Bun.XML` contract the ingestion paths depend on: the two result shapes,
@@ -11,7 +18,27 @@ import rssFixture from "./fixtures/bun-xml-golden-ast/rss-multi-item-channel-sem
  *
  * The replay hashes use `{ compact: false }`, while the parse endpoints and F402 helpers use the
  * compact shape; a Bun change to either is a data-contract change, not a cosmetic one.
+ *
+ * Measured on 1.4.5+a7733435c and 1.4.6-canary.1+fc61a737b. The windowed-view and option outputs
+ * are recorded in bench/snapshots/bun-xml-window-parse.json; the snapshot test asserts only the
+ * version that file records, so drift is attributable to a build instead of "the canary moved".
  */
+
+const FULL_BUN_VERSION = bunVersionKey();
+
+const WINDOW_SNAPSHOT = JSON.parse(
+  readFileSync(
+    join(
+      import.meta.dir,
+      "..",
+      "bench",
+      "snapshots",
+      "bun-xml-window-parse.json",
+    ),
+    "utf8",
+  ),
+) as { versions: Record<string, BunXmlSnapshot | undefined> };
+const RECORDED_WINDOW = WINDOW_SNAPSHOT.versions[FULL_BUN_VERSION];
 
 function serialize(value: Bun.XML.Document | Bun.XML.NodeInput): string {
   const text = Bun.XML.stringify(value);
@@ -71,6 +98,110 @@ describe("Bun.XML contract", () => {
       "fixtures/bun-xml-golden-ast/rss-multi-item-channel-semver.xml",
     );
     expect(rssFixture).toEqual(Bun.XML.parse(await Bun.file(path).text()));
+  });
+
+  test("the dated live RSS snapshot matches its recorded hash", async () => {
+    const base = join(
+      import.meta.dir,
+      "fixtures",
+      "bun-rss-channel.2026-12-06",
+    );
+    const bytes = await Bun.file(`${base}.xml`).bytes();
+    const recorded = (await Bun.file(`${base}.sha256`).text()).trim();
+    const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    expect(hash).toBe(recorded);
+
+    const doc = Bun.XML.parse(bytes) as unknown as {
+      rss: {
+        channel: {
+          title: string;
+          lastBuildDate: string;
+          pubDate: string;
+          item: Array<{ title: string; description: string; pubDate: string }>;
+        };
+      };
+    };
+    expect(doc.rss.channel.title).toBe("bun.com");
+    expect(doc.rss.channel.lastBuildDate).toBe("Sun, 06 Dec 2026 03:47:59 GMT");
+    expect(doc.rss.channel.pubDate).toBe("Sun, 06 Dec 2026 03:47:59 GMT");
+    expect(doc.rss.channel.item).toHaveLength(182);
+    expect(doc.rss.channel.item[0]).toMatchObject({
+      title: "Bun v1.4.5",
+      description:
+        "This is a security release. It updates lsquic, c-ares, SQLite, llhttp and BoringSSL.",
+      pubDate: "Thu, 19 Nov 2026 07:10:25 GMT",
+    });
+  });
+
+  test("a bun.com RSS channel keeps prefixed names and expands entities", async () => {
+    const path = join(
+      import.meta.dir,
+      "fixtures/bun-rss-channel.synthetic.xml",
+    );
+    const bytes = await Bun.file(path).bytes();
+    const text = await Bun.file(path).text();
+    const compact = Bun.XML.parse(bytes);
+    expect(Bun.XML.parse(text)).toEqual(compact);
+    expect(bunRss).toEqual(compact);
+    const imported: object =
+      await import("./fixtures/bun-rss-channel.synthetic.xml");
+    expect(Reflect.get(imported, "rss")).toEqual(compact.rss);
+
+    expect(compact).toEqual({
+      rss: {
+        "@version": "2.0",
+        "@xmlns:atom": "http://www.w3.org/2005/Atom",
+        channel: {
+          title: "bun.com",
+          link: "https://bun.com",
+          description: "A fast all-in-one JavaScript runtime and toolkit",
+          language: "en-us",
+          "atom:link": {
+            "@href": "http://bun.com/rss.xml",
+            "@rel": "self",
+            "@type": "application/rss+xml",
+          },
+          ttl: "60",
+          item: [
+            {
+              title: "Bun v1.4.5",
+              link: "https://bun.com/blog/bun-v1.4.5",
+              guid: "https://bun.com/blog/bun-v1.4.5",
+              description: "Why & how 'tarballs' <> ship",
+              pubDate: "Thu, 19 Nov 2026 07:10:25 GMT",
+            },
+            {
+              title: "Bun v0.1.1",
+              link: "https://bun.com/blog/bun-v0.1.1",
+              guid: "https://bun.com/blog/bun-v0.1.1",
+              description: "Release notes for Bun v0.1.1",
+              pubDate: "Tue, 05 Jul 2022 20:35:35 GMT",
+            },
+          ],
+        },
+      },
+    });
+
+    const tree = Bun.XML.parse(bytes, { compact: false });
+    const channel = tree.children.find(
+      (child): child is Bun.XML.Node =>
+        typeof child !== "string" &&
+        "name" in child &&
+        child.name === "channel",
+    );
+    if (channel === undefined) throw new Error("missing channel");
+    expect(channel.children[0]).toBe("\n  ");
+    const fromTree = Bun.XML.stringify(tree);
+    const fromCompact = Bun.XML.stringify(compact);
+    expect(
+      fromTree.startsWith(
+        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n<channel>\n',
+      ),
+    ).toBe(true);
+    expect(fromTree).not.toBe(fromCompact);
+    expect(fromCompact.startsWith("<?xml")).toBe(false);
+    expect(Bun.XML.parse(fromTree)).toEqual(compact);
+    expect(Bun.XML.parse(fromCompact)).toEqual(compact);
   });
 
   test("the full shape keeps document order, comments and processing instructions", () => {
@@ -211,6 +342,119 @@ describe("Bun.XML contract", () => {
     ).toEqual({ a: "3" });
   });
 
+  test("parse(bytes, { compact: false }) honors a view's byteOffset for any TypedArray", () => {
+    const bytes = new TextEncoder().encode('junk<a x="1">t<b/>u</a>');
+    const view = bytes.subarray(4);
+    const expected = {
+      name: "a",
+      attributes: { x: "1" },
+      children: ["t", { name: "b", attributes: {}, children: [] }, "u"],
+    };
+    expect(Bun.XML.parse(view, { compact: false })).toEqual(expected);
+    expect(
+      Bun.XML.parse(
+        new DataView(view.buffer, view.byteOffset, view.byteLength),
+        { compact: false },
+      ),
+    ).toEqual(expected);
+    expect(
+      Bun.XML.parse(Buffer.from(bytes).subarray(4), { compact: false }),
+    ).toEqual(expected);
+    expect(
+      Bun.XML.parse(
+        new Int8Array(view.buffer, view.byteOffset, view.byteLength),
+        { compact: false },
+      ),
+    ).toEqual(expected);
+
+    const utf16 = new Uint8Array([
+      0xff,
+      0xfe,
+      ...Buffer.from("<a>é</a>", "utf16le"),
+    ]);
+    const padded = new Uint8Array(16 + utf16.length);
+    padded.set(utf16, 16);
+    expect(
+      Bun.XML.parse(new Uint16Array(padded.buffer, 16, utf16.length / 2), {
+        compact: false,
+      }),
+    ).toEqual({ name: "a", attributes: {}, children: ["é"] });
+
+    const shared = new SharedArrayBuffer(utf16.length);
+    new Uint8Array(shared).set(utf16);
+    expect(Bun.XML.parse(shared, { compact: false })).toEqual({
+      name: "a",
+      attributes: {},
+      children: ["é"],
+    });
+  });
+
+  test("compact must be a boolean; unknown options are ignored", () => {
+    expect(() =>
+      Bun.XML.parse("<a>1</a>", { compact: 1 } as unknown as {
+        compact: boolean;
+      }),
+    ).toThrow('The "compact" property must be of type boolean, got number');
+    expect(
+      Bun.XML.parse("<a>1</a>", { compact: false, extra: true } as {
+        compact: false;
+      }),
+    ).toEqual({ name: "a", attributes: {}, children: ["1"] });
+  });
+
+  test("an R2 body window parses without slicing or decoding to a string", () => {
+    const { all, view } = r2BodyWindow();
+    const expected = {
+      name: "a",
+      attributes: { x: "1" },
+      children: ["t", { name: "b", attributes: {}, children: [] }, "u"],
+    };
+    expect(Bun.XML.parse(view, { compact: false })).toEqual(expected);
+    expect(
+      Bun.XML.parse(
+        new DataView(all.buffer, view.byteOffset, view.byteLength),
+        { compact: false },
+      ),
+    ).toEqual(expected);
+    expect(Bun.XML.parse(view)).toEqual({
+      a: { "@x": "1", "#text": "tu", b: "" },
+    });
+  });
+
+  test.skipIf(!RECORDED_WINDOW)(
+    `matches the recorded ${FULL_BUN_VERSION} snapshot`,
+    () => {
+      expect(currentSnapshot()).toEqual(RECORDED_WINDOW as BunXmlSnapshot);
+    },
+  );
+
+  test("the repo pin has a recorded snapshot entry", () => {
+    const pin = readFileSync(
+      join(import.meta.dir, "..", ".bun-version"),
+      "utf8",
+    ).trim();
+    const keys = Object.keys(WINDOW_SNAPSHOT.versions);
+    expect(keys.some((key) => key === pin || key.startsWith(`${pin}+`))).toBe(
+      true,
+    );
+  });
+
+  test("every recorded entry has the full probe shape", () => {
+    const expected = Object.keys(currentSnapshot()).sort();
+    for (const entry of Object.values(WINDOW_SNAPSHOT.versions)) {
+      expect(Object.keys(entry ?? {}).sort()).toEqual(expected);
+    }
+  });
+
+  test("snapshot keys are CLI identities, not package_json_version", () => {
+    const keys = Object.keys(WINDOW_SNAPSHOT.versions);
+    for (const key of keys) {
+      expect(key).toMatch(/^\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?\+[0-9a-f]{9,}$/);
+      expect(key).not.toBe(Bun.version);
+    }
+    expect(keys).toContain("1.4.6-canary.1+fc61a737b");
+  });
+
   test("comments/PIs outside the root are not represented", () => {
     expect(Bun.XML.parse("<!--x--><a>1</a><?pi data?>")).toEqual({ a: "1" });
     expect(() => Bun.XML.parse("<a/><b/>")).toThrow(/Only one root/);
@@ -232,6 +476,103 @@ describe("Bun.XML contract", () => {
       `<?xml version="1.0" encoding="UTF-8"?><a>1</a>`,
     );
     expect(serialize(declared)).toBe("<a>1</a>");
+  });
+
+  test("stringify matches the documented compact and node examples", () => {
+    expect(
+      Bun.XML.stringify({
+        order: { "@id": "A1", item: ["Tea", "Mug"], paid: null },
+      }),
+    ).toBe('<order id="A1"><item>Tea</item><item>Mug</item><paid/></order>');
+    expect(
+      Bun.XML.stringify(
+        {
+          name: "p",
+          attributes: { class: "x" },
+          children: ["Hi ", { name: "b", children: ["!"] }],
+        },
+        null,
+        2,
+      ),
+    ).toBe('<p class="x">Hi <b>!</b></p>');
+    const withComment = Bun.XML.stringify({
+      name: "p",
+      attributes: { class: "lead" },
+      children: [
+        "Hello ",
+        { name: "b", children: ["world"] },
+        { comment: " draft " },
+      ],
+    });
+    expect(withComment).toBe(
+      '<p class="lead">Hello <b>world</b><!-- draft --></p>',
+    );
+    expect(
+      Bun.XML.stringify({
+        name: "p",
+        attributes: { class: "lead" },
+        children: [
+          "Hello ",
+          { name: "b", children: ["world"] },
+          "!",
+          { comment: " draft " },
+        ],
+      }),
+    ).toBe('<p class="lead">Hello <b>world</b>!<!-- draft --></p>');
+    expect(
+      Bun.XML.stringify({
+        order: {
+          "@id": "A1",
+          customer: "Ada",
+          item: [{ "@sku": "tea", "#text": "Green tea" }, { "@sku": "mug" }],
+          paid: null,
+        },
+      }),
+    ).toBe(
+      '<order id="A1"><customer>Ada</customer><item sku="tea">Green tea</item><item sku="mug"/><paid/></order>',
+    );
+    const parsed = Bun.XML.parse(`
+      <order id="A1" currency="USD">
+        <customer>Ada</customer>
+        <item sku="tea" qty="2">Green tea</item>
+        <item sku="mug" qty="1">Mug</item>
+        <paid/>
+      </order>
+    `);
+    expect(Bun.XML.stringify(parsed, null, 2)).toBe(
+      [
+        '<order id="A1" currency="USD">',
+        "  <customer>Ada</customer>",
+        '  <item sku="tea" qty="2">Green tea</item>',
+        '  <item sku="mug" qty="1">Mug</item>',
+        "  <paid/>",
+        "</order>",
+      ].join("\n"),
+    );
+    expect(Bun.XML.parse(withComment)).toEqual({
+      p: { "@class": "lead", "#text": "Hello ", b: "world" },
+    });
+    expect(Bun.XML.parse(withComment, { compact: false })).toEqual({
+      name: "p",
+      attributes: { class: "lead" },
+      children: [
+        "Hello ",
+        { name: "b", attributes: {}, children: ["world"] },
+        { comment: " draft " },
+      ],
+    });
+
+    // `paid: null` becomes an empty element. Parsing that element back yields "".
+    expect(
+      Bun.XML.parse(
+        '<order id="A1"><item>Tea</item><item>Mug</item><paid/></order>',
+      ),
+    ).toEqual({
+      order: { "@id": "A1", item: ["Tea", "Mug"], paid: "" },
+    });
+    expect(() =>
+      Reflect.apply(Bun.XML.stringify, Bun.XML, [{ a: 1 }, 2]),
+    ).toThrow("XML.stringify does not support the replacer argument");
   });
 
   test("stringify escapes text and rejects invalid names", () => {
@@ -299,6 +640,50 @@ describe("Bun.XML contract", () => {
 
     expect(Bun.XML.stringify(undefined)).toBeUndefined();
     expect(Bun.XML.stringify(() => 1)).toBeUndefined();
+    expect(
+      Bun.XML.stringify({
+        order: { keep: "y", skip: Symbol("s"), fn: () => 1, u: undefined },
+      }),
+    ).toBe("<order><keep>y</keep></order>");
+    expect(() => Bun.XML.stringify({ a: 1, b: 2 })).toThrow(
+      "XML.stringify: an XML document has exactly one root element, but the top-level object has more than one key",
+    );
+    // A `name` makes the object a tree node, so a sibling key is not an element.
+    expect(
+      Bun.XML.stringify({
+        name: "p",
+        attributes: { class: "lead" },
+        extra: "nope",
+        children: ["Hi"],
+      }),
+    ).toBe('<p class="lead">Hi</p>');
+    // `comment` is a comment only inside `children`. At the root it is an element name.
+    expect(Bun.XML.stringify({ comment: " draft " })).toBe(
+      "<comment> draft </comment>",
+    );
+  });
+
+  test("a node's children must be an array even though the docs type allows one child", () => {
+    // The documented NodeInput.children union includes a single NodeInput / Comment /
+    // ProcessingInstruction, but both 1.4.5 and 1.4.6-canary require an array.
+    expect(() =>
+      Bun.XML.stringify({ name: "a", children: { name: "b" } } as never),
+    ).toThrow("XML.stringify: a node's children must be an array");
+    expect(Bun.XML.stringify({ name: "a", children: [{ name: "b" }] })).toBe(
+      "<a><b/></a>",
+    );
+  });
+
+  test("a node with neither attributes nor children serializes as a compact document", () => {
+    // The object has a string `name`, but no attributes/children property, so stringify
+    // reads it as a compact Document rather than a tree Node.
+    expect(Bun.XML.stringify({ name: "a" } as never)).toBe("<name>a</name>");
+    expect(Bun.XML.stringify({ name: "a", attributes: null } as never)).toBe(
+      "<a/>",
+    );
+    expect(Bun.XML.stringify({ name: "a", children: null } as never)).toBe(
+      "<a/>",
+    );
   });
 
   test("stringify skips inherited keys and escapes CR/attribute whitespace", () => {
@@ -334,6 +719,150 @@ describe("Bun.XML contract", () => {
         children: [{ target: "1bad", data: "" }],
       }),
     ).toThrow(/processing instruction/);
+  });
+
+  test("whitespace and empty elements stay literal strings", () => {
+    expect(Bun.XML.parse("<a><paid/></a>")).toEqual(
+      Bun.XML.parse("<a><paid></paid></a>"),
+    );
+    expect(Bun.XML.parse("<name>\n  value\n</name>")).toEqual({
+      name: "\n  value\n",
+    });
+    expect(Bun.XML.parse("<a>  </a>")).toEqual({ a: "  " });
+    expect(Bun.XML.parse("<a>\n</a>")).toEqual({ a: "\n" });
+    expect(Bun.XML.parse("<r>\n  <a/>\n  <b/>\n</r>")).toEqual({
+      r: { a: "", b: "" },
+    });
+    expect(Bun.XML.parse("<p>Hello <b>world</b> \n!</p>")).toEqual({
+      p: { "#text": "Hello  \n!", b: "world" },
+    });
+    expect(Bun.XML.parse("<r><n>2</n><b>true</b></r>")).toEqual({
+      r: { n: "2", b: "true" },
+    });
+    expect(Bun.XML.parse("<a>a\r\nb</a>")).toEqual({ a: "a\nb" });
+    expect(Bun.XML.parse("<r><item>a</item></r>")).toEqual({
+      r: { item: "a" },
+    });
+    expect(Bun.XML.parse("<r><item>a</item><item>b</item></r>")).toEqual({
+      r: { item: ["a", "b"] },
+    });
+    expect(Bun.XML.parse("<a/>", { compact: false })).toEqual({
+      name: "a",
+      attributes: {},
+      children: [],
+    });
+  });
+
+  test("an undeclared entity is kept only when an unread DTD might declare it", () => {
+    expect(() => Bun.XML.parse("<a>&foo;</a>")).toThrow(
+      "XML Parse error: Entity 'foo' is not declared",
+    );
+    expect(() => Bun.XML.parse("<a>&nbsp;</a>")).toThrow(
+      "XML Parse error: Entity 'nbsp' is not declared",
+    );
+    expect(
+      Bun.XML.parse(
+        '<!DOCTYPE a SYSTEM "http://127.0.0.1:9/x.dtd"><a>&nbsp;</a>',
+      ),
+    ).toEqual({ a: "&nbsp;" });
+    expect(
+      Bun.XML.parse(
+        '<?xml version="1.0" standalone="no"?><!DOCTYPE a PUBLIC "-//x//y" "http://127.0.0.1:9/x.dtd"><a>&nbsp;</a>',
+      ),
+    ).toEqual({ a: "&nbsp;" });
+    expect(() =>
+      Bun.XML.parse(
+        '<?xml version="1.0" standalone="yes"?><!DOCTYPE a SYSTEM "http://127.0.0.1:9/x.dtd"><a>&nbsp;</a>',
+      ),
+    ).toThrow("XML Parse error: Entity 'nbsp' is not declared");
+    expect(
+      Bun.XML.parse(
+        '<!DOCTYPE a [<!ENTITY % pe SYSTEM "http://127.0.0.1:9/e.dtd"> %pe;]><a>&nbsp;</a>',
+      ),
+    ).toEqual({ a: "&nbsp;" });
+    expect(() =>
+      Bun.XML.parse(
+        '<!DOCTYPE a [<!ENTITY % pe "bar"><!ENTITY x "%pe;">]><a>&x;</a>',
+      ),
+    ).toThrow(
+      "XML Parse error: Parameter entity references are not allowed inside markup declarations in the internal subset",
+    );
+  });
+
+  test("a broken internal subset, an external entity, and the expansion limit are SyntaxErrors", () => {
+    expect(() => Bun.XML.parse("<!DOCTYPE a [<!ELEMENT a EMPTY><a/>")).toThrow(
+      SyntaxError,
+    );
+    expect(() => Bun.XML.parse("<!DOCTYPE a [<!ELEMENT a EMPTY><a/>")).toThrow(
+      "XML Parse error: Expected a markup declaration or ']' in the internal subset but found '<a'",
+    );
+    expect(() => Bun.XML.parse("<!DOCTYPE a [<!ELEMENT a (b>]><a/>")).toThrow(
+      SyntaxError,
+    );
+    expect(
+      Bun.XML.parse(
+        '<!DOCTYPE a [<!ENTITY e SYSTEM "file:///etc/passwd">]><a>&e;</a>',
+      ),
+    ).toEqual({ a: "&e;" });
+    expect(
+      Bun.XML.parse('<!DOCTYPE a [<!ATTLIST a x CDATA "d">]><a/>'),
+    ).toEqual({ a: { "@x": "d" } });
+    expect(Bun.XML.parse('<a xmlns:p="urn:x"><p:b p:c="1"/></a>')).toEqual({
+      a: { "@xmlns:p": "urn:x", "p:b": { "@p:c": "1" } },
+    });
+
+    const entities = ['<!ENTITY e0 "x">'];
+    for (let level = 1; level <= 6; level++) {
+      entities.push(`<!ENTITY e${level} "${`&e${level - 1};`.repeat(10)}">`);
+    }
+    expect(() =>
+      Bun.XML.parse(`<!DOCTYPE r [${entities.join("")}]><r>&e6;</r>`),
+    ).toThrow(SyntaxError);
+    expect(() =>
+      Bun.XML.parse(`<!DOCTYPE r [${entities.join("")}]><r>&e6;</r>`),
+    ).toThrow(
+      "XML Parse error: Entity expansion exceeds the amplification limit",
+    );
+  });
+
+  test("the parser stays on XML 1.0 rules and does not validate the DTD", () => {
+    expect(Bun.XML.parse('<?xml version="1.1"?><a/>')).toEqual({ a: "" });
+    expect(() => Bun.XML.parse('<?xml version="1.1"?><a>&#1;</a>')).toThrow(
+      "XML Parse error: Character reference '&#1;' is not a valid XML character",
+    );
+    expect(() => Bun.XML.parse('<?xml version="2.0"?><a/>')).toThrow(
+      "XML Parse error: Unsupported XML version '2.0' (this is an XML 1.0 parser)",
+    );
+    expect(() =>
+      Bun.XML.parse('<?xml version="1.0" encoding="??"?><a/>'),
+    ).toThrow(
+      "XML Parse error: Invalid encoding name '??' in the XML declaration",
+    );
+    expect(
+      Bun.XML.parse('<?xml version="1.0" encoding="ISO-8859-1"?><a>é</a>'),
+    ).toEqual({ a: "é" });
+    expect(
+      Bun.XML.parse('<!DOCTYPE a [<!ATTLIST a x CDATA #FIXED "d">]><a x="z"/>'),
+    ).toEqual({ a: { "@x": "z" } });
+    expect(
+      Bun.XML.parse('<!DOCTYPE a [<!ATTLIST a x (a|b) "a">]><a x="z"/>'),
+    ).toEqual({ a: { "@x": "z" } });
+    expect(
+      Bun.XML.parse("<!DOCTYPE a [<!ATTLIST a x CDATA #IMPLIED>]><a/>"),
+    ).toEqual({ a: "" });
+    expect(Bun.XML.parse('<a x="&#10;"/>')).toEqual({ a: { "@x": "\n" } });
+    expect(Bun.XML.parse('<a x="  a   b  "/>')).toEqual({
+      a: { "@x": "  a   b  " },
+    });
+    expect(() => Bun.XML.parse('<a x="1" x="2"/>')).toThrow(
+      "XML Parse error: Duplicate attribute 'x'",
+    );
+    expect(() => Bun.XML.parse("<a/> trailing")).toThrow(
+      "XML Parse error: Unexpected 'trailing' after the root element",
+    );
+    expect(() => Bun.XML.parse("<a><b></a>")).toThrow(
+      "XML Parse error: Expected closing tag </b> but found </a>",
+    );
   });
 
   test("stringify caps indentation at ten characters", () => {

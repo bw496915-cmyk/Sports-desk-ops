@@ -63,6 +63,27 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     expect(Bun.YAML.parse("a: 1")).toEqual({ a: 1 });
   });
 
+  test("file-backed Blobs throw and in-memory Blobs parse", async () => {
+    expect(Reflect.get(globalThis, "YAML")).toBeUndefined();
+    expect(Reflect.get(globalThis, "XML")).toBeUndefined();
+
+    const yamlPath = join(tmpdir(), `probe-${Date.now()}.yaml`);
+    const xmlPath = join(tmpdir(), `probe-${Date.now()}.xml`);
+    await Bun.write(yamlPath, "a: 1");
+    await Bun.write(xmlPath, "<a>1</a>");
+
+    expect(() => Bun.YAML.parse(Bun.file(yamlPath))).toThrow(
+      "File blob cannot be used here",
+    );
+    expect(() => Bun.XML.parse(Bun.file(xmlPath))).toThrow(
+      "File blob cannot be used here",
+    );
+    expect(Bun.YAML.parse(new Blob(["a: 1"]))).toEqual({ a: 1 });
+    expect(Bun.XML.parse(new Blob(["<a>1</a>"]))).toEqual({ a: "1" });
+    expect(Bun.YAML.parse(await Bun.file(yamlPath).text())).toEqual({ a: 1 });
+    expect(Bun.XML.parse(await Bun.file(xmlPath).bytes())).toEqual({ a: "1" });
+  });
+
   test("Bun.YAML.parse(undefined) stringifies instead of throwing", () => {
     // Documented fail-open, measured on 1.4.4: the literal string "undefined"
     // comes back, not null, not a TypeError. Bun.TOML.parse(undefined) throws.

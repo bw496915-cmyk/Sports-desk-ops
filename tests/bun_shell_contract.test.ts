@@ -11,7 +11,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import { $ as namedDollar } from "bun";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { listSourceFiles } from "../lib/source_files.ts";
@@ -274,5 +280,134 @@ describe("Bun Shell contract", () => {
     expect(libraryOffenders).toEqual([]);
     expect(uncapturedToolingOffenders).toEqual([]);
     expect(inspectedTooling).toContain("scripts/compute_dump_lag.ts");
+  });
+
+  test("redirection operators write the documented streams", async () => {
+    const { $ } = await import("bun");
+    const dir = mkdtempSync(join(tmpdir(), "bun-shell-redir-"));
+    try {
+      await $`echo hi > out.txt`.cwd(dir).quiet();
+      await $`echo more >> out.txt`.cwd(dir).quiet();
+      expect(readFileSync(join(dir, "out.txt"), "utf8")).toBe("hi\nmore\n");
+
+      await $`${process.execPath} -e ${'console.error("E")'} 2> err.txt`
+        .cwd(dir)
+        .nothrow()
+        .quiet();
+      expect(readFileSync(join(dir, "err.txt"), "utf8")).toBe("E\n");
+
+      await $`${process.execPath} -e ${'console.log("O"); console.error("E")'} &> both.txt`
+        .cwd(dir)
+        .quiet();
+      expect(readFileSync(join(dir, "both.txt"), "utf8")).toBe("O\nE\n");
+
+      const merged =
+        await $`${process.execPath} -e ${'console.log("O"); console.error("E")'} 2>&1`.quiet();
+      expect(merged.stdout.toString()).toBe("O\nE\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("redirection works with Buffer, Bun.file and Response", async () => {
+    const { $ } = await import("bun");
+    const dir = mkdtempSync(join(tmpdir(), "bun-shell-jsio-"));
+    try {
+      const buffer = Buffer.alloc(8);
+      await $`echo hi > ${buffer}`.cwd(dir).quiet();
+      expect(buffer.toString()).toBe("hi\n\0\0\0\0\0");
+
+      const file = join(dir, "js-out.txt");
+      await $`echo jsfile > ${Bun.file(file)}`.cwd(dir).quiet();
+      expect(readFileSync(file, "utf8")).toBe("jsfile\n");
+
+      const input = await $`cat < ${new Response("input-body")}`
+        .cwd(dir)
+        .text();
+      expect(input).toBe("input-body");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("command substitution is text; backticks stay literal; braces and escape", async () => {
+    const { $ } = await import("bun");
+    expect(await $`echo $(echo nested)`.text()).toBe("nested\n");
+    expect(await $`echo \`echo hi\``.text()).toBe("`echo hi`\n");
+    expect($.braces("echo {1,2,3}")).toEqual(["echo 1", "echo 2", "echo 3"]);
+    // The escaped result is quoted for shell interpolation; the page's comment shows the quotes.
+    expect($.escape('$(foo) `bar` "baz"')).toBe(
+      '"\\$(foo) \\`bar\\` \\"baz\\""',
+    );
+    expect(await $`echo ${{ raw: "$(echo raw-ok)" }}`.text()).toBe("raw-ok\n");
+  });
+
+  test("builtins run through the shell and .sh files execute via Bun Shell", async () => {
+    const { $ } = await import("bun");
+    const dir = mkdtempSync(join(tmpdir(), "bun-shell-builtin-"));
+    try {
+      const real = realpathSync(dir);
+      expect((await $`pwd`.cwd(dir).text()).trim()).toBe(dir);
+      expect((await $`cd ${dir} && pwd`.text()).trim()).toBe(dir);
+      expect((await $`which ${process.execPath}`.nothrow().text()).trim()).toBe(
+        process.execPath,
+      );
+      expect((await $`false`.nothrow().quiet()).exitCode).toBe(1);
+
+      writeFileSync(join(dir, "x.sh"), 'echo "sh-ok pwd=$(pwd)"\n');
+      const proc = Bun.spawn([process.execPath, "x.sh"], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const output = await new Response(proc.stdout).text();
+      expect(await proc.exited).toBe(0);
+      // The script's command substitution resolves the symlinked temp dir.
+      expect(output.trim()).toBe(`sh-ok pwd=${real}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test(".json() parses stdout; .blob() has an empty media type", async () => {
+    const { $ } = await import("bun");
+    expect(await $`echo '{"foo": "bar"}'`.json()).toEqual({ foo: "bar" });
+    const blob = await $`echo hi`.blob();
+    expect(blob.size).toBe(3);
+    expect(blob.type).toBe("");
+  });
+
+  test("bun exec runs the string through Bun Shell", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-exec-"));
+    try {
+      const run = (script: string) =>
+        Bun.spawnSync([process.execPath, "exec", script], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+
+      const inlineEnv = run(
+        'FOO=exec-env bun -e "console.log(process.env.FOO)"',
+      );
+      expect(inlineEnv.exitCode).toBe(0);
+      expect(inlineEnv.stdout.toString().trim()).toBe("exec-env");
+
+      const redirect = run("echo exec-hi > exec-out.txt");
+      expect(redirect.exitCode).toBe(0);
+      expect(readFileSync(join(dir, "exec-out.txt"), "utf8")).toBe("exec-hi\n");
+
+      expect(run("false").exitCode).toBe(1);
+      expect(run("exit 7").exitCode).toBe(7);
+
+      // Bash-only syntax fails: bun exec uses Bun Shell, not /bin/sh.
+      const bashOnly = run("[[ 1 = 1 ]] && echo yes");
+      expect(bashOnly.exitCode).toBe(1);
+      expect(bashOnly.stderr.toString()).toContain(
+        "Unknown conditional expression",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

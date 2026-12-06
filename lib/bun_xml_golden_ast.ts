@@ -52,6 +52,7 @@ export const BUN_XML_GOLDEN_AST_EXAMPLES: readonly BunXmlGoldenAstExample[] = [
     description: "RSS channel title",
     xml: "<rss><channel><title>Bun</title></channel></rss>",
   },
+  // Synthetic version labels (1.4.2 / 1.4.3): a shape fixture, not a live feed snapshot.
   {
     id: "rss-multi-item-channel-semver",
     plane: "plane1",

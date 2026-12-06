@@ -1,0 +1,1287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>bun.com</title>
+  <link>https://bun.com</link>
+  <description>A fast all-in-one JavaScript runtime and toolkit</description>
+  <language>en-us</language>
+  <atom:link href="http://bun.com/rss.xml" rel="self" type="application/rss+xml" />
+  <lastBuildDate>Sun, 06 Dec 2026 03:47:59 GMT</lastBuildDate>
+  <pubDate>Sun, 06 Dec 2026 03:47:59 GMT</pubDate>
+  <ttl>60</ttl>
+  <item>
+    <title>Bun v1.4.5</title>
+    <link>https://bun.com/blog/bun-v1.4.5</link>
+    <guid>https://bun.com/blog/bun-v1.4.5</guid>
+    <description>This is a security release. It updates lsquic, c-ares, SQLite, llhttp and BoringSSL.</description>
+    <pubDate>Thu, 19 Nov 2026 07:10:25 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.4.4</title>
+    <link>https://bun.com/blog/bun-v1.4.4</link>
+    <guid>https://bun.com/blog/bun-v1.4.4</guid>
+    <description>Fixes 271 issues, addressing 544 👍. bun fmt, a Prettier-compatible formatter built into Bun that is 3x to 6x faster than oxfmt, bun check is 1.4x to 7.8x faster on large projects, bun install migrates Yarn Berry lockfiles, retries with exponential backoff and closes 133 issues, up to 3.2x faster hoisted installs from a warm cache on Linux, bun pm fetch, bun publish --recursive, packageExtensions, Bun.SQL uses up to 48% less CPU per query, query.cancel(), COPY streams, column name transforms, user-defined functions and update hooks in bun:sqlite, ws rewritten to behave like npm ws on Node.js, ws.pause() and ws.resume() in Bun.serve, a JavaScriptCore upgrade with 54x faster toLocaleString, up to 2.8x faster Headers iteration, up to 2.6x faster response.body streams, extglob and brace ranges in Bun.Glob, a redesigned error overlay in the dev server, and many bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Thu, 22 Oct 2026 00:58:24 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.4.3</title>
+    <link>https://bun.com/blog/bun-v1.4.3</link>
+    <guid>https://bun.com/blog/bun-v1.4.3</guid>
+    <description>Fixes 166 issues, addressing 122 👍. bun check, a TypeScript type checker built into Bun that is 3x to 6.4x faster than tsc 7, --check for bun run, bun build and bun test, 67–89% less idle CPU, Bun.FetchSession, experimental Bun.ModuleGraph, --disallow-code-generation-from-strings, up to 2.7x faster large node:http responses, a JavaScriptCore upgrade with faster JSON.parse, faster rejected-promise handling, CompressionStream compression levels, If-Range support in Bun.serve, bun install skips tarballs it won&#x27;t install, lower bun build memory with many entry points, [hashN] output names, profile-guided bytecode layout and faster startup for --compile --bytecode, and many bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Sat, 10 Oct 2026 03:18:05 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.4.2</title>
+    <link>https://bun.com/blog/bun-v1.4.2</link>
+    <guid>https://bun.com/blog/bun-v1.4.2</guid>
+    <description>This release fixes two regressions impacting Elysia and AsyncLocalStorage, a hang in @discordjs/ws, CMYK JPEG decoding in Bun.Image, a rare JIT crash, and a GC crash on musl.</description>
+    <pubDate>Sat, 05 Sep 2026 05:39:32 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.4.1</title>
+    <link>https://bun.com/blog/bun-v1.4.1</link>
+    <guid>https://bun.com/blog/bun-v1.4.1</guid>
+    <description>Fixes 202 issues, addressing 236 👍. HTTP/2 in Bun.serve, Bun.write() streams Response bodies to disk, self-contained workspace node_modules, bun install --offline and --prefer-offline, WebSocket pause() and resume(), crypto.argon2, tree-shaking through dynamic import(), smarter CommonJS to ESM conversion for default imports, --compile --bytecode when cross-compiling, smaller and faster-starting compiled executables, up to 9x faster Buffer reads and writes, 2x faster AsyncLocalStorage, faster startup, and many bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Fri, 04 Sep 2026 06:47:12 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun 1.4</title>
+    <link>https://bun.com/blog/bun-v1.4</link>
+    <guid>https://bun.com/blog/bun-v1.4</guid>
+    <description>Bun 1.4 rewrites Bun in Rust, ships built-in headless browser automation (Bun.WebView), Bun.Image, Bun.markdown, JSON5, JSONL, Terminal and cron APIs, Node.js 26.3.0 compatibility with 1,517 newly passing tests, parallel test and run, Windows ARM64, and an opt-in global virtual store for up to 7× faster installs.</description>
+    <pubDate>Thu, 20 Aug 2026 00:53:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Rewriting Bun in Rust</title>
+    <link>https://bun.com/blog/bun-in-rust</link>
+    <guid>https://bun.com/blog/bun-in-rust</guid>
+    <description>Why &amp; how we rewrote Bun from Zig to Rust</description>
+    <pubDate>Wed, 08 Jul 2026 16:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.14</title>
+    <link>https://bun.com/blog/bun-v1.3.14</link>
+    <guid>https://bun.com/blog/bun-v1.3.14</guid>
+    <description>Fixes 92 issues (addressing 380 👍). Bun.Image — a built-in image processing API, 7x faster warm installs with the isolated linker&#x27;s global store, experimental HTTP/2 and HTTP/3 clients for fetch(), HTTP/3 (QUIC) in Bun.serve(), rewritten fs.watch() on Linux and macOS, --no-orphans CLI flag, process.execve(), Bun.Terminal on Windows via ConPTY, FreeBSD and Android builds, shared SSL_CTX cache, smaller binaries, and many bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Wed, 13 May 2026 03:19:35 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.13</title>
+    <link>https://bun.com/blog/bun-v1.3.13</link>
+    <guid>https://bun.com/blog/bun-v1.3.13</guid>
+    <description>Fixes 82 issues (addressing 381 👍). bun test --parallel, --isolate, --shard, and --changed, bun install streams tarballs to disk using 17x less memory, source maps use 8x less memory, 5.5x faster gzip with zlib-ng, Range request support in Bun.serve(), SHA3 in node:crypto and WebCrypto, ws+unix:// WebSocket client, and many bugfixes and Node.js compatibility improvements</description>
+    <pubDate>Mon, 20 Apr 2026 07:33:26 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.12</title>
+    <link>https://bun.com/blog/bun-v1.3.12</link>
+    <guid>https://bun.com/blog/bun-v1.3.12</guid>
+    <description>Fixes 120 issues (addressing 219 👍). Render Markdown in the terminal with bun ./file.md, Bun.WebView headless browser automation, in-process Bun.cron() scheduler, async stack traces for native errors, 2.3x faster URLPattern, 2x faster Bun.Glob.scan, cgroup-aware parallelism on Linux, and many bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Thu, 09 Apr 2026 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.11</title>
+    <link>https://bun.com/blog/bun-v1.3.11</link>
+    <guid>https://bun.com/blog/bun-v1.3.11</guid>
+    <description>Fixes 105 issues (addressing 307 👍). 4 MB smaller on Linux. x64 Bun.cron for OS-level cron jobs and expression parsing, Bun.sliceAnsi for ANSI/grapheme-aware string slicing, richer Bun.markdown list metadata; bun test --path-ignore-patterns; native Windows ARM64 .bin shim; dgram UDP fixed on macOS, fs.openSync numeric flags fixed on Windows (unbreaks tar@7), http2 WINDOW_UPDATE fix; bundler --bytecode/barrel/import-attribute fixes; CSS unicode-range/mask/border-radius fixes; Proxy-array crash fixes, CRLF injection fix, bun install hang fixes, and many Node.js compatibility improvements.</description>
+    <pubDate>Wed, 18 Mar 2026 04:16:10 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.10</title>
+    <link>https://bun.com/blog/bun-v1.3.10</link>
+    <guid>https://bun.com/blog/bun-v1.3.10</guid>
+    <description>Fixes 155 issues (addressing 642 👍). New native REPL, --compile --target=browser for self-contained HTML, TC39 standard ES decorators, Windows ARM64 support, barrel import optimization, and a faster event loop. structuredClone up to 25x faster for arrays, Buffer.slice() 1.8x faster, path.parse() up to 7x faster, fewer closures in bundled output, and upgraded JavaScriptCore with 168x faster deep rope string slicing. Fixes Python asyncio-based MCP servers breaking with Bun.spawn(), plus numerous bugfixes across Node.js compatibility, bun install, the bundler, shell, and Windows.</description>
+    <pubDate>Thu, 26 Feb 2026 06:31:59 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.9</title>
+    <link>https://bun.com/blog/bun-v1.3.9</link>
+    <guid>https://bun.com/blog/bun-v1.3.9</guid>
+    <description>Fixes 23 issues (addressing 13 👍). Run multiple scripts in --parallel or --sequential. bun:test mock &amp; spyOn get Symbol.dispose support. ESM bytecode compilation. Faster Bun.markdown. Faster RegExp, String.prototype.trim, String.prototype.startsWith.</description>
+    <pubDate>Sun, 08 Feb 2026 09:01:15 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.8</title>
+    <link>https://bun.com/blog/bun-v1.3.8</link>
+    <guid>https://bun.com/blog/bun-v1.3.8</guid>
+    <description>Fixes 8 issues (addressing 6 👍). Bun.markdown is a builtin CommonMark-compliant Markdown parser written in Zig. Bun&#x27;s bundler gets bun build --metafile-md to write LLM-friendly module graph metadata. Fixes a regression in &#x27;npm install -g bun&#x27; on Windows.</description>
+    <pubDate>Thu, 29 Jan 2026 10:04:52 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.7</title>
+    <link>https://bun.com/blog/bun-v1.3.7</link>
+    <guid>https://bun.com/blog/bun-v1.3.7</guid>
+    <description>Fixes 91 issues (addressing 243 👍). 50% faster `Buffer.from(array)`, 35% faster async/await, 3x faster `array.flat()`, 90% faster `padStart`/`padEnd` via JSC upgrade. New: `Bun.JSON5`, `Bun.JSONL`, `Bun.wrapAnsi()` (33-88x faster than wrap-ansi npm), `--heap-prof-md`, `--cpu-prof-md`, `node:inspector` Profiler API, `replMode` for `Bun.Transpiler`. Fetch now preserves header casing. HTTP/2 fixes for AWS ALB/gRPC/Fauna.</description>
+    <pubDate>Tue, 27 Jan 2026 06:30:58 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.6</title>
+    <link>https://bun.com/blog/bun-v1.3.6</link>
+    <guid>https://bun.com/blog/bun-v1.3.6</guid>
+    <description>Fixes 45 issues (addressing 125 👍). Bun.Archive API for creating &amp; extracting tarballs with gzip compression, Bun.JSONC for parsing JSON with comments, metafile &amp; files options in Bun.build for bundle analysis and virtual files, Response.json() 3.5x faster, 15% faster async/await, 30% faster Promise.race, 20x faster Bun.hash.crc32, faster Buffer.indexOf/includes with SIMD, HTTP/HTTPS proxy support for WebSocket, S3 Requester Pays support, --grep flag for bun test, fake timers now work with @testing-library/react, SQLite updated to 3.51.2, and numerous Node.js compatibility improvements.</description>
+    <pubDate>Tue, 13 Jan 2026 01:12:07 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.5</title>
+    <link>https://bun.com/blog/bun-v1.3.5</link>
+    <guid>https://bun.com/blog/bun-v1.3.5</guid>
+    <description>Fixes 32 issues (addressing 25 👍). Bun.Terminal API, compile-time feature flags, improved Bun.stringWidth accuracy, V8 C++ value type checking APIs, Content-Disposition support for S3 uploads, environment variable expansion in .npmrc quoted values, and numerous bug fixes &amp; node.js compatibility improvements</description>
+    <pubDate>Wed, 17 Dec 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.4</title>
+    <link>https://bun.com/blog/bun-v1.3.4</link>
+    <guid>https://bun.com/blog/bun-v1.3.4</guid>
+    <description>Fixes 194 issues (addressing 412 👍). URLPattern API, Fake Timers for bun:test, Custom Proxy Headers in fetch(),console.log %j format, http.Agent connection pooling fix, Standalone executable config loading changes, SQLite 3.51.1, and numerous bugfixes for bun:test, Node.js compatibility, Windows, Web APIs, bun install, and more</description>
+    <pubDate>Sat, 06 Dec 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun is joining Anthropic</title>
+    <link>https://bun.com/blog/bun-joins-anthropic</link>
+    <guid>https://bun.com/blog/bun-joins-anthropic</guid>
+    <description>Bun has been acquired by Anthropic. Anthropic is betting on Bun as the infrastructure powering Claude Code, Claude Agent SDK, and future AI coding products &amp; tools.</description>
+    <pubDate>Tue, 02 Dec 2025 10:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.3</title>
+    <link>https://bun.com/blog/bun-v1.3.3</link>
+    <guid>https://bun.com/blog/bun-v1.3.3</guid>
+    <description>Fixes 95 issues (addressing 348 👍). CompressionStream and DecompressionStream, Control .env and bunfig.toml loading in standalone executables, `retry` and `repeats` in `bun:test`, --no-env-file, SQLite 3.51.0, Upgraded to Zig 0.15.2, Bugfixes for bundler, bun install, Windows, Node.js compatibility, Web APIs, Bun.serve, networking, Bun.YAML, Bun.Transpiler, Bun.spawn &amp; TypeScript definitions</description>
+    <pubDate>Fri, 21 Nov 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.2</title>
+    <link>https://bun.com/blog/bun-v1.3.2</link>
+    <guid>https://bun.com/blog/bun-v1.3.2</guid>
+    <description>Fixes 287 issues (addressing 324 👍). Hoisted installs restored as default for backward compatibility. CPU profiling with --cpu-prof, faster installs for packages with post-install scripts, bun:test onTestFinished hook, ServerWebSocket subscriptions getter, Alpine 3.22 in Docker images, improved Git dependency resolution, bun list alias, and numerous bug fixes across install, HTTP/HTTPS, N-API, bun test, bun build, and runtime.</description>
+    <pubDate>Sat, 08 Nov 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Vercel now supports the Bun Runtime</title>
+    <link>https://bun.com/blog/vercel-adds-native-bun-support</link>
+    <guid>https://bun.com/blog/vercel-adds-native-bun-support</guid>
+    <description>Deploy and run your applications with Bun&#x27;s fast JavaScript runtime on Vercel Functions, with full access to Bun APIs and improved performance</description>
+    <pubDate>Tue, 28 Oct 2025 15:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.3.1</title>
+    <link>https://bun.com/blog/bun-v1.3.1</link>
+    <guid>https://bun.com/blog/bun-v1.3.1</guid>
+    <description>Fixes 103 issues (addressing 172 👍). 2× faster bun build on macOS for symlink-heavy projects, source maps preserve legal comments, and --format=cjs now inlines import.meta; bun test adds global vi, --pass-with-no-tests, and --only-failures; .npmrc :email auth support, faster installs when no peer deps, selective hoisting for isolated installs (publicHoistPattern/hoistPattern), and fs/promises FileHandle.readLines(); numerous bundler/transpiler fixes (external sourcemaps in Bun.build({ compile:true }), --bytecode with import.meta, Windows react-jsxdev); reliability fixes across install/pm/pack, bunx, Node.js compatibility improvements, and numerous bug fixes.</description>
+    <pubDate>Wed, 22 Oct 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun 1.3</title>
+    <link>https://bun.com/blog/bun-v1.3</link>
+    <guid>https://bun.com/blog/bun-v1.3</guid>
+    <description>Bun 1.3 introduces zero-config frontend development, unified SQL API, built-in Redis client, security enhancements, package catalogs, async stack traces, VS Code test integration, and Node.js compatibility improvements.</description>
+    <pubDate>Fri, 10 Oct 2025 20:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.23</title>
+    <link>https://bun.com/blog/bun-v1.2.23</link>
+    <guid>https://bun.com/blog/bun-v1.2.23</guid>
+    <description>Fixes 119 issues (addressing 412 👍). pnpm-lock.yaml migration for seamless switching from pnpm to bun install, Redis Pub/Sub support, concurrent test execution with configurable parallelism, platform-specific dependency filtering with --cpu and --os flags, system CA certificates support with --use-system-ca, Windows code signing for compiled executables, JSX configuration improvements in Bun.build, sql.array helper for parameterized arrays, randomized test ordering, stricter CI test defaults, process.report.getReport() on Windows, and numerous Node.js compatibility improvements including http, dns, worker_threads, crypto, http2, net, and tty modules.</description>
+    <pubDate>Sun, 28 Sep 2025 10:11:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.22</title>
+    <link>https://bun.com/blog/bun-v1.2.22</link>
+    <guid>https://bun.com/blog/bun-v1.2.22</guid>
+    <description>Fixes 144 issues (addressing 257 👍). Async stack traces for better debugging, RFC 6455 compliant WebSocket client subprotocol negotiation, MySQL adapter improvements including affectedRows and lastInsertRowid support, JSX side effects preservation during bundling, event loop delay monitoring with perf_hooks, HTTP server idle connection management, --workspaces in bun run, function name removal during minification, and numerous Node.js compatibility fixes including child_process.spawnSync, socket.write with Uint8Array, crypto.verify RSA defaults, N-API improvements, HTMLRewriter error handling, fetch decompression fixes, Bun.SQL, and Bun.$ improvements.</description>
+    <pubDate>Sun, 14 Sep 2025 22:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Behind The Scenes of Bun Install</title>
+    <link>https://bun.com/blog/behind-the-scenes-of-bun-install</link>
+    <guid>https://bun.com/blog/behind-the-scenes-of-bun-install</guid>
+    <description>Learn how Bun is able to cut install times by up to 25×. Bun skips Node.js&#x27;s overhead with direct system calls, cache-friendly data layouts, OS-level copy-on-write, and full-core parallelism.</description>
+    <pubDate>Wed, 10 Sep 2025 15:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.21</title>
+    <link>https://bun.com/blog/bun-v1.2.21</link>
+    <guid>https://bun.com/blog/bun-v1.2.21</guid>
+    <description>Fixes 69 issues (addressing 204 👍). Bun.SQL now supports MySQL and SQLite, alongside PostgreSQL. Native YAML support. 500x faster postMessage(string). Bun.build() compile API, with cross-platform targets. Reduced idle CPU usage. Bun.stripANSI for SIMD-accelerated ANSI escape removal. bunx --package flag support. customizable User-Agent headers. Windows executable metadata embedding. and extensive Node.js compatibility improvements</description>
+    <pubDate>Mon, 25 Aug 2025 22:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>500x faster postMessage(string)</title>
+    <link>https://bun.com/blog/how-we-made-postMessage-string-500x-faster</link>
+    <guid>https://bun.com/blog/how-we-made-postMessage-string-500x-faster</guid>
+    <description>Zero-copy postMessage(string)</description>
+    <pubDate>Wed, 20 Aug 2025 22:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.20</title>
+    <link>https://bun.com/blog/bun-v1.2.20</link>
+    <guid>https://bun.com/blog/bun-v1.2.20</guid>
+    <description>Fixes 141 issues (addressing 429 👍). Reduced idle CPU usage. Improved `bun:test` diffing. Automatic `ETag` and `If-None-Match` in static routes for `Bun.serve`. 40x faster `AbortSignal.timeout`. Windows long path support. `WebAssembly.compileStreaming` and `WebAssembly.instantiateStreaming`. Many, many reliability improvements.</description>
+    <pubDate>Sun, 10 Aug 2025 10:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.19</title>
+    <link>https://bun.com/blog/bun-v1.2.19</link>
+    <guid>https://bun.com/blog/bun-v1.2.19</guid>
+    <description>Fixes 163 issues (addressing 1,043 👍). Introduces `bun install --linker=isolated` for pnpm-style isolated node_modules, `bun why` for dependency tree understanding, `bun pm pkg` commands for package.json management, enhanced `node:fs.glob()` with array patterns and exclude options, `node:module.SourceMap` class and `findSourceMap()`, smarter `@types/bun` with automatic Node.js compatibility detection, plus numerous Node.js compatibility improvements, runtime bugfixes, bundler enhancements, and bun install optimizations.</description>
+    <pubDate>Sat, 19 Jul 2025 10:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.18</title>
+    <link>https://bun.com/blog/bun-v1.2.18</link>
+    <guid>https://bun.com/blog/bun-v1.2.18</guid>
+    <description>Fixes 52 issues (addressing 112 👍). ReadableStream text(), json(), bytes(), blob(), WebSocket client compression with `permessage-deflate`, `bun pm version`, reduced memory usage for large `fetch()` and `S3` uploads, faster `napi_create_buffer`, faster sliced string handling in native addons, `fs.glob` now matches directories by default, `net.createConnection()` now validates `options.host`, `http.ClientRequest#flushHeaders` now correctly sends the request body, `net.connect` `keepAlive` and `keepAliveInitialDelay` options are now correctly handled, `fs.watchFile` emits `stop` on next tick, `net.Server` handles promise rejections in connection listeners, `net.connect` throws `ERR_INVALID_IP_ADDRESS` for non-string lookup results, `fs.watchFile` now ignores access time, `bun:sqlite` updated to SQLite 3.50.2, Bun now reports as Node.js v24.3.0, `bun test` now fails when no tests match a filter, `bun install` is faster for packages using `node-gyp`, `Math.sumPrecise` is now available, Node.js compatibility improvements.</description>
+    <pubDate>Thu, 03 Jul 2025 10:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.17</title>
+    <link>https://bun.com/blog/bun-v1.2.17</link>
+    <guid>https://bun.com/blog/bun-v1.2.17</guid>
+    <description>Fixes 50 issues (addressing 80 👍), and adds +24 passing Node.js tests. Ahead-of-time bundling for HTML imports, more reliable Bun Shell, `setTimeout` and `setImmediate` use 8-15% less memory, `columnTypes` &amp; `declaredTypes` in `bun:sqlite`, `bun info` is the new `bun pm view`, Node.js compatibility improvements to `child_process.fork`, `fs.glob` options are now optional, `tls.getCACertificates()` is now implemented, `bun init` generates `CLAUDE.md` when claude code is installed, and more.</description>
+    <pubDate>Sat, 21 Jun 2025 22:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.16</title>
+    <link>https://bun.com/blog/bun-v1.2.16</link>
+    <guid>https://bun.com/blog/bun-v1.2.16</guid>
+    <description>Fixes 73 issues (addressing 124 👍), and adds +119 passing Node.js tests. Serve files with `Bun.serve` through `routes`, `install.linkWorkspacePackages` option in `bunfig.toml`, `bun outdated` support for catalogs, `Bun.hash.rapidhash`, `node:net` compatibility, `vm.SyntheticModule` support, `HTTPParser` binding, and memory leak fixes.</description>
+    <pubDate>Wed, 11 Jun 2025 22:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.15</title>
+    <link>https://bun.com/blog/bun-v1.2.15</link>
+    <guid>https://bun.com/blog/bun-v1.2.15</guid>
+    <description>Fixes 11 issues (addressing 261 👍). bun audit scans dependencies for security vulnerabilities, bun pm view shows package metadata from npm. bun init adds a Cursor rule to use Bun instead of Node.js/Vite/npm/pnpm, `node:vm SourceTextModule` and `node:perf_hooks createHistogram` are now implemented.</description>
+    <pubDate>Wed, 28 May 2025 17:07:10 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.14</title>
+    <link>https://bun.com/blog/bun-v1.2.14</link>
+    <guid>https://bun.com/blog/bun-v1.2.14</guid>
+    <description>Fixes 39 issues (addressing 179 👍). Adds support for catalogs in bun install, --react flag for bun init, improved HTTP routing with method-specific routes, better TypeScript default module settings, fixes a HTTPS proxy issue impacting Codex, and several Node.js compatibility improvements including worker_threads reliability enhancements and http2 server improvements.</description>
+    <pubDate>Wed, 21 May 2025 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.13</title>
+    <link>https://bun.com/blog/bun-v1.2.13</link>
+    <guid>https://bun.com/blog/bun-v1.2.13</guid>
+    <description>Fixes 17 bugs (addressing 28 👍, adding +28 passing Node.js tests). Improved --hot stability and Node.js compatibility. Better `node:worker_threads` support, environment data, reduced memory usage for child_process IPC and worker_threads. Fixes BOM handling in `.npmrc` files. Fixes hot reloading on older versions of chrome</description>
+    <pubDate>Fri, 09 May 2025 05:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.12</title>
+    <link>https://bun.com/blog/bun-v1.2.12</link>
+    <guid>https://bun.com/blog/bun-v1.2.12</guid>
+    <description>Stream browser console logs to your terminal, dev server uses less memory. Node.js compatibility improvements for timers, vm, net, http, and bugfixes for TextDecoder, hot reloading reliability bugfixes</description>
+    <pubDate>Sun, 04 May 2025 05:02:21 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.11</title>
+    <link>https://bun.com/blog/bun-v1.2.11</link>
+    <guid>https://bun.com/blog/bun-v1.2.11</guid>
+    <description>Fixes 62 bugs (addressing 77 👍). `process.ref` and `process.unref`, `util.parseArgs` negative options, `BUN_INSPECT_PRELOAD`, Highway SIMD, Node.js compatibility improvements for `node:http`, `node:https`, `node:tls`, and `node:readline`</description>
+    <pubDate>Tue, 29 Apr 2025 02:39:42 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.10</title>
+    <link>https://bun.com/blog/bun-v1.2.10</link>
+    <guid>https://bun.com/blog/bun-v1.2.10</guid>
+    <description>Fixes 33 bugs (addressing 33 👍). setImmediate gets faster. Reliability improvements for filesystem operations. Fixes test.failing with done callbacks. Fixes default idle timeout in Redis client. Fixes importing from &#x27;bun&#x27; module with bytecode compilation. Default Docker image updated to Debian Bookworm.</description>
+    <pubDate>Thu, 17 Apr 2025 05:02:21 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.9</title>
+    <link>https://bun.com/blog/bun-v1.2.9</link>
+    <guid>https://bun.com/blog/bun-v1.2.9</guid>
+    <description>Fixes 48 bugs (addressing 116 👍). Bun.redis is a builtin Redis client for Bun. `ListObjectsV2` support in `Bun.S3Client`, more `libuv` symbols, `require.extensions` &amp; require.resolve paths, bugfixes in `node:http`, `AsyncLocalStorage`, and `node:crypto`. Shell reliability improvements.</description>
+    <pubDate>Wed, 09 Apr 2025 03:04:26 GMT</pubDate>
+  </item>
+<item>
+    <title>Debugging JavaScript Memory Leaks</title>
+    <link>https://bun.com/blog/debugging-memory-leaks</link>
+    <guid>https://bun.com/blog/debugging-memory-leaks</guid>
+    <description>Use v8 heap snapshot API + Chrome DevTools to compare heap snapshots</description>
+    <pubDate>Wed, 02 Apr 2025 15:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.8</title>
+    <link>https://bun.com/blog/bun-v1.2.8</link>
+    <guid>https://bun.com/blog/bun-v1.2.8</guid>
+    <description>Fixes 18 bugs (addressing 18 👍). napi improvements make node-sdl 100x faster. Headers.get() is 2x faster. Several node:http bugfixes. node:fs improvements. `bun install --frozen-lockfile` now works with `overrides`. `bun pack` now handles directory-specific pattern exclusion.</description>
+    <pubDate>Mon, 31 Mar 2025 08:46:20 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.7</title>
+    <link>https://bun.com/blog/bun-v1.2.7</link>
+    <guid>https://bun.com/blog/bun-v1.2.7</guid>
+    <description>Fixes 35 bugs (addressing 219 👍). Bun.CookieMap is a Map-like API for getting &amp; setting cookies. Bun&#x27;s TypeScript type declarations have been rewritten to eliminate conflicts with Node.js and DOM type definitions. Several bugfixes for node:http, node:crypto, and node:vm.</description>
+    <pubDate>Thu, 27 Mar 2025 08:51:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.6</title>
+    <link>https://bun.com/blog/bun-v1.2.6</link>
+    <guid>https://bun.com/blog/bun-v1.2.6</guid>
+    <description>Fixes 74 bugs (addressing 36 👍). Faster, more compatible node:crypto. `timeout` option in Bun.spawn. Support for `module.children` in `node:module`. Connect to PostgreSQL via unix sockets with `Bun.SQL`. Dev Server stability improvements. vm.compileFunction. Initial support for node:test. Faster Express &amp; Fastify.</description>
+    <pubDate>Tue, 25 Mar 2025 07:46:20 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.5</title>
+    <link>https://bun.com/blog/bun-v1.2.5</link>
+    <guid>https://bun.com/blog/bun-v1.2.5</guid>
+    <description>Fixes 75 bugs (addressing 162 👍), and adds +69 passing Node.js tests. Improvements to the frontend dev server, CSS modules support, a full rewrite of Node-API, faster `Sign`, `Verify`, `Hash`, `Hmac` from `node:crypto`, and bug fixes for `node:net` and Bun&#x27;s bundler</description>
+    <pubDate>Tue, 11 Mar 2025 08:51:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.4</title>
+    <link>https://bun.com/blog/bun-v1.2.4</link>
+    <guid>https://bun.com/blog/bun-v1.2.4</guid>
+    <description>Up to 60% faster Bun.build on macOS, codesigning support for single-file executables on macOS, dev server stability improvements, fixes a regression from v1.2.3 affecting Hono, fixes up/down buttons in `bun init` on Windows, and improves Node.js compatibility</description>
+    <pubDate>Wed, 26 Feb 2025 08:51:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.3</title>
+    <link>https://bun.com/blog/bun-v1.2.3</link>
+    <guid>https://bun.com/blog/bun-v1.2.3</guid>
+    <description>Fixes 128 bugs (addressing 349 👍). Bun gets a full-featured frontend development toolchain with incredibly fast hot reloading and bundling. Built-in routing for Bun.serve() makes it simpler to build web applications. Bun.SQL gets sql.array, sql fragments, sql.file, and many bugfixes. Node.js compatibility improvements for Buffer &amp; Node-API (napi).</description>
+    <pubDate>Sat, 22 Feb 2025 02:51:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.2</title>
+    <link>https://bun.com/blog/bun-v1.2.2</link>
+    <guid>https://bun.com/blog/bun-v1.2.2</guid>
+    <description>Fixes 38 bugs (addressing 129 👍). JavaScript idle memory usage drops by 10–30%. Fixes regression impacting vite build. Reliability improvements to Bun.SQL, Bun.S3Client, Bun&#x27;s CSS parser. Node.js compatibility improvements: fs.glob, fs.globSync, fs.promises.glob, bugfixes for fs.Dir, fs.accessSync, node:http WebSocket exports</description>
+    <pubDate>Sat, 01 Feb 2025 05:07:32 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.2.1</title>
+    <link>https://bun.com/blog/bun-v1.2.1</link>
+    <guid>https://bun.com/blog/bun-v1.2.1</guid>
+    <description>Fixes 32 bugs. S3 storage class support, X25519 support in crypto.generateKeyPair. fs.stat uses less memory. node:fs, node:child_process, and node:process compatibility improvements. CSS parser bugfixes. Zero-filled buffers with `--zero-fill-buffers` flag. Indented inline snapshots in bun test. Improved: String GC Reporting Accuracy. Fixed memory leaks in Bun.serve(), Bun.pathToFileURL, and with some strings. Disable minification in HTML imports.</description>
+    <pubDate>Mon, 27 Jan 2025 15:35:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun 1.2</title>
+    <link>https://bun.com/blog/bun-v1.2</link>
+    <guid>https://bun.com/blog/bun-v1.2</guid>
+    <description>Built-in Postgres client with Bun.sql, built-in S3 object support with Bun.s3, a new text-based lockfile: bun.lock, Express is 3x faster, and a major update on Node.js compatibility.</description>
+    <pubDate>Wed, 22 Jan 2025 16:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.45</title>
+    <link>https://bun.com/blog/bun-v1.1.45</link>
+    <guid>https://bun.com/blog/bun-v1.1.45</guid>
+    <description>Fixes 13 bugs (addressing 50 👍) 82% of the &#x27;streams&#x27; module tests from Node.js&#x27; test suite now pass in Bun. node:crypto now implements diffieHellman, getCipherInfo, and X509Certificate. The checkServerIdentity object now matches Node.js&#x27; format. Bugfixes in Bun&#x27;s fs.mkdirSync method, importing with query string</description>
+    <pubDate>Fri, 17 Jan 2025 15:35:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.44</title>
+    <link>https://bun.com/blog/bun-v1.1.44</link>
+    <guid>https://bun.com/blog/bun-v1.1.44</guid>
+    <description>Fixes 43 bugs. &gt; 90% of the &#x27;dns&#x27; module tests from Node.js&#x27; test suite now pass in Bun. You can now build frontend applications on-demand in Bun.serve(). Adds xxHash support to Bun.hash(). Adds support for reading bun.lock using import. Adds --no-install flag to bunx. Improves console.warn output. Fixes bugs in Bun&#x27;s S3 client, HTMLRewriter, and node:fs compatibility improvements, and more.</description>
+    <pubDate>Thu, 16 Jan 2025 14:01:24 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.43</title>
+    <link>https://bun.com/blog/bun-v1.1.43</link>
+    <guid>https://bun.com/blog/bun-v1.1.43</guid>
+    <description>Bun v1.1.43 introduces 1st-class S3 support, HTML bundling, bun install --filter, V8 heap snapshots, bun install --lockfile-only, bun add --peer, 100% of `node:path` module Node.js test pass, 98% of `node:zlib` tests pass, Bun.file(path).stat(), Bun.file(path).delete(), along with many reliability improvements and bugfixes.</description>
+    <pubDate>Wed, 08 Jan 2025 16:29:43 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.42</title>
+    <link>https://bun.com/blog/bun-v1.1.42</link>
+    <guid>https://bun.com/blog/bun-v1.1.42</guid>
+    <description>Fixes 1 regression from Bun v1.1.41 involving &#x27;use strict&#x27; in empty files that impacted Prisma</description>
+    <pubDate>Sat, 21 Dec 2024 13:57:57 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.41</title>
+    <link>https://bun.com/blog/bun-v1.1.41</link>
+    <guid>https://bun.com/blog/bun-v1.1.41</guid>
+    <description>Fixes 12 bugs (addressing 196 👍). JSDOM &amp; happy-dom work more reliably due to node:vm compatibility improvements. Single-file executables on Windows now support custom icons and hiding the console. throw: true in Bun.build throws an error instead of returning errors. bun install gets the --omit=dev|optional|peer options and in .npmrc. A hoisting edgecase in bun install is fixed</description>
+    <pubDate>Fri, 20 Dec 2024 13:57:57 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.40</title>
+    <link>https://bun.com/blog/bun-v1.1.40</link>
+    <guid>https://bun.com/blog/bun-v1.1.40</guid>
+    <description>Fixes 14 bugs. Adds `install.saveTextLockfile` option in bunfig.toml to make the text lockfile format the default. Fixes a bug in package-lock.json migration when manually changing npm URLs to git URLs. Fixes a regression in process.on from Bun v1.1.39. Fixes an issue with BigInt in napi APIs impacting DuckDB. Improves reliability of installing git/github dependencies in bun install. Upgrades WebKit with security &amp; reliability improvements.</description>
+    <pubDate>Wed, 18 Dec 2024 05:51:42 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun's new text-based lockfile</title>
+    <link>https://bun.com/blog/bun-lock-text-lockfile</link>
+    <guid>https://bun.com/blog/bun-lock-text-lockfile</guid>
+    <description>We&#x27;re introducing a new text-based lockfile format for bun install. It&#x27;s GitHub &amp; git-friendly, and makes it easier for teams to migrate from npm, yarn, and pnpm to bun install</description>
+    <pubDate>Tue, 17 Dec 2024 11:28:30 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.39</title>
+    <link>https://bun.com/blog/bun-v1.1.39</link>
+    <guid>https://bun.com/blog/bun-v1.1.39</guid>
+    <description>Fixes 61 bugs (addressing 99 👍). bun.lock is bun&#x27;s new text-based lockfile. Cached bun install gets 30% faster. fetch() request body streams. 100% of string_decoder, punycode and querystring Node.js tests pass. Native plugin API for Bun.build() and Rust crate. Implemented expect().toMatchInlineSnapshot(). More accurate heap snapshots. WebSocket server memory reduction. WebKit Upgrade with Error.isError, faster String.prototype.at.</description>
+    <pubDate>Tue, 17 Dec 2024 11:19:14 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.38</title>
+    <link>https://bun.com/blog/bun-v1.1.38</link>
+    <guid>https://bun.com/blog/bun-v1.1.38</guid>
+    <description>Fixes 7 bugs (addressing 14 👍). Fixes debugger bug causing Bun to hang in VSCode terminal. Fixes crash in `postgres` npm package. Fixes TypeScript minification bug, console.log improvements, updated SQLite and c-ares. Adds `reusePort` option to `Bun.listen` and `node:net`, and fixes a bug in `Bun.FileSystemRouter.reload()`. Fixes rare crash in `fetch()`. Fixes assertion failure when re-assigning global modules in `--print` or `--eval`</description>
+    <pubDate>Fri, 29 Nov 2024 08:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.37</title>
+    <link>https://bun.com/blog/bun-v1.1.37</link>
+    <guid>https://bun.com/blog/bun-v1.1.37</guid>
+    <description>Fixes 62 bugs (addressing 109 👍). Realtime error reporting &amp; test runner in VSCode, self-referencing `import` &amp; `require`, package.json `config` environment variables, improved CSS parser errors, fixes for a Prisma memory leak, a `bun install` regression, `expect.toMatchSnapshot` quote escaping, `node:net` regression impacting `http2-wrapper`, and several other bugfixes and improvements.</description>
+    <pubDate>Tue, 26 Nov 2024 00:58:38 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.35</title>
+    <link>https://bun.com/blog/bun-v1.1.35</link>
+    <guid>https://bun.com/blog/bun-v1.1.35</guid>
+    <description>Fixes 46 bugs (addressing 570 👍). Musl LibC support, JUnit XML test output, 6 MB binary size reduction, `Worker` `preload` option, faster `fs.readFile` for small files, deep equality support for `Headers` and `URLSearchParams`, `node:net` compatibility improvements, unicode import bugfixes, several `bun install` fixes</description>
+    <pubDate>Tue, 19 Nov 2024 10:54:31 GMT</pubDate>
+  </item>
+<item>
+    <title>How Bun supports V8 APIs without using V8 (part 2)</title>
+    <link>https://bun.com/blog/how-bun-supports-v8-apis-without-using-v8-part-2</link>
+    <guid>https://bun.com/blog/how-bun-supports-v8-apis-without-using-v8-part-2</guid>
+    <description>Rearranging JavaScriptCore types to match V8 code&#x27;s assumptions</description>
+    <pubDate>Tue, 05 Nov 2024 07:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.34</title>
+    <link>https://bun.com/blog/bun-v1.1.34</link>
+    <guid>https://bun.com/blog/bun-v1.1.34</guid>
+    <description>Fixes 64 bugs (addressing 62 👍). `Bun.randomUUIDv7`, reduced memory usage for long-running processes, `napi_type_tag_object` and `napi_check_object_type_tag`, redacted secrets from config logs, `ReadableStream` and HTTP/1.1 spec fixes, several `bun install` and Node.js compatibility improvements</description>
+    <pubDate>Sat, 02 Nov 2024 05:09:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.33</title>
+    <link>https://bun.com/blog/bun-v1.1.33</link>
+    <guid>https://bun.com/blog/bun-v1.1.33</guid>
+    <description>Fixes 8 bugs. Fixes JSX symbol collisions with imports, fixes a `bun install` slowdown, skips optional dependency, fixes optional dependency postinstall failures, and fixes an assertion failure in the CSS parser.</description>
+    <pubDate>Thu, 24 Oct 2024 00:40:17 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.32</title>
+    <link>https://bun.com/blog/bun-v1.1.32</link>
+    <guid>https://bun.com/blog/bun-v1.1.32</guid>
+    <description>Fixes 7 bugs and adds crypto.hash() in node:crypto. Warnings in Next.js 15 are fixed. A regression in ESM &lt;&gt; CJS interop impacting Vite config objects is fixed. A crash in Bun.serve() when passing invalid TLS certificates at start is fixed.</description>
+    <pubDate>Mon, 21 Oct 2024 20:25:58 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.31</title>
+    <link>https://bun.com/blog/bun-v1.1.31</link>
+    <guid>https://bun.com/blog/bun-v1.1.31</guid>
+    <description>Fixes 41 bugs (addressing 595 👍). node:http2 server and gRPC server support, ca and cafile support in bun install, Bun.inspect.table, bun build --drop, iterable SQLite queries, iterator helpers, Promise.try, Buffer.copyBytesFrom, and several Node.js compatibility improvements and bugfixes.</description>
+    <pubDate>Fri, 18 Oct 2024 03:55:06 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.30</title>
+    <link>https://bun.com/blog/bun-v1.1.30</link>
+    <guid>https://bun.com/blog/bun-v1.1.30</guid>
+    <description>Fixes 57 bugs (addressing 150 👍) Bun&#x27;s CSS bundler is here (and very experimental). `bun publish` is a drop-in replacement for `npm publish`. `bun build --bytecode` compiles to bytecode leading to 2x faster start time. Bun.color() formats and normalizes colors. `bun pm whoami` prints your npm username. bun install reads $HOME/.npmrc. bun build --format=cjs outputs CommonJS modules. bun build --target=node now supports Node.js native addons. 30x faster crypto.privateEncrypt() &amp; crypto.publicDecrypt(). Zombie process killer in bun test. --banner and --footer options in bun build. Bun.serve().stop() returns a promise. CryptoHasher now supports HMAC. Bugfixes for node:zlib, node:module, and node:buffer. Lots more bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Tue, 08 Oct 2024 10:33:19 GMT</pubDate>
+  </item>
+<item>
+    <title>How Bun supports V8 APIs without using V8 (part 1)</title>
+    <link>https://bun.com/blog/how-bun-supports-v8-apis-without-using-v8-part-1</link>
+    <guid>https://bun.com/blog/how-bun-supports-v8-apis-without-using-v8-part-1</guid>
+    <description>Bun is built on JavaScriptCore, not V8. Here&#x27;s how we&#x27;re implementing V8&#x27;s C++ API on top of it.</description>
+    <pubDate>Mon, 30 Sep 2024 07:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.29</title>
+    <link>https://bun.com/blog/bun-v1.1.29</link>
+    <guid>https://bun.com/blog/bun-v1.1.29</guid>
+    <description>Fixes 21 bugs (addressing 22 👍). Fixes issue with proxying requests with axios. N-API (napi) support in compiled C. Faster typed arrays in `bun:ffi` with &#x27;buffer&#x27; type. Fixes issue with bundling imported .wasm files in `bun build`. Fixes regression with `bun build` from v1.1.28. Fixes snapshot regression in `bun test`. Fixes bug with argument validation in `Bun.build` plugins.</description>
+    <pubDate>Fri, 20 Sep 2024 08:54:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.28</title>
+    <link>https://bun.com/blog/bun-v1.1.28</link>
+    <guid>https://bun.com/blog/bun-v1.1.28</guid>
+    <description>This release fixes 40 bugs (addressing 51 👍). Compile &amp; run C from JavaScript. 30x faster path.resolve. Named pipes on Windows. Several Node.js compatibility improvements and bugfixes.</description>
+    <pubDate>Wed, 18 Sep 2024 14:36:14 GMT</pubDate>
+  </item>
+<item>
+    <title>Compile and run C in JavaScript</title>
+    <link>https://bun.com/blog/compile-and-run-c-in-js</link>
+    <guid>https://bun.com/blog/compile-and-run-c-in-js</guid>
+    <description>Bun now supports compiling and running C from JavaScript to make using systems libraries easier.</description>
+    <pubDate>Wed, 18 Sep 2024 14:36:14 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.27</title>
+    <link>https://bun.com/blog/bun-v1.1.27</link>
+    <guid>https://bun.com/blog/bun-v1.1.27</guid>
+    <description>Fixes 130 bugs (addressing 250 👍). `bun pm pack`, faster `node:zlib`. Static routes in Bun.serve(). ReadableStream support in response.clone() &amp; request.clone(). Per-request timeouts. Cancel method in ReadableStream is called. `bun run` handles CTRL + C better. Faster buffered streams. `bun outdated` package filtering. Watch arbtirary file types in --hot and --watch. Fixes to proxies on Windows. Several Node.js compatibility improvements.</description>
+    <pubDate>Sat, 07 Sep 2024 10:33:38 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.26</title>
+    <link>https://bun.com/blog/bun-v1.1.26</link>
+    <guid>https://bun.com/blog/bun-v1.1.26</guid>
+    <description>Fixes 9 bugs (addressing 652 👍). `bun outdated` shows outdated dependencies. Bun.serve() gets a new `idleTimeout` option and `subscriberCount(topic: string)` for a count of websocket clients subscribed to a topic. `test.only` in bun:test now skips tests before and after instead of only after. expect.assertions(n) in async functionn is fixed. &quot;use strict&quot; in CommonJS modules is now preserved. Plus, more node.js compatibility improvements and bug fixes.</description>
+    <pubDate>Sat, 24 Aug 2024 07:24:26 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.25</title>
+    <link>https://bun.com/blog/bun-v1.1.25</link>
+    <guid>https://bun.com/blog/bun-v1.1.25</guid>
+    <description>Fixes 42 bugs (addressing 470 👍). Support for `node:cluster` and V8&#x27;s C++ API. Faster WebAssembly on Windows with OMGJIT. 5x faster S3 uploads with @aws-sdk/client-s3, Worker in standalone executables, and more Node.js compatibility improvements and bug fixes.</description>
+    <pubDate>Wed, 21 Aug 2024 05:25:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.23</title>
+    <link>https://bun.com/blog/bun-v1.1.23</link>
+    <guid>https://bun.com/blog/bun-v1.1.23</guid>
+    <description>Support for `TextEncoderStream` and `TextDecoderStream`, 50% faster `console.log(string)`, support for `Float16Array`, Node.js&lt;&gt;Bun IPC on Windows, truncate large arrays in `console.log()`, and many more bug fixes and Node.js compatibility improvements.</description>
+    <pubDate>Wed, 14 Aug 2024 00:02:32 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.22</title>
+    <link>https://bun.com/blog/bun-v1.1.22</link>
+    <guid>https://bun.com/blog/bun-v1.1.22</guid>
+    <description>Fixes 79 bugs (addressing 93 👍). Express is now 3x faster in Bun, ES modules load faster on Windows, 10% faster Bun.serve() at POST requests, source maps in `bun build --compile`. Memory usage reductions to `--hot`, Bun.serve(), and imports. `Uint8Array.toBase64()`, `Uint8Array.toHex()`, and lots of Node.js compatibiltiy improvements and bugfixes.</description>
+    <pubDate>Wed, 07 Aug 2024 22:01:19 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.21</title>
+    <link>https://bun.com/blog/bun-v1.1.21</link>
+    <guid>https://bun.com/blog/bun-v1.1.21</guid>
+    <description>Fixes 72 bugs (addressing 63 👍). 30% faster fetch() decompression, New --fetch-preconnect flag, improved Remix support, Bun gets 4 MB smaller on Linux, bundle packages excluding dependencies, many bundler fixes and node compatibility improvements.</description>
+    <pubDate>Sat, 27 Jul 2024 06:43:53 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.19</title>
+    <link>https://bun.com/blog/bun-v1.1.19</link>
+    <guid>https://bun.com/blog/bun-v1.1.19</guid>
+    <description>Fixes 54 bugs (addressing 248 👍). JavaScript gets faster on Windows. Raspberry Pi 4 support returns. `_auth` support in `.npmrc`. `bun install` preserves package.json indentation. `aws-cdk-lib` support. Memory leak fixes in `new Response(request)` and `fs.readdir`. Several reliability improvements. Statically linked UCRT on Windows.</description>
+    <pubDate>Fri, 12 Jul 2024 21:47:25 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.18</title>
+    <link>https://bun.com/blog/bun-v1.1.18</link>
+    <guid>https://bun.com/blog/bun-v1.1.18</guid>
+    <description>Fixes 55 bugs (addressing 493 👍). Support for npmrc. Improved constant folding &amp; enum inlining. Improved console.log output for functions. Fixes patching dependencies in workspaces. Fixes several bugs in `bun install` when linking binaries. Fixes a crash in `dns.lookup`, and normalizes DNS errors to better match Node. Fixes an assertion failure in `Bun.escapeHTML`. Upgrades JavaScriptCore.</description>
+    <pubDate>Wed, 03 Jul 2024 23:28:26 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.17</title>
+    <link>https://bun.com/blog/bun-v1.1.17</link>
+    <guid>https://bun.com/blog/bun-v1.1.17</guid>
+    <description>Fixes 4 bugs. Fixes a crash in bun repl. Makes fs.readdirSync 5% faster on macOS in small directories. Fixes &quot;ws&quot; module not calling the callback in &quot;send&quot; method. Fixes a crash when reading a corrupted lockfile in bun install. Makes macOS event loop a smidge faster.</description>
+    <pubDate>Tue, 25 Jun 2024 03:37:20 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.16</title>
+    <link>https://bun.com/blog/bun-v1.1.16</link>
+    <guid>https://bun.com/blog/bun-v1.1.16</guid>
+    <description>Fixes 41 bugs (addressing 221 👍). lcov code coverage reports in bun test, Install dependencies from private git repositories including Gitlab and Bitbucket. `Buffer.from(string, &quot;base64&quot;)` gets 6x - 30x faster on large input. Bug fixes to `bun patch`, `bun install`, N-AIi addons, transpiler bugfixes and Node.js compatibility improvements.</description>
+    <pubDate>Sun, 23 Jun 2024 02:34:19 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.14</title>
+    <link>https://bun.com/blog/bun-v1.1.14</link>
+    <guid>https://bun.com/blog/bun-v1.1.14</guid>
+    <description>Fixes 63 bugs (addressing 519 👍). Patch node_modules with bun patch. ORM-less object mapping in bun:sqlite. Log fetch() calls as curl commands. Node.js compatibility improvements. bun install bugfixes, bun:sqlite bugfixes, WebSocket fixes, Windows bugfixes</description>
+    <pubDate>Wed, 19 Jun 2024 08:02:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.13</title>
+    <link>https://bun.com/blog/bun-v1.1.13</link>
+    <guid>https://bun.com/blog/bun-v1.1.13</guid>
+    <description>Fixes 97 bugs (addressing 211 👍). Reliability improvements to bun install, WebSocket server, fetch, worker_threads. worker_threads now supports eval. `URL.createObjectURL`, stack trace error location improvements, several `bun install` fixes, and many crashes and bugs fixed.</description>
+    <pubDate>Wed, 05 Jun 2024 08:00:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.11</title>
+    <link>https://bun.com/blog/bun-v1.1.11</link>
+    <guid>https://bun.com/blog/bun-v1.1.11</guid>
+    <description>Fixes 36 bugs (addressing 362 👍). bun update saves dependency updates to package.json. A peer dependencies resolution bug in bun install is fixed. setTimeout gets 5x faster throughput on Linux. Node.js compatibility improvements to fs, zlib, timers, http, dgram and module. Event loop improvements on macOS. Windows reliability improvements.</description>
+    <pubDate>Sat, 01 Jun 2024 08:00:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.10</title>
+    <link>https://bun.com/blog/bun-v1.1.10</link>
+    <guid>https://bun.com/blog/bun-v1.1.10</guid>
+    <description>Fixes 20 bugs. 2x faster uncached bun install on Windows. fetch() uses up to 2.8x less memory. Several bugfixes to bun install, sourcemaps, Windows reliability improvements and Node.js compatibility improvements</description>
+    <pubDate>Fri, 24 May 2024 22:17:59 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.9</title>
+    <link>https://bun.com/blog/bun-v1.1.9</link>
+    <guid>https://bun.com/blog/bun-v1.1.9</guid>
+    <description>Fixes 67 bugs (addressing 150 👍). Fixes to: workspaces in `bun install`, sourcemaps in bun build, IPv6 &amp; VPN connectivity, Loading UNC paths, junctions, symlinks, and pnpm on Windows, `fetch()` gets faster, added `dns.prefetch()` API, `atob()` gets 8x faster, `toString(&#x27;base64url&#x27;)` gets 5x faster, expect().toBeReturned() matcher, Node.js compatibility improvements, Bun Shell fixes, and lots more bugfixes.</description>
+    <pubDate>Wed, 22 May 2024 00:40:48 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.8</title>
+    <link>https://bun.com/blog/bun-v1.1.8</link>
+    <guid>https://bun.com/blog/bun-v1.1.8</guid>
+    <description>Fixes 54 bugs (addressing 184 👍). Support for `process.on(&quot;uncaughtException&quot;)` and `process.on(&quot;unhandledRejection&quot;)`, Brotli support in `node:zlib`, Faster JSON.parse, `[Symbol.dispose]` in Bun APIs, fixes lots of crashes on Windows, and many other bugfixes.</description>
+    <pubDate>Fri, 10 May 2024 11:16:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.7</title>
+    <link>https://bun.com/blog/bun-v1.1.7</link>
+    <guid>https://bun.com/blog/bun-v1.1.7</guid>
+    <description>Fixes 28 bugs (addressing 11 👍). Glob workspace names in bun install. Asymmetric matcher support in expect.extends() equals. bunx --version. Bugfixes to JSX transpilation, sourcemaps, cross-compilation of standalone executables, bun shell, RegExp, Worker on Windows, and Node.js compatibility improvements.</description>
+    <pubDate>Fri, 03 May 2024 14:02:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.6</title>
+    <link>https://bun.com/blog/bun-v1.1.6</link>
+    <guid>https://bun.com/blog/bun-v1.1.6</guid>
+    <description>Fixes 10 bugs (addressing 512 👍). UDP sockets! node:dgram! DataDog and ClickHouseDB! Fixes a bug impacting SvelteKit. Array#sort gets 15% - 135% faster. Fixes a regression in node:http from v1.1.5. Node.js compatibiltiy improvements and bugfixes.</description>
+    <pubDate>Sun, 28 Apr 2024 08:48:12 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.5</title>
+    <link>https://bun.com/blog/bun-v1.1.5</link>
+    <guid>https://bun.com/blog/bun-v1.1.5</guid>
+    <description>Fixes 64 bugs (addressing 101 👍). Cross-compile standalone JavaScript &amp; TypeScript executables to other platforms with bun build --compile. import any file as text via the `type: &#x27;text&#x27;` import attribute. Introduces a new crash reporter. package.json with comments and trailing commas. Fixes a bug where `bun run --filter` exited with 0. Fixes a bug in bun install with file: dependencies. Fixes bugs in `node:tls`, `node:crypto`, `node:readline`, `node:http`, `node:worker_threads`</description>
+    <pubDate>Fri, 26 Apr 2024 23:13:58 GMT</pubDate>
+  </item>
+<item>
+    <title>bun.report is Bun's new crash reporter</title>
+    <link>https://bun.com/blog/bun-report-is-buns-new-crash-reporter</link>
+    <guid>https://bun.com/blog/bun-report-is-buns-new-crash-reporter</guid>
+    <description>How we built an anonymous Zig/C++ crash reporter that doesn&#x27;t require debug symbols to be shipped with the application.</description>
+    <pubDate>Fri, 26 Apr 2024 16:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.4</title>
+    <link>https://bun.com/blog/bun-v1.1.4</link>
+    <guid>https://bun.com/blog/bun-v1.1.4</guid>
+    <description>Fixes 40 bugs (addressing 84 👍 reactions). `bun run --filter &lt;workspace&gt; &lt;script&gt;` lets you run multiple workspace scripts in parallel. Reinstalls get up to 50% faster in bun install. Important reliability fixes to bun install. bun:sqlite supports `using` for resource cleanup and has a few bugfixes. Memory leak impacting Next.js Standalone &amp; Web Streams is fixed. Node.js compatibility improvements to fs and child_process. Fix for &#x27;Connection closed&#x27; in fetch(). A few bugfixes for Bundows.</description>
+    <pubDate>Tue, 16 Apr 2024 18:18:13 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.3</title>
+    <link>https://bun.com/blog/bun-v1.1.3</link>
+    <guid>https://bun.com/blog/bun-v1.1.3</guid>
+    <description>Fixes 5 bugs. bun install gets 50% faster on Windows. A bug that could cause bun install to hang in rare cases has been fixed. A bug where some errors in bun install would not produce a non-zero exit code has been fixed. A bug that could cause specific certain combinations of dependencies to fail to install has been fixed. A bug on Windows where CTRL + C on cmd.exe after exiting bun would not behave as expected has been fixed. A bug where missing permissions on Windows for reading a directory could lead to a crash has been fixed.</description>
+    <pubDate>Mon, 08 Apr 2024 15:48:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.2</title>
+    <link>https://bun.com/blog/bun-v1.1.2</link>
+    <guid>https://bun.com/blog/bun-v1.1.2</guid>
+    <description>Fixes 4 bugs (addressing 44 👍 reactions). EBUSY on Windows in vite dev, next dev, and saving bun.lockb has been fixed. Object cloning gets 6x faster. Bun Shell gets support for seq, yes, basename and dirname. A TypeScript parsing edgecase has been fixed. A bug causing &#x27;unreachable code&#x27; errors has been fixed. fs.watch on Windows has been rewritten to improve performance and reliability.</description>
+    <pubDate>Sat, 06 Apr 2024 00:37:28 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.1.1</title>
+    <link>https://bun.com/blog/bun-v1.1.1</link>
+    <guid>https://bun.com/blog/bun-v1.1.1</guid>
+    <description>Fixes 20 bugs (addressing 60 👍). Add subshell and positional argument support to Bun Shell, fixing an issue with bun install + sharp on Windows. Printed source code in errors no longer fill up your terminal. Upgrades JavaScriptCore, which includes performance improvements to RegExp, typed arrays, String indexOf and String replace. Error objects and JIT&#x27;d function calls use less memory. Fixes several bugs with bun install on Windows. Fixes a bug with Bun.serve() on Windows. Fixes a TOML parser bug impacting escape sequences and windows paths in .toml files</description>
+    <pubDate>Thu, 04 Apr 2024 15:29:30 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun 1.1</title>
+    <link>https://bun.com/blog/bun-v1.1</link>
+    <guid>https://bun.com/blog/bun-v1.1</guid>
+    <description>Bun now supports Windows!</description>
+    <pubDate>Mon, 01 Apr 2024 16:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.36</title>
+    <link>https://bun.com/blog/bun-v1.0.36</link>
+    <guid>https://bun.com/blog/bun-v1.0.36</guid>
+    <description>Fixes 13 bugs. Adds support for `fs.openAsBlob` and `fs.opendir`, fixes edgecase in bun install with multiple `bin` entries in `package.json`, fixes `bun build --target bun` encoding, fixes bug with process.stdin &amp; process.stdout, fixes bug in http2, fixes bug with .env in bun run, fixes various Bun shell bugs and improves Node.js compatibility.</description>
+    <pubDate>Fri, 29 Mar 2024 07:03:02 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.34</title>
+    <link>https://bun.com/blog/bun-v1.0.34</link>
+    <guid>https://bun.com/blog/bun-v1.0.34</guid>
+    <description>Fixes 7 bugs, bunx uses less memory, bun install gets faster on Docker &amp; WSL, a conflicting devDependency hoisting bug is fixed, a cyclical CommonJS &amp; ESM import crash is fixed, cross-mount fs.cp &amp; fs.copyFile get 50% faster on Linux, and reliability improvements for bun install &amp; bun&#x27;s runtime</description>
+    <pubDate>Fri, 22 Mar 2024 12:49:41 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.32</title>
+    <link>https://bun.com/blog/bun-v1.0.32</link>
+    <guid>https://bun.com/blog/bun-v1.0.32</guid>
+    <description>Fixes 13 bugs, including 3 I/O regressions from v1.0.31. Improves Node.js compatibility. &#x27;ws&#x27; package can now send &amp; receive ping/pong events. util.promisify&#x27;d setTimeout setInterval, setImmediate work now. FileHandle methods have been implemented</description>
+    <pubDate>Sun, 17 Mar 2024 15:30:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.33</title>
+    <link>https://bun.com/blog/bun-v1.0.33</link>
+    <guid>https://bun.com/blog/bun-v1.0.33</guid>
+    <description>Fixes 2 bugs, including a bug with the mv command in Bun Shell and an error in node:crypto when verifying signatures</description>
+    <pubDate>Sun, 17 Mar 2024 15:30:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.31</title>
+    <link>https://bun.com/blog/bun-v1.0.31</link>
+    <guid>https://bun.com/blog/bun-v1.0.31</guid>
+    <description>Fixes 54 bugs (addresses 113 👍 reactions), introduces `bun --print`, `&lt;stdin&gt; | bun run -`, `bun add --trust`, `fetch()` with Unix sockets, fixes macOS binary size regression, fixes high CPU usage bug in spawn() on older linux, adds `util.styleText`, Node.js compatibiltiy improvements, bun install bugfixes, and bunx bugfixes</description>
+    <pubDate>Thu, 14 Mar 2024 22:19:59 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.30</title>
+    <link>https://bun.com/blog/bun-v1.0.30</link>
+    <guid>https://bun.com/blog/bun-v1.0.30</guid>
+    <description>Fixes 27 bugs (addressing 103 👍 reactions), fixes an 8x perf regression in Bun.serve(), adds a new `--conditions` flag to `bun build` and Bun&#x27;s runtime, adds support for `expect.assertions()` and `expect.hasAssertions()` in Bun&#x27;s test runner, fixes crashes and improves Node.js compatibility</description>
+    <pubDate>Mon, 04 Mar 2024 09:25:31 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.29</title>
+    <link>https://bun.com/blog/bun-v1.0.29</link>
+    <guid>https://bun.com/blog/bun-v1.0.29</guid>
+    <description>Fixes 8 bugs. Bun.stringWidth(a) is a ~6,756x faster drop-in replacement for the popular &#x27;string-width&#x27; package. bunx checks for updates more frequently. Adds expect().toBeOneOf() in bun:test. Memory leak impacting Prisma is fixed. Shell now supports advanced redirects like &#x27;2&gt;&amp;1&#x27;, &#x27;&amp;&gt;&#x27;. Reliability improvements to bunx, bun install, WebSocket client, and Bun Shell</description>
+    <pubDate>Fri, 23 Feb 2024 04:50:50 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.28</title>
+    <link>https://bun.com/blog/bun-v1.0.28</link>
+    <guid>https://bun.com/blog/bun-v1.0.28</guid>
+    <description>Fixes 6 bugs (addressing 26 👍 reactions). Fixes bugs impacting Prisma and Astro, &#x27;events&#x27;, &#x27;readline&#x27;, and &#x27;http2&#x27;. Fixes a bug in Bun Shell involving stdin redirection and fixes bugs in bun:test with test.each and describe.only</description>
+    <pubDate>Mon, 19 Feb 2024 23:03:46 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.27</title>
+    <link>https://bun.com/blog/bun-v1.0.27</link>
+    <guid>https://bun.com/blog/bun-v1.0.27</guid>
+    <description>Fixes 72 bugs (addressing 192 👍 reactions), Bun Shell supports throwing on non-zero exit codes, stream Response bodies using async generators, improves reliability of fetch(), http2 client, Bun.Glob and Bun Shell. Fixes a regression with bun --watch on Linux. Improves Node.js compatibility</description>
+    <pubDate>Sat, 17 Feb 2024 05:57:22 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.26</title>
+    <link>https://bun.com/blog/bun-v1.0.26</link>
+    <guid>https://bun.com/blog/bun-v1.0.26</guid>
+    <description>Fixes 30 bugs (addressing 60 👍 reactions), adds support for multi-statement queries in bun:sqlite, makes bun --watch more reliable in longer-running sessions, Bun.FileSystemRouter now supports more than 64 routes, fixes a bug with expect().toStrictEqual(), fixes 2 bugs with error.stack,  improves Node.js compatibility</description>
+    <pubDate>Sat, 03 Feb 2024 16:40:08 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.25</title>
+    <link>https://bun.com/blog/bun-v1.0.25</link>
+    <guid>https://bun.com/blog/bun-v1.0.25</guid>
+    <description>Fixes 4 bugs, adds vm.createScript. Fixes a crash in fs.readFile, a crash in Bun.file().text(), a crash in IPC, and a transpiler bug involving loose equals</description>
+    <pubDate>Sun, 21 Jan 2024 14:30:03 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.24</title>
+    <link>https://bun.com/blog/bun-v1.0.24</link>
+    <guid>https://bun.com/blog/bun-v1.0.24</guid>
+    <description>Fixes 9 bugs and adds Bun Shell, a fast cross-platform shell with seamless JavaScript interop. Fixes a socket timeout bug, a potential crash when socket closes, a Node.js compatibility issue with Hapi, a process.exit bug, and bun install binlinking bug, bun inspect regression, and bun:test expect().toContain bug</description>
+    <pubDate>Sat, 20 Jan 2024 05:17:49 GMT</pubDate>
+  </item>
+<item>
+    <title>The Bun Shell</title>
+    <link>https://bun.com/blog/the-bun-shell</link>
+    <guid>https://bun.com/blog/the-bun-shell</guid>
+    <description>The Bun Shell is a cross-platform shell that allows you to run shell scripts in JavaScript &amp; TypeScript</description>
+    <pubDate>Sat, 20 Jan 2024 05:17:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.23</title>
+    <link>https://bun.com/blog/bun-v1.0.23</link>
+    <guid>https://bun.com/blog/bun-v1.0.23</guid>
+    <description>Fixes 40 bugs (addressing 194 👍 reactions). import &amp; embed sqlite databases in Bun, Resource Management (&#x27;using&#x27; TC39 stage3) support, bundler improvements when building for Node.js, bugfix for peer dependency resolution, semver bugfix, 4% faster TCP on linux, Node.js compatibility improvements and more</description>
+    <pubDate>Tue, 16 Jan 2024 08:17:21 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.22</title>
+    <link>https://bun.com/blog/bun-v1.0.22</link>
+    <guid>https://bun.com/blog/bun-v1.0.22</guid>
+    <description>Fixes `bun install` issues on Vercel, adds `performance.mark()` APIs, adds `child_process` support for extra pipes, makes `Buffer.concat` 10% - 400% faster, adds `toBeEmptyObject` and `toContainKeys` matchers, fixes `console.table` width using emojis, and adds support for `argv` and `execArgv` options in `worker_threads`.</description>
+    <pubDate>Tue, 09 Jan 2024 22:27:17 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.21</title>
+    <link>https://bun.com/blog/bun-v1.0.21</link>
+    <guid>https://bun.com/blog/bun-v1.0.21</guid>
+    <description>Fixes 33 bugs (addressing 80 👍 reactions). console.table() support. Bun.write, Bun.file, and bun:sqlite use less memory. Large file uploads with FormData use less memory. bun:sqlite error messages get more detailed. Memory leak in errors from node:fs fixed. Node.js compatibility improvements, and many crashes fixed</description>
+    <pubDate>Tue, 02 Jan 2024 02:27:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.20</title>
+    <link>https://bun.com/blog/bun-v1.0.20</link>
+    <guid>https://bun.com/blog/bun-v1.0.20</guid>
+    <description>Reduced memory usage for fs.readlink, fs.writeFile, fs.stat and HTMLRewriter. Fixes a regression where setTimeout caused high CPU usage on Linux. Bun.spawn shows how much CPU &amp; memory the process used. HTMLRewriter.transform now supports strings and ArrayBuffer. fs.writeFile() and fs.readFile() now support hex &amp; base64 encodings</description>
+    <pubDate>Sun, 24 Dec 2023 14:05:40 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.19</title>
+    <link>https://bun.com/blog/bun-v1.0.19</link>
+    <guid>https://bun.com/blog/bun-v1.0.19</guid>
+    <description>Fixes 26 bugs (addressing 92 👍 reactions). Use @types/bun instead of bun-types. Fixes --frozen-lockfile bug. bcrypt &amp; argon2 packages now work. setTimeout &amp; setInterval get 4x higher throughput. module mocks in bun:test resolve specifiers. Optimized spawnSync() for large stdio on Linux. Bun.peek() gets 90x faster, expect(map1).toEqual(map2) gets 100x faster. Bugfixes to NAPI, bun install, and Node.js compatibility improvements</description>
+    <pubDate>Fri, 22 Dec 2023 08:26:18 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.18</title>
+    <link>https://bun.com/blog/bun-v1.0.18</link>
+    <guid>https://bun.com/blog/bun-v1.0.18</guid>
+    <description>Fixes 27 bugs (addressing 28 👍 reactions). A hang impacting create-vite &amp; create-next &amp; stdin has been fixed. Lifecycle scripts reporting &quot;node&quot; or &quot;node-gyp&quot; not found has been fixed. expect().rejects works like Jest now, and more bug fixes</description>
+    <pubDate>Thu, 14 Dec 2023 07:54:01 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.17</title>
+    <link>https://bun.com/blog/bun-v1.0.17</link>
+    <guid>https://bun.com/blog/bun-v1.0.17</guid>
+    <description>Fixes 15 bugs (addressing 152 👍 reactions). bun install postinstall scripts run for top 500 packages, `bunx supabase` starts 30x faster than `npx supabase`, `bunx esbuild` starts 50x faster than `npx esbuild` and bugfixes to bun install</description>
+    <pubDate>Tue, 12 Dec 2023 11:36:17 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.16</title>
+    <link>https://bun.com/blog/bun-v1.0.16</link>
+    <guid>https://bun.com/blog/bun-v1.0.16</guid>
+    <description>Fixes 49 bugs (addressing 38 👍 reactions). Concurrent IO for Bun.file &amp; Bun.write gets 3x faster and now supports Google Cloud Run &amp; Vercel, Bun.write auto-creates the parent directory if it doesn&#x27;t exist, `expect.extend` inside of preload works, `napi_create_object` gets 2.5x faster, bugfix for module resolution impacting Astro v4 and p-limit, console.log bugfixes</description>
+    <pubDate>Sun, 10 Dec 2023 13:28:21 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.15</title>
+    <link>https://bun.com/blog/bun-v1.0.15</link>
+    <guid>https://bun.com/blog/bun-v1.0.15</guid>
+    <description>Fixes 23 bugs (addressing 117 👍 reactions), `tsc` starts 2x faster, prettier 40% faster. Stable `WebSocket` client, syntax-highlighted errors, cleaner stack traces, add custom test matchers with `expect.extend()`, TensorFlow.js support, fs.readdir recursive is 40x faster than in Node, and more.</description>
+    <pubDate>Sat, 02 Dec 2023 14:30:15 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.14</title>
+    <link>https://bun.com/blog/bun-v1.0.14</link>
+    <guid>https://bun.com/blog/bun-v1.0.14</guid>
+    <description>Introduces `Bun.Glob` - a fast glob matcher, fixes a race condition when extracting dependencies during `bun install`, improves TypeScript module resolution in `node_modules`, makes error messages easier to read, and more fixes.</description>
+    <pubDate>Wed, 22 Nov 2023 22:54:46 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.13</title>
+    <link>https://bun.com/blog/bun-v1.0.13</link>
+    <guid>https://bun.com/blog/bun-v1.0.13</guid>
+    <description>Fixes 6 bugs (addressing 317 👍 reactions). &#x27;http2&#x27; module &amp; gRPC.js work now. Vite 5 &amp; Rollup 4 work. Implements process.report.getReport(), improves support for ES5 &#x27;with&#x27; statements, fixes a regression in bun install, fixes a crash when printing exceptions, fixes a Bun.spawn bug, and fixes a peer dependencies bug</description>
+    <pubDate>Sat, 18 Nov 2023 08:05:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.12</title>
+    <link>https://bun.com/blog/bun-v1.0.12</link>
+    <guid>https://bun.com/blog/bun-v1.0.12</guid>
+    <description>Fixes 24 bugs, makes bun&#x27;s CLI help menus easier to read, adds support for `bun -e`, `bun --env-file`, `server.url`, `import.meta.env`, `expect.unreachable()`, improves support for module mocks, allows importing builtin modules at bundle-time, and improves Node.js compatibility</description>
+    <pubDate>Thu, 16 Nov 2023 08:05:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.11</title>
+    <link>https://bun.com/blog/bun-v1.0.11</link>
+    <guid>https://bun.com/blog/bun-v1.0.11</guid>
+    <description>Fixes 5 bugs, adds Bun.semver, fixes a bug in bun install and fixes bugs impacting astro and @google-cloud/storage</description>
+    <pubDate>Wed, 08 Nov 2023 07:39:33 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.10</title>
+    <link>https://bun.com/blog/bun-v1.0.10</link>
+    <guid>https://bun.com/blog/bun-v1.0.10</guid>
+    <description>Fixes 14 bugs (addressing 102 👍 reactions), node:http gets 14% faster, stability improvements to Bun for Linux ARM64, bun install bugfix, and node:http bugfixes</description>
+    <pubDate>Tue, 07 Nov 2023 07:39:33 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.9</title>
+    <link>https://bun.com/blog/bun-v1.0.9</link>
+    <guid>https://bun.com/blog/bun-v1.0.9</guid>
+    <description>Fixes a glibc symbol version error, illegal instruction error, a Bun.spawn bug, an edgecase with peer dependency installs, and a JSX transpiler bugfix</description>
+    <pubDate>Sun, 05 Nov 2023 10:13:16 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.8</title>
+    <link>https://bun.com/blog/bun-v1.0.8</link>
+    <guid>https://bun.com/blog/bun-v1.0.8</guid>
+    <description>Fixes 138 bugs (addressing 257 👍 reactions), makes `require()` use 30% less memory, adds module mocking to `bun test`, and improves reliability of `bun install` and Bun.spawn</description>
+    <pubDate>Thu, 02 Nov 2023 18:51:31 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.7</title>
+    <link>https://bun.com/blog/bun-v1.0.7</link>
+    <guid>https://bun.com/blog/bun-v1.0.7</guid>
+    <description>Fixes 59 bugs (addressing 78 👍 reactions), support for optional `peerDependencies`, improvements to Node.js compatibility, and more stability for `bun install`.</description>
+    <pubDate>Fri, 20 Oct 2023 23:39:51 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.6</title>
+    <link>https://bun.com/blog/bun-v1.0.6</link>
+    <guid>https://bun.com/blog/bun-v1.0.6</guid>
+    <description>Fixes 3 bugs (addressing 85 👍 reactions), implements support for the &#x27;overrides&#x27; &amp; &#x27;resolutions&#x27; fields in package.json and a regression impacting Docker usage with Bun</description>
+    <pubDate>Wed, 11 Oct 2023 23:39:51 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.5</title>
+    <link>https://bun.com/blog/bun-v1.0.5</link>
+    <guid>https://bun.com/blog/bun-v1.0.5</guid>
+    <description>Fixes 41 bugs + a memory leak in `fetch()`, `KeyObject` support in `crypto` module, import package-lock.json, install peer dependencies, bun pm migrate subcommand, bun install bugfixes, and `toEqualIgnoringWhitespace` matcher in `bun:test`</description>
+    <pubDate>Wed, 11 Oct 2023 10:33:40 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.4</title>
+    <link>https://bun.com/blog/bun-v1.0.4</link>
+    <guid>https://bun.com/blog/bun-v1.0.4</guid>
+    <description>Bun v1.0.4 fixes 62 bugs, adds `server.requestIP`, supports virtual modules in runtime plugins, fixes many bun install bugs, and reduces memory consumption in `Bun.serve()`</description>
+    <pubDate>Tue, 03 Oct 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.3</title>
+    <link>https://bun.com/blog/bun-v1.0.3</link>
+    <guid>https://bun.com/blog/bun-v1.0.3</guid>
+    <description>emitDecoratorMetadata, Nest.js support, better private registry support, bunx bugfix, console.log() depth 8 -&gt; 2, silence .env loaded message, and many bugfixes</description>
+    <pubDate>Fri, 22 Sep 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.2</title>
+    <link>https://bun.com/blog/bun-v1.0.2</link>
+    <guid>https://bun.com/blog/bun-v1.0.2</guid>
+    <description>Faster watch mode, bunx @latest bugfix, Bun uses V8&#x27;s date parser, bugfixes to node:readline, node:dns, bun run, http streaming, transpiler, node:tty and more</description>
+    <pubDate>Fri, 15 Sep 2023 16:51:51 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v1.0.1</title>
+    <link>https://bun.com/blog/bun-v1.0.1</link>
+    <guid>https://bun.com/blog/bun-v1.0.1</guid>
+    <description>Named imports for .json &amp; .toml files, bugfixes to bun install, node:path, Buffer. Support for NODE_TLS_REJECT_UNAUTHORIZED=0</description>
+    <pubDate>Tue, 12 Sep 2023 15:19:15 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun 1.0</title>
+    <link>https://bun.com/blog/bun-v1.0</link>
+    <guid>https://bun.com/blog/bun-v1.0</guid>
+    <description>Bun is stable and ready for production.</description>
+    <pubDate>Fri, 08 Sep 2023 01:40:20 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.8.1</title>
+    <link>https://bun.com/blog/bun-v0.8.1</link>
+    <guid>https://bun.com/blog/bun-v0.8.1</guid>
+    <description>Bun.serve() gets unix domain socket support, a performance regression has been fixed, and bugs in bun install, node:http and napi have been fixed</description>
+    <pubDate>Sat, 26 Aug 2023 00:21:35 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.8.0</title>
+    <link>https://bun.com/blog/bun-v0.8.0</link>
+    <guid>https://bun.com/blog/bun-v0.8.0</guid>
+    <description>Bun gets debugger support, fetch streaming, and `bun update`. ReadStream and WriteStream from `node:tty` are implemented, including raw mode on `process.stdin`. SvelteKit now works in Bun. Plus bug fixes and stability improvements.</description>
+    <pubDate>Thu, 24 Aug 2023 00:21:35 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.7.3</title>
+    <link>https://bun.com/blog/bun-v0.7.3</link>
+    <guid>https://bun.com/blog/bun-v0.7.3</guid>
+    <description>bun test gets code coverage reporting. bun test -t pattern lets you filter tests to run by regex pattern. Fixes a crash in bun:sqlite, node.js compatiblity improvements, and more.</description>
+    <pubDate>Sun, 06 Aug 2023 12:12:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.7.2</title>
+    <link>https://bun.com/blog/bun-v0.7.2</link>
+    <guid>https://bun.com/blog/bun-v0.7.2</guid>
+    <description>worker_threads, BroadcastChannel, diagnostics_channel, Node.js compatibility improvements, bun ., bugfixes and 2 memory leaks fixed</description>
+    <pubDate>Thu, 03 Aug 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.7.1</title>
+    <link>https://bun.com/blog/bun-v0.7.1</link>
+    <guid>https://bun.com/blog/bun-v0.7.1</guid>
+    <description>Node.js compatibility improvements for Vite &amp; frameworks. Better workspace support in bun installl &amp; a bugfix for private registries. ES Modules load 30% faster. `vite dev` starts 90% faster on Linux. Transpiler bugfixes. fetch() file urls. MessagePort &amp; MessageChannel.</description>
+    <pubDate>Sat, 29 Jul 2023 00:57:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.7.0</title>
+    <link>https://bun.com/blog/bun-v0.7.0</link>
+    <guid>https://bun.com/blog/bun-v0.7.0</guid>
+    <description>vite dev support, Workers, bun --smol, WebSocket.ping(), structuredClone(), serialize() and better Node.js compatibility</description>
+    <pubDate>Fri, 21 Jul 2023 00:57:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.14</title>
+    <link>https://bun.com/blog/bun-v0.6.14</link>
+    <guid>https://bun.com/blog/bun-v0.6.14</guid>
+    <description>Better support for Node.js `process` and lots of fixed bugs.</description>
+    <pubDate>Wed, 12 Jul 2023 00:57:49 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.13</title>
+    <link>https://bun.com/blog/bun-v0.6.13</link>
+    <guid>https://bun.com/blog/bun-v0.6.13</guid>
+    <description>Mock `Date`, 10x faster base64 encoding, WebSocket client reliability improvements, support for postgres tls and nodemailer, and various bug fixes.</description>
+    <pubDate>Tue, 04 Jul 2023 10:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>CommonJS is not going away</title>
+    <link>https://bun.com/blog/commonjs-is-not-going-away</link>
+    <guid>https://bun.com/blog/commonjs-is-not-going-away</guid>
+    <description>CommonJS is here to stay, and that&#x27;s okay. Better tooling will solve today&#x27;s developer experience issues.</description>
+    <pubDate>Fri, 30 Jun 2023 23:18:20 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.12</title>
+    <link>https://bun.com/blog/bun-v0.6.12</link>
+    <guid>https://bun.com/blog/bun-v0.6.12</guid>
+    <description>Sourcemapped stack traces at runtime, Node.js compatibility improvements, Bun.file(path).exists, minifier and bundler bugfixes</description>
+    <pubDate>Fri, 30 Jun 2023 20:15:43 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.10</title>
+    <link>https://bun.com/blog/bun-v0.6.10</link>
+    <guid>https://bun.com/blog/bun-v0.6.10</guid>
+    <description>Reduced memory usage, fs.watch(), better CommonJS support, improvements to `bun test`, `bun install`, and many bugfixes.</description>
+    <pubDate>Mon, 26 Jun 2023 20:15:43 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.9</title>
+    <link>https://bun.com/blog/bun-v0.6.9</link>
+    <guid>https://bun.com/blog/bun-v0.6.9</guid>
+    <description>Memory usage reductions in Bun.serve(), bun install, module imports, and crypto hashing. Crash in CommonJS modules fixed, plus additional bugfixes.</description>
+    <pubDate>Tue, 13 Jun 2023 15:05:43 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.8</title>
+    <link>https://bun.com/blog/bun-v0.6.8</link>
+    <guid>https://bun.com/blog/bun-v0.6.8</guid>
+    <description>Password hashing, function mocking, debugging, and bug squashing</description>
+    <pubDate>Fri, 09 Jun 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.7</title>
+    <link>https://bun.com/blog/bun-v0.6.7</link>
+    <guid>https://bun.com/blog/bun-v0.6.7</guid>
+    <description>Discord.js, Prisma, and Puppeteer support, faster node:crypto hashing, and lots of bug fixes</description>
+    <pubDate>Fri, 02 Jun 2023 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.6</title>
+    <link>https://bun.com/blog/bun-v0.6.6</link>
+    <guid>https://bun.com/blog/bun-v0.6.6</guid>
+    <description>Lots of improvements to `bun test`, including Github Actions support, `bun test --only`, `test.if()`, `describe.skip()`, and more matchers</description>
+    <pubDate>Wed, 31 May 2023 17:56:51 GMT</pubDate>
+  </item>
+<item>
+    <title>JavaScript Macros in Bun</title>
+    <link>https://bun.com/blog/bun-macros</link>
+    <guid>https://bun.com/blog/bun-macros</guid>
+    <description>Call JavaScript functions at bundle-time and inline results into the AST</description>
+    <pubDate>Wed, 31 May 2023 12:01:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.5</title>
+    <link>https://bun.com/blog/bun-v0.6.5</link>
+    <guid>https://bun.com/blog/bun-v0.6.5</guid>
+    <description>Native CommonJS support, $npm_lifecycle_event, bugfix for Bun.serve() with streaming files, bugfix for Node.js createConnection and a bundler bugfix</description>
+    <pubDate>Mon, 29 May 2023 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.4</title>
+    <link>https://bun.com/blog/bun-v0.6.4</link>
+    <guid>https://bun.com/blog/bun-v0.6.4</guid>
+    <description>Up to 80% faster bun test, test timeouts, timezone support, bundler bugfixes, console.log() improvements, node:http bugfixes, and more</description>
+    <pubDate>Fri, 26 May 2023 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.3</title>
+    <link>https://bun.com/blog/bun-v0.6.3</link>
+    <guid>https://bun.com/blog/bun-v0.6.3</guid>
+    <description>Introducing `node:vm` support, support for `socket.io` and `mongodb`, `test.todo()`, and many bug fixes for the bundler.</description>
+    <pubDate>Mon, 22 May 2023 18:06:10 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.2</title>
+    <link>https://bun.com/blog/bun-v0.6.2</link>
+    <guid>https://bun.com/blog/bun-v0.6.2</guid>
+    <description>Up to 20% faster JSON.parse, 15% faster JSON.stringify, and Proxy gets faster. A couple bugfixes to the minifier and bundler</description>
+    <pubDate>Wed, 17 May 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>The Bun Bundler</title>
+    <link>https://bun.com/blog/bun-bundler</link>
+    <guid>https://bun.com/blog/bun-bundler</guid>
+    <description>The Bun toolkit gets a new addition. Bun&#x27;s fast native bundler is now in beta.</description>
+    <pubDate>Tue, 16 May 2023 12:01:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.6.0</title>
+    <link>https://bun.com/blog/bun-v0.6.0</link>
+    <guid>https://bun.com/blog/bun-v0.6.0</guid>
+    <description>A new JavaScript bundler, standalone executables, and lots of new features and improvements</description>
+    <pubDate>Tue, 16 May 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.9</title>
+    <link>https://bun.com/blog/bun-v0.5.9</link>
+    <guid>https://bun.com/blog/bun-v0.5.9</guid>
+    <description>Introducing watch mode using `bun --watch`, tarball dependencies in `bun install`, and lots of bug fixes and compatibility improvements.</description>
+    <pubDate>Tue, 04 Apr 2023 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.8</title>
+    <link>https://bun.com/blog/bun-v0.5.8</link>
+    <guid>https://bun.com/blog/bun-v0.5.8</guid>
+    <description>Introducing `expect()` snapshots in `bun test`, preloading modules using `bun --preload`, basic glob star support in bun install, improvements to Web &amp; Node.js compatibility, lots of bug fixes, and a teaser of what&#x27;s next.</description>
+    <pubDate>Sat, 18 Mar 2023 00:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun has docs now</title>
+    <link>https://bun.com/blog/bun-has-docs-now</link>
+    <guid>https://bun.com/blog/bun-has-docs-now</guid>
+    <description>Bun has docs now? Bun has docs now.</description>
+    <pubDate>Fri, 24 Feb 2023 12:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.7</title>
+    <link>https://bun.com/blog/bun-v0.5.7</link>
+    <guid>https://bun.com/blog/bun-v0.5.7</guid>
+    <description>Support for `FormData` and `git` dependencies, better `setTimeout()` compatibility, `bun wiptest` is now `bun test`, and better support on AWS Lambda and GitHub Actions.</description>
+    <pubDate>Fri, 24 Feb 2023 00:00:50 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.6</title>
+    <link>https://bun.com/blog/bun-v0.5.6</link>
+    <guid>https://bun.com/blog/bun-v0.5.6</guid>
+    <description>Support for `Bun.sleep`, improved Docker support, and improvements to Node.js and npm compatibility</description>
+    <pubDate>Thu, 09 Feb 2023 01:19:03 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.5</title>
+    <link>https://bun.com/blog/bun-v0.5.5</link>
+    <guid>https://bun.com/blog/bun-v0.5.5</guid>
+    <description>Improved compatibility for `node:http`, support for `http.request()` and `stripe-node`, and fixed various bugs.</description>
+    <pubDate>Thu, 02 Feb 2023 22:39:43 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.2</title>
+    <link>https://bun.com/blog/bun-v0.5.2</link>
+    <guid>https://bun.com/blog/bun-v0.5.2</guid>
+    <description>MongoDB support, `github:` dependencies in `bun install`, faster `Buffer`, `bun run` for WebAssembly, express&#x27; `body-parser` package, and many bug fixes.</description>
+    <pubDate>Tue, 31 Jan 2023 03:43:44 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5.1</title>
+    <link>https://bun.com/blog/bun-v0.5.1</link>
+    <guid>https://bun.com/blog/bun-v0.5.1</guid>
+    <description>Support for aliasing package.json dependencies, a better error message when a workspace is not found, and a few important bug fixes.</description>
+    <pubDate>Thu, 19 Jan 2023 18:10:45 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.5</title>
+    <link>https://bun.com/blog/bun-v0.5.0</link>
+    <guid>https://bun.com/blog/bun-v0.5.0</guid>
+    <description>Support for npm workspaces, DNS lookups, database drivers, and lots of improvements to bun install.</description>
+    <pubDate>Wed, 18 Jan 2023 18:10:45 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.4</title>
+    <link>https://bun.com/blog/bun-v0.4.0</link>
+    <guid>https://bun.com/blog/bun-v0.4.0</guid>
+    <description>Introducing bunx. Install and run an executable from npm, 100x faster than npx.</description>
+    <pubDate>Fri, 23 Dec 2022 07:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.3.0</title>
+    <link>https://bun.com/blog/bun-v0.3.0</link>
+    <guid>https://bun.com/blog/bun-v0.3.0</guid>
+    <description>Massive reduction in memory usage, faster text encoding, improved Jest compatibility, file-system routing, automatic package installs, and a lot more</description>
+    <pubDate>Wed, 07 Dec 2022 06:00:00 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.2.2</title>
+    <link>https://bun.com/blog/bun-v0.2.2</link>
+    <guid>https://bun.com/blog/bun-v0.2.2</guid>
+    <description>Release notes for Bun v0.2.2</description>
+    <pubDate>Thu, 27 Oct 2022 08:14:11 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.2.1</title>
+    <link>https://bun.com/blog/bun-v0.2.1</link>
+    <guid>https://bun.com/blog/bun-v0.2.1</guid>
+    <description>Release notes for Bun v0.2.1</description>
+    <pubDate>Wed, 19 Oct 2022 06:10:52 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.2.0</title>
+    <link>https://bun.com/blog/bun-v0.2.0</link>
+    <guid>https://bun.com/blog/bun-v0.2.0</guid>
+    <description>Release notes for Bun v0.2.0</description>
+    <pubDate>Thu, 13 Oct 2022 23:48:34 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.12</title>
+    <link>https://bun.com/blog/bun-v0.1.12</link>
+    <guid>https://bun.com/blog/bun-v0.1.12</guid>
+    <description>Release notes for Bun v0.1.12</description>
+    <pubDate>Sun, 18 Sep 2022 06:37:55 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.11</title>
+    <link>https://bun.com/blog/bun-v0.1.11</link>
+    <guid>https://bun.com/blog/bun-v0.1.11</guid>
+    <description>Release notes for Bun v0.1.11</description>
+    <pubDate>Wed, 07 Sep 2022 19:56:07 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.10</title>
+    <link>https://bun.com/blog/bun-v0.1.10</link>
+    <guid>https://bun.com/blog/bun-v0.1.10</guid>
+    <description>Release notes for Bun v0.1.10</description>
+    <pubDate>Fri, 19 Aug 2022 07:49:38 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.9</title>
+    <link>https://bun.com/blog/bun-v0.1.9</link>
+    <guid>https://bun.com/blog/bun-v0.1.9</guid>
+    <description>Release notes for Bun v0.1.9</description>
+    <pubDate>Thu, 18 Aug 2022 08:49:36 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.8</title>
+    <link>https://bun.com/blog/bun-v0.1.8</link>
+    <guid>https://bun.com/blog/bun-v0.1.8</guid>
+    <description>Release notes for Bun v0.1.8</description>
+    <pubDate>Thu, 11 Aug 2022 08:18:30 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.7</title>
+    <link>https://bun.com/blog/bun-v0.1.7</link>
+    <guid>https://bun.com/blog/bun-v0.1.7</guid>
+    <description>Release notes for Bun v0.1.7</description>
+    <pubDate>Sat, 06 Aug 2022 08:15:30 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.6</title>
+    <link>https://bun.com/blog/bun-v0.1.6</link>
+    <guid>https://bun.com/blog/bun-v0.1.6</guid>
+    <description>Release notes for Bun v0.1.6</description>
+    <pubDate>Mon, 01 Aug 2022 23:29:18 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.5</title>
+    <link>https://bun.com/blog/bun-v0.1.5</link>
+    <guid>https://bun.com/blog/bun-v0.1.5</guid>
+    <description>Release notes for Bun v0.1.5</description>
+    <pubDate>Sat, 23 Jul 2022 02:11:34 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.4</title>
+    <link>https://bun.com/blog/bun-v0.1.4</link>
+    <guid>https://bun.com/blog/bun-v0.1.4</guid>
+    <description>Release notes for Bun v0.1.4</description>
+    <pubDate>Wed, 13 Jul 2022 08:49:38 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.3</title>
+    <link>https://bun.com/blog/bun-v0.1.3</link>
+    <guid>https://bun.com/blog/bun-v0.1.3</guid>
+    <description>Release notes for Bun v0.1.3</description>
+    <pubDate>Mon, 11 Jul 2022 19:38:25 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.2</title>
+    <link>https://bun.com/blog/bun-v0.1.2</link>
+    <guid>https://bun.com/blog/bun-v0.1.2</guid>
+    <description>Release notes for Bun v0.1.2</description>
+    <pubDate>Thu, 07 Jul 2022 23:32:48 GMT</pubDate>
+  </item>
+<item>
+    <title>Bun v0.1.1</title>
+    <link>https://bun.com/blog/bun-v0.1.1</link>
+    <guid>https://bun.com/blog/bun-v0.1.1</guid>
+    <description>Release notes for Bun v0.1.1</description>
+    <pubDate>Tue, 05 Jul 2022 20:35:35 GMT</pubDate>
+  </item>
+</channel>
+</rss>

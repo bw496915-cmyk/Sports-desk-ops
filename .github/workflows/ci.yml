@@ -234,7 +234,10 @@ jobs:
         timeout-minutes: 2
         run: bun test tests/react_version_pairing.test.ts tests/peer_satisfaction.test.ts
       - name: Bun test changed files
-        run: bun run test:changed
+        env:
+          CI_BASE_REF: origin/${{ github.base_ref || 'main' }}
+          CI_BASE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: bash scripts/ci/test-changed.sh
       - name: PM contract suite
         run: bun run test:pm-contracts
       - name: Changed dsh-plugin bundles (verify-load)

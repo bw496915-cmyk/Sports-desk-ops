@@ -48,6 +48,16 @@ image) is ignored, and the paths with a known owner print the command to run
 (`.bun-version` → `tests/bun_runtime_pin.test.ts`, `bunfig.toml` → `tests/bun_config_policy.test.ts`,
 `schema/` → `bun run schema:gate`).
 
+**A bare `--changed` on a clean checkout selects zero tests** (measured 2026-12-06 on the 1.4.5
+pin; `tests/bun_test_changed_gate.test.ts`). CI checks out a commit, so the gate has to name a
+base: `verify-changed` runs `scripts/ci/test-changed.sh`, which resolves `CI_BASE_REF` /
+`CI_BASE_SHA` and passes `--changed=<base>`. The same script covers the deletion gap: a deleted
+module has no import edge left, so `--changed` selects nothing for it; the script finds the
+deleted files' importer tests from the diff and runs them explicitly, falling back to the full
+suite when none match. `--watch` fails differently — the graph is built once at startup, so new
+files and edits outside the import graph are invisible until restart, and reverting a change
+reruns the stale selection instead of dropping it (measured 2026-12-06).
+
 ### Full `main`-branch chain — pre-merge or scheduled only
 
 `./bin/dx` is the operator entrypoint (`README.md` §"Day-1 Operator Onboarding");
@@ -210,6 +220,14 @@ with `bun run audit:tool-calls`.
   checked one file and executed it — and reserve `--check` for entrypoints where running on
   success is intended. For stdin there is no check-only form: `bun check -` answers
   `error: Unknown flag "-"`, and `… | bun --check run -` executes the input once it type-checks.
+- **`bun check` matches `tsc` 7.0.2 and is the faster gate.** Measured 2026-12-06 on the 1.4.5
+  pin: this repo's 89 errors are byte-identical to `tsc --noEmit` (same order) at 0.72 s against
+  5.20 s, and 15 compiler-option scenarios match. `--threads=4` is the sweet spot on the 10-core
+  M4 (scaling plateaus past four); the default spawns one per core. The summary's "checked N
+  files" includes bundled `lib.*.d.ts` when a `tsconfig.json` is present (2 source files report
+  84), so do not parse it as project size. `--no-follow-imports`, `--aot`, and `--explain` are
+  canary-only on this pin; `--watch --check` and `--hot --check` watch only the entrypoint's
+  import graph.
 - **`bun fmt --changed` is diff-plus-untracked, not just `git diff`.** Measured on 1.4.4 in a
   scratch repo: with `b.ts` modified and `u.ts` untracked, `bun fmt --changed` rewrote both while
   `git diff --name-only main` listed only `b.ts`. The default ref is the default branch

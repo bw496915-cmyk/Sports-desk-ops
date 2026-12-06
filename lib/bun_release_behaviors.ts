@@ -67,6 +67,11 @@ const BEHAVIOR_METADATA: Readonly<Record<string, BehaviorMetadata>> = {
     docsPage: "/guides/format/migrate-from-oxfmt",
     shapes: [],
   },
+  "bun-subprocess": {
+    title: "Bun.Subprocess members",
+    docsPage: "/docs/runtime/child-process",
+    shapes: [],
+  },
   "bun-test-api": {
     title: "bun:test API surface",
     docsPage: "/reference/bun/test",
@@ -219,6 +224,18 @@ const BEHAVIOR_METADATA: Readonly<Record<string, BehaviorMetadata>> = {
     title: "FileBlob.image() lazy decode, resize, encode and write",
     docsPage: "/reference/bun/FileBlob",
     shapes: ["Image"],
+  },
+  "bun-test-changed-gate": {
+    title:
+      "bun test --changed gate semantics: clean checkout, base refs, deletions and watch graph freeze",
+    docsPage: "/docs/test",
+    shapes: [],
+  },
+  "bun-154-api-deltas": {
+    title:
+      "WebCrypto SHA3/X25519/ML-KEM/DSA, Blob part inputs and ws+unix:// parsing on 1.4.5",
+    docsPage: "/docs/runtime/crypto",
+    shapes: [],
   },
 };
 

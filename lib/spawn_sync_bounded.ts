@@ -35,6 +35,10 @@ export const spawnSyncBounded: typeof Bun.spawnSync = ((
 
   return Bun.spawnSync(command, {
     ...rest,
+    // Bun defaults `env` to the parent's launch-time snapshot, so a runtime PATH or
+    // other env mutation is invisible unless passed explicitly. Callers that need a
+    // pruned environment still win: only the default changes.
+    env: rest.env ?? process.env,
     timeout: rest.timeout ?? SPAWN_SYNC_TIMEOUT_MS,
     maxBuffer: rest.maxBuffer ?? SPAWN_SYNC_MAX_OUTPUT_BYTES,
     killSignal: rest.killSignal ?? "SIGKILL",

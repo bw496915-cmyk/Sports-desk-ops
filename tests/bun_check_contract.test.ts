@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,36 @@ const TSCONFIG = {
   },
   include: ["**/*.ts"],
 };
+
+const ROOT = join(import.meta.dir, "..");
+const TSC_BIN = join(
+  ROOT,
+  "node_modules",
+  ".bin",
+  process.platform === "win32" ? "tsc.cmd" : "tsc",
+);
+const LOCAL_TYPESCRIPT = (() => {
+  try {
+    return (
+      JSON.parse(
+        readFileSync(
+          join(ROOT, "node_modules", "typescript", "package.json"),
+          "utf8",
+        ),
+      ) as { version?: string }
+    ).version;
+  } catch {
+    return undefined;
+  }
+})();
+const PARITY_READY =
+  LOCAL_TYPESCRIPT === process.versions.typescript && existsSync(TSC_BIN);
+const CHECK_HELP = Bun.spawnSync([process.execPath, "check", "--help"], {
+  stdout: "pipe",
+  stderr: "pipe",
+}).stdout.toString();
+const HAS_NO_FOLLOW = CHECK_HELP.includes("--no-follow-imports");
+const HAS_AOT = CHECK_HELP.includes("--aot");
 
 async function tempProject(
   tsconfig: Readonly<Record<string, unknown>> = TSCONFIG,
@@ -213,4 +244,208 @@ describe("build-time checks", () => {
       true,
     );
   });
+});
+
+describe("bun check deeper rows (re-measured 2026-12-06)", () => {
+  test("checkJs reports a type error inside JavaScript", async () => {
+    const repo = await tempProject({
+      ...TSCONFIG,
+      compilerOptions: {
+        ...TSCONFIG.compilerOptions,
+        allowJs: true,
+        checkJs: true,
+      },
+      include: ["**/*"],
+    });
+    await writeFile(
+      join(repo, "a.js"),
+      "export const n = 1;\nn.toUpperCase();\n",
+    );
+
+    const result = run(["check", "a.js"], repo);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("TS2339");
+  });
+
+  test("an HTML entry checks the module its <script src> points at", async () => {
+    const repo = await tempProject();
+    await writeFile(
+      join(repo, "index.html"),
+      '<script type="module" src="./main.ts"></script>\n',
+    );
+    await writeFile(join(repo, "main.ts"), "export const n: number = 'x';\n");
+
+    const result = run(["--check", "index.html"], repo);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("main.ts");
+    expect(result.output).toContain("TS2322");
+  });
+
+  test("--conditions selects the matching export condition", async () => {
+    const repo = await tempProject({
+      ...TSCONFIG,
+      compilerOptions: {
+        ...TSCONFIG.compilerOptions,
+        skipLibCheck: false,
+      },
+    });
+    const pkgDir = join(repo, "node_modules", "condpkg");
+    await mkdir(pkgDir, { recursive: true });
+    await writeFile(
+      join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: "condpkg",
+        version: "1.0.0",
+        exports: {
+          ".": {
+            custom: { types: "./custom.d.ts", default: "./custom.js" },
+            default: { types: "./default.d.ts", default: "./default.js" },
+          },
+        },
+      }),
+    );
+    await writeFile(
+      join(pkgDir, "custom.d.ts"),
+      "export declare const v: MissingType;\n",
+    );
+    await writeFile(
+      join(pkgDir, "default.d.ts"),
+      "export declare const v: number;\n",
+    );
+    await writeFile(join(pkgDir, "custom.js"), "export const v = 1;\n");
+    await writeFile(join(pkgDir, "default.js"), "export const v = 1;\n");
+    await writeFile(
+      join(repo, "entry.ts"),
+      'import { v } from "condpkg";\nexport const n: number = v;\n',
+    );
+
+    const plain = run(["--check", "entry.ts"], repo);
+    expect(plain.exitCode).toBe(0);
+
+    const custom = run(["--check", "--conditions=custom", "entry.ts"], repo);
+    expect(custom.exitCode).not.toBe(0);
+    expect(custom.output).toContain("custom.d.ts");
+    expect(custom.output).toContain("TS2304");
+  });
+
+  test("an empty project fails instead of passing", async () => {
+    const repo = await tempProject();
+    const result = run(["check"], repo);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toMatch(
+      /TS18003|Nothing to check|no TypeScript files/,
+    );
+  });
+
+  test("--check does not run a file that has a type error", async () => {
+    const repo = await tempProject();
+    await writeFile(
+      join(repo, "bad.ts"),
+      'declare const Bun: { write(path: string, data: string): Promise<number> };\nBun.write("ran.txt", "1");\nexport const n: number = "x";\n',
+    );
+
+    const result = run(["--check", "bad.ts"], repo);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("TS2322");
+    expect(await readdir(repo)).not.toContain("ran.txt");
+  });
+
+  test("--listFiles includes the bundled lib files a tsconfig counts", async () => {
+    const repo = await tempProject();
+    await writeFile(join(repo, "ok.ts"), "export const ok = 1;\n");
+
+    const result = run(["check", "--listFiles", "ok.ts"], repo);
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain("bundled:///libs/");
+  });
+});
+
+describe("tsc parity (activates when node_modules/typescript matches Bun's)", () => {
+  test.skipIf(!PARITY_READY)(
+    "bun check and tsc report the same errors for a shared fixture",
+    async () => {
+      const repo = await tempProject();
+      await writeFile(join(repo, "a.ts"), "export const s: string = null;\n");
+      await writeFile(
+        join(repo, "b.ts"),
+        "export function f(x) { return x; }\n",
+      );
+      await writeFile(
+        join(repo, "c.ts"),
+        "export class B { m() {} }\nexport class C extends B { override nope() {} }\n",
+      );
+
+      const bun = run(["check"], repo);
+      const tsc = Bun.spawnSync(
+        [TSC_BIN, "--noEmit", "--pretty", "false", "-p", "."],
+        { cwd: repo, stdout: "pipe", stderr: "pipe" },
+      );
+      const errorLines = (text: string): string =>
+        text
+          .split("\n")
+          .filter((line) => line.includes("error TS"))
+          .sort()
+          .join("\n");
+
+      expect(tsc.exitCode).not.toBe(0);
+      expect(errorLines(bun.output)).toBe(
+        errorLines(tsc.stdout.toString() + tsc.stderr.toString()),
+      );
+    },
+  );
+});
+
+describe("canary-only check rows (skip on the 1.4.5 pin)", () => {
+  test.skipIf(!HAS_NO_FOLLOW)(
+    "--no-follow-imports reports only the named files' errors",
+    async () => {
+      const repo = await tempProject();
+      await writeFile(
+        join(repo, "dep.ts"),
+        "export const dep: number = 'x';\n",
+      );
+      await writeFile(
+        join(repo, "entry.ts"),
+        'import { dep } from "./dep";\nexport const ok: number = 1;\n',
+      );
+
+      const plain = run(["check", "entry.ts"], repo);
+      expect(plain.exitCode).not.toBe(0);
+      expect(plain.output).toContain("dep.ts");
+
+      const namedOnly = run(["check", "--no-follow-imports", "entry.ts"], repo);
+      expect(namedOnly.exitCode).toBe(0);
+    },
+  );
+
+  test.skipIf(!HAS_AOT)(
+    "--aot warns about package type errors and --all lists them",
+    async () => {
+      const repo = await tempProject();
+      const pkg = join(repo, "node_modules", "pkg");
+      await mkdir(pkg, { recursive: true });
+      await writeFile(
+        join(pkg, "package.json"),
+        JSON.stringify({
+          name: "pkg",
+          version: "1.0.0",
+          main: "index.ts",
+          compilerOptions: { strict: true },
+        }),
+      );
+      await writeFile(join(pkg, "index.ts"), "export const n: number = 'x';\n");
+      await writeFile(
+        join(repo, "entry.ts"),
+        'import { n } from "pkg";\nexport const ok: number = n;\n',
+      );
+
+      const warn = run(["check", "--aot", "entry.ts"], repo);
+      expect(warn.exitCode).toBe(0);
+      expect(warn.output).toContain("TS100308");
+
+      const all = run(["check", "--aot", "--all", "entry.ts"], repo);
+      expect(all.exitCode).toBe(1);
+      expect(all.output).toContain("node_modules/pkg/index.ts");
+    },
+  );
 });
