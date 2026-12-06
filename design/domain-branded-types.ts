@@ -668,6 +668,15 @@ export const TOKEN_GATES = {
   minAdjacentChannelDeltaE00Milli: 10000,
 } as const;
 
+export const DEPLOYMENT_LAB_THRESHOLDS = {
+  recoveryMinSpacingMs: 30000,
+  flapWindowMs: 900000,
+  flapLimit: 3,
+  clockSkewToleranceMs: 30000,
+  edgeCacheMaxAgeSeconds: 60,
+  liveWatermarkMaxAgeMs: 1800000,
+} as const;
+
 export const SOURCE_BRIDGE_IDS = {
   INGEST_STAGE1_DROP: 0,
   FANTASY_402_BRIDGE_3AB: 1,

@@ -108,6 +108,7 @@ export interface Signal {
   readonly observedAt: string | null;
   readonly ageMs: number | null;
   readonly sloMs: number;
+  readonly upstreamHash: string | null;
   readonly evidenceIds: readonly string[];
 }
 
