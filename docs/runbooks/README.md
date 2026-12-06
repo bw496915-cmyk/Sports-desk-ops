@@ -9,6 +9,7 @@ Evidence ledger and OpenAPI citations use **filename only** (for example `operat
 | [../engineering-standards.md](../engineering-standards.md)                                         | Landed engineering standards (Bun 1.4.5, `Bun.semver`, `int32`, `ClvSlab`, MCP, pipelines) |
 | [../architecture/signal-honesty.md](../architecture/signal-honesty.md)                             | Signal honesty ADR, cron audit, operator triage matrix                                     |
 | [operational_guardrails_runbook.md](./operational_guardrails_runbook.md)                           | Fantasy402 Manager wire evidence, capture guardrails, getWebLog modes                      |
+| [deployment_lab_decision_system.md](./deployment_lab_decision_system.md)                           | Evidence-first deployment decisions, replay, audit, fault matrix, red-team case            |
 | [bun_server_runtime_shapes_runbook.md](./bun_server_runtime_shapes_runbook.md)                     | Bun `Server`, WebSocket handlers, TLS, replay shapes                                       |
 | [bun_shape_contracts_runbook.md](./bun_shape_contracts_runbook.md)                                 | The 86 `Bun.*` / `"bun"` shapes + `bun:*` submodules this repo calls                       |
 | [bun-pm-policy.md](./bun-pm-policy.md)                                                             | `bun install`, `bun.lock`, machine bunfig, `bun-deps`, `pm:doctor`                         |

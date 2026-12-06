@@ -1,0 +1,259 @@
+# Deployment Lab decision system: design dossier
+
+Status: implemented MVP, evidence-labelled. Scope: `lib/deployment_lab/`,
+`scripts/deployment_lab.ts`, `tests/deployment_lab.test.ts`, and the sanitized
+fixtures in `tests/fixtures/deployment-lab/`.
+
+This is deliberately **not** a tab layout. It is a small decision engine that
+starts from raw, timestamped evidence and refuses to call missing or stale
+evidence healthy.
+
+## 1. Decision inventory
+
+| ID                       | Question                                                 | Cost of a wrong answer                                                                             |
+| ------------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `deploy_now`             | Can we deploy now?                                       | A false YES ships a bad build; a false NO blocks a good release.                                   |
+| `production_health`      | Is production healthy, merely reachable, or unreachable? | HTTP 200 is treated as health and hides Access login pages, degraded daemon state, and stale data. |
+| `active_failure_domains` | Which failure domains are active?                        | The operator follows the wrong runbook and lengthens MTTR.                                         |
+| `build_matches`          | Is the running build the build we think it is?           | Health and rollback judgements describe the wrong code.                                            |
+| `evidence_fresh`         | Is this reading fresh, stale, or unknown?                | A stale snapshot after an incident is worse than no snapshot.                                      |
+| `next_action`            | What is the next safe action?                            | Acting on the wrong signal can publish placeholder data or rotate a healthy credential.            |
+
+The inventory is capped at six because additional decisions must first prove a
+distinct action or failure domain; a seventh question currently would duplicate
+`next_action` or `production_health`.
+
+## 2. Raw material and signal-to-decision matrix
+
+The engine consumes only `RawEvidence` rows with a source, subject, observed and
+collected timestamps, adapter provenance, payload, and SHA-256 content hash.
+
+| Signal                | Raw source                                                     | Freshness SLO | Decisions it can change                    |
+| --------------------- | -------------------------------------------------------------- | ------------- | ------------------------------------------ |
+| `rex.control`         | Rex CLI `whoami`, `client ls`, app `actions`, socket existence | 15 s          | deploy, failure domains, freshness         |
+| `delivery.pagesToken` | `./bin/dx status` raw text                                     | 30 s          | deploy, failure domains                    |
+| `delivery.scalar`     | Scalar portal response body/headers                            | 30 s          | deploy, production health, failure domains |
+| `delivery.docs`       | docs DNS answers + raw HTTP response                           | 30/60 s       | deploy, production health, failure domains |
+| `delivery.r2`         | R2 graph and OpenAPI raw HTTP responses                        | 30 s          | deploy, production health, failure domains |
+| `runtime.daemon`      | raw `/health` body, status and headers                         | 20 s          | deploy, production health, failure domains |
+| `runtime.vps`         | raw `journalctl` result over SSH                               | 30 s          | deploy, failure domains                    |
+| `runtime.build`       | local git SHA + daemon `version.gitSha`                        | 60/20 s       | deploy, build match, failure domains       |
+| `data.liveBets`       | raw `/api/v2/live-bets` body and provenance                    | 15 s          | deploy, production health, failure domains |
+
+Deliberately discarded or demoted signals:
+
+- **Tab count / native window count.** The Rex API exposes tabs as sessions'
+  `windows`; native macOS windows are client-local. Neither changes a deployment
+  decision.
+- **A bare HTTP 200.** It is only a transport result. The evaluator checks the
+  body and headers for Access login markers and parses daemon status/dataStatus.
+- **Free-text Board summaries.** They are derived conclusions, not evidence.
+- **A green icon without an age.** Every signal carries its observed timestamp and
+  freshness SLO.
+
+## 3. Failure-domain / fault tree
+
+```text
+deploy_now is unsafe
+├── control
+│   ├── Rex socket/server missing          -> rex.control DEGRADED
+│   ├── Remote Control disabled            -> rex.control DEGRADED
+│   └── hosted web client SSO              -> expected; does not imply healthy production
+├── delivery
+│   ├── Pages token missing                -> delivery.pagesToken DEGRADED
+│   ├── Access login page with HTTP 200    -> delivery.scalar/docs DEGRADED
+│   ├── docs DNS absent or HTTP failure    -> delivery.docs DEGRADED
+│   └── R2 graph/OpenAPI 401               -> delivery.r2 DEGRADED
+├── runtime
+│   ├── daemon unreachable or 200-degraded -> runtime.daemon DEGRADED/UNREACHABLE
+│   ├── daemon dataStatus stale            -> runtime.daemon DEGRADED
+│   ├── R2 pipelines stale (>24h)          -> runtime.daemon DEGRADED
+│   ├── VPS SSH unreachable                -> runtime.vps DEGRADED
+│   ├── local git SHA != deployment artifact -> runtime.build DEGRADED
+│   ├── daemon SHA != deployment artifact    -> runtime.build DEGRADED
+│   └── no independent deployment artifact   -> runtime.build UNKNOWN
+└── data
+    ├── no live-bets source                 -> data.liveBets UNKNOWN
+    ├── fallback data used                  -> data.liveBets DEGRADED
+    └── provenance older than 120 s         -> data.liveBets STALE
+```
+
+Dependency notes:
+
+- A reachable Cloudflare edge does not prove R2 object authorization; R2 401 is
+  a delivery failure even when Scalar returns 200.
+- A daemon HTTP 200 does not prove health; `status`, `dataStatus`, and
+  `degradedReasons` are parsed.
+- A daemon self-reported SHA is not independent proof. `runtime.build` is
+  UNKNOWN until a deployment manifest supplies `{gitSha, artifactHash,
+source, deployedAt}`; only then can the local, deployment and daemon SHAs be
+  compared.
+- A build SHA match does not prove freshness; build and daemon evidence have
+  separate ages.
+- The hosted Rex web client's Vercel SSO is expected control-plane behavior, not
+  a production-health signal.
+
+## 4. State model, transitions and provenance
+
+States, highest precedence last:
+
+| State      | Meaning                                           |
+| ---------- | ------------------------------------------------- |
+| `OK`       | Fresh evidence supports the decision.             |
+| `DEGRADED` | Fresh evidence proves an active failure.          |
+| `STALE`    | Evidence exists but is older than its SLO.        |
+| `UNKNOWN`  | Evidence is missing, malformed, or contradictory. |
+
+Rules:
+
+- Raw tier state is the worst signal state in the tier (`UNKNOWN` > `STALE` >
+  `DEGRADED` > `OK`).
+- Degradation or staleness takes effect immediately.
+- Recovery from a non-OK state requires **two consecutive clean samples** by
+  default. The state file carries `okStreak`; a single clean sample stays in the
+  prior state with a recovery note.
+- Missing evidence is never converted to zero, OK, or a healthy-looking empty
+  collection.
+- Evidence hashes are verified before evaluation; a tampered row throws
+  `EvidenceIntegrityError` before a decision is produced.
+- Every evaluation includes the evidence hash list, the evaluator version, the
+  evaluation hash, and the evidence rows used by each decision.
+
+Freshness SLOs are source-specific: Rex 15 s, HTTP 30 s, DNS 60 s, daemon 20 s,
+live-bets 15 s, git 60 s, status 30 s, journal 30 s. These are contracts, not
+display hints; a reading older than the SLO makes the tier `STALE`.
+
+Provenance fields per evidence row: source, subject, observed time, collected
+time, adapter name, command/URL where applicable, HTTP status/headers where
+applicable, content hash.
+
+## 5. Minimum operator surfaces
+
+The implementation intentionally does not add tabs, panes, or a dashboard. The
+smallest useful surfaces are the CLI commands in `scripts/deployment_lab.ts`:
+
+```sh
+# Inventory of decisions, signals and SLOs
+bun scripts/deployment_lab.ts matrix
+
+# Evaluate recorded raw evidence; optional state/audit files
+bun scripts/deployment_lab.ts evaluate \
+  --evidence FILE --at 2026-12-06T22:00:00Z \
+  --state /tmp/lab-state.json --audit /tmp/lab-audit.jsonl
+
+# Deterministic replay; prints the evaluation hash
+bun scripts/deployment_lab.ts replay --evidence FILE --at 2026-12-06T22:00:00Z
+
+# Best-effort live raw capture (read-only; no credentials sent)
+bun scripts/deployment_lab.ts record --out /tmp/evidence.jsonl --repo .
+
+# Red-team case and the guard that catches it
+bun scripts/deployment_lab.ts red-team
+```
+
+A surface is only allowed if it changes a decision or proves a state. `matrix`
+and `red-team` are documentation/diagnostic surfaces; they do not add a new
+monitor.
+
+## 6. Verification plan and evidence
+
+| Check                         | How it is verified                                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Raw evidence integrity        | Every fixture row's SHA-256 is verified; tampered hashes throw.                                                          |
+| No false green                | A deploy YES requires every tier OK, fresh evidence, and a build match. Property test across all scenarios.              |
+| Access login with HTTP 200    | Red-team fixture asserts `delivery.scalar/docs` DEGRADED and `deploy_now` NO.                                            |
+| Daemon 200 with degraded body | Red-team/degraded fixtures assert `runtime.daemon` DEGRADED and `production_health` DEGRADED.                            |
+| Staleness                     | Stale fixture asserts every signal STALE, `evidence_fresh` NO, `deploy_now` NO.                                          |
+| Missing evidence              | Unknown fixture asserts UNKNOWN, never OK.                                                                               |
+| Hysteresis                    | Degrade immediately; one clean sample stays degraded; two clean samples recover.                                         |
+| Deterministic replay          | Same evidence and `--at` produce the same evaluation hash twice.                                                         |
+| Audit                         | Audit row contains the evidence provenance and evaluation hash.                                                          |
+| Live adapters                 | `record` captured 11 raw rows against the local services; `evaluate` produced a concrete NO decision with named domains. |
+
+Executed (2026-12-06, Bun 1.4.5):
+`bun test tests/deployment_lab.test.ts` → **19 pass, 0 fail**.
+Live capture/evaluation produced `deploy_now=NO`, `production_health=DEGRADED`,
+failure domains including Pages token, docs DNS/HTTP, R2 401, daemon
+degraded/stale and VPS SSH, and `build_matches=UNKNOWN` because the workspace
+has no independent deployment manifest. The daemon's self-reported SHA is not
+accepted as proof. The live evidence file was kept in `/tmp`; it is not
+committed because it contains raw operational data.
+
+### Independent operator drill
+
+Protocol: a person who did not write the evaluator receives only a raw evidence
+file and the six decision questions. They must answer without reading
+`lib/deployment_lab/evaluate.ts` or the expected outcomes. Record:
+
+- answer per decision;
+- wall-clock time from question display to final answer;
+- confidence per answer;
+- any evidence they had to ask for.
+
+Acceptance: **6/6 correct decisions**, no false YES, and a recorded time. The
+drill should be repeated for the Access-200 red-team case and a stale case.
+
+Independent-agent drill (not a human), 2026-12-06: the operator given only raw
+evidence answered **deploy NO**, **production merely reachable/degraded**, named
+the Access auth gate, GSLive expiry, stale backing data and degraded daemon, and
+answered **build match only on daemon self-report**. That last answer exposed a
+real design gap: the engine originally treated the daemon SHA as independent
+proof. The gap is now encoded as `runtime.build=UNKNOWN` without a deployment
+manifest, and a regression test covers it.
+
+A human drill and a reliable time-to-answer measurement are still pending. The
+protocol above is the gate for claiming those numbers; do not substitute the
+independent-agent result for them.
+
+## 7. Red-team case
+
+Failure: **HTTP 200 is not health.**
+
+Scenario: Cloudflare Access returns its sign-in page with HTTP 200, and the
+daemon returns HTTP 200 with `status=degraded` and `dataStatus=stale`.
+
+False conclusion: the console says production is healthy because both probes
+returned 200.
+
+Guard and proof:
+
+- `evaluate` inspects the response body and headers for
+  `cloudflareaccess.com`, the Vercel sign-in marker, and Cloudflare Access login
+  text before accepting a 200.
+- It parses daemon `status`, `dataStatus`, and `degradedReasons`; a 200 with a
+  degraded body is DEGRADED.
+- `deploy_now=YES` additionally requires every tier OK, fresh evidence, and
+  `build_matches=YES`.
+- Fixtures: `tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl`
+  and `red-team-access-only.evidence.jsonl`.
+- Tests: `red team: HTTP 200 Access login and degraded daemon are not healthy`
+  and `red team: an isolated HTTP 200 Access login makes production DEGRADED`.
+
+## 8. Limitations and assumptions
+
+- The evaluator is only as good as the raw evidence supplied. Live adapters are
+  best-effort; if SSH or a service is unavailable, evidence is recorded as
+  unreachable rather than skipped.
+- The VPS journal collector requires an SSH alias; it does not contain a
+  credential or bypass Cloudflare Access.
+- Native macOS window counts are not available from the Rex server API and are
+  out of scope.
+- There is no deployment manifest in this worktree, so live `build_matches` is
+  UNKNOWN by design. A deploy/CI step must write the manifest before build can
+  become YES.
+- A human time-to-answer number has not been measured; only the protocol and an
+  independent-agent check exist.
+- `record` is read-only and does not deploy, rotate credentials, or follow
+  redirects.
+- The fixtures are sanitized raw shapes, not live customer data.
+- Human time-to-answer has not been measured yet; the protocol above is the
+  gate for claiming that result.
+
+## 9. Provenance
+
+- Rex CLI behavior: measured locally on Rex 1.0.1 (`rex whoami`, `client ls`,
+  keymap/actions) and the Rex docs contract for full IDs, JSON output and exit
+  statuses.
+- Deployment health/daemon/live-bets shapes: captured from the local SportsDesk
+  services on 2026-12-06; fixtures retain the raw shape but use synthetic values.
+- Tests and live capture timestamps are in the test output and audit rows.
