@@ -9,13 +9,19 @@ import { join } from "node:path";
 
 import { evidenceJsonl } from "../lib/deployment_lab/replay.ts";
 import {
+  access302LoopEvidence,
   baselineEvidence,
+  clockSkewEvidence,
   degradedEvidence,
+  edgeCacheHitEvidence,
+  frozenWatermarkEvidence,
   redTeamAccessEvidence,
   redTeamAccessOnlyEvidence,
+  silentTruncationEvidence,
   staleDaemonEvidence,
   staleEvidence,
   unknownEvidence,
+  versionSkewEvidence,
 } from "../tests/support/deployment_lab_fixtures.ts";
 
 const out = join(import.meta.dir, "..", "tests", "fixtures", "deployment-lab");
@@ -25,6 +31,12 @@ const scenarios = {
   "degraded.evidence.jsonl": degradedEvidence(),
   "red-team-access-200.evidence.jsonl": redTeamAccessEvidence(),
   "red-team-access-only.evidence.jsonl": redTeamAccessOnlyEvidence(),
+  "red-team-frozen-watermark.evidence.jsonl": frozenWatermarkEvidence(),
+  "red-team-edge-cache-hit.evidence.jsonl": edgeCacheHitEvidence(),
+  "red-team-silent-truncation.evidence.jsonl": silentTruncationEvidence(),
+  "red-team-clock-skew.evidence.jsonl": clockSkewEvidence(),
+  "red-team-version-skew.evidence.jsonl": versionSkewEvidence(),
+  "red-team-access-302-loop.evidence.jsonl": access302LoopEvidence(),
   "stale.evidence.jsonl": staleEvidence(),
   "stale-daemon.evidence.jsonl": staleDaemonEvidence(),
   "unknown.evidence.jsonl": unknownEvidence(),

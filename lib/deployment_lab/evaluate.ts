@@ -11,6 +11,8 @@ import {
   EVALUATOR_VERSION,
   FRESHNESS_SLO_MS,
   REQUIRED_SIGNALS,
+  TIER_IDS,
+  isoTimestamp,
   type Decision,
   type DecisionAnswer,
   type DecisionId,
@@ -22,18 +24,26 @@ import {
   type StateName,
   type TierId,
   type TierState,
+  type TierTransition,
 } from "./contracts.ts";
 import { sha256Hex, stableStringify, verifyEvidence } from "./evidence.ts";
 
 export interface PreviousTierState {
   readonly state: StateName;
   readonly okStreak: number;
+  readonly lastSampleAt?: string | null;
+  readonly lastSampleHash?: string | null;
+  readonly transitions?: readonly TierTransition[];
 }
 
 export interface EvaluateOptions {
   readonly now: Date;
   readonly previous?: Partial<Record<TierId, PreviousTierState>>;
   readonly recoveryConfirmations?: number;
+  readonly recoveryMinSpacingMs?: number;
+  readonly flapWindowMs?: number;
+  readonly flapLimit?: number;
+  readonly quarantineClearMs?: number;
 }
 
 const recomputePayload = z
@@ -74,6 +84,17 @@ const deploymentPayload = z
     gitSha: z.string(),
     artifactHash: z.string(),
     source: z.string(),
+    surfaces: z
+      .array(
+        z.object({
+          surface: z.string(),
+          gitSha: z.string(),
+          artifactHash: z.string(),
+          platformDeploymentId: z.string(),
+          deployedAt: z.string(),
+        }),
+      )
+      .optional(),
   })
   .passthrough();
 
@@ -118,6 +139,9 @@ const liveBetsPayload = z
     dataSource: z.string().optional(),
     fallbackUsed: z.boolean().optional(),
     pendingCount: z.number().optional(),
+    activeSlate: z.boolean().optional(),
+    dataWindowMaxAt: isoTimestamp.optional(),
+    unresolvedGapCents: z.union([z.string(), z.number()]).optional(),
     summary: z
       .object({
         totalGames: z.number().optional(),
@@ -141,7 +165,12 @@ const STATE_RANK: Readonly<Record<StateName, number>> = {
   DEGRADED: 1,
   STALE: 2,
   UNKNOWN: 3,
+  QUARANTINED_FLAPPING: 4,
 };
+
+const CLOCK_SKEW_TOLERANCE_MS = 30_000;
+const EDGE_CACHE_MAX_AGE_SECONDS = 60;
+const LIVE_WATERMARK_MAX_AGE_MS = 30 * 60 * 1000;
 
 function worstState(states: readonly StateName[]): StateName {
   let worst: StateName = "OK";
@@ -161,6 +190,7 @@ interface SelectedEvidence {
   readonly evidence: RawEvidence;
   readonly ageMs: number | null;
   readonly stale: boolean;
+  readonly futureSkewMs: number;
 }
 
 function selectLatest(
@@ -179,7 +209,21 @@ function selectLatest(
   if (latest === undefined) return null;
   const age = ageMs(latest.observedAt, now);
   const slo = FRESHNESS_SLO_MS[source];
-  return { evidence: latest, ageMs: age, stale: age === null || age > slo };
+  const observed = Date.parse(latest.observedAt);
+  const collected = Date.parse(latest.collectedAt);
+  const futureSkewMs = Number.isNaN(observed)
+    ? 0
+    : Math.max(
+        0,
+        observed - now.getTime(),
+        Number.isNaN(collected) ? 0 : collected - now.getTime(),
+      );
+  return {
+    evidence: latest,
+    ageMs: age,
+    stale: age === null || age > slo,
+    futureSkewMs,
+  };
 }
 
 function signal(
@@ -190,12 +234,16 @@ function signal(
   value: string,
   selected: SelectedEvidence | null,
 ): Signal {
+  const futureSkewed =
+    selected !== null && selected.futureSkewMs > CLOCK_SKEW_TOLERANCE_MS;
   return {
     id,
     tier,
-    state,
-    summary,
-    value,
+    state: futureSkewed ? "UNKNOWN" : state,
+    summary: futureSkewed
+      ? `clock skew ${selected.futureSkewMs}ms in the future; ${summary}`
+      : summary,
+    value: futureSkewed ? "clock-skew" : value,
     observedAt: selected?.evidence.observedAt ?? null,
     ageMs: selected?.ageMs ?? null,
     sloMs: selected === null ? 0 : FRESHNESS_SLO_MS[selected.evidence.source],
@@ -247,6 +295,12 @@ function httpSignal(
     (haystack.includes("cloudflare access") &&
       (haystack.includes("login") || haystack.includes("sign in")));
   const status = parsed.data.status;
+  const cacheStatus = (
+    headers["cf-cache-status"] ??
+    headers["CF-Cache-Status"] ??
+    ""
+  ).toUpperCase();
+  const ageHeader = Number(headers["age"] ?? headers["Age"] ?? "0");
   let state: StateName = "OK";
   let summary = "HTTP 200";
   if (accessGated) {
@@ -258,6 +312,14 @@ function httpSignal(
   } else if (status >= 300 && status < 400) {
     state = "DEGRADED";
     summary = `redirect HTTP ${status}${location === "" ? "" : ` -> ${location.slice(0, 80)}`}`;
+  } else if (
+    status === 200 &&
+    cacheStatus === "HIT" &&
+    Number.isFinite(ageHeader) &&
+    ageHeader > EDGE_CACHE_MAX_AGE_SECONDS
+  ) {
+    state = "STALE";
+    summary = `edge cache HIT age ${ageHeader}s (stale health response)`;
   } else if (status !== 200) {
     state = "DEGRADED";
     summary = `HTTP ${status}`;
@@ -409,6 +471,17 @@ function parseLiveBets(
   const dataAgeSec = Number.isNaN(generatedMs)
     ? null
     : Math.max(0, Math.round((now.getTime() - generatedMs) / 1000));
+  const watermarkMs =
+    data.dataWindowMaxAt === undefined
+      ? Number.NaN
+      : Date.parse(data.dataWindowMaxAt);
+  const watermarkAgeMs = Number.isNaN(watermarkMs)
+    ? null
+    : Math.max(0, now.getTime() - watermarkMs);
+  const gap = data.unresolvedGapCents;
+  const gapNonZero =
+    (typeof gap === "string" && !/^[+-]?0+$/.test(gap.trim())) ||
+    (typeof gap === "number" && gap !== 0);
   let state: StateName = "OK";
   let summary = `source ${data.dataSource ?? "unknown"}, pending ${data.pendingCount ?? "?"}`;
   if (data.fallbackUsed === true) {
@@ -423,6 +496,18 @@ function parseLiveBets(
   } else if (dataAgeSec > 120) {
     state = "STALE";
     summary = `live-bets generated ${dataAgeSec}s ago`;
+  } else if (
+    watermarkAgeMs !== null &&
+    watermarkAgeMs > LIVE_WATERMARK_MAX_AGE_MS
+  ) {
+    state = "STALE";
+    summary = `frozen data watermark ${Math.round(watermarkAgeMs / 60_000)}m old despite fresh response`;
+  } else if (data.activeSlate === true && (data.pendingCount ?? 0) === 0) {
+    state = "DEGRADED";
+    summary = "active slate with zero live-bet rows (silent truncation)";
+  } else if (gapNonZero) {
+    state = "DEGRADED";
+    summary = `unresolved reconciliation gap ${String(gap)}`;
   }
   const freshness = staleIfNeeded(state, selected);
   return {
@@ -466,27 +551,144 @@ function applyHysteresis(
   confirmations: number,
   reason: string,
   signals: readonly Signal[],
+  now: Date,
+  options: EvaluateOptions,
+  sampleHash: string,
 ): TierState {
   const prior = previous?.[tier];
-  if (rawState === "OK") {
-    const okStreak = prior === undefined ? 1 : prior.okStreak + 1;
+  const nowMs = now.getTime();
+  const spacingMs = Math.max(0, options.recoveryMinSpacingMs ?? 30_000);
+  const flapWindowMs = Math.max(0, options.flapWindowMs ?? 15 * 60_000);
+  const flapLimit = Math.max(1, options.flapLimit ?? 3);
+  const quarantineClearMs = Math.max(
+    flapWindowMs,
+    options.quarantineClearMs ?? 15 * 60_000,
+  );
+  const priorTransitions = (prior?.transitions ?? [])
+    .filter((transition) => nowMs - Date.parse(transition.at) <= flapWindowMs)
+    .slice(-16);
+  const lastSampleMs =
+    prior?.lastSampleAt === null || prior?.lastSampleAt === undefined
+      ? null
+      : Date.parse(prior.lastSampleAt);
+  const spaced = lastSampleMs === null || nowMs - lastSampleMs >= spacingMs;
+  const distinct =
+    prior?.lastSampleHash === null ||
+    prior?.lastSampleHash === undefined ||
+    prior.lastSampleHash !== sampleHash;
+
+  if (prior?.state === "QUARANTINED_FLAPPING") {
+    const lastTransitionAt = priorTransitions.at(-1)?.at;
+    const lastTransitionMs =
+      lastTransitionAt === undefined ? null : Date.parse(lastTransitionAt);
     if (
-      prior !== undefined &&
-      prior.state !== "OK" &&
-      okStreak < confirmations
+      lastTransitionMs !== null &&
+      nowMs - lastTransitionMs < quarantineClearMs
     ) {
+      return {
+        tier,
+        state: "QUARANTINED_FLAPPING",
+        rawState,
+        reason: `${reason}; quarantine soak ${Math.max(0, Math.round((quarantineClearMs - (nowMs - lastTransitionMs)) / 1000))}s remaining`,
+        okStreak: 0,
+        lastSampleAt: now.toISOString(),
+        lastSampleHash: sampleHash,
+        transitions: priorTransitions,
+        signals,
+      };
+    }
+  }
+
+  let state: StateName = rawState;
+  let okStreak = rawState === "OK" ? 1 : 0;
+  let nextReason = reason;
+  if (rawState === "OK" && prior !== undefined && prior.state !== "OK") {
+    if (!spaced) {
       return {
         tier,
         state: prior.state,
         rawState,
-        reason: `${reason}; recovering (${okStreak}/${confirmations} clean samples)`,
-        okStreak,
+        reason: `${reason}; recovery blocked: samples must be at least ${spacingMs}ms apart`,
+        okStreak: prior.okStreak,
+        lastSampleAt: now.toISOString(),
+        lastSampleHash: sampleHash,
+        transitions: priorTransitions,
         signals,
       };
     }
-    return { tier, state: "OK", rawState, reason, okStreak, signals };
+    if (!distinct) {
+      return {
+        tier,
+        state: prior.state,
+        rawState,
+        reason: `${reason}; recovery blocked: no advancing evidence sample`,
+        okStreak: prior.okStreak,
+        lastSampleAt: now.toISOString(),
+        lastSampleHash: sampleHash,
+        transitions: priorTransitions,
+        signals,
+      };
+    }
+    okStreak = prior.okStreak + 1;
+    if (okStreak < confirmations) {
+      state = prior.state;
+      nextReason = `${reason}; recovering (${okStreak}/${confirmations} clean samples)`;
+    }
+  } else if (rawState === "OK" && prior?.state === "OK") {
+    okStreak = prior.okStreak + 1;
   }
-  return { tier, state: rawState, rawState, reason, okStreak: 0, signals };
+
+  const transitions =
+    prior?.state === state
+      ? priorTransitions
+      : [...priorTransitions, { at: now.toISOString(), state }].slice(-16);
+  let flips = 0;
+  for (let index = 1; index < transitions.length; index += 1) {
+    const before = transitions[index - 1];
+    const after = transitions[index];
+    if (before === undefined || after === undefined) continue;
+    if ((before.state === "OK") !== (after.state === "OK")) flips += 1;
+  }
+  if (flips > flapLimit) {
+    return {
+      tier,
+      state: "QUARANTINED_FLAPPING",
+      rawState,
+      reason: `flap quarantine: ${flips} OK/non-OK transitions inside ${flapWindowMs}ms`,
+      okStreak: 0,
+      lastSampleAt: now.toISOString(),
+      lastSampleHash: sampleHash,
+      transitions,
+      signals,
+    };
+  }
+
+  return {
+    tier,
+    state,
+    rawState,
+    reason: nextReason,
+    okStreak,
+    lastSampleAt: now.toISOString(),
+    lastSampleHash: sampleHash,
+    transitions,
+    signals,
+  };
+}
+
+function tierSampleHash(tier: TierId, signals: readonly Signal[]): string {
+  return sha256Hex(
+    stableStringify(
+      signals
+        .filter((signal) => signal.tier === tier)
+        .map((signal) => ({
+          id: signal.id,
+          state: signal.state,
+          observedAt: signal.observedAt,
+          evidenceIds: signal.evidenceIds,
+        })),
+    ),
+  );
 }
 
 export function evaluate(
@@ -495,6 +697,16 @@ export function evaluate(
 ): Evaluation {
   for (const row of evidence) verifyEvidence(row);
   const now = options.now;
+  const clockSkewed = evidence.some((row) => {
+    const observed = Date.parse(row.observedAt);
+    const collected = Date.parse(row.collectedAt);
+    return (
+      (!Number.isNaN(observed) &&
+        observed - now.getTime() > CLOCK_SKEW_TOLERANCE_MS) ||
+      (!Number.isNaN(collected) &&
+        collected - now.getTime() > CLOCK_SKEW_TOLERANCE_MS)
+    );
+  });
   const confirmations = Math.max(1, options.recoveryConfirmations ?? 2);
   const scalarSelected = selectLatest(evidence, "http", "scalar-docs", now);
   const docsHttpSelected = selectLatest(evidence, "http", "docs-domain", now);
@@ -715,9 +927,31 @@ export function evaluate(
         buildSelected,
       );
     }
+    const surfaces = deployment.surfaces ?? [];
+    const surfaceSkew =
+      surfaces.length === 0
+        ? null
+        : (surfaces.find(
+            (surface) =>
+              surface.gitSha !== deployment.gitSha ||
+              surface.platformDeploymentId.trim() === "",
+          ) ?? null);
+    const daemonSurface = surfaces.find(
+      (surface) => surface.surface === "daemon",
+    );
     let state: StateName = "OK";
     let summary = `build verified: local ${gitSha} = deployment ${deployment.gitSha} = daemon ${daemonGit}`;
-    if (deployment.gitSha !== gitSha) {
+    if (surfaceSkew !== null) {
+      state = "DEGRADED";
+      summary = `surface provenance skew: ${surfaceSkew.surface} is ${surfaceSkew.gitSha}, manifest is ${deployment.gitSha}`;
+    } else if (
+      surfaces.length > 0 &&
+      daemonSurface !== undefined &&
+      daemonSurface.gitSha !== daemonGit
+    ) {
+      state = "DEGRADED";
+      summary = `daemon surface skew: manifest daemon ${daemonSurface.gitSha}, daemon reports ${daemonGit}`;
+    } else if (deployment.gitSha !== gitSha) {
       state = "DEGRADED";
       summary = `deployment artifact drift: local ${gitSha}, deployment ${deployment.gitSha}, daemon ${daemonGit}`;
     } else if (daemonGit !== deployment.gitSha) {
@@ -772,6 +1006,9 @@ export function evaluate(
       signals.find((row) => row.tier === "control")?.summary ??
         "no control signals",
       signals.filter((row) => row.tier === "control"),
+      now,
+      options,
+      tierSampleHash("control", signals),
     ),
     delivery: applyHysteresis(
       "delivery",
@@ -787,6 +1024,9 @@ export function evaluate(
         .map((row) => row.summary)
         .join("; "),
       signals.filter((row) => row.tier === "delivery"),
+      now,
+      options,
+      tierSampleHash("delivery", signals),
     ),
     runtime: applyHysteresis(
       "runtime",
@@ -800,6 +1040,9 @@ export function evaluate(
         .map((row) => row.summary)
         .join("; "),
       signals.filter((row) => row.tier === "runtime"),
+      now,
+      options,
+      tierSampleHash("runtime", signals),
     ),
     data: applyHysteresis(
       "data",
@@ -813,6 +1056,9 @@ export function evaluate(
         .map((row) => row.summary)
         .join("; "),
       signals.filter((row) => row.tier === "data"),
+      now,
+      options,
+      tierSampleHash("data", signals),
     ),
   };
 
@@ -824,37 +1070,49 @@ export function evaluate(
     (id) => !signals.some((row) => row.id === id),
   );
   const knownFailure = allTierStates.some(
-    (state) => state === "DEGRADED" || state === "STALE",
+    (state) =>
+      state === "DEGRADED" ||
+      state === "STALE" ||
+      state === "QUARANTINED_FLAPPING",
   );
   const hasUnknown = allTierStates.includes("UNKNOWN");
-  const deployAnswer: DecisionAnswer = knownFailure
+  const deployAnswer: DecisionAnswer = clockSkewed
     ? "NO"
-    : hasUnknown || requiredMissing.length > 0
-      ? "UNKNOWN"
-      : allTierStates.every((state) => state === "OK")
-        ? "YES"
-        : "NO";
+    : knownFailure
+      ? "NO"
+      : hasUnknown || requiredMissing.length > 0
+        ? "UNKNOWN"
+        : allTierStates.every((state) => state === "OK")
+          ? "YES"
+          : "NO";
   const deployDetail =
     deployAnswer === "YES"
       ? "all tiers OK and evidence fresh"
-      : knownFailure
-        ? `known blocking failure; ${hasUnknown ? "additional evidence is unknown" : "no unknown evidence"}`
-        : requiredMissing.length > 0
-          ? `missing signals: ${requiredMissing.join(", ")}`
-          : "at least one tier is UNKNOWN";
+      : clockSkewed
+        ? "clock skew: a timestamp is more than 30s in the future"
+        : knownFailure
+          ? `known blocking failure; ${hasUnknown ? "additional evidence is unknown" : "no unknown evidence"}`
+          : requiredMissing.length > 0
+            ? `missing signals: ${requiredMissing.join(", ")}`
+            : "at least one tier is UNKNOWN";
 
+  const quarantinedTiers = TIER_IDS.filter(
+    (tier) => tiers[tier].state === "QUARANTINED_FLAPPING",
+  );
   const healthAnswer: DecisionAnswer =
-    daemonSelected?.evidence.provenance.httpStatus === 0
-      ? "UNREACHABLE"
-      : daemonSelected === null
-        ? "UNKNOWN"
-        : daemon.state === "UNKNOWN" || daemon.state === "STALE"
+    quarantinedTiers.length > 0
+      ? "DEGRADED"
+      : daemonSelected?.evidence.provenance.httpStatus === 0
+        ? "UNREACHABLE"
+        : daemonSelected === null
           ? "UNKNOWN"
-          : daemon.state === "OK" &&
-              tiers.data.state === "OK" &&
-              tiers.delivery.state === "OK"
-            ? "HEALTHY"
-            : "DEGRADED";
+          : daemon.state === "UNKNOWN" || daemon.state === "STALE"
+            ? "UNKNOWN"
+            : daemon.state === "OK" &&
+                tiers.data.state === "OK" &&
+                tiers.delivery.state === "OK"
+              ? "HEALTHY"
+              : "DEGRADED";
   const buildAnswer: DecisionAnswer =
     build.state === "OK"
       ? "YES"
@@ -867,7 +1125,7 @@ export function evaluate(
   );
   const unknownSignals = signals.filter((row) => row.state === "UNKNOWN");
   const failureAnswer: DecisionAnswer =
-    knownFailureSignals.length > 0
+    knownFailureSignals.length > 0 || quarantinedTiers.length > 0
       ? "DEGRADED"
       : unknownSignals.length > 0
         ? "UNKNOWN"
@@ -892,20 +1150,27 @@ export function evaluate(
       question: "Is production healthy, merely reachable, or unreachable?",
       answer: healthAnswer,
       detail:
-        daemonSelected === null
-          ? "daemon did not respond"
-          : daemon.state === "STALE"
-            ? "daemon reading is stale; cannot call production healthy"
-            : tiers.delivery.state !== "OK"
-              ? `delivery ${tiers.delivery.state}; daemon ${daemon.status}/${daemon.dataStatus}`
-              : `daemon ${daemon.status}/${daemon.dataStatus}; ${daemon.summary}`,
+        quarantinedTiers.length > 0
+          ? `quarantined flapping: ${quarantinedTiers.join(", ")}`
+          : daemonSelected === null
+            ? "daemon did not respond"
+            : daemon.state === "STALE"
+              ? "daemon reading is stale; cannot call production healthy"
+              : tiers.delivery.state !== "OK"
+                ? `delivery ${tiers.delivery.state}; daemon ${daemon.status}/${daemon.dataStatus}`
+                : `daemon ${daemon.status}/${daemon.dataStatus}; ${daemon.summary}`,
       evidenceIds: daemonSelected === null ? [] : [daemonSelected.evidence.id],
     },
     {
       id: "active_failure_domains",
       question: "Which failure domains are active?",
       answer: failureAnswer,
-      detail: failures.length === 0 ? "none" : failures.join(", "),
+      detail:
+        failures.length > 0
+          ? failures.join(", ")
+          : quarantinedTiers.length > 0
+            ? `quarantined: ${quarantinedTiers.join(", ")}`
+            : "none",
       evidenceIds: [...new Set(signals.flatMap((row) => row.evidenceIds))],
     },
     {
@@ -931,9 +1196,11 @@ export function evaluate(
           ? "Proceed; keep observing."
           : nextAnswer === "COLLECT_EVIDENCE"
             ? "Collect the missing evidence before acting."
-            : build.state === "UNKNOWN"
-              ? `Do not deploy. Provide an independent deployment manifest and resolve: ${failures.join(", ")}.`
-              : `Do not deploy. Resolve: ${failures.join(", ")}.`,
+            : quarantinedTiers.length > 0
+              ? `Do not deploy. Inspect flapping tiers: ${quarantinedTiers.join(", ")}.`
+              : build.state === "UNKNOWN"
+                ? `Do not deploy. Provide an independent deployment manifest and resolve: ${failures.join(", ")}.`
+                : `Do not deploy. Resolve: ${failures.join(", ")}.`,
       evidenceIds: decisionsEvidence(failures, signals),
     },
   ];

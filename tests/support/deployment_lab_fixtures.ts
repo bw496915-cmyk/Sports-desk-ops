@@ -267,6 +267,143 @@ export function redTeamAccessOnlyEvidence(): RawEvidence[] {
   ];
 }
 
+export function frozenWatermarkEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) =>
+    row.id === "live-bets"
+      ? liveBetsEvidence(
+          {
+            dataSource: "db",
+            fallbackUsed: false,
+            activeSlate: true,
+            pendingCount: 42,
+            dataWindowMaxAt: "2026-12-06T21:15:00.000Z",
+            provenance: { generatedAt: FRESH_AT, capturedAt: FRESH_AT },
+          },
+          200,
+          FRESH_AT,
+          FRESH_AT,
+        )
+      : row,
+  );
+}
+
+export function edgeCacheHitEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) =>
+    row.id === "http-scalar"
+      ? http("http-scalar", "scalar-docs", {
+          headers: {
+            server: "cloudflare",
+            "cf-cache-status": "HIT",
+            age: "420",
+          },
+          body: "<title>Scalar API Reference</title>",
+        })
+      : row,
+  );
+}
+
+export function silentTruncationEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) =>
+    row.id === "live-bets"
+      ? liveBetsEvidence(
+          {
+            dataSource: "db",
+            fallbackUsed: false,
+            activeSlate: true,
+            pendingCount: 0,
+            unresolvedGapCents: "7",
+            provenance: { generatedAt: FRESH_AT, capturedAt: FRESH_AT },
+          },
+          200,
+          FRESH_AT,
+          FRESH_AT,
+        )
+      : row,
+  );
+}
+
+export function clockSkewEvidence(): RawEvidence[] {
+  const future = "2026-12-06T22:03:00.000Z";
+  return baselineEvidence().map((row) =>
+    row.id === "daemon-health" ? healthyDaemon("abc1234", future) : row,
+  );
+}
+
+export function versionSkewEvidence(): RawEvidence[] {
+  const rows = baselineEvidence().map((row) =>
+    row.id === "daemon-health" ? healthyDaemon("def5678", FRESH_AT) : row,
+  );
+  return rows.map((row) =>
+    row.id === "deployment-manifest"
+      ? deploymentEvidence(
+          "abc1234",
+          "sha256:fixture-artifact",
+          "vps-systemd",
+          FRESH_AT,
+          FRESH_AT,
+          [
+            {
+              surface: "worker",
+              gitSha: "abc1234",
+              artifactHash: "sha256:worker",
+              platformDeploymentId: "cf-worker-1",
+              deployedAt: FRESH_AT,
+            },
+            {
+              surface: "durable-object",
+              gitSha: "abc1234",
+              artifactHash: "sha256:do",
+              platformDeploymentId: "cf-do-1",
+              deployedAt: FRESH_AT,
+            },
+            {
+              surface: "daemon",
+              gitSha: "def5678",
+              artifactHash: "sha256:daemon-old",
+              platformDeploymentId: "launchd-daemon-old",
+              deployedAt: FRESH_AT,
+            },
+            {
+              surface: "pages",
+              gitSha: "abc1234",
+              artifactHash: "sha256:pages",
+              platformDeploymentId: "cf-pages-1",
+              deployedAt: FRESH_AT,
+            },
+          ],
+        )
+      : row,
+  );
+}
+
+export function access302LoopEvidence(): RawEvidence[] {
+  return baselineEvidence().map((row) => {
+    if (row.id === "http-scalar") {
+      return http("http-scalar", "scalar-docs", {
+        status: 302,
+        headers: {
+          server: "cloudflare",
+          location:
+            "https://bookdeskops.cloudflareaccess.com/cdn-cgi/access/login",
+        },
+        body: "",
+      });
+    }
+    if (row.id === "http-docs") {
+      return http("http-docs", "docs-domain", {
+        status: 302,
+        headers: {
+          server: "cloudflare",
+          location:
+            "https://bookdeskops.cloudflareaccess.com/cdn-cgi/access/login",
+        },
+        body: "",
+      });
+    }
+    return row;
+  });
+}
+
 export function staleEvidence(): RawEvidence[] {
   return baselineEvidence(STALE_AT);
 }

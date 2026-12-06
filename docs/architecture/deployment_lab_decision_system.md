@@ -127,6 +127,19 @@ Provenance fields per evidence row: source, subject, observed time, collected
 time, adapter name, command/URL where applicable, HTTP status/headers where
 applicable, content hash.
 
+### Anti-flap recovery
+
+Recovery is no longer just "two clean samples":
+
+- **Spacing:** a recovery sample must arrive at least `RECOVERY_MIN_SPACING_MS`
+  (30 s default) after the previous sample.
+- **Distinctness:** the tier sample hash must advance; a repeated cached sample
+  with the same signal/evidence identity cannot count as a second clean sample.
+- **Quarantine:** more than three OK/non-OK transitions inside 15 minutes latches
+  the tier as `QUARANTINED_FLAPPING`. Deploy remains `NO`; the tier clears only
+  after the 15-minute soak and a new clean sequence. The transition ring is
+  persisted in replay state.
+
 ## 5. Placement and packaging
 
 - `lib/deployment_lab/` stays in the root shared `lib/` tree; it is not package-private.
@@ -169,6 +182,10 @@ bun scripts/deployment_lab.ts evaluate \
 bun scripts/deployment_lab.ts red-team
 ```
 
+`evaluate --explain` emits a deterministic Proof Trace: verdict, each failing
+signal/predicate, and the exact evidence SHA-256 used, followed by the passing
+gates. It is generated from the evaluation, not prose.
+
 A surface is only allowed if it changes a decision or proves a state. `matrix`
 and `red-team` are documentation/diagnostic surfaces; they do not add a new
 monitor.
@@ -190,7 +207,7 @@ monitor.
 | Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **23 pass, 0 fail**.
+`bun test tests/deployment_lab.test.ts` → **37 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -237,6 +254,17 @@ daemon returns HTTP 200 with `status=degraded` and `dataStatus=stale`.
 
 False conclusion: the console says production is healthy because both probes
 returned 200.
+
+Additional false-green fixtures and predicates:
+
+| Fixture                      | Predicate                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------- |
+| `red-team-frozen-watermark`  | fresh HTTP 200 but 45-minute-old data watermark → data `STALE`, freshness `NO`, deploy `NO` |
+| `red-team-edge-cache-hit`    | `CF-Cache-Status: HIT` + `Age: 420` → delivery `STALE`, freshness `NO`                      |
+| `red-team-silent-truncation` | active slate + zero rows or non-zero reconciliation gap → data `DEGRADED`                   |
+| `red-team-clock-skew`        | timestamp >30 s in the future → affected signal `UNKNOWN`, freshness `UNKNOWN`, deploy `NO` |
+| `red-team-version-skew`      | per-surface manifest digests disagree → build `DEGRADED`, deploy `NO`                       |
+| `red-team-access-302-loop`   | 302 to Cloudflare Access login → delivery `DEGRADED`, deploy `NO`                           |
 
 Guard and proof:
 
@@ -286,6 +314,16 @@ added.
 
 Test fixtures under `tests/fixtures/deployment-lab/` stay test-only. The CLI
 `--fixture` path is documented as test-only and never persists state or audit.
+
+HTTP evidence is sanitized before hashing: `Authorization`, `Cookie`,
+`Set-Cookie`, `CF_Authorization`, `CF-Access-Client-Secret`,
+`CF-Access-JWT-Assertion` and `Proxy-Authorization` are replaced with
+`REDACTED`, as are signed query parameters. `r2_store.recordEvidence` rejects
+any unredacted secret header/query as a second fail-closed boundary.
+
+Deferred producer work: signed Deploy Lease + `dx deploy`/`dx ship` gate,
+per-surface Cloudflare deployment metadata collection, chunked audit
+generations, 412 idempotency reconciliation, and the gated live R2 smoke test.
 
 ## 10. Limitations and assumptions
 

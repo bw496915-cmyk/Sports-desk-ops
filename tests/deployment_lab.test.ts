@@ -18,7 +18,9 @@ import {
 } from "../lib/deployment_lab/contracts.ts";
 import {
   EvidenceIntegrityError,
+  httpEvidence,
   loadEvidenceJsonl,
+  makeEvidence,
   verifyEvidence,
 } from "../lib/deployment_lab/evidence.ts";
 import {
@@ -28,6 +30,7 @@ import {
 import {
   auditRow,
   formatEvaluation,
+  formatProofTrace,
   replayEvidenceFile,
   stateFromEvaluation,
 } from "../lib/deployment_lab/replay.ts";
@@ -41,12 +44,19 @@ import {
 import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
 import {
   FIXTURE_NOW,
+  FRESH_AT,
+  access302LoopEvidence,
   baselineEvidence,
+  clockSkewEvidence,
   degradedEvidence,
+  edgeCacheHitEvidence,
+  frozenWatermarkEvidence,
   redTeamAccessEvidence,
   redTeamAccessOnlyEvidence,
+  silentTruncationEvidence,
   staleDaemonEvidence,
   staleEvidence,
+  versionSkewEvidence,
   unknownEvidence,
 } from "./support/deployment_lab_fixtures.ts";
 
@@ -63,23 +73,18 @@ function answer(
 }
 
 function previousOf(evaluation: Evaluation): Record<TierId, PreviousTierState> {
+  const row = (tier: TierId): PreviousTierState => ({
+    state: evaluation.tiers[tier].state,
+    okStreak: evaluation.tiers[tier].okStreak,
+    lastSampleAt: evaluation.tiers[tier].lastSampleAt,
+    lastSampleHash: evaluation.tiers[tier].lastSampleHash,
+    transitions: evaluation.tiers[tier].transitions,
+  });
   return {
-    control: {
-      state: evaluation.tiers.control.state,
-      okStreak: evaluation.tiers.control.okStreak,
-    },
-    delivery: {
-      state: evaluation.tiers.delivery.state,
-      okStreak: evaluation.tiers.delivery.okStreak,
-    },
-    runtime: {
-      state: evaluation.tiers.runtime.state,
-      okStreak: evaluation.tiers.runtime.okStreak,
-    },
-    data: {
-      state: evaluation.tiers.data.state,
-      okStreak: evaluation.tiers.data.okStreak,
-    },
+    control: row("control"),
+    delivery: row("delivery"),
+    runtime: row("runtime"),
+    data: row("data"),
   };
 }
 
@@ -126,6 +131,12 @@ describe("raw evidence integrity", () => {
       "degraded.evidence.jsonl",
       "red-team-access-200.evidence.jsonl",
       "red-team-access-only.evidence.jsonl",
+      "red-team-frozen-watermark.evidence.jsonl",
+      "red-team-edge-cache-hit.evidence.jsonl",
+      "red-team-silent-truncation.evidence.jsonl",
+      "red-team-clock-skew.evidence.jsonl",
+      "red-team-version-skew.evidence.jsonl",
+      "red-team-access-302-loop.evidence.jsonl",
       "stale.evidence.jsonl",
       "stale-daemon.evidence.jsonl",
       "unknown.evidence.jsonl",
@@ -134,6 +145,32 @@ describe("raw evidence integrity", () => {
       expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) expect(() => verifyEvidence(row)).not.toThrow();
     }
+  });
+
+  test("HTTP evidence redacts headers and signed query params before hashing", () => {
+    const row = httpEvidence("http-redaction", "scalar-docs", {
+      url: "https://fixture.invalid/scalar?token=super-secret&sig=signature-value&ok=1",
+      status: 200,
+      headers: {
+        Authorization: "Bearer secret",
+        Cookie: "session=secret",
+        CF_Authorization: "jwt-secret",
+        "CF-Access-Client-Secret": "client-secret",
+        "content-type": "application/json",
+      },
+      body: '{"ok":true}',
+      observedAt: FRESH_AT,
+      collectedAt: FRESH_AT,
+    });
+    const serialized = JSON.stringify(row);
+    expect(serialized).not.toContain("super-secret");
+    expect(serialized).not.toContain("Bearer secret");
+    expect(serialized).not.toContain("session=secret");
+    expect(serialized).not.toContain("jwt-secret");
+    expect(serialized).not.toContain("client-secret");
+    expect(serialized).toContain("REDACTED");
+    expect(row.provenance.headers?.["content-type"]).toBe("application/json");
+    verifyEvidence(row);
   });
 
   test("a tampered hash fails closed before evaluation", async () => {
@@ -224,6 +261,66 @@ describe("decision scenarios", () => {
     );
   });
 
+  test("red team: frozen watermark is STALE, not fresh HTTP 200", () => {
+    const evaluation = evaluateFixture(frozenWatermarkEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "production_health")).toBe("DEGRADED");
+    expect(answer(evaluation, "evidence_fresh")).toBe("NO");
+    expect(
+      evaluation.signals.find((row) => row.id === "data.liveBets")?.state,
+    ).toBe("STALE");
+    expectNoFalseGreen(evaluation);
+  });
+
+  test("red team: edge-cached health is STALE", () => {
+    const evaluation = evaluateFixture(edgeCacheHitEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "evidence_fresh")).toBe("NO");
+    expect(
+      evaluation.signals.find((row) => row.id === "delivery.scalar")?.state,
+    ).toBe("STALE");
+    expectNoFalseGreen(evaluation);
+  });
+
+  test("red team: silent truncation is DEGRADED", () => {
+    const evaluation = evaluateFixture(silentTruncationEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "production_health")).toBe("DEGRADED");
+    expect(
+      evaluation.signals.find((row) => row.id === "data.liveBets")?.state,
+    ).toBe("DEGRADED");
+    expectNoFalseGreen(evaluation);
+  });
+
+  test("red team: clock skew is UNKNOWN freshness and blocks deploy", () => {
+    const evaluation = evaluateFixture(clockSkewEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "evidence_fresh")).toBe("UNKNOWN");
+    expect(
+      evaluation.signals.find((row) => row.id === "runtime.daemon")?.state,
+    ).toBe("UNKNOWN");
+    expectNoFalseGreen(evaluation);
+  });
+
+  test("red team: version skew is a build mismatch", () => {
+    const evaluation = evaluateFixture(versionSkewEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "build_matches")).toBe("NO");
+    expect(
+      evaluation.signals.find((row) => row.id === "runtime.build")?.state,
+    ).toBe("DEGRADED");
+    expectNoFalseGreen(evaluation);
+  });
+
+  test("red team: 302 Access loop is DEGRADED", () => {
+    const evaluation = evaluateFixture(access302LoopEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "production_health")).toBe("DEGRADED");
+    expect(evaluation.failureDomains).toContain("delivery.scalar");
+    expect(evaluation.failureDomains).toContain("delivery.docs");
+    expectNoFalseGreen(evaluation);
+  });
+
   test("a daemon SHA without an independent artifact is UNKNOWN, not a match", () => {
     const rows = baselineEvidence().filter(
       (row) => row.id !== "deployment-manifest",
@@ -274,6 +371,12 @@ describe("decision scenarios", () => {
       "degraded.evidence.jsonl",
       "red-team-access-200.evidence.jsonl",
       "red-team-access-only.evidence.jsonl",
+      "red-team-frozen-watermark.evidence.jsonl",
+      "red-team-edge-cache-hit.evidence.jsonl",
+      "red-team-silent-truncation.evidence.jsonl",
+      "red-team-clock-skew.evidence.jsonl",
+      "red-team-version-skew.evidence.jsonl",
+      "red-team-access-302-loop.evidence.jsonl",
       "stale.evidence.jsonl",
       "stale-daemon.evidence.jsonl",
       "unknown.evidence.jsonl",
@@ -284,21 +387,117 @@ describe("decision scenarios", () => {
 });
 
 describe("state machine", () => {
-  test("degradation is immediate; recovery needs two clean samples", () => {
+  test("degradation is immediate; recovery needs two spaced clean samples", () => {
     const healthy = evaluateFixture(baselineEvidence());
     const degraded = evaluateFixture(degradedEvidence(), previousOf(healthy));
     expect(degraded.tiers.runtime.state).toBe("DEGRADED");
 
-    const recovery1 = evaluateFixture(baselineEvidence(), previousOf(degraded));
+    const t1 = new Date(NOW.getTime() + 31_000);
+    const recovery1 = evaluate(baselineEvidence(t1.toISOString()), {
+      now: t1,
+      previous: previousOf(degraded),
+    });
     expect(recovery1.tiers.runtime.state).toBe("DEGRADED");
     expect(recovery1.tiers.runtime.okStreak).toBe(1);
 
-    const recovery2 = evaluateFixture(
-      baselineEvidence(),
-      previousOf(recovery1),
-    );
+    const t2 = new Date(t1.getTime() + 31_000);
+    const recovery2 = evaluate(baselineEvidence(t2.toISOString()), {
+      now: t2,
+      previous: previousOf(recovery1),
+    });
     expect(recovery2.tiers.runtime.state).toBe("OK");
     expect(recovery2.tiers.runtime.okStreak).toBe(2);
+  });
+
+  test("recovery is blocked when samples are too close", () => {
+    const degraded = evaluateFixture(degradedEvidence());
+    const t1 = new Date(NOW.getTime() + 5_000);
+    const tooSoon = evaluate(baselineEvidence(t1.toISOString()), {
+      now: t1,
+      previous: previousOf(degraded),
+    });
+    expect(tooSoon.tiers.runtime.state).toBe("DEGRADED");
+    expect(tooSoon.tiers.runtime.reason).toContain("at least 30000ms apart");
+  });
+
+  test("spaced and distinct clean samples recover", () => {
+    const degraded = evaluateFixture(degradedEvidence());
+    const t1 = new Date(NOW.getTime() + 31_000);
+    const first = evaluate(baselineEvidence(t1.toISOString()), {
+      now: t1,
+      previous: previousOf(degraded),
+    });
+    expect(first.tiers.runtime.state).toBe("DEGRADED");
+    expect(first.tiers.runtime.okStreak).toBe(1);
+    const t2 = new Date(t1.getTime() + 31_000);
+    const second = evaluate(baselineEvidence(t2.toISOString()), {
+      now: t2,
+      previous: previousOf(first),
+    });
+    expect(second.tiers.runtime.state).toBe("OK");
+  });
+
+  test("a repeated clean sample cannot count twice", () => {
+    const clean = evaluateFixture(baselineEvidence());
+    const previous: Record<TierId, PreviousTierState> = {
+      control: { state: "DEGRADED", okStreak: 0 },
+      delivery: { state: "DEGRADED", okStreak: 0 },
+      runtime: {
+        state: "DEGRADED",
+        okStreak: 0,
+        lastSampleAt: new Date(NOW.getTime() - 31_000).toISOString(),
+        lastSampleHash: clean.tiers.runtime.lastSampleHash,
+        transitions: [],
+      },
+      data: { state: "DEGRADED", okStreak: 0 },
+    };
+    const repeated = evaluate(baselineEvidence(), { now: NOW, previous });
+    expect(repeated.tiers.runtime.state).toBe("DEGRADED");
+    expect(repeated.tiers.runtime.reason).toContain(
+      "no advancing evidence sample",
+    );
+  });
+
+  test("four fast OK/non-OK flips quarantine the tier", () => {
+    const now = new Date(NOW.getTime());
+    const transitions = [
+      {
+        at: new Date(now.getTime() - 4 * 60_000).toISOString(),
+        state: "OK" as const,
+      },
+      {
+        at: new Date(now.getTime() - 3 * 60_000).toISOString(),
+        state: "DEGRADED" as const,
+      },
+      {
+        at: new Date(now.getTime() - 2 * 60_000).toISOString(),
+        state: "OK" as const,
+      },
+      {
+        at: new Date(now.getTime() - 1 * 60_000).toISOString(),
+        state: "DEGRADED" as const,
+      },
+      {
+        at: new Date(now.getTime() - 30_000).toISOString(),
+        state: "OK" as const,
+      },
+    ];
+    const previous: Record<TierId, PreviousTierState> = {
+      control: { state: "OK", okStreak: 1 },
+      delivery: { state: "OK", okStreak: 1 },
+      runtime: {
+        state: "DEGRADED",
+        okStreak: 0,
+        lastSampleAt: new Date(now.getTime() - 31_000).toISOString(),
+        lastSampleHash: "previous",
+        transitions,
+      },
+      data: { state: "OK", okStreak: 1 },
+    };
+    const evaluation = evaluate(baselineEvidence(), { now, previous });
+    expect(evaluation.tiers.runtime.state).toBe("QUARANTINED_FLAPPING");
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "active_failure_domains")).toBe("DEGRADED");
   });
 
   test("R2 state round-trips the streak and a stale ETag fails with 412", async () => {
@@ -332,6 +531,42 @@ describe("replay and audit", () => {
     const second = await replayEvidenceFile(path, { now: NOW });
     expect(second.evaluationHash).toBe(first.evaluationHash);
     expect(formatEvaluation(first)).toContain("deploy_now: YES");
+  });
+
+  test("Proof Trace names the failing predicate and exact evidence hash", () => {
+    const evaluation = evaluateFixture(redTeamAccessOnlyEvidence());
+    const trace = formatProofTrace(evaluation);
+    expect(trace).toContain("VERDICT: deploy_now=NO");
+    expect(trace).toContain("delivery.scalar.degraded");
+    expect(trace).toContain(
+      "sha256:adab062a01cf12b5ec18633b8c6d1769dae925b11cb86dc00c1577f92bbd98b1",
+    );
+    expect(trace).not.toContain("production_health=DEGRADED");
+    expect(formatProofTrace(evaluation)).toBe(trace);
+  });
+
+  test("R2 refuses unredacted secret headers before upload", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const store = new DeploymentLabR2Store(client);
+    const row = makeEvidence({
+      id: "http-secret",
+      source: "http",
+      subject: "scalar-docs",
+      observedAt: FRESH_AT,
+      collectedAt: FRESH_AT,
+      provenance: { adapter: "fixture" },
+      payload: {
+        url: "https://fixture.invalid/health",
+        status: 200,
+        headers: { Authorization: "Bearer raw-secret" },
+        body: "ok",
+      },
+      rawText: "ok",
+    });
+    await expect(store.recordEvidence([row])).rejects.toThrow(
+      "ERR_DEPLOYMENT_LAB_SECRET_IN_EVIDENCE",
+    );
+    expect(client.objects.size).toBe(0);
   });
 
   test("R2 stores content-addressed evidence and an audit manifest", async () => {
@@ -425,6 +660,20 @@ describe("CLI", () => {
     ]);
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain("deploy_now: NO");
+  });
+
+  test("evaluate --explain emits a proof trace", () => {
+    const result = run([
+      "evaluate",
+      "--fixture",
+      join(FIXTURES, "red-team-access-only.evidence.jsonl"),
+      "--at",
+      FIXTURE_NOW,
+      "--explain",
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("FAILING PREDICATES:");
+    expect(result.stdout).toContain("delivery.scalar.degraded");
   });
 
   test("evaluate of the baseline exits 0", () => {

@@ -11,6 +11,7 @@ import {
   rawEvidenceSchema,
   type DeploymentManifest,
   type EvidenceSource,
+  type SurfaceProvenance,
   type RawEvidence,
 } from "./contracts.ts";
 
@@ -121,11 +122,53 @@ export interface HttpSnapshot {
   readonly collectedAt: string;
 }
 
+export const SENSITIVE_HEADER_NAMES = new Set([
+  "authorization",
+  "cookie",
+  "set-cookie",
+  "cf_authorization",
+  "cf-access-client-secret",
+  "cf-access-jwt-assertion",
+  "proxy-authorization",
+]);
+
+export const SENSITIVE_QUERY_NAMES =
+  /token|secret|signature|sig|credential|password|auth/i;
+
+export function sanitizeHttpUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    for (const key of [...url.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_NAMES.test(key))
+        url.searchParams.set(key, "REDACTED");
+    }
+    return url.toString();
+  } catch {
+    return raw.replace(
+      /([?&](?:[^=&]*(?:token|secret|signature|sig|credential|password|auth)[^=&]*)=)[^&]*/gi,
+      "$1REDACTED",
+    );
+  }
+}
+
+export function sanitizeHeaders(
+  headers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    const key = name.toLowerCase();
+    clean[name] = SENSITIVE_HEADER_NAMES.has(key) ? "REDACTED" : value;
+  }
+  return clean;
+}
+
 export function httpEvidence(
   id: string,
   subject: string,
   snapshot: HttpSnapshot,
 ): RawEvidence {
+  const url = sanitizeHttpUrl(snapshot.url);
+  const headers = sanitizeHeaders(snapshot.headers);
   return makeEvidence({
     id,
     source: "http",
@@ -134,18 +177,18 @@ export function httpEvidence(
     collectedAt: snapshot.collectedAt,
     provenance: {
       adapter: "http-manual-redirect",
-      url: snapshot.url,
+      url,
       httpStatus: snapshot.status,
-      headers: { ...snapshot.headers },
+      headers,
     },
     payload: {
-      url: snapshot.url,
+      url,
       status: snapshot.status,
-      headers: snapshot.headers,
+      headers,
       body: snapshot.body,
       ...(snapshot.redirectedTo === undefined
         ? {}
-        : { redirectedTo: snapshot.redirectedTo }),
+        : { redirectedTo: sanitizeHttpUrl(snapshot.redirectedTo) }),
     },
     rawText: snapshot.body,
   });
@@ -286,6 +329,7 @@ export function deploymentEvidence(
   source: string,
   observedAt: string,
   collectedAt: string,
+  surfaces?: readonly SurfaceProvenance[],
 ): RawEvidence {
   return makeEvidence({
     id: "deployment-manifest",
@@ -297,7 +341,12 @@ export function deploymentEvidence(
       adapter: "deployment-manifest",
       command: "fixture deployment manifest",
     },
-    payload: { gitSha, artifactHash, source },
+    payload: {
+      gitSha,
+      artifactHash,
+      source,
+      ...(surfaces === undefined ? {} : { surfaces }),
+    },
   });
 }
 
@@ -316,7 +365,12 @@ export function deploymentManifestEvidence(
       adapter: "deployment-manifest-r2",
       command: `R2 ${manifest.source} deployment manifest`,
     },
-    payload: { ...manifest },
+    payload: {
+      ...manifest,
+      ...(manifest.surfaces === undefined
+        ? {}
+        : { surfaces: manifest.surfaces }),
+    },
   });
 }
 

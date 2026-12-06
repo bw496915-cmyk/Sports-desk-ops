@@ -7,8 +7,8 @@
  *   bun scripts/deployment_lab.ts matrix [--json]
  *   bun scripts/deployment_lab.ts questions [--json]
  *   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
- *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--fail-on-blocked] [--no-state] [--no-audit]
- *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--fail-on-blocked]
+ *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--fail-on-blocked] [--no-state] [--no-audit]
+ *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
  *   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
  *   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
  *   bun scripts/deployment_lab.ts red-team [--json]
@@ -31,6 +31,7 @@ import {
   appendLiveAudit,
   decisionAnswers,
   formatEvaluation,
+  formatProofTrace,
   loadLiveState,
   persistLiveState,
   previousFromState,
@@ -44,8 +45,8 @@ Usage:
   bun scripts/deployment_lab.ts matrix [--json]
   bun scripts/deployment_lab.ts questions [--json]
   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
-  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--fail-on-blocked] [--no-state] [--no-audit]
-  bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--fail-on-blocked]
+  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--fail-on-blocked] [--no-state] [--no-audit]
+  bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts red-team [--json]
@@ -201,7 +202,9 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
   } else {
     throw new Error("pass exactly one of --manifest or --fixture");
   }
-  if (has(args, "--json")) {
+  if (has(args, "--explain")) {
+    process.stdout.write(formatProofTrace(evaluation));
+  } else if (has(args, "--json")) {
     console.log(JSON.stringify(evaluation, null, 2));
   } else {
     process.stdout.write(formatEvaluation(evaluation));

@@ -15,7 +15,13 @@ import {
   type EvaluationState,
   type RawEvidence,
 } from "./contracts.ts";
-import { sha256Hex, stableStringify, verifyEvidence } from "./evidence.ts";
+import {
+  SENSITIVE_HEADER_NAMES,
+  SENSITIVE_QUERY_NAMES,
+  sha256Hex,
+  stableStringify,
+  verifyEvidence,
+} from "./evidence.ts";
 import {
   createScopedR2S3Client,
   normalizeStrongETag,
@@ -243,6 +249,32 @@ export class DeploymentLabR2Store {
     };
   }
 
+  private assertNoUnredactedSecrets(row: RawEvidence): void {
+    const payload = isRecord(row.payload) ? row.payload : {};
+    const headers = isRecord(payload["headers"]) ? payload["headers"] : {};
+    for (const key of Object.keys(headers)) {
+      if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+        throw new Error(`ERR_DEPLOYMENT_LAB_SECRET_IN_EVIDENCE: ${row.id}`);
+      }
+    }
+    const url = typeof payload["url"] === "string" ? payload["url"] : "";
+    try {
+      const parsed = new URL(url);
+      for (const key of parsed.searchParams.keys()) {
+        if (SENSITIVE_QUERY_NAMES.test(key)) {
+          throw new Error(`ERR_DEPLOYMENT_LAB_SECRET_IN_EVIDENCE: ${row.id}`);
+        }
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith("ERR_DEPLOYMENT_LAB_")
+      ) {
+        throw error;
+      }
+    }
+  }
+
   async recordEvidence(evidence: readonly RawEvidence[]): Promise<{
     readonly manifestKey: string;
     readonly etag: string | null;
@@ -252,7 +284,10 @@ export class DeploymentLabR2Store {
   }> {
     if (evidence.length === 0)
       throw new Error("ERR_DEPLOYMENT_LAB_NO_EVIDENCE");
-    for (const row of evidence) verifyEvidence(row);
+    for (const row of evidence) {
+      verifyEvidence(row);
+      this.assertNoUnredactedSecrets(row);
+    }
     const refs = [];
     for (const row of evidence) {
       const body = JSON.stringify(row);
