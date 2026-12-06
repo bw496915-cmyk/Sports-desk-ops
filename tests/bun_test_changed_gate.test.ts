@@ -3,7 +3,7 @@
  * @description Pins the measured `bun test --changed` gate semantics on the 1.4.5 pin: a clean
  * checkout selects nothing without a base ref, a base ref selects the changed module's importer,
  * and a deleted imported module is invisible to `--changed` but recovered by
- * `scripts/ci/test-changed.sh`.
+ * `scripts/ci/test-changed.sh` for both `tests/` and colocated test files.
  *
  * Each case builds a throwaway git repository in `tmpdir()`, commits a fixture, and spawns
  * `bun test` against it. The script case copies the real `scripts/ci/test-changed.sh` into the

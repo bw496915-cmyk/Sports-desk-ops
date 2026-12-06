@@ -4,8 +4,9 @@
 #   1. A clean checkout has no working-tree diff, so a bare `--changed` selects zero tests.
 #      The gate must name a base (`--changed=<base>`) or it passes without running anything.
 #   2. A deleted module has no import edge left in the graph, so `--changed` selects nothing
-#      for it and its importers never run. Deletions are located from the diff and their
-#      test files are run explicitly; with no importer found the full suite is the fallback.
+#      for it and its importers never run. Deletions are located from the diff and the
+#      tracked test files (including colocated suites) are run explicitly; with no importer
+#      found the full suite is the fallback.
 #
 # The base comes from CI_BASE_SHA (push events: the previous head) or CI_BASE_REF
 # (pull_request: origin/<base branch>), so the run compares against the real diff.

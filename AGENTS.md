@@ -223,7 +223,7 @@ with `bun run audit:tool-calls`.
 - **`bun check` matches `tsc` 7.0.2 and is the faster gate.** Measured 2026-12-06 on the 1.4.5
   pin: this repo's 89 errors are byte-identical to `tsc --noEmit` (same order) at 0.72 s against
   5.20 s, and 15 compiler-option scenarios match. `--threads=4` is the sweet spot on the 10-core
-  M4 (scaling plateaus past four); the default spawns one per core. The summary's "checked N
+  M4 (scaling plateaus past four). The summary's "checked N
   files" includes bundled `lib.*.d.ts` when a `tsconfig.json` is present (2 source files report
   84), so do not parse it as project size. `--no-follow-imports`, `--aot`, and `--explain` are
   canary-only on this pin; `--watch --check` and `--hot --check` watch only the entrypoint's

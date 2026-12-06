@@ -154,18 +154,39 @@ export function reconcileBlogAndReleases(
   };
 }
 
+const USAGE = `Usage: bun scripts/reconcile_bun_rss_versions.ts --rss <feed.xml> --releases <releases.json> [--json]
+
+Options:
+  --rss       Blog RSS/XML snapshot to reconcile
+  --releases  JSON array from: gh api repos/oven-sh/bun/releases --paginate
+  --json      Print the full report as JSON
+
+Examples:
+  bun scripts/reconcile_bun_rss_versions.ts --rss tests/fixtures/bun-rss-channel.2026-12-06.xml --releases /tmp/bun-releases.json
+  bun scripts/reconcile_bun_rss_versions.ts --rss tests/fixtures/bun-rss-channel.2026-12-06.xml --releases /tmp/bun-releases.json --json`;
+
 function flagValue(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
-  return index === -1 ? undefined : args[index + 1];
+  if (index === -1) return undefined;
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith("-")) {
+    console.error(`reconcile: ${name} needs a value`);
+    console.error(USAGE);
+    process.exit(2);
+  }
+  return value;
 }
 
 function main(argv: readonly string[]): number {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return 0;
+  }
   const rssPath = flagValue(argv, "--rss");
   const releasesPath = flagValue(argv, "--releases");
   if (!rssPath || !releasesPath) {
-    console.error(
-      "usage: bun scripts/reconcile_bun_rss_versions.ts --rss <feed.xml> --releases <releases.json> [--json]",
-    );
+    console.error("reconcile: --rss and --releases are required");
+    console.error(USAGE);
     return 2;
   }
   const xml = readFileSync(rssPath, "utf8");

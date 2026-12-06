@@ -9,15 +9,56 @@ import { join } from "node:path";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isCalendarDate(date: string): boolean {
+  if (!DATE_RE.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === date
+  );
+}
+const USAGE = `Usage: bun scripts/record_bun_rss_snapshot.ts [--url URL] [--date YYYY-MM-DD] [--force]
+
+Options:
+  --url   RSS URL (default: https://bun.com/rss.xml)
+  --date  Snapshot date, YYYY-MM-DD (default: today, UTC)
+  --force Replace an existing snapshot instead of failing
+
+Examples:
+  bun scripts/record_bun_rss_snapshot.ts
+  bun scripts/record_bun_rss_snapshot.ts --date 2026-12-06 --force`;
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
 function flag(name: string): string | undefined {
   const index = process.argv.indexOf(name);
-  return index === -1 ? undefined : process.argv[index + 1];
+  if (index === -1) return undefined;
+  const value = process.argv[index + 1];
+  if (value === undefined || value.startsWith("--")) {
+    console.error(`record_bun_rss_snapshot: ${name} needs a value`);
+    console.error(USAGE);
+    process.exit(2);
+  }
+  return value;
 }
 
 const url = flag("--url") ?? "https://bun.com/rss.xml";
+if (!/^https?:\/\//.test(url)) {
+  console.error("record_bun_rss_snapshot: --url must be http(s)");
+  console.error(
+    "Example: bun scripts/record_bun_rss_snapshot.ts --url https://bun.com/rss.xml",
+  );
+  process.exit(2);
+}
 const date = flag("--date") ?? new Date().toISOString().slice(0, 10);
-if (!DATE_RE.test(date)) {
+if (!isCalendarDate(date)) {
   console.error("record_bun_rss_snapshot: --date must be YYYY-MM-DD");
+  console.error(
+    "Example: bun scripts/record_bun_rss_snapshot.ts --date 2026-12-06",
+  );
   process.exit(2);
 }
 
