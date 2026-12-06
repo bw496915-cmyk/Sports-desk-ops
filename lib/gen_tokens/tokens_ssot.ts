@@ -54,12 +54,15 @@ export type TokensLayoutToml = {
   readonly radius_badge_px: number;
   readonly radius_card_px: number;
   readonly radius_modal_px: number;
-  readonly recovery_min_spacing_ms?: number;
-  readonly flap_window_ms?: number;
-  readonly flap_limit?: number;
-  readonly clock_skew_tolerance_ms?: number;
-  readonly edge_cache_max_age_seconds?: number;
-  readonly live_watermark_max_age_ms?: number;
+};
+
+export type TokensDeploymentLabToml = {
+  readonly recovery_min_spacing_ms: number;
+  readonly flap_window_ms: number;
+  readonly flap_limit: number;
+  readonly clock_skew_tolerance_ms: number;
+  readonly edge_cache_max_age_seconds: number;
+  readonly live_watermark_max_age_ms: number;
 };
 
 export type TokensMotionToml = {
@@ -247,6 +250,7 @@ export type TokensSsot = {
   themes?: ThemesToml;
   gates: TokensGatesToml;
   layout?: TokensLayoutToml;
+  deployment_lab?: TokensDeploymentLabToml;
   motion?: TokensMotionToml;
   surfaces: SurfaceToml[];
   ui: UiTokenToml[];
@@ -510,50 +514,37 @@ function parseLayout(raw: unknown): TokensLayoutToml | undefined {
     radius_badge_px: reqPositiveInt(raw, "radius_badge_px", "layout"),
     radius_card_px: reqPositiveInt(raw, "radius_card_px", "layout"),
     radius_modal_px: reqPositiveInt(raw, "radius_modal_px", "layout"),
-    ...(raw.recovery_min_spacing_ms === undefined
-      ? {}
-      : {
-          recovery_min_spacing_ms: reqPositiveInt(
-            raw,
-            "recovery_min_spacing_ms",
-            "layout",
-          ),
-        }),
-    ...(raw.flap_window_ms === undefined
-      ? {}
-      : {
-          flap_window_ms: reqPositiveInt(raw, "flap_window_ms", "layout"),
-        }),
-    ...(raw.flap_limit === undefined
-      ? {}
-      : { flap_limit: reqPositiveInt(raw, "flap_limit", "layout") }),
-    ...(raw.clock_skew_tolerance_ms === undefined
-      ? {}
-      : {
-          clock_skew_tolerance_ms: reqPositiveInt(
-            raw,
-            "clock_skew_tolerance_ms",
-            "layout",
-          ),
-        }),
-    ...(raw.edge_cache_max_age_seconds === undefined
-      ? {}
-      : {
-          edge_cache_max_age_seconds: reqPositiveInt(
-            raw,
-            "edge_cache_max_age_seconds",
-            "layout",
-          ),
-        }),
-    ...(raw.live_watermark_max_age_ms === undefined
-      ? {}
-      : {
-          live_watermark_max_age_ms: reqPositiveInt(
-            raw,
-            "live_watermark_max_age_ms",
-            "layout",
-          ),
-        }),
+  };
+}
+
+function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    throw new Error("[tokens_ssot] deployment_lab must be a table");
+  }
+  return {
+    recovery_min_spacing_ms: reqPositiveInt(
+      raw,
+      "recovery_min_spacing_ms",
+      "deployment_lab",
+    ),
+    flap_window_ms: reqPositiveInt(raw, "flap_window_ms", "deployment_lab"),
+    flap_limit: reqPositiveInt(raw, "flap_limit", "deployment_lab"),
+    clock_skew_tolerance_ms: reqPositiveInt(
+      raw,
+      "clock_skew_tolerance_ms",
+      "deployment_lab",
+    ),
+    edge_cache_max_age_seconds: reqPositiveInt(
+      raw,
+      "edge_cache_max_age_seconds",
+      "deployment_lab",
+    ),
+    live_watermark_max_age_ms: reqPositiveInt(
+      raw,
+      "live_watermark_max_age_ms",
+      "deployment_lab",
+    ),
   };
 }
 
@@ -1496,6 +1487,7 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
 
   const gates = parseGates(parsed.gates);
   const layout = parseLayout(parsed.layout);
+  const deployment_lab = parseDeploymentLab(parsed.deployment_lab);
   const motion = parseMotion(parsed.motion);
   const sla = tableValues("sla", parsed.sla).map(([k, v]) =>
     parseSlaEntry(k, v),
@@ -1557,6 +1549,7 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
     ...(themes !== undefined ? { themes } : {}),
     gates,
     ...(layout !== undefined ? { layout } : {}),
+    ...(deployment_lab !== undefined ? { deployment_lab } : {}),
     ...(motion !== undefined ? { motion } : {}),
     surfaces,
     ui,
