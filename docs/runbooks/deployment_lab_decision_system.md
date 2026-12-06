@@ -51,6 +51,9 @@ deployment id, UTC time). The deployment id is parsed from Wrangler output or
 `CLOUDFLARE_PAGES_DEPLOYMENT_ID`; if neither is available, the producer fails
 closed rather than writing an unattested manifest.
 
+Bootstrap note: before any R2 deployment manifest exists, `build_matches=UNKNOWN` blocks lease issuance.
+The first live deploy therefore uses `./bin/dx deploy --override-reason "bootstrap-initial-manifest"`; the producer writes the manifest for subsequent lease-bound deploys.
+
 ## R2 requirements
 
 Live persistence uses `sportsdesk-ops-reports` through

@@ -212,7 +212,7 @@ monitor.
 
 Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab.test.ts` → **38 pass, 0 fail**.
-`bun test tests/deployment_lab_producer_gate.test.ts` → **13 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
+`bun test tests/deployment_lab_producer_gate.test.ts` → **16 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and

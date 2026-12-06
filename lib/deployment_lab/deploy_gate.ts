@@ -4,11 +4,40 @@
  * non-empty --override-reason is persisted as an immutable R2 audit record first.
  */
 
+import { spawnSync } from "node:child_process";
+
 import type { DeployLease } from "./contracts.ts";
 import { verifyDeployLease } from "./deploy_lease.ts";
 import { DeploymentLabFault } from "./errors.ts";
 import type { DeploymentLabR2Store } from "./r2_store.ts";
 import { WallClock } from "./wall_clock.ts";
+
+export function assertCleanGitStatus(status: string): void {
+  if (status.trim() !== "") {
+    throw new DeploymentLabFault(
+      "ERR_DEPLOY_DIRTY_TREE",
+      "working tree is dirty; commit or stash before deploying a git-SHA-bound lease",
+    );
+  }
+}
+
+export function assertCleanWorktree(
+  root: string,
+  runGit: (root: string) => string = (repoRoot) => {
+    const result = spawnSync("git", ["-C", repoRoot, "status", "--porcelain"], {
+      encoding: "utf8",
+    });
+    if (result.status !== 0) {
+      throw new DeploymentLabFault(
+        "ERR_DEPLOY_DIRTY_TREE",
+        "could not determine working-tree status",
+      );
+    }
+    return result.stdout;
+  },
+): void {
+  assertCleanGitStatus(runGit(root));
+}
 
 export interface OverrideRecord {
   readonly schemaVersion: 1;

@@ -23,13 +23,17 @@ import {
   issueDeployLease,
   verifyDeployLease,
 } from "../lib/deployment_lab/deploy_lease.ts";
-import { enforceDeployGate } from "../lib/deployment_lab/deploy_gate.ts";
+import {
+  assertCleanGitStatus,
+  enforceDeployGate,
+} from "../lib/deployment_lab/deploy_gate.ts";
 import {
   buildDeploymentManifest,
   persistProducedManifest,
 } from "../lib/deployment_lab/deployment_producer.ts";
 import { DeploymentLabFault } from "../lib/deployment_lab/errors.ts";
 import {
+  DEPLOYMENT_MANIFEST_KEY,
   DeploymentLabR2Store,
   OVERRIDE_MANIFEST_KEY,
 } from "../lib/deployment_lab/r2_store.ts";
@@ -227,6 +231,18 @@ describe("DeployLease verification", () => {
   });
 });
 
+describe("clean-tree gate", () => {
+  test("rejects dirty porcelain output and accepts a clean tree", () => {
+    expect(() => assertCleanGitStatus("")).not.toThrow();
+    expect(() => assertCleanGitStatus(" M bin/dx\n")).toThrow(
+      "ERR_DEPLOY_DIRTY_TREE",
+    );
+    expect(() => assertCleanGitStatus("?? scratch/file.json\n")).toThrow(
+      "ERR_DEPLOY_DIRTY_TREE",
+    );
+  });
+});
+
 describe("override audit", () => {
   test("rejects empty override reason", async () => {
     await expect(
@@ -285,6 +301,30 @@ describe("override audit", () => {
         nowMs: NOW.getTime(),
       }),
     ).rejects.toThrow("ERR_DEPLOY_OVERRIDE_AUDIT_FAILED");
+  });
+});
+
+describe("control-plane wiring", () => {
+  test("dx deploy isolates R2 and Pages tokens and checks clean tree", async () => {
+    const dx = await Bun.file("bin/dx").text();
+    expect(dx).toContain(
+      'env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts"',
+    );
+    expect(dx).toContain(
+      'env -u CLOUDFLARE_R2_API_TOKEN "$REPO_ROOT/bin/wrangler" pages deploy',
+    );
+    expect(dx).toContain(
+      'env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deployment_manifest_producer.ts"',
+    );
+    expect(dx).toContain('deploy_lease_gate.ts" --check-clean-only');
+  });
+
+  test("reader and producer are anchored to the same manifest key", async () => {
+    expect(DEPLOYMENT_MANIFEST_KEY).toBe("manifests/deployment-lab/latest");
+    const producer = await Bun.file(
+      "scripts/deploy/deployment_manifest_producer.ts",
+    ).text();
+    expect(producer).toContain("persistProducedManifest");
   });
 });
 

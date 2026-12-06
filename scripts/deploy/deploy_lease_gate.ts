@@ -11,7 +11,10 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import { enforceDeployGate } from "../../lib/deployment_lab/deploy_gate.ts";
+import {
+  assertCleanWorktree,
+  enforceDeployGate,
+} from "../../lib/deployment_lab/deploy_gate.ts";
 import { DeploymentLabFault } from "../../lib/deployment_lab/errors.ts";
 import { DeploymentLabR2Store } from "../../lib/deployment_lab/r2_store.ts";
 
@@ -56,6 +59,12 @@ async function main(argv: readonly string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
+  const root = resolve(import.meta.dir, "..", "..");
+  if (argv.includes("--check-clean-only")) {
+    assertCleanWorktree(root);
+    console.log("deploy_lease_gate: clean");
+    return 0;
+  }
   const command = arg(argv, "--command");
   if (command !== "deploy" && command !== "ship") {
     throw new DeploymentLabFault(
@@ -63,7 +72,7 @@ async function main(argv: readonly string[]): Promise<number> {
       "--command must be deploy or ship",
     );
   }
-  const root = resolve(import.meta.dir, "..", "..");
+  assertCleanWorktree(root);
   const store = (() => {
     try {
       return DeploymentLabR2Store.fromEnv();

@@ -848,17 +848,18 @@ VERSION_HELP
     if [[ -n "$override_reason" ]]; then
       gate_args+=(--override-reason "$override_reason")
     fi
-    bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" "${gate_args[@]}"
+    env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" "${gate_args[@]}"
 
     "$0" stage
+    bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" --check-clean-only
     cd "$REPO_ROOT"
-    if bun scripts/publish_r2_graph.mjs --check-credentials >/dev/null 2>&1; then
-      bun run scripts/publish_r2_graph.mjs
+    if env -u CLOUDFLARE_API_TOKEN bun scripts/publish_r2_graph.mjs --check-credentials >/dev/null 2>&1; then
+      env -u CLOUDFLARE_API_TOKEN bun run scripts/publish_r2_graph.mjs
     else
       echo "⚠️  R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY unset — uploading via Wrangler OAuth."
       echo "    x-amz-meta-* object metadata is omitted in this mode (set the S3 keys for full metadata)."
       manifest=$(mktemp)
-      bun scripts/publish_r2_graph.mjs --list-json > "$manifest"
+      env -u CLOUDFLARE_API_TOKEN bun scripts/publish_r2_graph.mjs --list-json > "$manifest"
       bucket=$(bun -e 'const m=JSON.parse(await Bun.file(process.argv[1]).text()); console.log(m.bucket);' "$manifest")
       while IFS=$'\t' read -r key file type; do
         if [[ ! -f "$file" ]]; then
@@ -866,7 +867,7 @@ VERSION_HELP
           continue
         fi
         echo "  ↑ $bucket/$key"
-        "$REPO_ROOT/bin/wrangler" r2 object put "$bucket/$key" --file="$file" --content-type="$type" --remote || exit 1
+        env -u CLOUDFLARE_R2_API_TOKEN "$REPO_ROOT/bin/wrangler" r2 object put "$bucket/$key" --file="$file" --content-type="$type" --remote || exit 1
       done < <(bun -e 'const m=JSON.parse(await Bun.file(process.argv[1]).text()); for (const f of m.files) console.log([f.key,f.file,f.type].join("\t"));' "$manifest")
       rm -f "$manifest"
     fi
@@ -874,7 +875,7 @@ VERSION_HELP
     pages_deployed=0
     pages_deployment_id=""
     if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
-      if ! pages_output="$("$REPO_ROOT/bin/wrangler" pages deploy dist --project-name=fantasy402-docs --branch=main "${deploy_args[@]}" 2>&1)"; then
+      if ! pages_output="$(env -u CLOUDFLARE_R2_API_TOKEN "$REPO_ROOT/bin/wrangler" pages deploy dist --project-name=fantasy402-docs --branch=main "${deploy_args[@]}" 2>&1)"; then
         printf '%s\n' "$pages_output"
         exit 1
       fi
@@ -895,7 +896,7 @@ VERSION_HELP
         echo "dx deploy: ERR_DEPLOY_SURFACE_PROVENANCE_INVALID: Pages deployment id unavailable; refusing to write an unattested manifest" >&2
         exit 65
       fi
-      bun "$REPO_ROOT/scripts/deploy/deployment_manifest_producer.ts" \
+      env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deployment_manifest_producer.ts" \
         --source "${DX_DEPLOY_SOURCE:-dx-deploy}" \
         --git-sha "$(git rev-parse HEAD)" \
         --dist "$REPO_ROOT/dist" \
