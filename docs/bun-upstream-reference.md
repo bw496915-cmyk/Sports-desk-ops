@@ -273,10 +273,11 @@ Not measured: project-listed vs package-only tarball URLs, the no-scope-name rul
 | `cafile`                    | a self-signed HTTPS registry failed with `DEPTH_ZERO_SELF_SIGNED_CERT` without it, and installed with an absolute or `.npmrc`-relative `cafile`; inline `ca` was not measured                                                                                                                                                   |
 | `NPM_CONFIG_IGNORE_SCRIPTS` | `=1` skipped the trusted postinstall; `=0` ran it                                                                                                                                                                                                                                                                               |
 | linker aliases              | `node-linker=pnpm` / `install-strategy=linked` produced `.bun` + symlinks; `node-modules` / `hoisted` produced a flat `node_modules`                                                                                                                                                                                            |
+| `public-hoist-pattern`      | under `node-linker=isolated`, `public-hoist-pattern=*depb*` exposed the transitive `depb` as a root `node_modules/depb` symlink; without it the root entry stayed absent                                                                                                                                                        |
 
-Not measured: inline `ca`, public-hoist patterns, `disableManifest`, project-listed vs
-package-only tarball URLs, the no-scope-name rule, port normalization (`:443`/`:80`), and
-auto-install's use of `.npmrc` registries.
+Not measured: inline `ca`, the `hoist=false` / `hoist-pattern` fallback, `disableManifest`,
+project-listed vs package-only tarball URLs, the no-scope-name rule, port normalization
+(`:443`/`:80`), and auto-install's use of `.npmrc` registries.
 
 ## Global package cache (measured 2026-12-06)
 

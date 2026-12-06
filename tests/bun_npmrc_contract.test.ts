@@ -13,6 +13,9 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -103,16 +106,23 @@ function missingPackage(): Record<string, string> {
   };
 }
 
-async function install(
-  context: { root: string; home: string; proj: string; cache: string },
-  args: string[] = [],
+type Context = {
+  root: string;
+  home: string;
+  proj: string;
+  cache: string;
+};
+
+async function runBun(
+  context: Context,
+  args: string[],
   extraEnv: Record<string, string> = {},
   withCache = true,
 ): Promise<{ stdout: string; stderr: string }> {
   requests.length = 0;
   const env = cleanEnv(context.home, context.cache);
   if (!withCache) delete env.BUN_INSTALL_CACHE_DIR;
-  const proc = Bun.spawn([process.execPath, "install", ...args], {
+  const proc = Bun.spawn([process.execPath, ...args], {
     cwd: context.proj,
     env: { ...env, ...extraEnv },
     stdout: "pipe",
@@ -127,6 +137,74 @@ async function install(
   ]);
   await proc.exited;
   return { stdout, stderr };
+}
+
+async function install(
+  context: Context,
+  args: string[] = [],
+  extraEnv: Record<string, string> = {},
+  withCache = true,
+): Promise<{ stdout: string; stderr: string }> {
+  return runBun(context, ["install", ...args], extraEnv, withCache);
+}
+
+/** Pack a tiny package at test time and serve its npm metadata + tarball. */
+async function startPackageRegistry(name: string): Promise<number> {
+  const packageDir = mkdtempSync(join(tmpdir(), "bun-npmrc-pkg-"));
+  roots.push(packageDir);
+  writeFileSync(
+    join(packageDir, "package.json"),
+    JSON.stringify({ name, version: "1.0.0", main: "index.js" }),
+  );
+  writeFileSync(join(packageDir, "index.js"), `module.exports = "${name}";\n`);
+  const packed = Bun.spawnSync([process.execPath, "pm", "pack"], {
+    cwd: packageDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (packed.exitCode !== 0) {
+    throw new Error(packed.stderr.toString());
+  }
+  const tarballName = readdirSync(packageDir).find((entry) =>
+    entry.endsWith(".tgz"),
+  );
+  if (!tarballName) throw new Error("bun pm pack produced no tarball");
+  const tarball = readFileSync(join(packageDir, tarballName));
+
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      const path = url.pathname;
+      requests.push({
+        port: Number(url.port),
+        path,
+        auth: request.headers.get("authorization"),
+      });
+      if (path === `/${name}`) {
+        return Response.json({
+          name,
+          "dist-tags": { latest: "1.0.0" },
+          versions: {
+            "1.0.0": {
+              name,
+              version: "1.0.0",
+              main: "index.js",
+              dist: {
+                tarball: `${url.origin}/${name}-1.0.0.tgz`,
+              },
+            },
+          },
+        });
+      }
+      if (path === `/${name}-1.0.0.tgz`) {
+        return new Response(tarball);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  servers.push(server);
+  return server.port ?? 0;
 }
 
 function lastRequest(): Recorded | undefined {
@@ -522,5 +600,115 @@ describe("bunfig scopes and registries", () => {
     const result = await install(context, [], { MISSING_TOKEN: "env-token" });
     expect(result.stderr).not.toContain("references unset variable");
     expect(lastRequest()?.auth).toBe("Bearer env-token");
+  });
+
+  describe("registry-dependent npmrc options", () => {
+    function dependency(context: Context, name: string): string | undefined {
+      const pkg = JSON.parse(
+        readFileSync(join(context.proj, "package.json"), "utf8"),
+      ) as { dependencies?: Record<string, string> };
+      return pkg.dependencies?.[name];
+    }
+
+    test("save-exact controls the prefix written by bun add", async () => {
+      const port = await startPackageRegistry("savepkg");
+      const base = {
+        "package.json": JSON.stringify({
+          name: "save-probe",
+          version: "1.0.0",
+        }),
+      };
+      const caret = project({
+        ...base,
+        ".npmrc": `registry=http://127.0.0.1:${port}/\n`,
+      });
+      await runBun(caret, ["add", "savepkg"]);
+      expect(dependency(caret, "savepkg")).toBe("^1.0.0");
+
+      const exact = project({
+        ...base,
+        ".npmrc": `registry=http://127.0.0.1:${port}/\nsave-exact=true\n`,
+      });
+      await runBun(exact, ["add", "savepkg"]);
+      expect(dependency(exact, "savepkg")).toBe("1.0.0");
+    });
+
+    test("link-workspace-packages=false takes the registry copy", async () => {
+      const port = await startPackageRegistry("wsdep");
+      const files = {
+        "package.json": JSON.stringify({
+          name: "workspace-probe",
+          version: "1.0.0",
+          private: true,
+          workspaces: ["packages/*"],
+          dependencies: { wsdep: "1.0.0" },
+        }),
+        "packages/wsdep/package.json": JSON.stringify({
+          name: "wsdep",
+          version: "1.0.0",
+          main: "index.js",
+        }),
+        "packages/wsdep/index.js": 'module.exports = "workspace";\n',
+      };
+
+      const linked = project({
+        ...files,
+        ".npmrc": `registry=http://127.0.0.1:${port}/\n`,
+      });
+      await install(linked);
+      expect(readlinkSync(join(linked.proj, "node_modules", "wsdep"))).toBe(
+        "../packages/wsdep",
+      );
+
+      const fetched = project({
+        ...files,
+        ".npmrc": `registry=http://127.0.0.1:${port}/\nlink-workspace-packages=false\n`,
+      });
+      await install(fetched);
+      expect(
+        readlinkSync(join(fetched.proj, "node_modules", "wsdep")),
+      ).toContain(".bun/wsdep@1.0.0");
+    });
+
+    test("public-hoist-pattern exposes a transitive package at the root", async () => {
+      const files = {
+        "package.json": JSON.stringify({
+          name: "hoist-probe",
+          version: "1.0.0",
+          dependencies: { depa: "file:./depA" },
+        }),
+        "depA/package.json": JSON.stringify({
+          name: "depa",
+          version: "1.0.0",
+          main: "index.js",
+          dependencies: { depb: "file:../depB" },
+        }),
+        "depA/index.js": 'module.exports = require("depb");\n',
+        "depB/package.json": JSON.stringify({
+          name: "depb",
+          version: "1.0.0",
+          main: "index.js",
+        }),
+        "depB/index.js": 'module.exports = "depb";\n',
+      };
+
+      const context = project({
+        ...files,
+        ".npmrc": "node-linker=isolated\n",
+      });
+      await install(context);
+      expect(existsSync(join(context.proj, "node_modules", "depb"))).toBe(
+        false,
+      );
+
+      writeFileSync(
+        join(context.proj, ".npmrc"),
+        "node-linker=isolated\npublic-hoist-pattern=*depb*\n",
+      );
+      await install(context);
+      expect(
+        lstatSync(join(context.proj, "node_modules", "depb")).isSymbolicLink(),
+      ).toBe(true);
+    });
   });
 });
