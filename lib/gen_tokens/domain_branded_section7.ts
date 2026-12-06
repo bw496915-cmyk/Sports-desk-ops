@@ -73,6 +73,7 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   clockSkewToleranceMs: ${deploymentLab?.clock_skew_tolerance_ms ?? 30000},
   edgeCacheMaxAgeSeconds: ${deploymentLab?.edge_cache_max_age_seconds ?? 60},
   liveWatermarkMaxAgeMs: ${deploymentLab?.live_watermark_max_age_ms ?? 1800000},
+  leaseTtlMs: ${deploymentLab?.lease_ttl_ms ?? 120000},
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {

@@ -212,6 +212,7 @@ monitor.
 
 Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab.test.ts` → **38 pass, 0 fail**.
+`bun test tests/deployment_lab_producer_gate.test.ts` → **13 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -284,7 +285,38 @@ Guard and proof:
 - Tests: `red team: HTTP 200 Access login and degraded daemon are not healthy`
   and `red team: an isolated HTTP 200 Access login makes production DEGRADED`.
 
-## 9. R2 persistence contract
+## 9. Deploy lease and control-plane gate
+
+The evaluator remains advisory until `dx deploy` / `dx ship` checks a short-lived
+`DeployLease`:
+
+- `lease_ttl_ms` is compiled from `design/tokens.toml` into
+  `DEPLOYMENT_LAB_THRESHOLDS.leaseTtlMs` (120000).
+- `evaluate --manifest ... --issue-lease --target-sha <sha>` issues a lease only
+  when `deploy_now=YES`, every tier is `OK`, build/freshness/failure-domain gates
+  pass, and `SPORTSDESK_DEPLOY_LEASE_SECRET` is set.
+- The lease binds `targetGitSha`, `evidenceManifestHash`, `decision=YES`,
+  `issuedAtEpochMs`, `expiresAtEpochMs` and `hmacSha256`.
+- Leases are stored in R2 at `manifests/deployment-lab-lease/latest` through the
+  same strict CAS path. No local lease files exist.
+- `dx deploy` and `dx ship` verify the HMAC in constant time, target HEAD, decision
+  and expiry before staging anything. Missing/invalid/expired leases fail closed.
+- `--override-reason "<ticket>"` requires a non-empty reason and first writes an
+  immutable `manifests/deployment-lab-override/latest` audit record with actor,
+  reason, target SHA, evidence hash and wall-clock time. If the audit write fails,
+  the deploy aborts.
+- After a successful Pages deploy, the producer writes
+  `DeploymentManifest` with `SurfaceProvenance` entries through
+  `manifests/deployment-lab/latest`; every surface must carry a git SHA, artifact
+  hash, platform deployment id and deployment time. A 412 is fail-closed with no
+  rebase.
+
+The WallClock boundary is `WallClock.nowMs()`; lease issuance, gate checks and
+override timestamps do not call `Date.now()` directly. The signing secret is
+registered in `lib/secret_manifest.ts` and never appears in output, errors or
+serialized leases.
+
+## 10. R2 persistence contract
 
 Live persistence is **not local JSONL**:
 
@@ -295,7 +327,9 @@ Live persistence is **not local JSONL**:
 | Replay state        | `manifests/deployment-lab-state/latest`    | Content-addressed state object + CAS manifest               |
 | Audit row           | `deployment-lab/audit/<sha256>.json`       | Content-addressed, immutable                                |
 | Audit manifest      | `manifests/deployment-lab-audit/latest`    | Appends row refs; strict CAS                                |
-| Deployment manifest | `manifests/deployment-lab/latest`          | Read-only contract; producer is a follow-up PR              |
+| Deployment manifest | `manifests/deployment-lab/latest`          | CAS-written by the post-deploy producer                     |
+| DeployLease         | `manifests/deployment-lab-lease/latest`    | CAS-written lease rows; no local files                      |
+| Override audit      | `manifests/deployment-lab-override/latest` | Immutable CAS audit row before an override deploy           |
 
 The store locks the bucket to `sportsdesk-ops-reports`. Manifest promotion reuses
 `lib/r2_manifest_cas.ts`: a signed PUT with `If-Match` / `If-None-Match`, and an
@@ -329,7 +363,7 @@ Deferred producer work: signed Deploy Lease + `dx deploy`/`dx ship` gate,
 per-surface Cloudflare deployment metadata collection, chunked audit
 generations, 412 idempotency reconciliation, and the gated live R2 smoke test.
 
-## 10. Limitations and assumptions
+## 11. Limitations and assumptions
 
 - The evaluator is only as good as the raw evidence supplied. Live adapters are
   best-effort; if SSH or a service is unavailable, evidence is recorded as
@@ -351,7 +385,7 @@ generations, 412 idempotency reconciliation, and the gated live R2 smoke test.
 - Human time-to-answer has not been measured yet; the protocol above is the
   gate for claiming that result.
 
-## 11. Provenance
+## 12. Provenance
 
 - Rex CLI behavior: measured locally on Rex 1.0.1 (`rex whoami`, `client ls`,
   keymap/actions) and the Rex docs contract for full IDs, JSON output and exit

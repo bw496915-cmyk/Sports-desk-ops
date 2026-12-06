@@ -63,6 +63,7 @@ export type TokensDeploymentLabToml = {
   readonly clock_skew_tolerance_ms: number;
   readonly edge_cache_max_age_seconds: number;
   readonly live_watermark_max_age_ms: number;
+  readonly lease_ttl_ms: number;
 };
 
 export type TokensMotionToml = {
@@ -545,6 +546,7 @@ function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
       "live_watermark_max_age_ms",
       "deployment_lab",
     ),
+    lease_ttl_ms: reqPositiveInt(raw, "lease_ttl_ms", "deployment_lab"),
   };
 }
 

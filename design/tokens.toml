@@ -34,6 +34,7 @@ flap_limit = 3
 clock_skew_tolerance_ms = 30000
 edge_cache_max_age_seconds = 60
 live_watermark_max_age_ms = 1800000
+lease_ttl_ms = 120000
 
 [layout]
 grid_unit_px = 4

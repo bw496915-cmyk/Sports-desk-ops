@@ -17,6 +17,40 @@ bun scripts/deployment_lab.ts questions
 `matrix` lists the decisions, signals, freshness SLOs and the red-team case.
 `questions` prints only the six questions for a drill.
 
+## Deploy lease and control-plane gate
+
+The signing secret is `SPORTSDESK_DEPLOY_LEASE_SECRET`; it is registered in
+`lib/secret_manifest.ts` and must never be printed. Issue a lease only after a
+fully green R2 evaluation:
+
+```sh
+bun scripts/deployment_lab.ts evaluate \
+  --manifest manifests/deployment-lab-evidence/latest \
+  --issue-lease --target-sha "$(git rev-parse HEAD)"
+```
+
+The lease is bound to that SHA and evidence manifest, expires after the compiled
+120 s TTL, and is persisted at `manifests/deployment-lab-lease/latest`. A
+DEGRADED, STALE, UNKNOWN or missing-secret evaluation issues nothing.
+
+`dx deploy` and `dx ship` require a valid lease before any deploy step:
+
+```sh
+./bin/dx deploy
+./bin/dx deploy --lease-id <lease-id>
+./bin/dx deploy --override-reason "OPS-123"
+```
+
+The last form first writes an immutable R2 override record with actor, reason,
+HEAD SHA and time. If that write fails, the deploy aborts. `dx ship` inherits the
+same gate through `dx deploy`.
+
+After a successful Pages deployment the producer writes the R2
+`DeploymentManifest` with `pages` provenance (git SHA, dist tree hash, Pages
+deployment id, UTC time). The deployment id is parsed from Wrangler output or
+`CLOUDFLARE_PAGES_DEPLOYMENT_ID`; if neither is available, the producer fails
+closed rather than writing an unattested manifest.
+
 ## R2 requirements
 
 Live persistence uses `sportsdesk-ops-reports` through
@@ -29,6 +63,10 @@ Live persistence uses `sportsdesk-ops-reports` through
 
 Use the repository's credential resolver; do not paste keys into commands. If
 they are unavailable, record fails closed. Tests use an in-memory CAS client.
+
+Lease and override pointers use the same root convention:
+`manifests/deployment-lab-lease/latest` and
+`manifests/deployment-lab-override/latest`.
 
 ## Record raw evidence
 

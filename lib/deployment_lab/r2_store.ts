@@ -8,9 +8,11 @@
 import { z } from "zod";
 
 import {
+  deployLeaseSchema,
   deploymentManifestSchema,
   evaluationStateSchema,
   rawEvidenceSchema,
+  type DeployLease,
   type DeploymentManifest,
   type EvaluationState,
   type RawEvidence,
@@ -30,6 +32,7 @@ import {
   type CasR2ClientLike,
 } from "../r2_manifest_cas.ts";
 import { R2PreconditionFailedError } from "../r2_s3_client.ts";
+import { WallClock } from "./wall_clock.ts";
 
 export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
 export const EVIDENCE_MANIFEST_KEY =
@@ -40,6 +43,10 @@ export const AUDIT_MANIFEST_KEY =
   `manifests/deployment-lab-audit/latest` as const;
 export const DEPLOYMENT_MANIFEST_KEY =
   `manifests/deployment-lab/latest` as const;
+export const LEASE_MANIFEST_KEY =
+  `manifests/deployment-lab-lease/latest` as const;
+export const OVERRIDE_MANIFEST_KEY =
+  `manifests/deployment-lab-override/latest` as const;
 
 const evidenceRefSchema = z
   .object({
@@ -111,6 +118,55 @@ const auditManifestSchema = z
 
 export type AuditManifest = z.infer<typeof auditManifestSchema>;
 
+const leaseRefSchema = z
+  .object({
+    leaseId: z.string().min(1),
+    objectHash: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1),
+    targetGitSha: z.string().min(1),
+    issuedAtEpochMs: z.number().int().positive(),
+    expiresAtEpochMs: z.number().int().positive(),
+  })
+  .strict();
+
+const leaseManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("lease"),
+    updatedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    previousEtag: z.string().nullable(),
+    r2GenerationKey: z.string().min(1),
+    rows: z.array(leaseRefSchema),
+  })
+  .strict();
+
+export type LeaseManifest = z.infer<typeof leaseManifestSchema>;
+
+const overrideRefSchema = z
+  .object({
+    overrideId: z.string().min(1),
+    objectHash: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1),
+    targetGitSha: z.string().min(1),
+    overriddenAtEpochMs: z.number().int().positive(),
+  })
+  .strict();
+
+const overrideManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    kind: z.literal("override"),
+    updatedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    previousEtag: z.string().nullable(),
+    r2GenerationKey: z.string().min(1),
+    rows: z.array(overrideRefSchema),
+  })
+  .strict();
+
+export type OverrideManifest = z.infer<typeof overrideManifestSchema>;
+
 interface ManifestRead<T> {
   readonly payload: T;
   readonly etag: string;
@@ -128,13 +184,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function objectKey(kind: "evidence" | "state" | "audit", hash: string): string {
+function objectKey(
+  kind: "evidence" | "state" | "audit" | "lease" | "override",
+  hash: string,
+): string {
   return `${DEPLOYMENT_LAB_PREFIX}/${kind}/${hash}.json`;
 }
 
 function assertContentKey(
   key: string,
-  kind: "evidence" | "state" | "audit",
+  kind: "evidence" | "state" | "audit" | "lease" | "override",
 ): void {
   const prefix = `${DEPLOYMENT_LAB_PREFIX}/${kind}/`;
   if (!key.startsWith(prefix) || !key.endsWith(".json")) {
@@ -191,7 +250,7 @@ export class DeploymentLabR2Store {
   }
 
   private async putContent(
-    kind: "evidence" | "state" | "audit",
+    kind: "evidence" | "state" | "audit" | "lease" | "override",
     body: string,
   ): Promise<{ readonly key: string; readonly hash: string }> {
     const hash = sha256Hex(body);
@@ -438,6 +497,144 @@ export class DeploymentLabR2Store {
       generationU32: result.generationU32,
       r2GenerationKey: result.r2GenerationKey,
     };
+  }
+
+  async persistLease(lease: DeployLease): Promise<{
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+  }> {
+    const parsed = deployLeaseSchema.parse(lease);
+    const body = JSON.stringify(parsed);
+    const content = await this.putContent("lease", body);
+    const current = await this.readManifest(
+      LEASE_MANIFEST_KEY,
+      leaseManifestSchema,
+    );
+    const prior = current?.payload.rows ?? [];
+    const result = await this.promote(
+      "deployment-lab-lease",
+      LEASE_MANIFEST_KEY,
+      {
+        schemaVersion: 1,
+        kind: "lease",
+        updatedAt: new Date(parsed.issuedAtEpochMs).toISOString(),
+        rows: [
+          ...prior.filter((row) => row.leaseId !== parsed.leaseId),
+          {
+            leaseId: parsed.leaseId,
+            objectHash: content.hash,
+            key: content.key,
+            targetGitSha: parsed.targetGitSha,
+            issuedAtEpochMs: parsed.issuedAtEpochMs,
+            expiresAtEpochMs: parsed.expiresAtEpochMs,
+          },
+        ].slice(-32),
+      },
+      current,
+    );
+    return { ...result, manifestKey: LEASE_MANIFEST_KEY };
+  }
+
+  async loadLease(leaseId?: string): Promise<DeployLease | null> {
+    const read = await this.readManifest(
+      LEASE_MANIFEST_KEY,
+      leaseManifestSchema,
+    );
+    if (read === null) return null;
+    const row =
+      leaseId === undefined
+        ? read.payload.rows.at(-1)
+        : read.payload.rows.find((candidate) => candidate.leaseId === leaseId);
+    if (row === undefined) return null;
+    assertContentKey(row.key, "lease");
+    const text = await this.client.file(row.key).text();
+    if (sha256Hex(text) !== row.objectHash) {
+      throw new Error("ERR_DEPLOYMENT_LAB_LEASE_HASH");
+    }
+    return deployLeaseSchema.parse(JSON.parse(text));
+  }
+
+  async appendOverride(record: unknown): Promise<{
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+  }> {
+    const overrideId = crypto.randomUUID();
+    const overriddenAtEpochMs =
+      isRecord(record) && typeof record["overriddenAtEpochMs"] === "number"
+        ? record["overriddenAtEpochMs"]
+        : WallClock.nowMs();
+    const targetGitSha =
+      isRecord(record) && typeof record["targetGitSha"] === "string"
+        ? record["targetGitSha"]
+        : "unknown";
+    const body = stableStringify({
+      schemaVersion: 1,
+      overrideId,
+      overriddenAtEpochMs,
+      record,
+    });
+    const content = await this.putContent("override", body);
+    const current = await this.readManifest(
+      OVERRIDE_MANIFEST_KEY,
+      overrideManifestSchema,
+    );
+    const prior = current?.payload.rows ?? [];
+    const result = await this.promote(
+      "deployment-lab-override",
+      OVERRIDE_MANIFEST_KEY,
+      {
+        schemaVersion: 1,
+        kind: "override",
+        updatedAt: new Date(overriddenAtEpochMs).toISOString(),
+        rows: [
+          ...prior,
+          {
+            overrideId,
+            objectHash: content.hash,
+            key: content.key,
+            targetGitSha,
+            overriddenAtEpochMs,
+          },
+        ].slice(-64),
+      },
+      current,
+    );
+    return { ...result, manifestKey: OVERRIDE_MANIFEST_KEY };
+  }
+
+  async persistDeploymentManifest(
+    manifest: DeploymentManifest,
+    expectedEtag?: string | null,
+  ): Promise<{
+    readonly manifestKey: string;
+    readonly etag: string | null;
+    readonly generationU32: number;
+    readonly r2GenerationKey: string;
+  }> {
+    const parsed = deploymentManifestSchema.parse(manifest);
+    const current = await this.readManifest(
+      DEPLOYMENT_MANIFEST_KEY,
+      deploymentManifestSchema,
+    );
+    const result = await this.promote(
+      "deployment-lab-deployment",
+      DEPLOYMENT_MANIFEST_KEY,
+      {
+        schemaVersion: parsed.schemaVersion,
+        gitSha: parsed.gitSha,
+        artifactHash: parsed.artifactHash,
+        source: parsed.source,
+        deployedAt: parsed.deployedAt,
+        surfaces: parsed.surfaces ?? [],
+      },
+      current,
+      expectedEtag,
+    );
+    return { ...result, manifestKey: DEPLOYMENT_MANIFEST_KEY };
   }
 
   async readDeploymentManifest(): Promise<DeploymentManifest | null> {

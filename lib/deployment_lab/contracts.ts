@@ -191,11 +191,27 @@ export const deploymentManifestSchema = z
     deployedAt: isoTimestamp,
     r2GenerationKey: z.string().min(1),
     previousEtag: z.string().nullable(),
+    generationU32: z.number().int().positive().optional(),
     surfaces: z.array(surfaceProvenanceSchema).optional(),
   })
   .strict();
 
 export type DeploymentManifest = z.infer<typeof deploymentManifestSchema>;
+
+export const deployLeaseSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    leaseId: z.string().min(1),
+    targetGitSha: z.string().min(1),
+    evidenceManifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+    decision: z.literal("YES"),
+    issuedAtEpochMs: z.number().int().positive(),
+    expiresAtEpochMs: z.number().int().positive(),
+    hmacSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+
+export type DeployLease = z.infer<typeof deployLeaseSchema>;
 
 export interface Decision {
   readonly id: DecisionId;
