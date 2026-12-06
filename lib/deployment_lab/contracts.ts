@@ -19,7 +19,13 @@ export const EVIDENCE_SOURCES = [
 ] as const;
 export type EvidenceSource = (typeof EVIDENCE_SOURCES)[number];
 
-export const STATE_NAMES = ["OK", "DEGRADED", "STALE", "UNKNOWN"] as const;
+export const STATE_NAMES = [
+  "OK",
+  "DEGRADED",
+  "STALE",
+  "UNKNOWN",
+  "QUARANTINED_FLAPPING",
+] as const;
 export type StateName = (typeof STATE_NAMES)[number];
 
 export const TIER_IDS = ["control", "delivery", "runtime", "data"] as const;
@@ -105,12 +111,20 @@ export interface Signal {
   readonly evidenceIds: readonly string[];
 }
 
+export interface TierTransition {
+  readonly at: string;
+  readonly state: StateName;
+}
+
 export interface TierState {
   readonly tier: TierId;
   readonly state: StateName;
   readonly rawState: StateName;
   readonly reason: string;
   readonly okStreak: number;
+  readonly lastSampleAt: string | null;
+  readonly lastSampleHash: string | null;
+  readonly transitions: readonly TierTransition[];
   readonly signals: readonly Signal[];
 }
 
@@ -118,6 +132,14 @@ export const persistedTierStateSchema = z
   .object({
     state: z.enum(STATE_NAMES),
     okStreak: z.number().int().min(0),
+    lastSampleAt: isoTimestamp.nullable().optional(),
+    lastSampleHash: z.string().nullable().optional(),
+    transitions: z
+      .array(
+        z.object({ at: isoTimestamp, state: z.enum(STATE_NAMES) }).strict(),
+      )
+      .max(16)
+      .optional(),
   })
   .strict();
 
@@ -139,6 +161,26 @@ export const evaluationStateSchema = z
 export type EvaluationState = z.infer<typeof evaluationStateSchema>;
 export type PersistedTierState = z.infer<typeof persistedTierStateSchema>;
 
+export const SURFACE_NAMES = [
+  "worker",
+  "durable-object",
+  "daemon",
+  "pages",
+] as const;
+export type SurfaceName = (typeof SURFACE_NAMES)[number];
+
+export const surfaceProvenanceSchema = z
+  .object({
+    surface: z.enum(SURFACE_NAMES),
+    gitSha: z.string().min(1),
+    artifactHash: z.string().min(1),
+    platformDeploymentId: z.string().min(1),
+    deployedAt: isoTimestamp,
+  })
+  .strict();
+
+export type SurfaceProvenance = z.infer<typeof surfaceProvenanceSchema>;
+
 export const deploymentManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -148,6 +190,7 @@ export const deploymentManifestSchema = z
     deployedAt: isoTimestamp,
     r2GenerationKey: z.string().min(1),
     previousEtag: z.string().nullable(),
+    surfaces: z.array(surfaceProvenanceSchema).optional(),
   })
   .strict();
 

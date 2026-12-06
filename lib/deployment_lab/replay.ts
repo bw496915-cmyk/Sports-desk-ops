@@ -6,13 +6,15 @@
 
 import { readFile } from "node:fs/promises";
 
-import type {
-  Decision,
-  Evaluation,
-  EvaluationState,
-  RawEvidence,
-  StateName,
-  TierId,
+import {
+  STATE_NAMES,
+  type Decision,
+  type DecisionAnswer,
+  type Evaluation,
+  type EvaluationState,
+  type RawEvidence,
+  type StateName,
+  type TierId,
 } from "./contracts.ts";
 import { loadEvidenceJsonl } from "./evidence.ts";
 import {
@@ -22,10 +24,34 @@ import {
 } from "./evaluate.ts";
 import type { DeploymentLabR2Store } from "./r2_store.ts";
 
+function previousTier(
+  tier: EvaluationState["tiers"][TierId],
+): PreviousTierState {
+  return {
+    state: tier.state,
+    okStreak: tier.okStreak,
+    ...(tier.lastSampleAt === undefined
+      ? {}
+      : { lastSampleAt: tier.lastSampleAt }),
+    ...(tier.lastSampleHash === undefined
+      ? {}
+      : { lastSampleHash: tier.lastSampleHash }),
+    ...(tier.transitions === undefined
+      ? {}
+      : { transitions: tier.transitions }),
+  };
+}
+
 export function previousFromState(
   state: EvaluationState | undefined,
 ): Partial<Record<TierId, PreviousTierState>> | undefined {
-  return state?.tiers;
+  if (state === undefined) return undefined;
+  return {
+    control: previousTier(state.tiers.control),
+    delivery: previousTier(state.tiers.delivery),
+    runtime: previousTier(state.tiers.runtime),
+    data: previousTier(state.tiers.data),
+  };
 }
 
 export interface AuditRow {
@@ -48,27 +74,27 @@ export function auditRow(evaluation: Evaluation): AuditRow {
   };
 }
 
+function persistedTier(
+  tier: Evaluation["tiers"][TierId],
+): EvaluationState["tiers"][TierId] {
+  return {
+    state: tier.state,
+    okStreak: tier.okStreak,
+    lastSampleAt: tier.lastSampleAt,
+    lastSampleHash: tier.lastSampleHash,
+    transitions: [...tier.transitions],
+  };
+}
+
 export function stateFromEvaluation(evaluation: Evaluation): EvaluationState {
   return {
     schemaVersion: 1,
     updatedAt: evaluation.evaluatedAt,
     tiers: {
-      control: {
-        state: evaluation.tiers.control.state,
-        okStreak: evaluation.tiers.control.okStreak,
-      },
-      delivery: {
-        state: evaluation.tiers.delivery.state,
-        okStreak: evaluation.tiers.delivery.okStreak,
-      },
-      runtime: {
-        state: evaluation.tiers.runtime.state,
-        okStreak: evaluation.tiers.runtime.okStreak,
-      },
-      data: {
-        state: evaluation.tiers.data.state,
-        okStreak: evaluation.tiers.data.okStreak,
-      },
+      control: persistedTier(evaluation.tiers.control),
+      delivery: persistedTier(evaluation.tiers.delivery),
+      runtime: persistedTier(evaluation.tiers.runtime),
+      data: persistedTier(evaluation.tiers.data),
     },
   };
 }
@@ -132,6 +158,42 @@ export function formatEvaluation(evaluation: Evaluation): string {
     lines.push(
       `  ${signal.id.padEnd(22)} ${signal.state.padEnd(8)} ${age.padEnd(9)} ${signal.summary}`,
     );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatProofTrace(evaluation: Evaluation): string {
+  const hashes = new Map(
+    evaluation.provenance.map((row) => [row.id, row.contentHash]),
+  );
+  const decisions = new Map(
+    evaluation.decisions.map((row) => [row.id, row.answer]),
+  );
+  const lines: string[] = [];
+  lines.push(
+    `VERDICT: deploy_now=${decisions.get("deploy_now") ?? "UNKNOWN"} | production=${decisions.get("production_health") ?? "UNKNOWN"} | next_action=${decisions.get("next_action") ?? "COLLECT_EVIDENCE"}`,
+  );
+  const failing = evaluation.signals.filter((signal) => signal.state !== "OK");
+  lines.push("FAILING PREDICATES:");
+  if (failing.length === 0) {
+    lines.push("  none");
+  } else {
+    failing.forEach((signal, index) => {
+      lines.push(
+        `  ${index + 1}. [${signal.tier}] ${signal.id}.${signal.state.toLowerCase()}`,
+      );
+      lines.push(`     rule: ${signal.summary}`);
+      const evidence = signal.evidenceIds
+        .map((id) => `sha256:${hashes.get(id) ?? "unknown"} (${id})`)
+        .join(", ");
+      lines.push(`     evidence: ${evidence || "(missing)"}`);
+    });
+  }
+  lines.push("PASSING GATES:");
+  const passingAnswers = new Set<DecisionAnswer>(["YES", "HEALTHY", "PROCEED"]);
+  for (const decision of evaluation.decisions) {
+    if (!passingAnswers.has(decision.answer)) continue;
+    lines.push(`  - ${decision.id}=${decision.answer} — ${decision.detail}`);
   }
   return `${lines.join("\n")}\n`;
 }

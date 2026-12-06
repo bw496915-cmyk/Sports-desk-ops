@@ -50,7 +50,9 @@ This collects:
 - raw `./bin/dx status` text.
 
 It writes content-addressed evidence objects and promotes
-`manifests/deployment-lab-evidence/latest` with strict If-Match CAS. The
+`manifests/deployment-lab-evidence/latest` with strict If-Match CAS. HTTP
+headers/cookies and signed query parameters are redacted before hashing; the R2
+store rejects any unredacted secret header/query as a second boundary. The
 deployment artifact is read from `manifests/deployment-lab/latest`; state and
 audit pointers use `manifests/deployment-lab-state/latest` and
 `manifests/deployment-lab-audit/latest`. All use the canonical
@@ -75,7 +77,17 @@ bun scripts/deployment_lab.ts evaluate \
   `manifests/deployment-lab-audit/latest` by default.
 - `--no-state` and `--no-audit` disable those writes for a read-only evaluation.
 - `--json` prints the full evaluation.
+- `--explain` prints the deterministic Proof Trace: failing predicates, exact
+  evidence hashes, and passing gates.
 - `--fail-on-blocked` exits 1 when `deploy_now` is not `YES`.
+
+For a one-screen explanation:
+
+```sh
+bun scripts/deployment_lab.ts evaluate \
+  --manifest manifests/deployment-lab-evidence/latest \
+  --at "$(date -u +%FT%TZ)" --explain
+```
 
 A test fixture can be evaluated without any R2 write:
 
@@ -98,9 +110,23 @@ manifest contract is read from R2 and must be:
   "source": "vps-systemd",
   "deployedAt": "2026-12-06T21:59:50.000Z",
   "r2GenerationKey": "generations/...",
-  "previousEtag": null
+  "previousEtag": null,
+  "surfaces": [
+    {
+      "surface": "worker",
+      "gitSha": "e7b2ab75",
+      "artifactHash": "sha256:...",
+      "platformDeploymentId": "cf-version/…",
+      "deployedAt": "2026-12-06T21:59:50.000Z"
+    }
+  ]
 }
 ```
+
+`surfaces` is optional in this branch for backward compatibility. When present,
+every listed surface must match the manifest git SHA and have a non-empty
+platform deployment id; the daemon surface must also match the daemon's
+reported SHA. The producer/collector for all four surfaces is the follow-up PR.
 
 Without it, `runtime.build` is `UNKNOWN` and `build_matches` cannot be `YES`.
 The producer (`dx deploy` / `dx ship`) is an immediate follow-up PR; this branch
@@ -123,6 +149,17 @@ Rules:
 - `UNKNOWN` means evidence is missing/unparseable; do not treat it as healthy.
 - `STALE` means the reading is older than its SLO; do not use it to approve.
 - `UNKNOWN` and `STALE` never produce a `YES` deploy.
+
+## Recovery and flapping
+
+A non-OK tier recovers only after:
+
+1. two clean samples spaced by at least 30 seconds, and
+2. each sample has a different tier sample hash.
+
+More than three OK/non-OK transitions in a 15-minute window latches
+`QUARANTINED_FLAPPING`; deploy stays `NO` for the 15-minute soak. The R2 replay
+state carries the sample timestamp/hash and transition ring.
 
 ## Replay and prove determinism
 
@@ -163,6 +200,18 @@ The Access login body/headers and the daemon's `status=degraded`,
 Access-gated edge), evaluate
 `tests/fixtures/deployment-lab/red-team-access-only.evidence.jsonl`; production
 must be DEGRADED and deploy NO.
+
+The additional false-green fixtures are:
+
+```sh
+for f in red-team-frozen-watermark red-team-edge-cache-hit \
+  red-team-silent-truncation red-team-clock-skew \
+  red-team-version-skew red-team-access-302-loop; do
+  bun scripts/deployment_lab.ts evaluate \
+    --fixture "tests/fixtures/deployment-lab/$f.evidence.jsonl" \
+    --at 2026-12-06T22:00:00Z --fail-on-blocked
+done
+```
 
 ## Evidence contract
 
