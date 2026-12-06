@@ -222,7 +222,7 @@ proof. The gap is now encoded as `runtime.build=UNKNOWN` without a deployment
 manifest, and a regression test covers it.
 
 Timed blind independent-agent runs now pass all three scenarios: healthy
-12,385 ms (6/6), Access-200 13,626 ms (6/6) and stale-daemon 24,895 ms (6/6).
+12,385 ms (6/6), Access-200 55,593 ms (6/6) and stale-daemon 24,895 ms (6/6).
 The times include agent/tool latency and are **not** human time-to-answer. The
 contract fixes were explicit action values for `next_action`, a stale-domain
 rule for `active_failure_domains`, and an `answerHint` on every decision. A

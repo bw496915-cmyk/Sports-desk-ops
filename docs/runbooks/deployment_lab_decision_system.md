@@ -227,16 +227,15 @@ Access-200 and stale cases.
 
 Method: raw evidence and the six questions with `answerHint`, allowed
 `answerChoices`, and the failure-domain legend; no expected outcomes are
-served. Times are wall-clock from case retrieval to answer. Healthy and
-stale-daemon were server-measured; the Access-200 run used the operator's own
-`date -u +%s%3N` pair. The operators were independent agents, not humans; the
+served. Times are wall-clock from case retrieval to answer; all three runs were
+server-measured. The operators were independent agents, not humans; the
 times include model/tool latency and are not human time-to-answer.
 
-| Scenario     | Wall-clock | Score | Notes                   |
-| ------------ | ---------- | ----- | ----------------------- |
-| healthy      | 12,385 ms  | 6/6   | server-measured         |
-| Access-200   | 13,626 ms  | 6/6   | independent agent clock |
-| stale-daemon | 24,895 ms  | 6/6   | server-measured         |
+| Scenario     | Wall-clock | Score | Notes           |
+| ------------ | ---------- | ----- | --------------- |
+| healthy      | 12,385 ms  | 6/6   | server-measured |
+| Access-200   | 55,593 ms  | 6/6   | server-measured |
+| stale-daemon | 24,895 ms  | 6/6   | server-measured |
 
 All three scenarios now pass 6/6 under the corrected contract:
 
