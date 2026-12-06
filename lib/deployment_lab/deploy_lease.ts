@@ -84,10 +84,10 @@ export function issueDeployLease(
   options: IssueDeployLeaseOptions,
 ): DeployLease {
   assertIssuable(options.evaluation);
-  if (options.targetGitSha.trim() === "") {
+  if (!/^[0-9a-f]{40}$/.test(options.targetGitSha)) {
     throw new DeploymentLabFault(
       "ERR_DEPLOY_LEASE_INVALID",
-      "targetGitSha must be non-empty",
+      "targetGitSha must be a full 40-character SHA",
     );
   }
   if (!/^[a-f0-9]{64}$/.test(options.evidenceManifestHash)) {
