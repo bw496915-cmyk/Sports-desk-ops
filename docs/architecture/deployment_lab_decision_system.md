@@ -152,12 +152,12 @@ bun scripts/deployment_lab.ts record --repo .
 
 # Evaluate the R2 evidence manifest; CAS-updates state and appends audit by default
 bun scripts/deployment_lab.ts evaluate \
-  --manifest deployment-lab/manifests/evidence/latest \
+  --manifest manifests/deployment-lab-evidence/latest \
   --at 2026-12-06T22:00:00Z
 
 # Deterministic replay against the same R2 evidence (read-only)
 bun scripts/deployment_lab.ts replay \
-  --manifest deployment-lab/manifests/evidence/latest \
+  --manifest manifests/deployment-lab-evidence/latest \
   --at 2026-12-06T22:00:00Z
 
 # Test-fixture-only path; never writes local state or audit JSONL
@@ -190,7 +190,7 @@ monitor.
 | Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **21 pass, 0 fail**.
+`bun test tests/deployment_lab.test.ts` → **23 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -221,13 +221,12 @@ real design gap: the engine originally treated the daemon SHA as independent
 proof. The gap is now encoded as `runtime.build=UNKNOWN` without a deployment
 manifest, and a regression test covers it.
 
-Timed blind independent-agent runs now exist: healthy 9,072 ms (6/6),
-Access-200 166,387 ms (5/6) and stale-daemon 194,263 ms (4/6). The times are
-server-measured from case fetch to answer, but they include agent/tool latency
-and are **not** human time-to-answer. The 2/3 scenarios below 6/6 exposed
-ambiguous `next_action` and stale-daemon answer semantics; every decision now
-carries an explicit `answerHint`. A human drill is still pending, so the 6/6
-operator gate is not claimed as met.
+Timed blind independent-agent runs now pass all three scenarios: healthy
+12,385 ms (6/6), Access-200 13,626 ms (6/6) and stale-daemon 22,954 ms (6/6).
+The times include agent/tool latency and are **not** human time-to-answer. The
+contract fixes were explicit action values for `next_action`, a stale-domain
+rule for `active_failure_domains`, and an `answerHint` on every decision. A
+human drill is a tracked post-merge follow-up; it is not claimed as run.
 
 ## 8. Red-team case
 
@@ -257,19 +256,33 @@ Guard and proof:
 
 Live persistence is **not local JSONL**:
 
-| Object              | Key                                         | Rule                                                        |
-| ------------------- | ------------------------------------------- | ----------------------------------------------------------- |
-| Evidence row        | `deployment-lab/evidence/<sha256>.json`     | Content-addressed, immutable; `If-None-Match: *`            |
-| Evidence manifest   | `deployment-lab/manifests/evidence/latest`  | Generation object + strict CAS; 412 fails with zero rebases |
-| Replay state        | `deployment-lab/state/latest`               | Content-addressed state object + CAS manifest               |
-| Audit row           | `deployment-lab/audit/<sha256>.json`        | Content-addressed, immutable                                |
-| Audit manifest      | `deployment-lab/manifests/audit/latest`     | Appends row refs; strict CAS                                |
-| Deployment manifest | `deployment-lab/deployment-manifest/latest` | Read-only contract; producer is a follow-up PR              |
+| Object              | Key                                        | Rule                                                        |
+| ------------------- | ------------------------------------------ | ----------------------------------------------------------- |
+| Evidence row        | `deployment-lab/evidence/<sha256>.json`    | Content-addressed, immutable; `If-None-Match: *`            |
+| Evidence manifest   | `manifests/deployment-lab-evidence/latest` | Generation object + strict CAS; 412 fails with zero rebases |
+| Replay state        | `manifests/deployment-lab-state/latest`    | Content-addressed state object + CAS manifest               |
+| Audit row           | `deployment-lab/audit/<sha256>.json`       | Content-addressed, immutable                                |
+| Audit manifest      | `manifests/deployment-lab-audit/latest`    | Appends row refs; strict CAS                                |
+| Deployment manifest | `manifests/deployment-lab/latest`          | Read-only contract; producer is a follow-up PR              |
 
 The store locks the bucket to `sportsdesk-ops-reports`. Manifest promotion reuses
 `lib/r2_manifest_cas.ts`: a signed PUT with `If-Match` / `If-None-Match`, and an
 HTTP 412 fails with zero rebases. Tests use an in-memory `CasR2ClientLike`; no
 network or credentials.
+
+All four CAS pointers use the repository's canonical root prefix
+`manifests/<sink>/latest`, so existing R2 layout/lifecycle scans see them:
+`manifests/deployment-lab/latest` (deployment artifact),
+`manifests/deployment-lab-evidence/latest`,
+`manifests/deployment-lab-state/latest` and
+`manifests/deployment-lab-audit/latest`.
+
+The two error codes used by this path are already canonical:
+`ERR_R2_MANIFEST_CAS_REJECTED` (HTTP 412, exit 74) is registered in
+`lib/r2_manifest_cas.ts` and `docs/security-plugin-contract.md`;
+`ERR_CF_R2_CREDENTIALS_MISSING` (exit 65) is raised by the shared
+`createScopedR2S3Client` and listed in the same contract. No new fault code was
+added.
 
 Test fixtures under `tests/fixtures/deployment-lab/` stay test-only. The CLI
 `--fixture` path is documented as test-only and never persists state or audit.

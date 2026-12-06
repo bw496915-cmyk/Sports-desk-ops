@@ -874,10 +874,10 @@ export function evaluate(
         : "HEALTHY";
   const nextAnswer: DecisionAnswer =
     deployAnswer === "YES"
-      ? "HEALTHY"
+      ? "PROCEED"
       : deployAnswer === "UNKNOWN"
-        ? "UNKNOWN"
-        : "DEGRADED";
+        ? "COLLECT_EVIDENCE"
+        : "HOLD_AND_RESOLVE";
 
   const decisions: Decision[] = [
     {
@@ -927,9 +927,9 @@ export function evaluate(
       question: "What is the next safe action?",
       answer: nextAnswer,
       detail:
-        nextAnswer === "HEALTHY"
-          ? "No action; keep observing."
-          : nextAnswer === "UNKNOWN"
+        nextAnswer === "PROCEED"
+          ? "Proceed; keep observing."
+          : nextAnswer === "COLLECT_EVIDENCE"
             ? "Collect the missing evidence before acting."
             : build.state === "UNKNOWN"
               ? `Do not deploy. Provide an independent deployment manifest and resolve: ${failures.join(", ")}.`

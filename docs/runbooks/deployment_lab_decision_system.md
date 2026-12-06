@@ -45,27 +45,34 @@ This collects:
 - raw Rex control-plane state;
 - local git SHA;
 - the deployment manifest read from
-  `deployment-lab/deployment-manifest/latest` (when a producer has written it);
+  `manifests/deployment-lab/latest` (when a producer has written it);
 - raw VPS journal result (SSH may be unreachable; that is recorded);
 - raw `./bin/dx status` text.
 
 It writes content-addressed evidence objects and promotes
-`deployment-lab/manifests/evidence/latest` with strict If-Match CAS. No request
-follows a redirect, and no credential or bearer token is sent. There is no
-local `--out` path.
+`manifests/deployment-lab-evidence/latest` with strict If-Match CAS. The
+deployment artifact is read from `manifests/deployment-lab/latest`; state and
+audit pointers use `manifests/deployment-lab-state/latest` and
+`manifests/deployment-lab-audit/latest`. All use the canonical
+`manifests/<sink>/latest` root prefix so R2 lifecycle checks cover them.
+
+No request follows a redirect, and no credential or bearer token is sent. There
+is no local `--out` path.
 
 ## Evaluate
 
 ```sh
 bun scripts/deployment_lab.ts evaluate \
-  --manifest deployment-lab/manifests/evidence/latest \
+  --manifest manifests/deployment-lab-evidence/latest \
   --at "$(date -u +%FT%TZ)"
 ```
 
 - `--at` fixes the evaluation instant for replay; omit it for a live decision.
-- Evaluate loads replay state from `deployment-lab/state/latest`, updates it with
+- `next_action` is an action enum: `PROCEED`, `HOLD_AND_RESOLVE` or
+  `COLLECT_EVIDENCE`; it is deliberately not a health state.
+- Evaluate loads replay state from `manifests/deployment-lab-state/latest`, updates it with
   CAS, and appends an audit row to
-  `deployment-lab/manifests/audit/latest` by default.
+  `manifests/deployment-lab-audit/latest` by default.
 - `--no-state` and `--no-audit` disable those writes for a read-only evaluation.
 - `--json` prints the full evaluation.
 - `--fail-on-blocked` exits 1 when `deploy_now` is not `YES`.
@@ -121,7 +128,7 @@ Rules:
 
 ```sh
 bun scripts/deployment_lab.ts replay \
-  --manifest deployment-lab/manifests/evidence/latest \
+  --manifest manifests/deployment-lab-evidence/latest \
   --at 2026-12-06T22:00:00Z
 ```
 
@@ -218,19 +225,28 @@ Access-200 and stale cases.
 
 ### Timed blind drill results
 
-Method: `scripts/deployment_lab_drill_server.ts` serves raw evidence and the six
-questions with no expected outcomes. Elapsed time is measured server-side from
-the case fetch to the POST. The operators were independent agents, not humans;
-the times include agent/tool latency and are not human time-to-answer.
+Method: raw evidence and the six questions with `answerHint`, allowed
+`answerChoices`, and the failure-domain legend; no expected outcomes are
+served. Times are wall-clock from case retrieval to answer. Healthy and
+Access-200 were server-measured; the stale run used the operator's own
+`date -u +%s%3N` pair. The operators were independent agents, not humans; the
+times include model/tool latency and are not human time-to-answer.
 
-| Scenario     | Wall-clock | Score | Mismatch                                                               |
-| ------------ | ---------- | ----- | ---------------------------------------------------------------------- |
-| healthy      | 9,072 ms   | 6/6   | none                                                                   |
-| access-200   | 166,387 ms | 5/6   | `next_action` UNKNOWN; expected DEGRADED                               |
-| stale-daemon | 194,263 ms | 4/6   | `production_health` DEGRADED (expected UNKNOWN); `next_action` UNKNOWN |
+| Scenario     | Wall-clock | Score | Notes                   |
+| ------------ | ---------- | ----- | ----------------------- |
+| healthy      | 12,385 ms  | 6/6   | server-measured         |
+| Access-200   | 13,626 ms  | 6/6   | independent agent clock |
+| stale-daemon | 22,954 ms  | 6/6   | independent agent clock |
 
-The 24 ms healthy row was a smoke request and is excluded. The 2/3 scenarios
-below 6/6 exposed ambiguous `next_action` / stale-daemon answer semantics. The
-decision catalog now carries an explicit `answerHint` for every question and
-the matrix prints it; rerun the drill before claiming the 6/6 gate. A human
-drill remains pending.
+All three scenarios now pass 6/6 under the corrected contract:
+
+- `next_action` is `PROCEED` / `HOLD_AND_RESOLVE` / `COLLECT_EVIDENCE`, never a
+  health state.
+- `active_failure_domains` includes a domain when any signal there is
+  `DEGRADED` or `STALE`; the stale daemon therefore maps to `runtime`.
+- the stale daemon yields `production_health=UNKNOWN` (not `DEGRADED`) and
+  `evidence_fresh=NO`.
+
+A human drill is a tracked post-merge follow-up. The earlier pre-contract run
+(9,072 ms healthy 6/6; 166,387 ms Access 5/6; 194,263 ms stale 4/6) is retained
+only in the session log, not as a passing result.

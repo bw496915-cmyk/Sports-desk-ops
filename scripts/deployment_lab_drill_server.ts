@@ -10,6 +10,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 
 import {
   DECISION_CATALOG,
+  FAILURE_DOMAIN_LEGEND,
   type Evaluation,
   type RawEvidence,
 } from "../lib/deployment_lab/contracts.ts";
@@ -121,13 +122,14 @@ const server = Bun.serve({
         caseId,
         token,
         questions: DECISION_CATALOG,
+        failureDomainLegend: FAILURE_DOMAIN_LEGEND,
         answerChoices: {
           deploy_now: ["YES", "NO", "UNKNOWN"],
           production_health: ["HEALTHY", "DEGRADED", "UNREACHABLE", "UNKNOWN"],
           active_failure_domains: ["control", "delivery", "runtime", "data"],
           build_matches: ["YES", "NO", "UNKNOWN"],
           evidence_fresh: ["YES", "NO", "UNKNOWN"],
-          next_action: ["HEALTHY", "DEGRADED", "UNKNOWN"],
+          next_action: ["PROCEED", "HOLD_AND_RESOLVE", "COLLECT_EVIDENCE"],
         },
         evidence,
         instructions:

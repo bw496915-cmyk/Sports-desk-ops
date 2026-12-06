@@ -34,6 +34,8 @@ import {
 import {
   AUDIT_MANIFEST_KEY,
   DEPLOYMENT_MANIFEST_KEY,
+  EVIDENCE_MANIFEST_KEY,
+  STATE_MANIFEST_KEY,
   DeploymentLabR2Store,
 } from "../lib/deployment_lab/r2_store.ts";
 import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
@@ -207,6 +209,21 @@ describe("decision scenarios", () => {
     expect(answer(evaluation, "active_failure_domains")).toBe("DEGRADED");
   });
 
+  test("next_action is an action enum, not a health state", () => {
+    expect(answer(evaluateFixture(baselineEvidence()), "next_action")).toBe(
+      "PROCEED",
+    );
+    expect(
+      answer(evaluateFixture(redTeamAccessOnlyEvidence()), "next_action"),
+    ).toBe("HOLD_AND_RESOLVE");
+    expect(answer(evaluateFixture(staleDaemonEvidence()), "next_action")).toBe(
+      "HOLD_AND_RESOLVE",
+    );
+    expect(answer(evaluateFixture(unknownEvidence()), "next_action")).toBe(
+      "COLLECT_EVIDENCE",
+    );
+  });
+
   test("a daemon SHA without an independent artifact is UNKNOWN, not a match", () => {
     const rows = baselineEvidence().filter(
       (row) => row.id !== "deployment-manifest",
@@ -339,6 +356,15 @@ describe("replay and audit", () => {
     const row = manifest["rows"][0];
     if (!isRecord(row)) throw new Error("audit row malformed");
     expect(row["evaluationHash"]).toBe(evaluation.evaluationHash);
+  });
+
+  test("all CAS pointer keys use the canonical manifests/<sink>/latest prefix", () => {
+    expect(DEPLOYMENT_MANIFEST_KEY).toBe("manifests/deployment-lab/latest");
+    expect(EVIDENCE_MANIFEST_KEY).toBe(
+      "manifests/deployment-lab-evidence/latest",
+    );
+    expect(STATE_MANIFEST_KEY).toBe("manifests/deployment-lab-state/latest");
+    expect(AUDIT_MANIFEST_KEY).toBe("manifests/deployment-lab-audit/latest");
   });
 
   test("the deployment manifest contract is read from R2 only", async () => {
