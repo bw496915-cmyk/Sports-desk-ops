@@ -127,7 +127,18 @@ Provenance fields per evidence row: source, subject, observed time, collected
 time, adapter name, command/URL where applicable, HTTP status/headers where
 applicable, content hash.
 
-## 5. Minimum operator surfaces
+## 5. Placement and packaging
+
+- `lib/deployment_lab/` stays in the root shared `lib/` tree; it is not package-private.
+- `scripts/deployment_lab.ts` stays the canonical root target.
+- `packages/sportsdesk-ops/bin/sportsdesk-deployment-lab.ts` is a symlink to that
+  target, and `sportsdesk-deployment-lab` is registered in both the root and
+  package `bin` maps and as the `deployment-lab` package script.
+- Verified with `bun run --filter sportsdesk-ops cli:bins`, which listed
+  `bun x sportsdesk-deployment-lab` -> `scripts/deployment_lab.ts`.
+- `cli/README.md` is regenerated from the root manifest.
+
+## 6. Minimum operator surfaces
 
 The implementation intentionally does not add tabs, panes, or a dashboard. The
 smallest useful surfaces are the CLI commands in `scripts/deployment_lab.ts`:
@@ -136,16 +147,23 @@ smallest useful surfaces are the CLI commands in `scripts/deployment_lab.ts`:
 # Inventory of decisions, signals and SLOs
 bun scripts/deployment_lab.ts matrix
 
-# Evaluate recorded raw evidence; optional state/audit files
+# Record live raw evidence into content-addressed R2; prints the evidence manifest
+bun scripts/deployment_lab.ts record --repo .
+
+# Evaluate the R2 evidence manifest; CAS-updates state and appends audit by default
 bun scripts/deployment_lab.ts evaluate \
-  --evidence FILE --at 2026-12-06T22:00:00Z \
-  --state /tmp/lab-state.json --audit /tmp/lab-audit.jsonl
+  --manifest deployment-lab/manifests/evidence/latest \
+  --at 2026-12-06T22:00:00Z
 
-# Deterministic replay; prints the evaluation hash
-bun scripts/deployment_lab.ts replay --evidence FILE --at 2026-12-06T22:00:00Z
+# Deterministic replay against the same R2 evidence (read-only)
+bun scripts/deployment_lab.ts replay \
+  --manifest deployment-lab/manifests/evidence/latest \
+  --at 2026-12-06T22:00:00Z
 
-# Best-effort live raw capture (read-only; no credentials sent)
-bun scripts/deployment_lab.ts record --out /tmp/evidence.jsonl --repo .
+# Test-fixture-only path; never writes local state or audit JSONL
+bun scripts/deployment_lab.ts evaluate \
+  --fixture tests/fixtures/deployment-lab/baseline.evidence.jsonl \
+  --at 2026-12-06T22:00:00Z
 
 # Red-team case and the guard that catches it
 bun scripts/deployment_lab.ts red-team
@@ -155,29 +173,31 @@ A surface is only allowed if it changes a decision or proves a state. `matrix`
 and `red-team` are documentation/diagnostic surfaces; they do not add a new
 monitor.
 
-## 6. Verification plan and evidence
+## 7. Verification plan and evidence
 
-| Check                         | How it is verified                                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Raw evidence integrity        | Every fixture row's SHA-256 is verified; tampered hashes throw.                                                          |
-| No false green                | A deploy YES requires every tier OK, fresh evidence, and a build match. Property test across all scenarios.              |
-| Access login with HTTP 200    | Red-team fixture asserts `delivery.scalar/docs` DEGRADED and `deploy_now` NO.                                            |
-| Daemon 200 with degraded body | Red-team/degraded fixtures assert `runtime.daemon` DEGRADED and `production_health` DEGRADED.                            |
-| Staleness                     | Stale fixture asserts every signal STALE, `evidence_fresh` NO, `deploy_now` NO.                                          |
-| Missing evidence              | Unknown fixture asserts UNKNOWN, never OK.                                                                               |
-| Hysteresis                    | Degrade immediately; one clean sample stays degraded; two clean samples recover.                                         |
-| Deterministic replay          | Same evidence and `--at` produce the same evaluation hash twice.                                                         |
-| Audit                         | Audit row contains the evidence provenance and evaluation hash.                                                          |
-| Live adapters                 | `record` captured 11 raw rows against the local services; `evaluate` produced a concrete NO decision with named domains. |
+| Check                         | How it is verified                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Raw evidence integrity        | Every fixture row's SHA-256 is verified; tampered hashes throw.                                                                                                                                                                                         |
+| No false green                | A deploy YES requires every tier OK, fresh evidence, and a build match. Property test across all scenarios.                                                                                                                                             |
+| Access login with HTTP 200    | Red-team fixture asserts `delivery.scalar/docs` DEGRADED and `deploy_now` NO.                                                                                                                                                                           |
+| Daemon 200 with degraded body | Red-team/degraded fixtures assert `runtime.daemon` DEGRADED and `production_health` DEGRADED.                                                                                                                                                           |
+| Staleness                     | Stale fixture asserts every signal STALE, `evidence_fresh` NO, `deploy_now` NO.                                                                                                                                                                         |
+| Missing evidence              | Unknown fixture asserts UNKNOWN, never OK.                                                                                                                                                                                                              |
+| Hysteresis                    | Degrade immediately; one clean sample stays degraded; two clean samples recover.                                                                                                                                                                        |
+| Deterministic replay          | Same evidence and `--at` produce the same evaluation hash twice.                                                                                                                                                                                        |
+| Audit                         | Audit row contains the evidence provenance and evaluation hash.                                                                                                                                                                                         |
+| R2 persistence                | Evidence objects and state/audit objects are content-addressed; manifests use strict CAS and the fake R2 client proves a stale ETag yields HTTP 412 with zero rebases.                                                                                  |
+| Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **19 pass, 0 fail**.
-Live capture/evaluation produced `deploy_now=NO`, `production_health=DEGRADED`,
-failure domains including Pages token, docs DNS/HTTP, R2 401, daemon
-degraded/stale and VPS SSH, and `build_matches=UNKNOWN` because the workspace
-has no independent deployment manifest. The daemon's self-reported SHA is not
-accepted as proof. The live evidence file was kept in `/tmp`; it is not
-committed because it contains raw operational data.
+`bun test tests/deployment_lab.test.ts` → **21 pass, 0 fail**.
+The live capture result before the R2 cutover was `deploy_now=NO`,
+`production_health=DEGRADED`, failure domains including Pages token, docs
+DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
+`build_matches=UNKNOWN` because the workspace has no independent deployment
+manifest. The daemon's self-reported SHA is not accepted as proof. The local
+JSONL path has been removed from live record/evaluate; only test fixtures remain
+local.
 
 ### Independent operator drill
 
@@ -201,11 +221,15 @@ real design gap: the engine originally treated the daemon SHA as independent
 proof. The gap is now encoded as `runtime.build=UNKNOWN` without a deployment
 manifest, and a regression test covers it.
 
-A human drill and a reliable time-to-answer measurement are still pending. The
-protocol above is the gate for claiming those numbers; do not substitute the
-independent-agent result for them.
+Timed blind independent-agent runs now exist: healthy 9,072 ms (6/6),
+Access-200 166,387 ms (5/6) and stale-daemon 194,263 ms (4/6). The times are
+server-measured from case fetch to answer, but they include agent/tool latency
+and are **not** human time-to-answer. The 2/3 scenarios below 6/6 exposed
+ambiguous `next_action` and stale-daemon answer semantics; every decision now
+carries an explicit `answerHint`. A human drill is still pending, so the 6/6
+operator gate is not claimed as met.
 
-## 7. Red-team case
+## 8. Red-team case
 
 Failure: **HTTP 200 is not health.**
 
@@ -229,7 +253,28 @@ Guard and proof:
 - Tests: `red team: HTTP 200 Access login and degraded daemon are not healthy`
   and `red team: an isolated HTTP 200 Access login makes production DEGRADED`.
 
-## 8. Limitations and assumptions
+## 9. R2 persistence contract
+
+Live persistence is **not local JSONL**:
+
+| Object              | Key                                         | Rule                                                        |
+| ------------------- | ------------------------------------------- | ----------------------------------------------------------- |
+| Evidence row        | `deployment-lab/evidence/<sha256>.json`     | Content-addressed, immutable; `If-None-Match: *`            |
+| Evidence manifest   | `deployment-lab/manifests/evidence/latest`  | Generation object + strict CAS; 412 fails with zero rebases |
+| Replay state        | `deployment-lab/state/latest`               | Content-addressed state object + CAS manifest               |
+| Audit row           | `deployment-lab/audit/<sha256>.json`        | Content-addressed, immutable                                |
+| Audit manifest      | `deployment-lab/manifests/audit/latest`     | Appends row refs; strict CAS                                |
+| Deployment manifest | `deployment-lab/deployment-manifest/latest` | Read-only contract; producer is a follow-up PR              |
+
+The store locks the bucket to `sportsdesk-ops-reports`. Manifest promotion reuses
+`lib/r2_manifest_cas.ts`: a signed PUT with `If-Match` / `If-None-Match`, and an
+HTTP 412 fails with zero rebases. Tests use an in-memory `CasR2ClientLike`; no
+network or credentials.
+
+Test fixtures under `tests/fixtures/deployment-lab/` stay test-only. The CLI
+`--fixture` path is documented as test-only and never persists state or audit.
+
+## 10. Limitations and assumptions
 
 - The evaluator is only as good as the raw evidence supplied. Live adapters are
   best-effort; if SSH or a service is unavailable, evidence is recorded as
@@ -238,9 +283,11 @@ Guard and proof:
   credential or bypass Cloudflare Access.
 - Native macOS window counts are not available from the Rex server API and are
   out of scope.
-- There is no deployment manifest in this worktree, so live `build_matches` is
-  UNKNOWN by design. A deploy/CI step must write the manifest before build can
-  become YES.
+- There is no deployment manifest producer in this branch, so live
+  `build_matches` is UNKNOWN by design. The R2 contract is locked; writing it
+  from `dx deploy` / `dx ship` is the immediate follow-up PR.
+- The live R2 path was not exercised against real credentials in this session;
+  the CAS and content-addressed store are covered with the in-memory client.
 - A human time-to-answer number has not been measured; only the protocol and an
   independent-agent check exist.
 - `record` is read-only and does not deploy, rotate credentials, or follow
@@ -249,7 +296,7 @@ Guard and proof:
 - Human time-to-answer has not been measured yet; the protocol above is the
   gate for claiming that result.
 
-## 9. Provenance
+## 11. Provenance
 
 - Rex CLI behavior: measured locally on Rex 1.0.1 (`rex whoami`, `client ls`,
   keymap/actions) and the Rex docs contract for full IDs, JSON output and exit

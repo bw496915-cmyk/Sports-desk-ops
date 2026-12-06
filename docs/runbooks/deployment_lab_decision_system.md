@@ -4,6 +4,8 @@ Use this instead of reading tabs. It records raw evidence, evaluates six
 deployment decisions, and keeps an audit trail. It never deploys.
 
 Design and red-team rationale: [design dossier](../architecture/deployment_lab_decision_system.md).
+The installed bin is `sportsdesk-deployment-lab`; the source target is
+`scripts/deployment_lab.ts`.
 
 ## First command
 
@@ -15,12 +17,23 @@ bun scripts/deployment_lab.ts questions
 `matrix` lists the decisions, signals, freshness SLOs and the red-team case.
 `questions` prints only the six questions for a drill.
 
-## Record raw evidence (read-only)
+## R2 requirements
+
+Live persistence uses `sportsdesk-ops-reports` through
+`lib/r2_manifest_cas.ts`:
+
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `CLOUDFLARE_ACCOUNT_ID` (or `R2_ENDPOINT`)
+- `R2_BUCKET_NAME` is forced to `sportsdesk-ops-reports`
+
+Use the repository's credential resolver; do not paste keys into commands. If
+they are unavailable, record fails closed. Tests use an in-memory CAS client.
+
+## Record raw evidence
 
 ```sh
-bun scripts/deployment_lab.ts record \
-  --out /tmp/deployment-evidence.jsonl \
-  --repo .
+bun scripts/deployment_lab.ts record --repo .
 ```
 
 This collects:
@@ -31,45 +44,60 @@ This collects:
 - raw live-bets `/api/v2/live-bets?source=db&fallback=strict`;
 - raw Rex control-plane state;
 - local git SHA;
-- deployment manifest, when one exists
-  (`deployment-manifest.json`, `.deployment-manifest.json` or
-  `scratch/deployment-manifest.json`);
+- the deployment manifest read from
+  `deployment-lab/deployment-manifest/latest` (when a producer has written it);
 - raw VPS journal result (SSH may be unreachable; that is recorded);
 - raw `./bin/dx status` text.
 
-No request follows a redirect, and no credential or bearer token is sent. The
-output contains operational data; keep it out of git.
+It writes content-addressed evidence objects and promotes
+`deployment-lab/manifests/evidence/latest` with strict If-Match CAS. No request
+follows a redirect, and no credential or bearer token is sent. There is no
+local `--out` path.
 
 ## Evaluate
 
 ```sh
 bun scripts/deployment_lab.ts evaluate \
-  --evidence /tmp/deployment-evidence.jsonl \
-  --at "$(date -u +%FT%TZ)" \
-  --state /tmp/deployment-lab-state.json \
-  --audit /tmp/deployment-lab-audit.jsonl
+  --manifest deployment-lab/manifests/evidence/latest \
+  --at "$(date -u +%FT%TZ)"
 ```
 
 - `--at` fixes the evaluation instant for replay; omit it for a live decision.
-- `--state` enables the two-clean-sample recovery rule and carries `okStreak`.
-- `--audit` appends one JSONL row containing the evidence hashes, evaluation
-  hash and decisions.
+- Evaluate loads replay state from `deployment-lab/state/latest`, updates it with
+  CAS, and appends an audit row to
+  `deployment-lab/manifests/audit/latest` by default.
+- `--no-state` and `--no-audit` disable those writes for a read-only evaluation.
 - `--json` prints the full evaluation.
 - `--fail-on-blocked` exits 1 when `deploy_now` is not `YES`.
 
-Build is not verified from the daemon's self-reported SHA. The manifest must
-provide:
+A test fixture can be evaluated without any R2 write:
+
+```sh
+bun scripts/deployment_lab.ts evaluate \
+  --fixture tests/fixtures/deployment-lab/baseline.evidence.jsonl \
+  --at 2026-12-06T22:00:00Z
+```
+
+`--fixture` is test-only; it never persists state or audit.
+
+Build is not verified from the daemon's self-reported SHA. The deployment
+manifest contract is read from R2 and must be:
 
 ```json
 {
+  "schemaVersion": 1,
   "gitSha": "e7b2ab75",
   "artifactHash": "sha256:...",
   "source": "vps-systemd",
-  "deployedAt": "2026-12-06T21:59:50.000Z"
+  "deployedAt": "2026-12-06T21:59:50.000Z",
+  "r2GenerationKey": "generations/...",
+  "previousEtag": null
 }
 ```
 
 Without it, `runtime.build` is `UNKNOWN` and `build_matches` cannot be `YES`.
+The producer (`dx deploy` / `dx ship`) is an immediate follow-up PR; this branch
+only reads the contract.
 
 ## Read the result
 
@@ -93,18 +121,19 @@ Rules:
 
 ```sh
 bun scripts/deployment_lab.ts replay \
-  --evidence /tmp/deployment-evidence.jsonl \
+  --manifest deployment-lab/manifests/evidence/latest \
   --at 2026-12-06T22:00:00Z
 ```
 
-The command evaluates twice, checks the hashes are identical, and prints the
-evaluation hash. Use the same `--at` as the recorded evaluation when comparing.
+The command reads the evidence manifest/objects from R2, evaluates twice, checks
+the hashes are identical, and prints the evaluation hash. It does not write
+state or audit.
 
-To pin an expected hash:
+A fixture replay uses `--fixture FILE` and is test-only. To pin an expected hash:
 
 ```sh
 bun scripts/deployment_lab.ts replay \
-  --evidence FILE --at ISO --expect <sha256>
+  --fixture FILE --at ISO --expect <sha256>
 ```
 
 ## Red-team check
@@ -117,7 +146,7 @@ Then evaluate the adversarial fixture:
 
 ```sh
 bun scripts/deployment_lab.ts evaluate \
-  --evidence tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl \
+  --fixture tests/fixtures/deployment-lab/red-team-access-200.evidence.jsonl \
   --at 2026-12-06T22:00:00Z
 ```
 
@@ -151,15 +180,17 @@ malformed row fails closed with an error; it does not become an empty signal.
 
 ## Failure handling
 
-| Observation                           | Meaning                       | Operator action                                  |
-| ------------------------------------- | ----------------------------- | ------------------------------------------------ |
-| `deploy_now=NO` with delivery domains | Pages/R2/docs/Scalar failure  | Fix delivery; do not deploy.                     |
-| `deploy_now=NO` with runtime domains  | daemon/VPS/build failure      | Inspect daemon causes and build drift.           |
-| `deploy_now=UNKNOWN`                  | evidence missing or ambiguous | Collect the named evidence; do not guess.        |
-| `evidence_fresh=NO`                   | at least one signal is stale  | Re-record; do not reuse the snapshot.            |
-| `production_health=UNREACHABLE`       | daemon unreachable            | Check the service before judging data.           |
-| `production_health=UNKNOWN`           | stale/missing daemon evidence | Re-record; do not call it healthy.               |
-| Access login page                     | edge is gated, not healthy    | Use an authorized path or report access failure. |
+| Observation                           | Meaning                                     | Operator action                                                    |
+| ------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------ |
+| `deploy_now=NO` with delivery domains | Pages/R2/docs/Scalar failure                | Fix delivery; do not deploy.                                       |
+| `deploy_now=NO` with runtime domains  | daemon/VPS/build failure                    | Inspect daemon causes and build drift.                             |
+| `deploy_now=UNKNOWN`                  | evidence missing or ambiguous               | Collect the named evidence; do not guess.                          |
+| `evidence_fresh=NO`                   | at least one signal is stale                | Re-record; do not reuse the snapshot.                              |
+| `production_health=UNREACHABLE`       | daemon unreachable                          | Check the service before judging data.                             |
+| `production_health=UNKNOWN`           | stale/missing daemon evidence               | Re-record; do not call it healthy.                                 |
+| Access login page                     | edge is gated, not healthy                  | Use an authorized path or report access failure.                   |
+| R2 manifest 412                       | another writer promoted first; zero rebases | Re-read and evaluate again; do not overwrite blindly.              |
+| R2 credentials missing                | live persistence cannot start               | Use the repo credential resolver; do not fall back to local JSONL. |
 
 ## Adding a signal
 
@@ -183,5 +214,23 @@ Do not let them read the expected outcomes or `evaluate.ts` first. Record:
 - evidence they had to ask for.
 
 Acceptance: 6/6 correct, no false YES, and a recorded time. Run it on baseline,
-Access-200 and stale cases. This runbook records the protocol; a human drill is a
-separate, explicitly labelled result.
+Access-200 and stale cases.
+
+### Timed blind drill results
+
+Method: `scripts/deployment_lab_drill_server.ts` serves raw evidence and the six
+questions with no expected outcomes. Elapsed time is measured server-side from
+the case fetch to the POST. The operators were independent agents, not humans;
+the times include agent/tool latency and are not human time-to-answer.
+
+| Scenario     | Wall-clock | Score | Mismatch                                                               |
+| ------------ | ---------- | ----- | ---------------------------------------------------------------------- |
+| healthy      | 9,072 ms   | 6/6   | none                                                                   |
+| access-200   | 166,387 ms | 5/6   | `next_action` UNKNOWN; expected DEGRADED                               |
+| stale-daemon | 194,263 ms | 4/6   | `production_health` DEGRADED (expected UNKNOWN); `next_action` UNKNOWN |
+
+The 24 ms healthy row was a smoke request and is excluded. The 2/3 scenarios
+below 6/6 exposed ambiguous `next_action` / stale-daemon answer semantics. The
+decision catalog now carries an explicit `answerHint` for every question and
+the matrix prints it; rerun the drill before claiming the 6/6 gate. A human
+drill remains pending.

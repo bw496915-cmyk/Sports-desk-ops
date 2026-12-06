@@ -1,29 +1,18 @@
 /**
  * @file lib/deployment_lab/replay.ts
- * @description Replay, state persistence and audit. The replay path reads only raw
- * evidence; the audit row is derived from the same evidence hashes and evaluation.
+ * @description Deterministic fixture replay, live state/audit adapters over the R2 store,
+ * and result formatting. Local files are only for tests/fixtures; live persistence is R2.
  */
 
-import {
-  appendFile,
-  mkdir,
-  readFile,
-  rename,
-  writeFile,
-} from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
 
-import { z } from "zod";
-
-import {
-  STATE_NAMES,
-  TIER_IDS,
-  isoTimestamp,
-  type Decision,
-  type Evaluation,
-  type RawEvidence,
-  type StateName,
-  type TierId,
+import type {
+  Decision,
+  Evaluation,
+  EvaluationState,
+  RawEvidence,
+  StateName,
+  TierId,
 } from "./contracts.ts";
 import { loadEvidenceJsonl } from "./evidence.ts";
 import {
@@ -31,84 +20,12 @@ import {
   type EvaluateOptions,
   type PreviousTierState,
 } from "./evaluate.ts";
-
-const tierStateSchema = z
-  .object({
-    state: z.enum(STATE_NAMES),
-    okStreak: z.number().int().min(0),
-  })
-  .strict();
-
-const evaluationStateSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    updatedAt: isoTimestamp,
-    tiers: z
-      .object({
-        control: tierStateSchema,
-        delivery: tierStateSchema,
-        runtime: tierStateSchema,
-        data: tierStateSchema,
-      })
-      .strict(),
-  })
-  .strict();
-
-export type EvaluationState = z.infer<typeof evaluationStateSchema>;
-
-export async function loadEvaluationState(
-  path: string,
-): Promise<EvaluationState | undefined> {
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return undefined;
-    }
-    throw error;
-  }
-  return evaluationStateSchema.parse(JSON.parse(text));
-}
+import type { DeploymentLabR2Store } from "./r2_store.ts";
 
 export function previousFromState(
   state: EvaluationState | undefined,
 ): Partial<Record<TierId, PreviousTierState>> | undefined {
   return state?.tiers;
-}
-
-export async function persistEvaluationState(
-  path: string,
-  evaluation: Evaluation,
-): Promise<EvaluationState> {
-  const tiers = {
-    control: {
-      state: evaluation.tiers.control.state,
-      okStreak: evaluation.tiers.control.okStreak,
-    },
-    delivery: {
-      state: evaluation.tiers.delivery.state,
-      okStreak: evaluation.tiers.delivery.okStreak,
-    },
-    runtime: {
-      state: evaluation.tiers.runtime.state,
-      okStreak: evaluation.tiers.runtime.okStreak,
-    },
-    data: {
-      state: evaluation.tiers.data.state,
-      okStreak: evaluation.tiers.data.okStreak,
-    },
-  } satisfies Record<TierId, PreviousTierState>;
-  const state: EvaluationState = {
-    schemaVersion: 1,
-    updatedAt: evaluation.evaluatedAt,
-    tiers,
-  };
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
-  return state;
 }
 
 export interface AuditRow {
@@ -131,14 +48,51 @@ export function auditRow(evaluation: Evaluation): AuditRow {
   };
 }
 
-export async function appendAudit(
-  path: string,
+export function stateFromEvaluation(evaluation: Evaluation): EvaluationState {
+  return {
+    schemaVersion: 1,
+    updatedAt: evaluation.evaluatedAt,
+    tiers: {
+      control: {
+        state: evaluation.tiers.control.state,
+        okStreak: evaluation.tiers.control.okStreak,
+      },
+      delivery: {
+        state: evaluation.tiers.delivery.state,
+        okStreak: evaluation.tiers.delivery.okStreak,
+      },
+      runtime: {
+        state: evaluation.tiers.runtime.state,
+        okStreak: evaluation.tiers.runtime.okStreak,
+      },
+      data: {
+        state: evaluation.tiers.data.state,
+        okStreak: evaluation.tiers.data.okStreak,
+      },
+    },
+  };
+}
+
+export async function loadLiveState(
+  store: DeploymentLabR2Store,
+): Promise<{ readonly state: EvaluationState; readonly etag: string } | null> {
+  const loaded = await store.loadState();
+  return loaded === null ? null : { state: loaded.state, etag: loaded.etag };
+}
+
+export async function persistLiveState(
+  store: DeploymentLabR2Store,
+  state: EvaluationState,
+  expectedEtag: string | null,
+): Promise<void> {
+  await store.persistState(state, expectedEtag);
+}
+
+export async function appendLiveAudit(
+  store: DeploymentLabR2Store,
   evaluation: Evaluation,
 ): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await appendFile(path, `${JSON.stringify(auditRow(evaluation))}\n`, {
-    mode: 0o600,
-  });
+  await store.appendAudit(auditRow(evaluation), evaluation.evaluationHash);
 }
 
 export interface ReplayOptions extends EvaluateOptions {}
@@ -162,7 +116,9 @@ export function formatEvaluation(evaluation: Evaluation): string {
   }
   lines.push("");
   lines.push(
-    `TIERS  ${TIER_IDS.map((tier) => `${tier}=${evaluation.tiers[tier].state}`).join("  ")}`,
+    `TIERS  ${(["control", "delivery", "runtime", "data"] as const)
+      .map((tier) => `${tier}=${evaluation.tiers[tier].state}`)
+      .join("  ")}`,
   );
   lines.push(
     `FAILURE DOMAINS  ${evaluation.failureDomains.length === 0 ? "none" : evaluation.failureDomains.join(", ")}`,
@@ -189,7 +145,11 @@ export function decisionAnswers(
 }
 
 export function stateName(value: string): StateName | null {
-  return STATE_NAMES.find((candidate) => candidate === value) ?? null;
+  return (
+    (["OK", "DEGRADED", "STALE", "UNKNOWN"] as const).find(
+      (candidate) => candidate === value,
+    ) ?? null
+  );
 }
 
 export function evidenceJsonl(rows: readonly RawEvidence[]): string {

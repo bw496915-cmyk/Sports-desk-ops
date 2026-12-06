@@ -4,9 +4,8 @@
  * Every fixture is raw evidence; decisions are recomputed, not asserted from prose.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -27,31 +26,30 @@ import {
   type PreviousTierState,
 } from "../lib/deployment_lab/evaluate.ts";
 import {
-  appendAudit,
+  auditRow,
   formatEvaluation,
-  loadEvaluationState,
-  persistEvaluationState,
   replayEvidenceFile,
+  stateFromEvaluation,
 } from "../lib/deployment_lab/replay.ts";
+import {
+  AUDIT_MANIFEST_KEY,
+  DEPLOYMENT_MANIFEST_KEY,
+  DeploymentLabR2Store,
+} from "../lib/deployment_lab/r2_store.ts";
+import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
 import {
   FIXTURE_NOW,
   baselineEvidence,
   degradedEvidence,
   redTeamAccessEvidence,
   redTeamAccessOnlyEvidence,
+  staleDaemonEvidence,
   staleEvidence,
   unknownEvidence,
 } from "./support/deployment_lab_fixtures.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "deployment-lab");
 const NOW = new Date(FIXTURE_NOW);
-const tempDirs: string[] = [];
-
-afterAll(async () => {
-  await Promise.all(
-    tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
-  );
-});
 
 function answer(
   evaluation: Evaluation,
@@ -127,6 +125,7 @@ describe("raw evidence integrity", () => {
       "red-team-access-200.evidence.jsonl",
       "red-team-access-only.evidence.jsonl",
       "stale.evidence.jsonl",
+      "stale-daemon.evidence.jsonl",
       "unknown.evidence.jsonl",
     ]) {
       const rows = await fixture(name);
@@ -230,6 +229,18 @@ describe("decision scenarios", () => {
     expectNoFalseGreen(evaluation);
   });
 
+  test("stale daemon only: daemon is STALE and deploy is NO", () => {
+    const evaluation = evaluateFixture(staleDaemonEvidence());
+    expect(answer(evaluation, "deploy_now")).toBe("NO");
+    expect(answer(evaluation, "production_health")).toBe("UNKNOWN");
+    expect(answer(evaluation, "evidence_fresh")).toBe("NO");
+    const daemon = evaluation.signals.find(
+      (row) => row.id === "runtime.daemon",
+    );
+    expect(daemon?.state).toBe("STALE");
+    expectNoFalseGreen(evaluation);
+  });
+
   test("missing evidence: deploy is UNKNOWN, never OK", () => {
     const evaluation = evaluateFixture(unknownEvidence());
     expect(answer(evaluation, "deploy_now")).toBe("UNKNOWN");
@@ -247,6 +258,7 @@ describe("decision scenarios", () => {
       "red-team-access-200.evidence.jsonl",
       "red-team-access-only.evidence.jsonl",
       "stale.evidence.jsonl",
+      "stale-daemon.evidence.jsonl",
       "unknown.evidence.jsonl",
     ]) {
       expectNoFalseGreen(evaluateFixture(await fixture(name), undefined));
@@ -272,19 +284,27 @@ describe("state machine", () => {
     expect(recovery2.tiers.runtime.okStreak).toBe(2);
   });
 
-  test("the state file round-trips the streak for the next evaluation", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "deployment-lab-state-"));
-    tempDirs.push(dir);
-    const path = join(dir, "state.json");
+  test("R2 state round-trips the streak and a stale ETag fails with 412", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const store = new DeploymentLabR2Store(client);
     const degraded = evaluateFixture(degradedEvidence());
-    await persistEvaluationState(path, degraded);
-    const loaded = await loadEvaluationState(path);
-    expect(loaded?.tiers.runtime.state).toBe("DEGRADED");
+    const first = await store.persistState(stateFromEvaluation(degraded), null);
+    expect(
+      client.puts.some((headers) => headers.get("if-none-match") === "*"),
+    ).toBe(true);
+    const loaded = await store.loadState();
+    expect(loaded?.state.tiers.runtime.state).toBe("DEGRADED");
     const recovery = evaluate(baselineEvidence(), {
       now: NOW,
       previous: previousOf(degraded),
     });
-    expect(recovery.tiers.runtime.state).toBe("DEGRADED");
+    await store.persistState(stateFromEvaluation(recovery), first.etag);
+    expect(
+      client.puts.some((headers) => headers.get("if-match") === first.etag),
+    ).toBe(true);
+    await expect(
+      store.persistState(stateFromEvaluation(recovery), first.etag),
+    ).rejects.toThrow("ERR_R2_MANIFEST_CAS_REJECTED");
   });
 });
 
@@ -297,18 +317,44 @@ describe("replay and audit", () => {
     expect(formatEvaluation(first)).toContain("deploy_now: YES");
   });
 
-  test("the audit row carries evidence hashes and the evaluation hash", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "deployment-lab-audit-"));
-    tempDirs.push(dir);
-    const path = join(dir, "audit.jsonl");
+  test("R2 stores content-addressed evidence and an audit manifest", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const store = new DeploymentLabR2Store(client);
+    const recorded = await store.recordEvidence(baselineEvidence());
+    expect(recorded.rows).toBeGreaterThan(0);
+    const loaded = await store.loadEvidence();
+    expect(loaded.rows.length).toBe(recorded.rows);
+    expect(loaded.etag.length).toBeGreaterThan(0);
+
     const evaluation = evaluateFixture(baselineEvidence());
-    await appendAudit(path, evaluation);
-    const line = (await readFile(path, "utf8")).trim();
-    const parsed: unknown = JSON.parse(line);
-    if (!isRecord(parsed)) throw new Error("audit row is not an object");
-    expect(parsed["evaluationHash"]).toBe(evaluation.evaluationHash);
-    expect(Array.isArray(parsed["evidence"])).toBe(true);
-    expect(Array.isArray(parsed["decisions"])).toBe(true);
+    await store.appendAudit(auditRow(evaluation), evaluation.evaluationHash);
+    const manifestRaw = client.objects.get(AUDIT_MANIFEST_KEY);
+    if (manifestRaw === undefined) throw new Error("audit manifest missing");
+    const manifest: unknown = JSON.parse(
+      new TextDecoder().decode(manifestRaw.body),
+    );
+    if (!isRecord(manifest) || !Array.isArray(manifest["rows"])) {
+      throw new Error("audit manifest malformed");
+    }
+    const row = manifest["rows"][0];
+    if (!isRecord(row)) throw new Error("audit row malformed");
+    expect(row["evaluationHash"]).toBe(evaluation.evaluationHash);
+  });
+
+  test("the deployment manifest contract is read from R2 only", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const store = new DeploymentLabR2Store(client);
+    const manifest = {
+      schemaVersion: 1,
+      gitSha: "abc1234",
+      artifactHash: "sha256:fixture-artifact",
+      source: "vps-systemd",
+      deployedAt: "2026-12-06T21:59:55.000Z",
+      r2GenerationKey: "generations/deployment-lab-deployment/gen-1-abcdef",
+      previousEtag: null,
+    } as const;
+    client.putRaw(DEPLOYMENT_MANIFEST_KEY, JSON.stringify(manifest));
+    expect(await store.readDeploymentManifest()).toEqual(manifest);
   });
 });
 
@@ -345,7 +391,7 @@ describe("CLI", () => {
   test("evaluate --fail-on-blocked exits 1 for degraded evidence", () => {
     const result = run([
       "evaluate",
-      "--evidence",
+      "--fixture",
       join(FIXTURES, "degraded.evidence.jsonl"),
       "--at",
       FIXTURE_NOW,
@@ -358,7 +404,7 @@ describe("CLI", () => {
   test("evaluate of the baseline exits 0", () => {
     const result = run([
       "evaluate",
-      "--evidence",
+      "--fixture",
       join(FIXTURES, "baseline.evidence.jsonl"),
       "--at",
       FIXTURE_NOW,

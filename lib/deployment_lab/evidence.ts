@@ -9,6 +9,7 @@ import { resolve4, resolveCname } from "node:dns/promises";
 
 import {
   rawEvidenceSchema,
+  type DeploymentManifest,
   type EvidenceSource,
   type RawEvidence,
 } from "./contracts.ts";
@@ -294,9 +295,28 @@ export function deploymentEvidence(
     collectedAt,
     provenance: {
       adapter: "deployment-manifest",
-      command: "read deployment-manifest.json",
+      command: "fixture deployment manifest",
     },
     payload: { gitSha, artifactHash, source },
+  });
+}
+
+export function deploymentManifestEvidence(
+  manifest: DeploymentManifest,
+  observedAt: string,
+  collectedAt: string,
+): RawEvidence {
+  return makeEvidence({
+    id: "deployment-manifest",
+    source: "deployment",
+    subject: "deployment-manifest",
+    observedAt,
+    collectedAt,
+    provenance: {
+      adapter: "deployment-manifest-r2",
+      command: `R2 ${manifest.source} deployment manifest`,
+    },
+    payload: { ...manifest },
   });
 }
 
@@ -588,53 +608,12 @@ export function collectJournalEvidence(): RawEvidence {
   }
 }
 
-export async function collectDeploymentEvidence(
-  repo: string,
-): Promise<RawEvidence | null> {
-  const candidates = [
-    "deployment-manifest.json",
-    ".deployment-manifest.json",
-    "scratch/deployment-manifest.json",
-  ];
-  for (const relative of candidates) {
-    const path = `${repo}/${relative}`;
-    if (!(await Bun.file(path).exists())) continue;
-    try {
-      const parsed: unknown = JSON.parse(await Bun.file(path).text());
-      if (!isRecord(parsed)) continue;
-      const gitSha = parsed["gitSha"];
-      const artifactHash = parsed["artifactHash"];
-      const source = parsed["source"];
-      if (
-        typeof gitSha !== "string" ||
-        typeof artifactHash !== "string" ||
-        typeof source !== "string"
-      ) {
-        continue;
-      }
-      const observedAt =
-        typeof parsed["deployedAt"] === "string"
-          ? parsed["deployedAt"]
-          : new Date().toISOString();
-      return deploymentEvidence(
-        gitSha,
-        artifactHash,
-        source,
-        observedAt,
-        new Date().toISOString(),
-      );
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
 export interface LiveCollectionOptions {
   readonly repo: string;
   readonly daemonOrigin?: string;
   readonly rexEndpoint?: string;
   readonly includeStatus?: boolean;
+  readonly deploymentManifest?: DeploymentManifest | null;
 }
 
 /**
@@ -673,7 +652,6 @@ export async function collectLiveEvidence(
         `${daemon}/api/v2/live-bets?source=db&fallback=strict`,
       ),
     ]);
-  const deployment = await collectDeploymentEvidence(options.repo);
   const evidence = [
     scalar,
     docs,
@@ -686,7 +664,18 @@ export async function collectLiveEvidence(
     collectGitEvidence(options.repo),
     collectJournalEvidence(),
   ];
-  if (deployment !== null) evidence.push(deployment);
+  if (
+    options.deploymentManifest !== undefined &&
+    options.deploymentManifest !== null
+  ) {
+    evidence.push(
+      deploymentManifestEvidence(
+        options.deploymentManifest,
+        new Date().toISOString(),
+        new Date().toISOString(),
+      ),
+    );
+  }
   if (options.includeStatus !== false) {
     evidence.push(collectStatusEvidence(options.repo));
   }
