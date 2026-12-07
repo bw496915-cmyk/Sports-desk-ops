@@ -35,6 +35,12 @@ declare module "bun" {
     readonly SPORTSDESK_AUTH_DISABLED?: string;
     readonly SPORTSDESK_CSRF_SECRET?: string;
     readonly SPORTSDESK_DEPLOY_LEASE_SECRET?: string;
+    readonly DEPLOYMENT_LAB_PROOF_PRIVATE_KEY?: string;
+    readonly DEPLOYMENT_LAB_PROOF_KEY_ID?: string;
+    readonly DEPLOYMENT_LAB_PROOF_AUTH_TOKEN?: string;
+    readonly DEPLOYMENT_LAB_PROOF_ATTESTATION?: string;
+    readonly DEPLOYMENT_LAB_PROOF_SURFACE?: string;
+    readonly DEPLOYMENT_LAB_PROOF_SCOPE?: string;
     readonly SPORTSDESK_CURSOR_SECRET?: string;
     readonly SPORTSDESK_AUDIT_DIR?: string;
     readonly SPORTSDESK_AUDIT_MAX_BYTES?: string;

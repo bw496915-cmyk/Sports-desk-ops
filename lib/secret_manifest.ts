@@ -269,6 +269,21 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
       "When 1 in production, explicitly disable operator session authentication",
   },
   {
+    envName: "DEPLOYMENT_LAB_PROOF_PRIVATE_KEY",
+    keychainName: "DEPLOYMENT_LAB_PROOF_PRIVATE_KEY",
+    groups: ["deploy"],
+    inject: true,
+    description:
+      "Ed25519 PKCS8/PEM private key for signed probe proofs (never printed)",
+  },
+  {
+    envName: "DEPLOYMENT_LAB_PROOF_AUTH_TOKEN",
+    keychainName: "DEPLOYMENT_LAB_PROOF_AUTH_TOKEN",
+    groups: ["deploy"],
+    inject: true,
+    description: "Bearer token required by the live /_proof endpoint",
+  },
+  {
     envName: "SPORTSDESK_DEPLOY_LEASE_SECRET",
     keychainName: "SPORTSDESK_DEPLOY_LEASE_SECRET",
     groups: ["deploy"],
@@ -363,4 +378,6 @@ export const NON_SECRET_ALLOWLIST: Readonly<Record<string, string>> = {
     "master node id of the agent tree (defaults to MASTER1), a query parameter",
   SPORTSDESK_INGESTION_R2_KEY:
     "R2 object key (a path, default ingestion-audit.jsonl)",
+  DEPLOYMENT_LAB_PROOF_KEY_ID:
+    "public Ed25519 key identifier, not key material",
 };

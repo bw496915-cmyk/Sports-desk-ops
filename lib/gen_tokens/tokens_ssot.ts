@@ -71,6 +71,8 @@ export type TokensDeploymentLabToml = {
   readonly probe_nonce_cache_max_entries: number;
   readonly probe_max_clock_skew_ms: number;
   readonly probe_watermark_max_age_ms: number;
+  readonly probe_proof_timeout_ms: number;
+  readonly probe_proof_max_body_bytes: number;
 };
 
 export type TokensMotionToml = {
@@ -587,6 +589,16 @@ function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
     probe_watermark_max_age_ms: reqPositiveInt(
       raw,
       "probe_watermark_max_age_ms",
+      "deployment_lab",
+    ),
+    probe_proof_timeout_ms: reqPositiveInt(
+      raw,
+      "probe_proof_timeout_ms",
+      "deployment_lab",
+    ),
+    probe_proof_max_body_bytes: reqPositiveInt(
+      raw,
+      "probe_proof_max_body_bytes",
       "deployment_lab",
     ),
   };

@@ -215,7 +215,8 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Phase 1 Steps 1–2 hardening: **90 pass, 1 skip, 0 fail**.
+Total deployment-lab suite after Step 3 endpoints: **98 pass, 1 skip, 0 fail, 680 assertions**.
+Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -375,6 +376,26 @@ Phase 1 Steps 1–2 add the pure contracts and verifiers; endpoints, shadow
 - Existing Access/cache heuristics remain shadow-only under the eventual
   `--use-proof` flag; Pages has no runtime signer until the Worker proof or
   platform attestation path lands.
+
+### Phase 1 Step 3: `/_proof` endpoints
+
+`POST /_proof` is implemented through `lib/deployment_lab/proof_endpoint.ts` and the
+cross-runtime signer `lib/deployment_lab/proof_signer.ts`. The verifier and signer share
+`lib/deployment_lab/proof_canonical.ts`; the signer imports Web Crypto lazily and never imports
+Node built-ins.
+
+- `405 ERR_PROOF_METHOD_NOT_ALLOWED` for non-POST, before auth or signer loading.
+- `401 ERR_PROOF_UNAUTHORIZED` with constant-time bearer comparison.
+- `400 ERR_PROOF_BAD_CHALLENGE` for invalid JSON or a nonce outside the 128-bit hex contract.
+- `413 ERR_PROOF_BODY_TOO_LARGE` above `probe_proof_max_body_bytes`.
+- `503 ERR_PROOF_SIGNER_UNAVAILABLE` for a missing signer/attestation, unreadable state, timeout
+  or non-integer clock; there is no unsigned fallback.
+- `200` responses always carry `Cache-Control: no-store, no-cache, must-revalidate`; the Worker
+  route also uses a bounded `AbortController` around the DO read.
+
+The Bun daemon route reads the live Pending artifact for watermark/row count and fails closed
+until a conservation-gap source is available; it will not sign a fabricated zero gap. The Worker
+route reads the collector Durable Object flush watermark/counts and signs a Worker-surface proof.
 
 ## 11. R2 persistence contract
 

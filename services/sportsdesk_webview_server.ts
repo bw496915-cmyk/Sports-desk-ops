@@ -114,6 +114,7 @@ import {
   startConsoleLiveRuntimes,
   type ConsoleLiveRuntimeStatus,
 } from "./console_live_runtimes.ts";
+import { handleDaemonProofRequest } from "./deployment_lab_proof_endpoint.ts";
 import {
   describeSource,
   resolveSecretEnv,
@@ -1375,6 +1376,12 @@ export function startServer(options?: ServerOptions) {
         url.searchParams.get("trigger_error") === "non_error"
       ) {
         throw "Synthetic non-Error thrown in handler";
+      }
+
+      // Phase 1 signed health proof. The shared handler enforces POST-only,
+      // bearer auth, body bounds and Cache-Control: no-store.
+      if (pathname === "/_proof") {
+        return handleDaemonProofRequest(req, deskLive);
       }
 
       // 1. Fast Preflight OPTIONS Response (HTTP 204 No Content)
