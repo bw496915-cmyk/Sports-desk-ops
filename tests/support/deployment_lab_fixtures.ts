@@ -20,7 +20,7 @@ import type { RawEvidence } from "../../lib/deployment_lab/contracts.ts";
 
 export const FIXTURE_NOW = "2026-12-06T22:00:00.000Z";
 export const FRESH_AT = "2026-12-06T21:59:55.000Z";
-export const STALE_AT = "2026-12-06T21:50:00.000Z";
+const STALE_AT = "2026-12-06T21:50:00.000Z";
 
 function http(
   id: string,

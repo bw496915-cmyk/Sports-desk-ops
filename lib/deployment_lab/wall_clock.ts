@@ -13,7 +13,3 @@ export const WallClock: WallClockLike = {
     return Date.now();
   },
 };
-
-export function fixedWallClock(nowMs: number): WallClockLike {
-  return { nowMs: () => nowMs };
-}

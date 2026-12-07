@@ -10,7 +10,7 @@ import { stableStringify } from "../lib/deployment_lab/evidence.ts";
 import { writeCasManifest } from "../lib/deployment_lab/r2_store.ts";
 import { createScopedR2S3Client } from "../lib/r2_manifest_cas.ts";
 import { R2PreconditionFailedError } from "../lib/r2_s3_client.ts";
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../lib/deployment_lab/thresholds.ts";
 
 const LIVE = Bun.env.SPORTSDESK_LIVE_INGEST === "1";
 const liveTest = LIVE ? test : test.skip;

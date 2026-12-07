@@ -61,7 +61,7 @@ function attestationFromEnv(env: Env): BuildAttestation | null {
   };
 }
 
-export function createWorkerProofDeps(
+function createWorkerProofDeps(
   env: Env,
   stub: WorkerStub,
 ): ProofEndpointDeps | null {

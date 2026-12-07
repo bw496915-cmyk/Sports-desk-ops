@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 
-export const EVIDENCE_SOURCES = [
+const EVIDENCE_SOURCES = [
   "rex",
   "http",
   "dns",
@@ -19,7 +19,7 @@ export const EVIDENCE_SOURCES = [
 ] as const;
 export type EvidenceSource = (typeof EVIDENCE_SOURCES)[number];
 
-export const STATE_NAMES = [
+const STATE_NAMES = [
   "OK",
   "DEGRADED",
   "STALE",
@@ -72,7 +72,7 @@ export const isoTimestamp = z
     "expected an ISO-8601 timestamp",
   );
 
-export const provenanceSchema = z
+const provenanceSchema = z
   .object({
     adapter: z.string().min(1),
     command: z.string().min(1).optional(),
@@ -129,7 +129,7 @@ export interface TierState {
   readonly signals: readonly Signal[];
 }
 
-export const persistedTierStateSchema = z
+const persistedTierStateSchema = z
   .object({
     state: z.enum(STATE_NAMES),
     okStreak: z.number().int().min(0),
@@ -167,15 +167,8 @@ export const evaluationStateSchema = z
   .strict();
 
 export type EvaluationState = z.infer<typeof evaluationStateSchema>;
-export type PersistedTierState = z.infer<typeof persistedTierStateSchema>;
 
-export const SURFACE_NAMES = [
-  "worker",
-  "durable-object",
-  "daemon",
-  "pages",
-] as const;
-export type SurfaceName = (typeof SURFACE_NAMES)[number];
+const SURFACE_NAMES = ["worker", "durable-object", "daemon", "pages"] as const;
 
 export const surfaceProvenanceSchema = z
   .object({
@@ -268,8 +261,6 @@ export const FAILURE_DOMAIN_LEGEND = {
   runtime: "daemon / VPS / build",
   data: "live-bets",
 } as const satisfies Record<TierId, string>;
-
-export const REQUIRED_SIGNALS: readonly SignalId[] = SIGNAL_IDS;
 
 export const DECISION_CATALOG = [
   {

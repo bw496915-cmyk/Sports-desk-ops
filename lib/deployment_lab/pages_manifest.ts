@@ -16,9 +16,7 @@ import {
   type PagesBundleManifest,
 } from "./pages_proof.ts";
 
-export function pagesArtifactSha256(
-  entries: readonly PagesAssetEntry[],
-): string {
+function pagesArtifactSha256(entries: readonly PagesAssetEntry[]): string {
   const canonical = [...entries]
     .sort((left, right) => left.path.localeCompare(right.path))
     .map((entry) => ({ path: entry.path, sha256: entry.sha256 }));

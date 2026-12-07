@@ -40,10 +40,6 @@ interface ActiveCase {
   readonly evidence: readonly RawEvidence[];
 }
 
-const active = new Map<string, ActiveCase>();
-const resultsPath = join(tmpdir(), "deployment-lab-drill-results.jsonl");
-const now = new Date(FIXTURE_NOW);
-
 function expectedAnswers(evaluation: Evaluation): Record<string, unknown> {
   const rows: Record<string, unknown> = {};
   for (const decision of evaluation.decisions) {
@@ -104,87 +100,110 @@ function isCaseId(value: string): value is CaseId {
   return value in CASES;
 }
 
-const server = Bun.serve({
-  hostname: LoopbackAddress.IPV4_HOST,
-  port: Number.parseInt(Bun.env.DRILL_PORT ?? "0", 10),
-  async fetch(request) {
-    const url = new URL(request.url);
-    const caseMatch = /^\/case\/([^/]+)$/.exec(url.pathname);
-    if (caseMatch !== null && request.method === "GET") {
-      const rawCaseId = caseMatch[1];
-      if (rawCaseId === undefined || !isCaseId(rawCaseId)) {
-        return Response.json({ error: "unknown case" }, { status: 404 });
-      }
-      const caseId = rawCaseId;
-      const token = crypto.randomUUID();
-      const evidence = CASES[caseId];
-      active.set(token, { caseId, startedAtMs: Date.now(), evidence });
-      return Response.json({
-        caseId,
-        token,
-        questions: DECISION_CATALOG,
-        failureDomainLegend: FAILURE_DOMAIN_LEGEND,
-        answerChoices: {
-          deploy_now: ["YES", "NO", "UNKNOWN"],
-          production_health: ["HEALTHY", "DEGRADED", "UNREACHABLE", "UNKNOWN"],
-          active_failure_domains: ["control", "delivery", "runtime", "data"],
-          build_matches: ["YES", "NO", "UNKNOWN"],
-          evidence_fresh: ["YES", "NO", "UNKNOWN"],
-          next_action: ["PROCEED", "HOLD_AND_RESOLVE", "COLLECT_EVIDENCE"],
-        },
-        evidence,
-        instructions:
-          "Answer with JSON object {answers:{deploy_now,production_health,active_failure_domains,build_matches,evidence_fresh,next_action}} at /answer/<token>. Use only this evidence.",
-      });
-    }
-    const answerMatch = /^\/answer\/([^/]+)$/.exec(url.pathname);
-    if (answerMatch !== null && request.method === "POST") {
-      const token = answerMatch[1] ?? "";
-      const entry = token === "" ? undefined : active.get(token);
-      if (entry === undefined)
-        return Response.json({ error: "unknown token" }, { status: 404 });
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return Response.json(
-          { error: "answer body must be JSON" },
-          { status: 400 },
-        );
-      }
-      const answers =
-        typeof body === "object" && body !== null && !Array.isArray(body)
-          ? (body as Record<string, unknown>)["answers"]
-          : undefined;
-      const evaluation = evaluate(entry.evidence, { now });
-      const scored = score(evaluation, answers);
-      const elapsedMs = Math.max(0, Date.now() - entry.startedAtMs);
-      const result = {
-        caseId: entry.caseId,
-        label: entry.caseId,
-        elapsedMs,
-        correct: scored.correct,
-        total: scored.total,
-        perDecision: scored.perDecision,
-        expected: expectedAnswers(evaluation),
-        actual: answers,
-        evaluationHash: evaluation.evaluationHash,
-      };
-      await appendFile(resultsPath, `${JSON.stringify(result)}\n`);
-      active.delete(token);
-      return Response.json(result);
-    }
-    return Response.json({
-      cases: Object.keys(CASES),
-      resultsPath,
-      help: "GET /case/<healthy|access-200|stale-daemon>; POST /answer/<token>",
-    });
-  },
-});
+export function createDrillServer(options?: {
+  readonly port?: number;
+  readonly resultsPath?: string;
+  readonly now?: Date;
+}) {
+  const active = new Map<string, ActiveCase>();
+  const resultsPath =
+    options?.resultsPath ??
+    join(tmpdir(), "deployment-lab-drill-results.jsonl");
+  const now = options?.now ?? new Date(FIXTURE_NOW);
 
-console.log(`DRILL_READY ${server.port} ${resultsPath}`);
-for (const id of Object.keys(CASES) as CaseId[]) {
-  console.log(
-    `DRILL_CASE ${id} ${LoopbackAddress.httpOrigin(server.port ?? 0)}/case/${id}`,
-  );
+  const server = Bun.serve({
+    hostname: LoopbackAddress.IPV4_HOST,
+    port: options?.port ?? Number.parseInt(Bun.env.DRILL_PORT ?? "0", 10),
+    async fetch(request) {
+      const url = new URL(request.url);
+      const caseMatch = /^\/case\/([^/]+)$/.exec(url.pathname);
+      if (caseMatch !== null && request.method === "GET") {
+        const rawCaseId = caseMatch[1];
+        if (rawCaseId === undefined || !isCaseId(rawCaseId)) {
+          return Response.json({ error: "unknown case" }, { status: 404 });
+        }
+        const caseId = rawCaseId;
+        const token = crypto.randomUUID();
+        const evidence = CASES[caseId];
+        active.set(token, { caseId, startedAtMs: Date.now(), evidence });
+        return Response.json({
+          caseId,
+          token,
+          questions: DECISION_CATALOG,
+          failureDomainLegend: FAILURE_DOMAIN_LEGEND,
+          answerChoices: {
+            deploy_now: ["YES", "NO", "UNKNOWN"],
+            production_health: [
+              "HEALTHY",
+              "DEGRADED",
+              "UNREACHABLE",
+              "UNKNOWN",
+            ],
+            active_failure_domains: ["control", "delivery", "runtime", "data"],
+            build_matches: ["YES", "NO", "UNKNOWN"],
+            evidence_fresh: ["YES", "NO", "UNKNOWN"],
+            next_action: ["PROCEED", "HOLD_AND_RESOLVE", "COLLECT_EVIDENCE"],
+          },
+          evidence,
+          instructions:
+            "Answer with JSON object {answers:{deploy_now,production_health,active_failure_domains,build_matches,evidence_fresh,next_action}} at /answer/<token>. Use only this evidence.",
+        });
+      }
+      const answerMatch = /^\/answer\/([^/]+)$/.exec(url.pathname);
+      if (answerMatch !== null && request.method === "POST") {
+        const token = answerMatch[1] ?? "";
+        const entry = token === "" ? undefined : active.get(token);
+        if (entry === undefined)
+          return Response.json({ error: "unknown token" }, { status: 404 });
+        let body: unknown;
+        try {
+          body = await request.json();
+        } catch {
+          return Response.json(
+            { error: "answer body must be JSON" },
+            { status: 400 },
+          );
+        }
+        const answers = isRecord(body) ? body["answers"] : undefined;
+        const evaluation = evaluate(entry.evidence, { now });
+        const scored = score(evaluation, answers);
+        const elapsedMs = Math.max(0, Date.now() - entry.startedAtMs);
+        const result = {
+          caseId: entry.caseId,
+          label: entry.caseId,
+          elapsedMs,
+          correct: scored.correct,
+          total: scored.total,
+          perDecision: scored.perDecision,
+          expected: expectedAnswers(evaluation),
+          actual: answers,
+          evaluationHash: evaluation.evaluationHash,
+        };
+        await appendFile(resultsPath, `${JSON.stringify(result)}\n`);
+        active.delete(token);
+        return Response.json(result);
+      }
+      return Response.json({
+        cases: Object.keys(CASES),
+        resultsPath,
+        help: "GET /case/<healthy|access-200|stale-daemon>; POST /answer/<token>",
+      });
+    },
+  });
+
+  return {
+    server,
+    resultsPath,
+    caseIds: Object.keys(CASES) as CaseId[],
+  };
+}
+
+if (import.meta.main) {
+  const { server, resultsPath, caseIds } = createDrillServer();
+  console.log(`DRILL_READY ${server.port} ${resultsPath}`);
+  for (const id of caseIds) {
+    console.log(
+      `DRILL_CASE ${id} ${LoopbackAddress.httpOrigin(server.port ?? 0)}/case/${id}`,
+    );
+  }
 }

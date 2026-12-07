@@ -4,8 +4,8 @@
  * Method, auth, body-size, challenge and signer failures are fail-closed.
  */
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
-import { DeploymentLabFault, type DeploymentLabFaultCode } from "./errors.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
+import type { DeploymentLabFaultCode } from "./errors.ts";
 import type { ProofKeyId, ProofReleaseId } from "./ids.ts";
 import type {
   ProbeSurface,
@@ -17,7 +17,7 @@ import {
   type SignedBuildAttestation,
 } from "./proof_signer.ts";
 
-export interface ProofChallengeBody {
+interface ProofChallengeBody {
   readonly nonce: string;
   readonly expectedScope: string;
 }
@@ -274,14 +274,4 @@ export async function handleProofRequest(
     status: 200,
     headers: proofHeaders(),
   });
-}
-
-export function proofFaultFromError(
-  error: unknown,
-  fallbackCode: DeploymentLabFaultCode = "ERR_PROOF_SIGNER_UNAVAILABLE",
-): Response {
-  if (error instanceof DeploymentLabFault) {
-    return proofFault(error.code, 503, error.message.split(":")[0] ?? "fault");
-  }
-  return proofFault(fallbackCode, 503, "proof endpoint failed");
 }

@@ -141,7 +141,7 @@ Recovery is no longer just "two clean samples":
   after the configured quarantine soak and a new clean sequence. The transition
   ring is persisted in replay state. The 30 s spacing, 15-minute window, three
   transitions, 30 s skew tolerance, 60 s edge-cache age and 30-minute watermark
-  age are compiled into `DEPLOYMENT_LAB_THRESHOLDS` from `design/tokens.toml`
+  age live in `DEPLOYMENT_LAB_THRESHOLDS` (`lib/deployment_lab/thresholds.ts`)
   (`[layout]`); the evaluator imports that generated module.
 
 ## 5. Placement and packaging

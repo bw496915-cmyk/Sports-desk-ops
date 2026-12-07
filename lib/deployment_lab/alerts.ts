@@ -4,7 +4,7 @@
  * override deploys. The bot token is never placed in a message, error or cause.
  */
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import type {
   Evaluation,
   EvaluationState,
@@ -13,9 +13,8 @@ import type {
 } from "./contracts.ts";
 import { sha256Hex, stableStringify } from "./evidence.ts";
 import type { DeploymentLabOverrideId } from "./ids.ts";
-import { WallClock } from "./wall_clock.ts";
 
-export type AlertCode =
+type AlertCode =
   | "ERR_TELEGRAM_CREDENTIALS_MISSING"
   | "ERR_TELEGRAM_TIMEOUT"
   | "ERR_TELEGRAM_NETWORK"
@@ -65,7 +64,7 @@ function evidenceHash(evaluation: Evaluation, id: string): string {
   );
 }
 
-export function formatAlertMessage(
+function formatAlertMessage(
   evaluation: Evaluation,
   generation: number,
   previous?: Readonly<Record<TierId, StateName>>,
@@ -259,8 +258,4 @@ export async function notifyOverride(
   return result.ok
     ? { ...result, key: `override:${options.overrideId}` }
     : result;
-}
-
-export function alertTimestamp(): string {
-  return new Date(WallClock.nowMs()).toISOString();
 }

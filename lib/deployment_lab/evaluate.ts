@@ -6,12 +6,12 @@
 
 import { z } from "zod";
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 
 import {
   EVALUATOR_VERSION,
   FRESHNESS_SLO_MS,
-  REQUIRED_SIGNALS,
+  SIGNAL_IDS,
   TIER_IDS,
   isoTimestamp,
   type Decision,
@@ -1080,7 +1080,7 @@ export function evaluate(
   const failures = signals
     .filter((row) => row.state !== "OK")
     .map((row) => row.id);
-  const requiredMissing = REQUIRED_SIGNALS.filter(
+  const requiredMissing = SIGNAL_IDS.filter(
     (id) => !signals.some((row) => row.id === id),
   );
   const knownFailure = allTierStates.some(

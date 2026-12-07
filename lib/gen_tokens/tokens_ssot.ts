@@ -58,26 +58,6 @@ export type TokensLayoutToml = {
   readonly radius_modal_px: number;
 };
 
-export type TokensDeploymentLabToml = {
-  readonly recovery_min_spacing_ms: number;
-  readonly flap_window_ms: number;
-  readonly flap_limit: number;
-  readonly clock_skew_tolerance_ms: number;
-  readonly edge_cache_max_age_seconds: number;
-  readonly live_watermark_max_age_ms: number;
-  readonly lease_ttl_ms: number;
-  readonly audit_manifest_max_generations: number;
-  readonly telegram_alert_timeout_ms: number;
-  readonly r2_smoke_timeout_ms: number;
-  readonly probe_nonce_ttl_ms: number;
-  readonly probe_nonce_cache_max_entries: number;
-  readonly probe_max_clock_skew_ms: number;
-  readonly probe_watermark_max_age_ms: number;
-  readonly probe_pages_max_age_ms: number;
-  readonly probe_proof_timeout_ms: number;
-  readonly probe_proof_max_body_bytes: number;
-};
-
 export type TokensMotionToml = {
   readonly aria_live_coalesce_ms: number;
   readonly tooltip_delay_ms: number;
@@ -263,7 +243,6 @@ export type TokensSsot = {
   themes?: ThemesToml;
   gates: TokensGatesToml;
   layout?: TokensLayoutToml;
-  deployment_lab?: TokensDeploymentLabToml;
   motion?: TokensMotionToml;
   surfaces: SurfaceToml[];
   ui: UiTokenToml[];
@@ -523,88 +502,6 @@ function parseLayout(raw: unknown): TokensLayoutToml | undefined {
     radius_badge_px: reqPositiveInt(raw, "radius_badge_px", "layout"),
     radius_card_px: reqPositiveInt(raw, "radius_card_px", "layout"),
     radius_modal_px: reqPositiveInt(raw, "radius_modal_px", "layout"),
-  };
-}
-
-function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw)) {
-    throw new Error("[tokens_ssot] deployment_lab must be a table");
-  }
-  return {
-    recovery_min_spacing_ms: reqPositiveInt(
-      raw,
-      "recovery_min_spacing_ms",
-      "deployment_lab",
-    ),
-    flap_window_ms: reqPositiveInt(raw, "flap_window_ms", "deployment_lab"),
-    flap_limit: reqPositiveInt(raw, "flap_limit", "deployment_lab"),
-    clock_skew_tolerance_ms: reqPositiveInt(
-      raw,
-      "clock_skew_tolerance_ms",
-      "deployment_lab",
-    ),
-    edge_cache_max_age_seconds: reqPositiveInt(
-      raw,
-      "edge_cache_max_age_seconds",
-      "deployment_lab",
-    ),
-    live_watermark_max_age_ms: reqPositiveInt(
-      raw,
-      "live_watermark_max_age_ms",
-      "deployment_lab",
-    ),
-    lease_ttl_ms: reqPositiveInt(raw, "lease_ttl_ms", "deployment_lab"),
-    audit_manifest_max_generations: reqPositiveInt(
-      raw,
-      "audit_manifest_max_generations",
-      "deployment_lab",
-    ),
-    telegram_alert_timeout_ms: reqPositiveInt(
-      raw,
-      "telegram_alert_timeout_ms",
-      "deployment_lab",
-    ),
-    r2_smoke_timeout_ms: reqPositiveInt(
-      raw,
-      "r2_smoke_timeout_ms",
-      "deployment_lab",
-    ),
-    probe_nonce_ttl_ms: reqPositiveInt(
-      raw,
-      "probe_nonce_ttl_ms",
-      "deployment_lab",
-    ),
-    probe_nonce_cache_max_entries: reqPositiveInt(
-      raw,
-      "probe_nonce_cache_max_entries",
-      "deployment_lab",
-    ),
-    probe_max_clock_skew_ms: reqPositiveInt(
-      raw,
-      "probe_max_clock_skew_ms",
-      "deployment_lab",
-    ),
-    probe_watermark_max_age_ms: reqPositiveInt(
-      raw,
-      "probe_watermark_max_age_ms",
-      "deployment_lab",
-    ),
-    probe_pages_max_age_ms: reqPositiveInt(
-      raw,
-      "probe_pages_max_age_ms",
-      "deployment_lab",
-    ),
-    probe_proof_timeout_ms: reqPositiveInt(
-      raw,
-      "probe_proof_timeout_ms",
-      "deployment_lab",
-    ),
-    probe_proof_max_body_bytes: reqPositiveInt(
-      raw,
-      "probe_proof_max_body_bytes",
-      "deployment_lab",
-    ),
   };
 }
 
@@ -1547,7 +1444,6 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
 
   const gates = parseGates(parsed.gates);
   const layout = parseLayout(parsed.layout);
-  const deployment_lab = parseDeploymentLab(parsed.deployment_lab);
   const motion = parseMotion(parsed.motion);
   const sla = tableValues("sla", parsed.sla).map(([k, v]) =>
     parseSlaEntry(k, v),
@@ -1609,7 +1505,6 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
     ...(themes !== undefined ? { themes } : {}),
     gates,
     ...(layout !== undefined ? { layout } : {}),
-    ...(deployment_lab !== undefined ? { deployment_lab } : {}),
     ...(motion !== undefined ? { motion } : {}),
     surfaces,
     ui,
