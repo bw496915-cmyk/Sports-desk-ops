@@ -19,6 +19,7 @@ import {
   type BetAnomalyEvaluationInput,
 } from "./collector_do.ts";
 import type { PpmFeedFlavor } from "./spandora_wire.ts";
+import { handleWorkerProofRequest } from "./proof_endpoint.ts";
 
 export { PpmLiveTicksCollectorDO };
 
@@ -62,6 +63,12 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       const status = await stub.getStatus();
       return jsonResponse({ ok: true, status });
+    }
+
+    // Phase 1 signed health proof. Method/auth/body checks are inside the shared
+    // handler; the Worker adapter reads the DO flush watermark and counts.
+    if (url.pathname === "/_proof") {
+      return handleWorkerProofRequest(request, env, stub);
     }
 
     // All operational & query routes fail closed unless TICKS_API_TOKEN matches in constant time.

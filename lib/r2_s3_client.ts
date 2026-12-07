@@ -749,6 +749,45 @@ export class R2S3Client {
   }
 
   /**
+   * Signed HEAD returning lower-cased `x-amz-meta-*` metadata (prefix stripped).
+   * Returns null when the object does not exist. Used only for 412 write reconciliation.
+   */
+  async getMetadata(
+    key: string,
+    options: { readonly fetchImpl?: typeof fetch } = {},
+  ): Promise<Readonly<Record<string, string>> | null> {
+    if (this.auth === undefined) return null;
+    const endpoint = new URL(this.auth.endpoint);
+    const path = `/${encodeBucket(this.bucket)}/${key.split("/").map(encodeRfc3986).join("/")}`;
+    const requestHeaders = await buildSignedR2Headers({
+      auth: this.auth,
+      method: "HEAD",
+      path,
+      host: endpoint.host,
+      payloadHash: EMPTY_SHA256,
+      headers: {},
+    });
+    requestHeaders.set("accept-encoding", "identity");
+    const doFetch = options.fetchImpl ?? fetch;
+    const response = await doFetch(`${endpoint.origin}${path}`, {
+      method: "HEAD",
+      headers: requestHeaders,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`R2 HEAD ${key} metadata failed (${response.status})`);
+    }
+    const metadata: Record<string, string> = {};
+    for (const [name, value] of response.headers.entries()) {
+      const lower = name.toLowerCase();
+      if (lower.startsWith("x-amz-meta-")) {
+        metadata[lower.slice("x-amz-meta-".length)] = value;
+      }
+    }
+    return metadata;
+  }
+
+  /**
    * One signed GET returning status, ETag and body together; 404 maps to `status: 404`.
    * `accept-encoding: identity` is signed and `decompress: false` keeps Bun from adding its own
    * list, so the body and ETag are the stored bytes. A non-identity Content-Encoding on the

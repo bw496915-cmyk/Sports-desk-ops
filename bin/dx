@@ -801,15 +801,79 @@ VERSION_HELP
     shasum -a 256 dist/index.html dist/graph.html dist/graph.js dist/graph-live-feed.json dist/backtest-4wk-cfb-nba.json dist/combo-uniqueness.json dist/cross-domain-bridge.json dist/openapi.json dist/api-reference.md dist/assets/gslive-links.js dist/assets/live-ops.js dist/assets/pipeline-artifacts-metadata.json dist/_headers
     ;;
   deploy)
+    deploy_args=()
+    override_reason=""
+    lease_id=""
+    use_proof=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --override-reason)
+          [[ $# -ge 2 && -n "${2:-}" ]] || {
+            echo "dx deploy: --override-reason requires a non-empty value" >&2
+            exit 2
+          }
+          override_reason="$2"
+          shift 2
+          ;;
+        --override-reason=*)
+          override_reason="${1#*=}"
+          [[ -n "$override_reason" ]] || {
+            echo "dx deploy: --override-reason requires a non-empty value" >&2
+            exit 2
+          }
+          shift
+          ;;
+        --lease-id)
+          [[ $# -ge 2 && -n "${2:-}" ]] || {
+            echo "dx deploy: --lease-id requires a value" >&2
+            exit 2
+          }
+          lease_id="$2"
+          shift 2
+          ;;
+        --lease-id=*)
+          lease_id="${1#*=}"
+          shift
+          ;;
+        --use-proof)
+          use_proof=1
+          shift
+          ;;
+        *)
+          deploy_args+=("$1")
+          shift
+          ;;
+      esac
+    done
+
+    gate_args=(--command deploy)
+    if [[ -n "$lease_id" ]]; then
+      gate_args+=(--lease-id "$lease_id")
+    fi
+    if [[ -n "$override_reason" ]]; then
+      gate_args+=(--override-reason "$override_reason")
+    fi
+    if [[ "$use_proof" == "1" ]]; then
+      # Step 4 shadow mode: legacy verdict stays authoritative. A missing proof
+      # endpoint or a shadow fault is diagnostic only and never changes the exit.
+      bun "$REPO_ROOT/scripts/deployment_lab.ts" evaluate \
+        --manifest manifests/deployment-lab-evidence/latest \
+        --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --use-proof --no-state --no-audit --no-alert >/dev/null || true
+    fi
+
+    env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" "${gate_args[@]}"
+
     "$0" stage
+    bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" --check-clean-only
     cd "$REPO_ROOT"
-    if bun scripts/publish_r2_graph.mjs --check-credentials >/dev/null 2>&1; then
-      bun run scripts/publish_r2_graph.mjs
+    if env -u CLOUDFLARE_API_TOKEN bun scripts/publish_r2_graph.mjs --check-credentials >/dev/null 2>&1; then
+      env -u CLOUDFLARE_API_TOKEN bun run scripts/publish_r2_graph.mjs
     else
       echo "⚠️  R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY unset — uploading via Wrangler OAuth."
       echo "    x-amz-meta-* object metadata is omitted in this mode (set the S3 keys for full metadata)."
       manifest=$(mktemp)
-      bun scripts/publish_r2_graph.mjs --list-json > "$manifest"
+      env -u CLOUDFLARE_API_TOKEN bun scripts/publish_r2_graph.mjs --list-json > "$manifest"
       bucket=$(bun -e 'const m=JSON.parse(await Bun.file(process.argv[1]).text()); console.log(m.bucket);' "$manifest")
       while IFS=$'\t' read -r key file type; do
         if [[ ! -f "$file" ]]; then
@@ -817,20 +881,46 @@ VERSION_HELP
           continue
         fi
         echo "  ↑ $bucket/$key"
-        "$REPO_ROOT/bin/wrangler" r2 object put "$bucket/$key" --file="$file" --content-type="$type" --remote || exit 1
+        env -u CLOUDFLARE_R2_API_TOKEN "$REPO_ROOT/bin/wrangler" r2 object put "$bucket/$key" --file="$file" --content-type="$type" --remote || exit 1
       done < <(bun -e 'const m=JSON.parse(await Bun.file(process.argv[1]).text()); for (const f of m.files) console.log([f.key,f.file,f.type].join("\t"));' "$manifest")
       rm -f "$manifest"
     fi
+
+    pages_deployed=0
+    pages_deployment_id=""
     if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
-      "$REPO_ROOT/bin/wrangler" pages deploy dist --project-name=fantasy402-docs --branch=main "$@"
+      if ! pages_output="$(env -u CLOUDFLARE_R2_API_TOKEN "$REPO_ROOT/bin/wrangler" pages deploy dist --project-name=fantasy402-docs --branch=main "${deploy_args[@]}" 2>&1)"; then
+        printf '%s\n' "$pages_output"
+        exit 1
+      fi
+      printf '%s\n' "$pages_output"
+      pages_deployed=1
+      pages_deployment_id="$(printf '%s\n' "$pages_output" | sed -nE 's#.*https://([0-9a-f]+)\.[A-Za-z0-9.-]*\.pages\.dev.*#\1#p' | tail -1)"
     else
       echo "⚠️  Cloudflare Pages deploy SKIPPED: CLOUDFLARE_API_TOKEN is unset (R2 upload above is done)." >&2
       echo "    Put a Pages-scoped CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID in ./cloudflare.env or" >&2
       echo "    \$XDG_CONFIG_HOME/cloudflare/pages.env (never .env), then re-run ./bin/dx deploy." >&2
     fi
+
+    if [[ "$pages_deployed" == "1" ]]; then
+      if [[ -z "$pages_deployment_id" ]]; then
+        pages_deployment_id="${CLOUDFLARE_PAGES_DEPLOYMENT_ID:-}"
+      fi
+      if [[ -z "$pages_deployment_id" ]]; then
+        echo "dx deploy: ERR_DEPLOY_SURFACE_PROVENANCE_INVALID: Pages deployment id unavailable; refusing to write an unattested manifest" >&2
+        exit 65
+      fi
+      env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deployment_manifest_producer.ts" \
+        --source "${DX_DEPLOY_SOURCE:-dx-deploy}" \
+        --git-sha "$(git rev-parse HEAD)" \
+        --dist "$REPO_ROOT/dist" \
+        --pages-deployment-id "$pages_deployment_id" || exit 1
+    fi
     ;;
   ship)
+    export DX_DEPLOY_SOURCE=dx-ship
     "$0" deploy "$@"
+    unset DX_DEPLOY_SOURCE
     cd "$REPO_ROOT"
     if ! git push origin main; then
       echo "❌ ship: deploy finished but 'git push origin main' FAILED; the remote main is not updated." >&2

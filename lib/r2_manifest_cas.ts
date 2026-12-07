@@ -168,6 +168,10 @@ export interface CasR2ClientLike {
     key: string,
     options?: { readonly fetchImpl?: typeof fetch },
   ): Promise<string | null>;
+  getMetadata?(
+    key: string,
+    options?: { readonly fetchImpl?: typeof fetch },
+  ): Promise<Readonly<Record<string, string>> | null>;
   write(
     key: string,
     data: Uint8Array | string,

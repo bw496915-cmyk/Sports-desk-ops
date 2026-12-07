@@ -14,6 +14,7 @@
     "sportsdesk-hierarchy-ingest": "cli/f402_manager_hierarchy_ingest_cli.ts",
     "sportsdesk-schema": "cli/sportsdesk_schema_cli.ts",
     "sportsdesk-replay": "cli/sportsdesk_replay_cli.ts",
+    "sportsdesk-deployment-lab": "scripts/deployment_lab.ts",
     "sportsdesk-catalog": "cli/sportsdesk_catalog_cli.ts",
     "sportsdesk-candidate": "cli/sportsdesk_candidate_cli.ts",
     "sportsdesk-settlement": "cli/sportsdesk_settlement_cli.ts",
@@ -227,6 +228,7 @@
     "mcp:serve": "bun --no-orphans run cli/sportsdesk_mcp_cli.ts",
     "cli": "bun run cli/sportsdesk_cli.ts",
     "replay": "bun run cli/sportsdesk_replay_cli.ts",
+    "deployment-lab": "bun scripts/deployment_lab.ts",
     "ingestion:enrich-xml-golden": "bun run scripts/enrich_ingestion_jsonl_xml_golden.ts",
     "catalog": "bun run cli/sportsdesk_catalog_cli.ts",
     "candidate": "bun run cli/sportsdesk_candidate_cli.ts",
@@ -514,5 +516,14 @@
     "qs": "6.16.1",
     "minimatch": "11.0.10",
     "cross-spawn": "7.1.2"
+  },
+  "knip": {
+    "entry": [
+      "scripts/build_pages_attestation.ts",
+      "scripts/deploy/deploy_lease_gate.ts",
+      "scripts/deploy/deployment_manifest_producer.ts",
+      "workers/ppm-live-ticks/src/index.ts",
+      "workers/proof-nonce-ledger/src/index.ts"
+    ]
   }
 }
