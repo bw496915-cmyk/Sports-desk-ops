@@ -49,17 +49,27 @@ function withChildren(
   return children.length === 0 ? base : { ...base, children };
 }
 
-export const k3Not = (id: string, child: Witness): Witness => ({
-  id,
-  value: (child.value === 0 ? 0 : -child.value) as TriVal,
-  reason:
-    child.value === 0
-      ? "unknown_propagated"
-      : child.value === 1
-        ? "negated_true"
-        : "negated_false",
-  children: [child],
-});
+export const k3Not = (id: string, child: Witness): Witness => {
+  if (child.reason === "empty_or_is_false") {
+    return {
+      id,
+      value: 0,
+      reason: "empty_disjunction_not_negatable",
+      children: [child],
+    };
+  }
+  return {
+    id,
+    value: (child.value === 0 ? 0 : -child.value) as TriVal,
+    reason:
+      child.value === 0
+        ? "unknown_propagated"
+        : child.value === 1
+          ? "negated_true"
+          : "negated_false",
+    children: [child],
+  };
+};
 
 export const k3And = (id: string, children: readonly Witness[]): Witness => {
   if (children.length === 0) {

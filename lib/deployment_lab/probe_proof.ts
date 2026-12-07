@@ -205,26 +205,45 @@ export function attestationRef(attestation: BuildAttestation): string {
   return sha256Hex(stableStringify(attestation));
 }
 
+export type NonceCacheDecision = "OK" | "REPLAY" | "SATURATED";
+
 export class NonceReplayCache {
-  private readonly seen = new Map<string, number>();
+  private readonly seen = new Map<string, number>(); // nonce -> expiresAtMs
+  private evictionFloorMs = -1;
 
   constructor(
     private readonly ttlMs: number = DEPLOYMENT_LAB_THRESHOLDS.probeNonceTtlMs,
     private readonly maxEntries: number = DEPLOYMENT_LAB_THRESHOLDS.probeNonceCacheMaxEntries,
   ) {}
 
-  consume(nonceHex: string, nowMs: number): boolean {
-    for (const [nonce, at] of this.seen) {
-      if (nowMs - at > this.ttlMs) this.seen.delete(nonce);
+  checkAndRecord(
+    nonceHex: string,
+    issuedAtMs: number,
+    nowMs: number,
+  ): NonceCacheDecision {
+    for (const [nonce, expiresAtMs] of this.seen) {
+      if (expiresAtMs <= nowMs) this.seen.delete(nonce);
     }
-    if (this.seen.has(nonceHex)) return false;
-    this.seen.set(nonceHex, nowMs);
-    while (this.seen.size > this.maxEntries) {
-      const oldest = this.seen.keys().next().value;
-      if (oldest === undefined) break;
-      this.seen.delete(oldest);
+    if (this.seen.has(nonceHex)) return "REPLAY";
+    if (issuedAtMs <= this.evictionFloorMs) return "SATURATED";
+
+    if (this.seen.size >= this.maxEntries) {
+      const oldestKey = this.seen.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldestExpiresAtMs = this.seen.get(oldestKey);
+        this.seen.delete(oldestKey);
+        if (oldestExpiresAtMs !== undefined && oldestExpiresAtMs > nowMs) {
+          // The evicted nonce was still live. Any proof issued at or before its
+          // issuedAt could be an undetectable replay, so fail closed as UNKNOWN.
+          this.evictionFloorMs = Math.max(
+            this.evictionFloorMs,
+            oldestExpiresAtMs - this.ttlMs,
+          );
+        }
+      }
     }
-    return true;
+    this.seen.set(nonceHex, issuedAtMs + this.ttlMs);
+    return "OK";
   }
 }
 
@@ -381,6 +400,7 @@ export interface VerifyProbeProofInput {
   readonly keyring: KeyringDocument;
   readonly attestation: BuildAttestation | null;
   readonly replayCache: NonceReplayCache;
+  readonly expectedActiveSlate?: boolean;
   readonly nowMs?: number;
 }
 
@@ -427,6 +447,17 @@ export async function verifyProbeProof(
     };
   }
 
+  if (
+    input.expectedActiveSlate !== undefined &&
+    payload.activeSlate !== input.expectedActiveSlate
+  ) {
+    return {
+      value: -1,
+      reason: "ACTIVE_SLATE_MISMATCH",
+      verification: probeVerification(payload, "VALID"),
+    };
+  }
+
   if (payload.nonceHex !== input.expectedNonceHex) {
     return {
       value: -1,
@@ -446,11 +477,23 @@ export async function verifyProbeProof(
       verification: probeVerification(payload, "INVALID"),
     };
   }
-  if (!input.replayCache.consume(payload.nonceHex, nowMs)) {
+  const nonceDecision = input.replayCache.checkAndRecord(
+    payload.nonceHex,
+    payload.issuedAtMs,
+    nowMs,
+  );
+  if (nonceDecision === "REPLAY") {
     return {
       value: -1,
       reason: "nonce_replayed",
       verification: probeVerification(payload, "INVALID"),
+    };
+  }
+  if (nonceDecision === "SATURATED") {
+    return {
+      value: 0,
+      reason: "NONCE_CACHE_SATURATED",
+      verification: probeVerification(payload, "VALID"),
     };
   }
 

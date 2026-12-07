@@ -93,6 +93,15 @@ describe("Kleene K3 truth tables", () => {
     }
   });
 
+  test("empty OR cannot be inverted into true by k3Not", () => {
+    const emptyOr = k3Or("empty_or", []);
+    expect(emptyOr.value).toBe(-1);
+    const inverted = k3Not("not_empty_or", emptyOr);
+    expect(inverted.value).toBe(0);
+    expect(inverted.reason).toBe("empty_disjunction_not_negatable");
+    expect(deployAllowedWitness([]).value).toBe(0);
+  });
+
   test("only TRUE authorizes and FALSE/UNKNOWN route differently", () => {
     expect(actionsFor([1, 0, -1])).toBe(
       "PROCEED,INVESTIGATE_VISIBILITY,HOLD_AND_RESOLVE",
@@ -117,5 +126,18 @@ describe("witness rendering", () => {
     expect(pruned?.children?.[0]?.children).toHaveLength(2);
     expect(pruneNonTrue(leaf("ok", 1))).toBeNull();
     expect(formatWitness(root)).toContain("deploy_allowed=UNKNOWN");
+  });
+
+  test("render and prune never mutate the audit witness", () => {
+    const root = k3And("deploy_allowed", [
+      leaf("ok", 1),
+      k3Or("delivery", [leaf("bad", -1), leaf("unknown", 0)]),
+    ]);
+    const snapshot = structuredClone(root);
+    const rendered = formatWitness(root);
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(root).toEqual(snapshot);
+    pruneNonTrue(root);
+    expect(root).toEqual(snapshot);
   });
 });
