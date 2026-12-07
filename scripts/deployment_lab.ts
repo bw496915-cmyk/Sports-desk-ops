@@ -37,23 +37,7 @@ import {
   sha256Hex,
   stableStringify,
 } from "../lib/deployment_lab/evidence.ts";
-import {
-  expectedActiveSlateFromEvidence,
-  resolveExpectedActiveSlate,
-  runShadowParity,
-} from "../lib/deployment_lab/evaluator.ts";
-import {
-  buildAttestationSchema,
-  keyringDocumentSchema,
-  NonceReplayCache,
-  type ProbeSurface,
-  type RowScope,
-} from "../lib/deployment_lab/probe_proof.ts";
-import {
-  HttpNonceLedgerClient,
-  resolveNonceLedgerConfig,
-  UNAVAILABLE_NONCE_LEDGER,
-} from "../lib/deployment_lab/proof_nonce_ledger.ts";
+import { runShadowProofCli } from "../lib/deployment_lab/cli_runner.ts";
 import { evaluate } from "../lib/deployment_lab/evaluate.ts";
 import { DeploymentLabR2Store } from "../lib/deployment_lab/r2_store.ts";
 import {
@@ -263,78 +247,16 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
     throw new Error("pass exactly one of --manifest or --fixture");
   }
   if (has(args, "--use-proof")) {
-    try {
-      const endpoint =
-        flag(args, "--proof-endpoint") ?? Bun.env.DEPLOYMENT_LAB_PROOF_ENDPOINT;
-      const keyringRaw = Bun.env.DEPLOYMENT_LAB_PROOF_KEYRING;
-      const attestationRaw = Bun.env.DEPLOYMENT_LAB_PROOF_ATTESTATION;
-      if (
-        endpoint === undefined ||
-        keyringRaw === undefined ||
-        attestationRaw === undefined
-      ) {
-        throw new Error(
-          "shadow proof needs DEPLOYMENT_LAB_PROOF_ENDPOINT, DEPLOYMENT_LAB_PROOF_KEYRING and DEPLOYMENT_LAB_PROOF_ATTESTATION",
-        );
-      }
-      const keyring = keyringDocumentSchema.parse(JSON.parse(keyringRaw));
-      const attestation = buildAttestationSchema.parse(
-        JSON.parse(attestationRaw),
-      );
-      const rawSurface =
-        Bun.env.DEPLOYMENT_LAB_PROOF_SURFACE?.trim() ?? "daemon";
-      const surface: ProbeSurface =
-        rawSurface === "worker" || rawSurface === "durable-object"
-          ? rawSurface
-          : "daemon";
-      const rawScope =
-        Bun.env.DEPLOYMENT_LAB_PROOF_SCOPE?.trim() ?? "live-bets";
-      const scope: RowScope =
-        rawScope === "open-wagers" || rawScope === "events"
-          ? rawScope
-          : "live-bets";
-      const expectedActiveSlate = await resolveExpectedActiveSlate(
-        async () => expectedActiveSlateFromEvidence(evidenceRows),
-        now.getTime(),
-      );
-      const authToken = Bun.env.DEPLOYMENT_LAB_PROOF_AUTH_TOKEN?.trim();
-      const ledgerConfig = resolveNonceLedgerConfig(Bun.env);
-      const nonceLedger =
-        ledgerConfig.kind === "ATOMIC_DO"
-          ? new HttpNonceLedgerClient({
-              endpoint: ledgerConfig.url,
-              token: ledgerConfig.token,
-            })
-          : ledgerConfig.kind === "MISCONFIGURED"
-            ? UNAVAILABLE_NONCE_LEDGER
-            : undefined;
-      const parity = await runShadowParity({
-        traceId: crypto.randomUUID(),
-        evaluation,
-        probe: {
-          endpoint,
-          surface,
-          scope,
-          keyring,
-          attestation,
-          replayCache: new NonceReplayCache(),
-          ...(nonceLedger === undefined ? {} : { nonceLedger }),
-          ...(expectedActiveSlate === undefined ? {} : { expectedActiveSlate }),
-          ...(authToken === undefined
-            ? {}
-            : { headers: { authorization: `Bearer ${authToken}` } }),
-        },
-      });
-      process.stderr.write(`${JSON.stringify(parity)}\n`);
-    } catch (error) {
-      // Shadow faults are diagnostic only and never change the legacy exit code.
-      process.stderr.write(
-        `${JSON.stringify({
-          event: "shadow_probe_error",
-          error: error instanceof Error ? error.message : String(error),
-        })}\n`,
-      );
-    }
+    const proofEndpoint = flag(args, "--proof-endpoint");
+    await runShadowProofCli({
+      evaluation,
+      evidenceRows,
+      nowMs: now.getTime(),
+      env: Bun.env,
+      ...(proofEndpoint === undefined
+        ? {}
+        : { endpointOverride: proofEndpoint }),
+    });
   }
   if (has(args, "--issue-lease")) {
     if (liveStore === null || liveEvidenceManifestHash === null) {
