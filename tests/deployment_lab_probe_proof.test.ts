@@ -304,6 +304,56 @@ describe("ProbeProof verification matrix", () => {
     expect(match.value).toBe(1);
   });
 
+  test("invalid signature, revoked key and expired nonce never touch the ledger", async () => {
+    const set = await keys();
+    let calls = 0;
+    const ledger: NonceLedgerConsumer = {
+      consume: async () => {
+        calls += 1;
+        return "OK";
+      },
+    };
+    const valid = await verify(set, {}, { ledger });
+    expect(valid.value).toBe(1);
+    expect(calls).toBe(1);
+
+    const body = payload();
+    const proof = await signProbeProofPayload(body, set.probe.privateB64Url);
+    proof.signatureB64Url = "AAAA";
+    const invalid = await verifyProbeProof({
+      proof,
+      expectedNonceHex: body.nonceHex,
+      keyring: set.keyring,
+      attestation: set.attestation,
+      replayCache: new NonceReplayCache(),
+      nonceLedger: ledger,
+      nowMs: NOW,
+    });
+    expect(invalid.value).toBe(-1);
+    expect(calls).toBe(1);
+
+    const revoked = keyringDocumentSchema.parse({
+      ...set.keyring,
+      keys: set.keyring.keys.map((key) =>
+        key.keyId === "probe-1" ? { ...key, status: "REVOKED" } : key,
+      ),
+    });
+    const revokedResult = await verify(set, {}, { ledger, keyring: revoked });
+    expect(revokedResult.value).toBe(-1);
+    expect(calls).toBe(1);
+
+    const expired = await verify(
+      set,
+      {
+        issuedAtMs: NOW - 100_000,
+        nonceExpiresAtMs: NOW - 1,
+      },
+      { ledger },
+    );
+    expect(expired.value).toBe(-1);
+    expect(calls).toBe(1);
+  });
+
   test("atomic ledger OK/REPLAY/UNAVAILABLE map to TRUE/FALSE/UNKNOWN", async () => {
     const set = await keys();
     for (const [decision, value, reason] of [

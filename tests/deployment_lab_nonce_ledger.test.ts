@@ -5,10 +5,15 @@
 
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
 
 import {
   HttpNonceLedgerClient,
   ProofNonceLedgerState,
+  resolveNonceLedgerConfig,
+  UNAVAILABLE_NONCE_LEDGER,
   type NonceLedgerAlarm,
   type NonceLedgerSql,
   type NonceLedgerSqlCursor,
@@ -191,6 +196,27 @@ describe("nonce ledger HTTP endpoint", () => {
     });
   });
 
+  test("expiry beyond the token ceiling is rejected", async () => {
+    const tooLong = JSON.stringify({
+      nonce: "b".repeat(32),
+      surface: "daemon",
+      issuedAtMs: Date.now(),
+      expiresAtMs:
+        Date.now() +
+        DEPLOYMENT_LAB_THRESHOLDS.probeNonceTtlMs +
+        DEPLOYMENT_LAB_THRESHOLDS.probeMaxClockSkewMs +
+        1_000,
+    });
+    const response = await handleNonceLedgerRequest(request(tooLong), {
+      authToken: "token",
+      consume: async () => "OK",
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      code: "ERR_PROOF_BAD_CHALLENGE",
+    });
+  });
+
   test("method/auth/challenge faults fail closed", async () => {
     const get = await handleNonceLedgerRequest(
       new Request("https://nonce.example/_nonce/consume"),
@@ -215,6 +241,48 @@ describe("nonce ledger HTTP endpoint", () => {
     });
     expect(missingConfig.status).toBe(503);
   });
+});
+
+describe("partial ledger configuration", () => {
+  test("is fail-closed rather than silently local", () => {
+    expect(resolveNonceLedgerConfig({})).toEqual({ kind: "LOCAL_ONLY" });
+    expect(
+      resolveNonceLedgerConfig({
+        PROOF_NONCE_LEDGER_URL: "https://nonce.example/_nonce/consume",
+      }),
+    ).toEqual({ kind: "MISCONFIGURED" });
+    expect(
+      resolveNonceLedgerConfig({ PROOF_NONCE_AUTH_TOKEN: "token" }),
+    ).toEqual({ kind: "MISCONFIGURED" });
+    expect(
+      resolveNonceLedgerConfig({
+        PROOF_NONCE_LEDGER_URL: "https://nonce.example/_nonce/consume",
+        PROOF_NONCE_AUTH_TOKEN: "token",
+      }),
+    ).toMatchObject({ kind: "ATOMIC_DO" });
+  });
+
+  test("misconfigured consumer returns UNAVAILABLE", async () => {
+    expect(
+      await UNAVAILABLE_NONCE_LEDGER.consume({
+        nonce: "a".repeat(32),
+        surface: "daemon",
+        issuedAtMs: 1,
+        expiresAtMs: 2,
+      }),
+    ).toBe("UNAVAILABLE");
+  });
+});
+
+test("wrangler.toml declares a SQLite DO migration", () => {
+  const toml = readFileSync(
+    new URL("../workers/proof-nonce-ledger/wrangler.toml", import.meta.url)
+      .pathname,
+    "utf8",
+  );
+  expect(toml).toContain("new_sqlite_classes");
+  expect(toml).toContain("ProofNonceLedger");
+  expect(toml).toContain("PROOF_NONCE_LEDGER");
 });
 
 describe("nonce ledger client", () => {

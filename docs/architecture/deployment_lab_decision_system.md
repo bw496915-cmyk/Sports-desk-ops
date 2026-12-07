@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Phase 2A nonce ledger: **122 pass, 1 skip, 0 fail, 789 assertions**.
+Total deployment-lab suite after Phase 2A Gate 0 hardening: **127 pass, 1 skip, 0 fail, 807 assertions**.
 Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
@@ -455,7 +455,13 @@ never changes the legacy exit code. `bun scripts/deployment_lab.ts evaluate --us
   `NONCE_LEDGER_UNAVAILABLE`, never TRUE. The verifier-local cache remains the default.
 - `scripts/deployment_lab.ts --use-proof` uses the ledger when
   `PROOF_NONCE_LEDGER_URL` and `PROOF_NONCE_AUTH_TOKEN` are configured; enforcement stays
-  shadow-only until Phase 2C.
+  shadow-only until Phase 2C. A partial configuration is `MISCONFIGURED` and resolves to a
+  fail-closed UNAVAILABLE ledger, never a silent local-cache downgrade.
+- `verifyProbeProof` validates the signature, key role/status/validity and nonce TTL **before**
+  calling the ledger, so an unauthenticated caller cannot burn valid nonces or bloat the DO.
+- The endpoint rejects `expiresAtMs > now + probe_nonce_ttl_ms + probe_max_clock_skew_ms` with 400.
+- `workers/proof-nonce-ledger/wrangler.toml` declares the `ProofNonceLedger` DO binding and
+  `new_sqlite_classes = ["ProofNonceLedger"]` in the `v1` migration.
 
 The Durable Object contract is tested where possible under Bun (SQLite state machine, alarm
 scheduling, HTTP validation, client mapping), while the actual DO binding is exercised by

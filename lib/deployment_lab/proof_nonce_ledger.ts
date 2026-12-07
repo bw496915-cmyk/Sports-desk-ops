@@ -104,6 +104,37 @@ export class ProofNonceLedgerState {
   }
 }
 
+export type NonceLedgerConfig =
+  | { readonly kind: "LOCAL_ONLY" }
+  | { readonly kind: "MISCONFIGURED" }
+  | {
+      readonly kind: "ATOMIC_DO";
+      readonly url: string;
+      readonly token: string;
+    };
+
+export function resolveNonceLedgerConfig(
+  env: Readonly<Record<string, string | undefined>>,
+): NonceLedgerConfig {
+  const url = env.PROOF_NONCE_LEDGER_URL?.trim();
+  const token = env.PROOF_NONCE_AUTH_TOKEN?.trim();
+  if (
+    (url === undefined || url === "") &&
+    (token === undefined || token === "")
+  ) {
+    return { kind: "LOCAL_ONLY" };
+  }
+  if (url === undefined || url === "" || token === undefined || token === "") {
+    return { kind: "MISCONFIGURED" };
+  }
+  return { kind: "ATOMIC_DO", url, token };
+}
+
+/** Fail-closed consumer used when a partial ledger configuration is detected. */
+export const UNAVAILABLE_NONCE_LEDGER: NonceLedgerConsumer = {
+  consume: async () => "UNAVAILABLE",
+};
+
 export interface HttpNonceLedgerClientOptions {
   readonly endpoint: string;
   readonly token: string;

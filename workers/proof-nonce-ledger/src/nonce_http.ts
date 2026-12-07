@@ -4,6 +4,7 @@
  * cloudflare:workers so it can be unit-tested under Bun.
  */
 
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../../../design/domain-branded-types.ts";
 import type { NonceLedgerInput } from "../../../lib/deployment_lab/proof_nonce_ledger.ts";
 
 const SURFACES = new Set(["worker", "durable-object", "daemon", "pages"]);
@@ -66,6 +67,7 @@ export async function handleNonceLedgerRequest(
     return json({ ok: false, code: "ERR_PROOF_BAD_CHALLENGE" }, 400);
   }
   const raw = body as Record<string, unknown>;
+  const nowMs = Date.now();
   const nonce = raw["nonce"];
   const surface = raw["surface"];
   const issuedAtMs = raw["issuedAtMs"];
@@ -81,7 +83,11 @@ export async function handleNonceLedgerRequest(
     typeof expiresAtMs !== "number" ||
     !Number.isSafeInteger(expiresAtMs) ||
     expiresAtMs <= issuedAtMs ||
-    expiresAtMs <= Date.now()
+    expiresAtMs <= nowMs ||
+    expiresAtMs >
+      nowMs +
+        DEPLOYMENT_LAB_THRESHOLDS.probeNonceTtlMs +
+        DEPLOYMENT_LAB_THRESHOLDS.probeMaxClockSkewMs
   ) {
     return json({ ok: false, code: "ERR_PROOF_BAD_CHALLENGE" }, 400);
   }
