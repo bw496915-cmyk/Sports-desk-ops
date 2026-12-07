@@ -18,6 +18,7 @@ import {
   type RowScope,
   type SignedProbeProof,
 } from "./probe_proof.ts";
+import type { NonceLedgerConsumer } from "./proof_nonce_ledger.ts";
 import {
   actionFromWitness,
   deployAllowedWitness,
@@ -192,6 +193,7 @@ export interface ShadowProbeOptions {
   readonly attestation: BuildAttestation | null;
   readonly replayCache: NonceReplayCache;
   readonly expectedActiveSlate?: boolean;
+  readonly nonceLedger?: NonceLedgerConsumer;
   readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
   readonly headers?: Readonly<Record<string, string>>;
@@ -261,6 +263,9 @@ export async function probeShadowWitness(
       ...(options.expectedActiveSlate === undefined
         ? {}
         : { expectedActiveSlate: options.expectedActiveSlate }),
+      ...(options.nonceLedger === undefined
+        ? {}
+        : { nonceLedger: options.nonceLedger }),
       nowMs: Date.now(),
     });
     const witness = deployAllowedWitness([

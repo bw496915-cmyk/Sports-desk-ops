@@ -26,6 +26,7 @@ export const DEPLOYMENT_LAB_FAULT_CODES = [
   "ERR_PROOF_SIGNER_UNAVAILABLE",
   "ERR_DEPLOY_HOLD_AND_RESOLVE",
   "ERR_DEPLOY_INVESTIGATE_VISIBILITY",
+  "ERR_PROOF_NONCE_LEDGER_UNAVAILABLE",
 ] as const;
 
 export type DeploymentLabFaultCode =
@@ -124,6 +125,11 @@ const FAULT_METADATA: Readonly<Record<DeploymentLabFaultCode, FaultMetadata>> =
       retryable: false,
     },
     ERR_DEPLOY_INVESTIGATE_VISIBILITY: {
+      exitCode: 41,
+      httpStatus: 503,
+      retryable: true,
+    },
+    ERR_PROOF_NONCE_LEDGER_UNAVAILABLE: {
       exitCode: 41,
       httpStatus: 503,
       retryable: true,

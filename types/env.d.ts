@@ -48,6 +48,8 @@ declare module "bun" {
     readonly PAGES_PROOF_ATTESTATION?: string;
     readonly PAGES_PROOF_MANIFEST?: string;
     readonly CF_PAGES_COMMIT_SHA?: string;
+    readonly PROOF_NONCE_LEDGER_URL?: string;
+    readonly PROOF_NONCE_AUTH_TOKEN?: string;
     readonly DEPLOYMENT_LAB_PROOF_SURFACE?: string;
     readonly DEPLOYMENT_LAB_PROOF_SCOPE?: string;
     readonly SPORTSDESK_CURSOR_SECRET?: string;

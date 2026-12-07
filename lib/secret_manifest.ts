@@ -269,6 +269,13 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
       "When 1 in production, explicitly disable operator session authentication",
   },
   {
+    envName: "PROOF_NONCE_AUTH_TOKEN",
+    keychainName: "PROOF_NONCE_AUTH_TOKEN",
+    groups: ["deploy"],
+    inject: true,
+    description: "Bearer token for the atomic ProofNonceLedger Durable Object",
+  },
+  {
     envName: "PAGES_PROOF_SIGNING_KEY",
     keychainName: "PAGES_PROOF_SIGNING_KEY",
     groups: ["deploy"],

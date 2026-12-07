@@ -48,6 +48,7 @@ import {
   type ProbeSurface,
   type RowScope,
 } from "../lib/deployment_lab/probe_proof.ts";
+import { HttpNonceLedgerClient } from "../lib/deployment_lab/proof_nonce_ledger.ts";
 import { evaluate } from "../lib/deployment_lab/evaluate.ts";
 import { DeploymentLabR2Store } from "../lib/deployment_lab/r2_store.ts";
 import {
@@ -292,6 +293,18 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
         now.getTime(),
       );
       const authToken = Bun.env.DEPLOYMENT_LAB_PROOF_AUTH_TOKEN?.trim();
+      const ledgerUrl = Bun.env.PROOF_NONCE_LEDGER_URL?.trim();
+      const ledgerToken = Bun.env.PROOF_NONCE_AUTH_TOKEN?.trim();
+      const nonceLedger =
+        ledgerUrl !== undefined &&
+        ledgerUrl !== "" &&
+        ledgerToken !== undefined &&
+        ledgerToken !== ""
+          ? new HttpNonceLedgerClient({
+              endpoint: ledgerUrl,
+              token: ledgerToken,
+            })
+          : undefined;
       const parity = await runShadowParity({
         traceId: crypto.randomUUID(),
         evaluation,

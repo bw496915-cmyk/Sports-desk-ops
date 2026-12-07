@@ -1,0 +1,21 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
+  "name": "proof-nonce-ledger",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PROOF_NONCE_LEDGER",
+        "class_name": "ProofNonceLedger",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ProofNonceLedger"],
+    },
+  ],
+}

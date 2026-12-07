@@ -20,6 +20,10 @@ import {
   type KeyringDocument,
   type ProbeProofPayload,
 } from "../lib/deployment_lab/probe_proof.ts";
+import type {
+  NonceLedgerConsumer,
+  NonceLedgerDecision,
+} from "../lib/deployment_lab/proof_nonce_ledger.ts";
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
 
 const NOW = 1_800_000_000_000;
@@ -125,6 +129,7 @@ async function verify(
     readonly cache?: NonceReplayCache;
     readonly keyring?: KeyringDocument;
     readonly expectedActiveSlate?: boolean;
+    readonly ledger?: NonceLedgerConsumer;
   } = {},
 ) {
   const body = payload(overrides);
@@ -139,6 +144,7 @@ async function verify(
     ...(options.expectedActiveSlate === undefined
       ? {}
       : { expectedActiveSlate: options.expectedActiveSlate }),
+    ...(options.ledger === undefined ? {} : { nonceLedger: options.ledger }),
     nowMs: NOW,
   });
 }
@@ -296,6 +302,26 @@ describe("ProbeProof verification matrix", () => {
       },
     );
     expect(match.value).toBe(1);
+  });
+
+  test("atomic ledger OK/REPLAY/UNAVAILABLE map to TRUE/FALSE/UNKNOWN", async () => {
+    const set = await keys();
+    for (const [decision, value, reason] of [
+      ["OK", 1, "probe_valid"],
+      ["REPLAY", -1, "nonce_replayed"],
+      ["UNAVAILABLE", 0, "NONCE_LEDGER_UNAVAILABLE"],
+    ] as const satisfies readonly (readonly [
+      NonceLedgerDecision,
+      number,
+      string,
+    ])[]) {
+      const ledger: NonceLedgerConsumer = {
+        consume: async () => decision,
+      };
+      const result = await verify(set, {}, { ledger });
+      expect(result.value).toBe(value);
+      expect(result.reason).toBe(reason);
+    }
   });
 
   test("clock skew and missing attestation are UNKNOWN", async () => {

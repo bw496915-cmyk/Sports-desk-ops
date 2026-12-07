@@ -22,6 +22,7 @@ import {
 } from "./proof_canonical.ts";
 import { stableStringify } from "./canonical_json.ts";
 import { sha256Hex } from "./evidence.ts";
+import type { NonceLedgerConsumer } from "./proof_nonce_ledger.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export const PROBE_SURFACES = [
@@ -409,6 +410,7 @@ export interface VerifyProbeProofInput {
   readonly keyring: KeyringDocument;
   readonly attestation: BuildAttestation | null;
   readonly replayCache: NonceReplayCache;
+  readonly nonceLedger?: NonceLedgerConsumer;
   readonly expectedActiveSlate?: boolean;
   readonly nowMs?: number;
 }
@@ -486,24 +488,47 @@ export async function verifyProbeProof(
       verification: probeVerification(payload, "INVALID"),
     };
   }
-  const nonceDecision = input.replayCache.checkAndRecord(
-    payload.nonceHex,
-    payload.issuedAtMs,
-    nowMs,
-  );
-  if (nonceDecision === "REPLAY") {
-    return {
-      value: -1,
-      reason: "nonce_replayed",
-      verification: probeVerification(payload, "INVALID"),
-    };
-  }
-  if (nonceDecision === "SATURATED") {
-    return {
-      value: 0,
-      reason: "NONCE_CACHE_SATURATED",
-      verification: probeVerification(payload, "VALID"),
-    };
+  if (input.nonceLedger !== undefined) {
+    const ledgerDecision = await input.nonceLedger.consume({
+      nonce: payload.nonceHex,
+      surface: payload.surface,
+      issuedAtMs: payload.issuedAtMs,
+      expiresAtMs: payload.nonceExpiresAtMs,
+    });
+    if (ledgerDecision === "REPLAY") {
+      return {
+        value: -1,
+        reason: "nonce_replayed",
+        verification: probeVerification(payload, "INVALID"),
+      };
+    }
+    if (ledgerDecision === "UNAVAILABLE") {
+      return {
+        value: 0,
+        reason: "NONCE_LEDGER_UNAVAILABLE",
+        verification: probeVerification(payload, "VALID"),
+      };
+    }
+  } else {
+    const nonceDecision = input.replayCache.checkAndRecord(
+      payload.nonceHex,
+      payload.issuedAtMs,
+      nowMs,
+    );
+    if (nonceDecision === "REPLAY") {
+      return {
+        value: -1,
+        reason: "nonce_replayed",
+        verification: probeVerification(payload, "INVALID"),
+      };
+    }
+    if (nonceDecision === "SATURATED") {
+      return {
+        value: 0,
+        reason: "NONCE_CACHE_SATURATED",
+        verification: probeVerification(payload, "VALID"),
+      };
+    }
   }
 
   let gap: bigint;
