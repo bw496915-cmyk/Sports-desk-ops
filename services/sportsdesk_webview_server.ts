@@ -464,7 +464,7 @@ const ALLOWED_TEMP_ROOTS: readonly string[] = (() => {
   try {
     roots.add(realpathSync(tmpdir()));
   } catch {
-    // Keep nominal tmpdir when realpath is unavailable.
+    // ignore: keep nominal tmpdir when realpath is unavailable
   }
   return [...roots];
 })();
@@ -892,7 +892,7 @@ function readPackageMeta(): PackageMeta {
       };
     }
   } catch {
-    // A missing or unreadable manifest must not stop the server.
+    // ignore: missing or unreadable package.json must not stop the server
   }
   return {};
 }
@@ -905,7 +905,7 @@ function readStaticBytes(path: string): Uint8Array | null {
   try {
     return new Uint8Array(readFileSync(path));
   } catch {
-    return null;
+    return null; // ignore: optional static asset may not exist on disk
   }
 }
 
@@ -1463,7 +1463,7 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseFantasy402AjaxXml: parse } =
+          const { parseXmlDocument: parse } =
             await import("../lib/customer_profile.ts");
           return Response.json(parse(xml), { headers: cors });
         } catch (err) {
@@ -1484,8 +1484,8 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseAjaxXml } = await import("../lib/customer_profile.ts");
-          return Response.json(parseAjaxXml(xml), { headers: cors });
+          const m = await import("../lib/customer_profile.ts");
+          return Response.json(m.parseXmlDocument(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
@@ -1504,9 +1504,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseTransactionsXml } =
+          const { parseXmlDocument } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseTransactionsXml(xml), { headers: cors });
+          return Response.json(parseXmlDocument(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
@@ -1528,9 +1528,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseCustomerPerformanceXml } =
+          const { parseXmlDocument } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseCustomerPerformanceXml(xml), {
+          return Response.json(parseXmlDocument(xml), {
             headers: cors,
           });
         } catch (err) {
@@ -2290,7 +2290,7 @@ export function startServer(options?: ServerOptions) {
               try {
                 controller.close();
               } catch {
-                /* already closed */
+                // ignore: SSE stream controller may already be closed
               }
               return;
             }
@@ -2313,8 +2313,8 @@ export function startServer(options?: ServerOptions) {
                     if (closed) return;
                     send(frame("summary", summary));
                   }
-                } catch {
-                  // A bad stat must not kill the stream; the heartbeat below still proves life.
+                } catch (err) {
+                  console.warn("[webview] SSE refresh failed:", err);
                 }
                 if (!closed) send(`: heartbeat ${Date.now()}\n\n`);
               })();
@@ -4866,7 +4866,7 @@ if (import.meta.main)
     console.log(` • Watch List API   : ${location}api/watchlist`);
     const shutdown = (): void => {
       stopBridgeCron();
-      server.stop(true);
+      void server.stop(true);
       process.exit(0);
     };
     process.on("SIGINT", shutdown);
@@ -4903,7 +4903,11 @@ export async function readBridgeRollupState(): Promise<unknown> {
   const path = resolveBridgeRollupStatePath();
   try {
     return JSON.parse(await Bun.file(path).text()) as unknown;
-  } catch {
+  } catch (err) {
+    console.warn(
+      "[webview_server] failed to read bridge rollup state:",
+      err instanceof Error ? err.message : String(err),
+    );
     return { updatedAt: null, jobs: [], alerts: [] };
   }
 }
@@ -5091,6 +5095,7 @@ export function isBridgeUpgrade(req: Request): boolean {
   try {
     return new URL(req.url).pathname === BRIDGE_WS_PATH;
   } catch {
+    // ignore: malformed request URL cannot match the bridge path
     return false;
   }
 }
@@ -5257,7 +5262,7 @@ export const bridgeWebsocket = {
     try {
       ws.close(1011);
     } catch {
-      // The socket may already be closed.
+      // ignore: bridge websocket may already be closed
     }
   },
 };
@@ -5354,7 +5359,7 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
         try {
           socket.close();
         } catch {
-          // ignore
+          // ignore: superseded relay socket may already be closed
         }
         return;
       }
@@ -5387,7 +5392,11 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
       let kind: unknown;
       try {
         kind = (JSON.parse(raw) as { kind?: unknown }).kind;
-      } catch {
+      } catch (err) {
+        console.warn(
+          "[webview_server] ignoring malformed bridge relay message:",
+          err instanceof Error ? err.message : String(err),
+        );
         return;
       }
       if (
@@ -5487,7 +5496,7 @@ export function stopBridgeHub(): void {
   try {
     socket?.close();
   } catch {
-    // ignore already-closed socket
+    // ignore: relay socket may already be closed
   }
 }
 
@@ -5725,8 +5734,11 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
           );
           if (found) return found;
         }
-      } catch {
-        // ignore read/parse failure
+      } catch (err) {
+        console.warn(
+          "[webview_server] enriched customer artifact read/parse fallback:",
+          err instanceof Error ? err.message : String(err),
+        );
       }
     }
   }
@@ -5751,7 +5763,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         if (row !== null) return row;
       }
     } catch {
-      // signal-honesty: an unreadable profiles artifact falls through to the live artifacts
+      // ignore: unreadable profiles artifact falls through to live artifacts (signal-honesty)
     }
   }
 
@@ -5779,7 +5791,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
-      // signal-honesty: unreadable harvested profiles fall through to the backtest / open-wager artifacts
+      // ignore: unreadable harvested profiles fall through to backtest/open-wager artifacts (signal-honesty)
     }
   }
 
@@ -5803,7 +5815,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
-      // signal-honesty: unreadable backtest leaderboard falls through to the open-wager capture
+      // ignore: unreadable backtest leaderboard falls through to open-wager capture (signal-honesty)
     }
   }
 
@@ -5832,7 +5844,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
       };
     }
   } catch {
-    // signal-honesty: an unreadable capture falls through to DOD6 fallback
+    // ignore: unreadable live-wagers capture falls through to DOD6 fallback (signal-honesty)
   }
 
   // 5. Fallback: DOD6 lifetime binary spine (`data/sportsdesk_unified_baseline_v54.dodbin`).
@@ -6205,6 +6217,6 @@ function recordPiiRejectionAudit(
       },
     });
   } catch {
-    // signal-honesty: intentional-audit-fs-isolation
+    // ignore: audit log write isolated from HTTP response path (signal-honesty: intentional-audit-fs-isolation)
   }
 }
