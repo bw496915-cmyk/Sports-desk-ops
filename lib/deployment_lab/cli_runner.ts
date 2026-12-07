@@ -6,6 +6,7 @@
  */
 
 import type { Evaluation, RawEvidence } from "./contracts.ts";
+import type { DeploymentLabTraceId } from "./ids.ts";
 import {
   expectedActiveSlateFromEvidence,
   resolveExpectedActiveSlate,
@@ -52,7 +53,7 @@ export interface RunShadowProofCliInput {
   readonly nowMs: number;
   readonly env: ShadowProofEnv;
   readonly endpointOverride?: string;
-  readonly traceId?: string;
+  readonly traceId?: DeploymentLabTraceId;
   readonly stderr?: (line: string) => void;
   readonly fetchImpl?: typeof fetch;
 }
