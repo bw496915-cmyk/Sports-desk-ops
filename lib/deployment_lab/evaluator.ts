@@ -39,7 +39,7 @@ export type ParityMismatchClass =
   | "SHADOW_LOOSER"
   | "SEVERITY_SPLIT";
 
-export const shadowParityDiffSchema = z
+const shadowParityDiffSchema = z
   .object({
     traceId: z.string().min(1),
     surface: z.enum(["worker", "durable-object", "daemon", "pages"]),

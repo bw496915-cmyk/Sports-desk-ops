@@ -516,5 +516,14 @@
     "qs": "6.16.1",
     "minimatch": "11.0.10",
     "cross-spawn": "7.1.2"
+  },
+  "knip": {
+    "entry": [
+      "scripts/build_pages_attestation.ts",
+      "scripts/deploy/deploy_lease_gate.ts",
+      "scripts/deploy/deployment_manifest_producer.ts",
+      "workers/ppm-live-ticks/src/index.ts",
+      "workers/proof-nonce-ledger/src/index.ts"
+    ]
   }
 }

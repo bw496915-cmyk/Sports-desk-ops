@@ -26,15 +26,10 @@ import { sha256Hex } from "./evidence.ts";
 import type { NonceLedgerConsumer } from "./proof_nonce_ledger.ts";
 import { WallClock } from "./wall_clock.ts";
 
-export const PROBE_SURFACES = [
-  "worker",
-  "durable-object",
-  "daemon",
-  "pages",
-] as const;
+const PROBE_SURFACES = ["worker", "durable-object", "daemon", "pages"] as const;
 export type ProbeSurface = (typeof PROBE_SURFACES)[number];
 
-export const ROW_SCOPES = [
+const ROW_SCOPES = [
   "live-bets",
   "open-wagers",
   "events",
@@ -42,10 +37,10 @@ export const ROW_SCOPES = [
 ] as const;
 export type RowScope = (typeof ROW_SCOPES)[number];
 
-export const KEY_ROLES = ["probe", "release-attestation"] as const;
-export type KeyRole = (typeof KEY_ROLES)[number];
+const KEY_ROLES = ["probe", "release-attestation"] as const;
+type KeyRole = (typeof KEY_ROLES)[number];
 
-export const probeProofPayloadSchema = z
+const probeProofPayloadSchema = z
   .object({
     schemaVersion: z.literal(1),
     surface: z.enum(PROBE_SURFACES),
@@ -66,7 +61,7 @@ export const probeProofPayloadSchema = z
 
 export type ProbeProofPayload = z.infer<typeof probeProofPayloadSchema>;
 
-export const signedProbeProofSchema = z
+const signedProbeProofSchema = z
   .object({
     payload: probeProofPayloadSchema,
     signatureB64Url: z.string().min(1),
@@ -77,7 +72,7 @@ export const signedProbeProofSchema = z
 
 export type SignedProbeProof = z.infer<typeof signedProbeProofSchema>;
 
-export const keyringEntrySchema = z
+const keyringEntrySchema = z
   .object({
     keyId: z.string().min(1),
     keyRole: z.enum(KEY_ROLES),
@@ -89,7 +84,7 @@ export const keyringEntrySchema = z
   })
   .strict();
 
-export type KeyringEntry = z.infer<typeof keyringEntrySchema>;
+type KeyringEntry = z.infer<typeof keyringEntrySchema>;
 
 export const keyringDocumentSchema = z
   .object({
@@ -116,10 +111,7 @@ export const buildAttestationSchema = z
 
 export type BuildAttestation = z.infer<typeof buildAttestationSchema>;
 
-export {
-  canonicalAttestationPayload,
-  canonicalProbePayload,
-} from "./proof_canonical.ts";
+export { canonicalProbePayload } from "./proof_canonical.ts";
 
 function verifyEd25519(
   publicKeyB64Url: string,
@@ -199,7 +191,7 @@ export function createProbeNonceHex(): string {
   ).join("");
 }
 
-export function attestationRef(attestation: BuildAttestation): string {
+function attestationRef(attestation: BuildAttestation): string {
   return sha256Hex(stableStringify(attestation));
 }
 

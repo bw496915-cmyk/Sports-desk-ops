@@ -45,7 +45,7 @@ export function assertCleanWorktree(
   assertCleanGitStatus(runGit(root));
 }
 
-export interface OverrideRecord {
+interface OverrideRecord {
   readonly schemaVersion: 1;
   readonly actor: string;
   readonly reason: string;

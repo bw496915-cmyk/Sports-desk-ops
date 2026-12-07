@@ -25,7 +25,7 @@ export class EvidenceIntegrityError extends Error {
 export { sha256Hex } from "../shared_primitives.ts";
 export { stableStringify } from "./canonical_json.ts";
 
-export function evidenceHash(input: {
+function evidenceHash(input: {
   readonly payload: unknown;
   readonly rawText?: string;
 }): string {
@@ -88,10 +88,6 @@ export function loadEvidenceJsonl(text: string): RawEvidence[] {
   return evidence;
 }
 
-export function serializeEvidence(evidence: RawEvidence): string {
-  return JSON.stringify(evidence);
-}
-
 export interface HttpSnapshot {
   readonly url: string;
   readonly status: number;
@@ -115,7 +111,7 @@ export const SENSITIVE_HEADER_NAMES = new Set([
 export const SENSITIVE_QUERY_NAMES =
   /token|secret|signature|sig|credential|password|auth/i;
 
-export function sanitizeHttpUrl(raw: string): string {
+function sanitizeHttpUrl(raw: string): string {
   try {
     const url = new URL(raw);
     for (const key of url.searchParams.keys()) {
@@ -132,7 +128,7 @@ export function sanitizeHttpUrl(raw: string): string {
   }
 }
 
-export function sanitizeHeaders(
+function sanitizeHeaders(
   headers: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const clean: Record<string, string> = {};
@@ -390,7 +386,7 @@ function headerRecord(headers: Headers): Record<string, string> {
   return Object.fromEntries(headers.entries());
 }
 
-export async function collectHttpEvidence(
+async function collectHttpEvidence(
   id: string,
   subject: string,
   url: string,
@@ -425,7 +421,7 @@ export async function collectHttpEvidence(
   }
 }
 
-export async function collectDnsEvidence(host: string): Promise<RawEvidence> {
+async function collectDnsEvidence(host: string): Promise<RawEvidence> {
   const observedAt = new Date().toISOString();
   let addresses: string[] = [];
   try {
@@ -446,7 +442,7 @@ export async function collectDnsEvidence(host: string): Promise<RawEvidence> {
   );
 }
 
-export async function collectDaemonEvidence(url: string): Promise<RawEvidence> {
+async function collectDaemonEvidence(url: string): Promise<RawEvidence> {
   const observedAt = new Date().toISOString();
   try {
     const response = await fetch(url, { redirect: "manual" });
@@ -474,9 +470,7 @@ export async function collectDaemonEvidence(url: string): Promise<RawEvidence> {
   }
 }
 
-export async function collectLiveBetsEvidence(
-  url: string,
-): Promise<RawEvidence> {
+async function collectLiveBetsEvidence(url: string): Promise<RawEvidence> {
   const observedAt = new Date().toISOString();
   try {
     const response = await fetch(url, { redirect: "manual" });
@@ -503,7 +497,7 @@ export async function collectLiveBetsEvidence(
   }
 }
 
-export function collectStatusEvidence(repo: string): RawEvidence {
+function collectStatusEvidence(repo: string): RawEvidence {
   const observedAt = new Date().toISOString();
   const result = Bun.spawnSync(["./bin/dx", "status"], {
     cwd: repo,
@@ -533,7 +527,7 @@ function appClientIdFromClientsText(text: string): string | null {
   return null;
 }
 
-export function collectRexEvidence(endpoint?: string): RawEvidence {
+function collectRexEvidence(endpoint?: string): RawEvidence {
   const observedAt = new Date().toISOString();
   const base = endpoint === undefined ? ["rex"] : ["rex", "-S", endpoint];
   const run = (args: readonly string[]) =>
@@ -591,7 +585,7 @@ export function collectRexEvidence(endpoint?: string): RawEvidence {
   );
 }
 
-export function collectGitEvidence(repo: string): RawEvidence {
+function collectGitEvidence(repo: string): RawEvidence {
   const observedAt = new Date().toISOString();
   const result = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"], {
     cwd: repo,
@@ -603,7 +597,7 @@ export function collectGitEvidence(repo: string): RawEvidence {
   return gitEvidence(gitSha, observedAt, new Date().toISOString());
 }
 
-export function collectJournalEvidence(): RawEvidence {
+function collectJournalEvidence(): RawEvidence {
   const observedAt = new Date().toISOString();
   try {
     const result = Bun.spawnSync(

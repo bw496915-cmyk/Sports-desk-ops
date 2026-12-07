@@ -14,9 +14,9 @@ export type OperatorAction =
   | "INVESTIGATE_VISIBILITY" // no FALSE, at least one UNKNOWN
   | "QUARANTINED_FLAPPING";
 
-export type WitnessSurface = "worker" | "durable-object" | "daemon" | "pages";
+type WitnessSurface = "worker" | "durable-object" | "daemon" | "pages";
 
-export type SignatureResult =
+type SignatureResult =
   | "VALID"
   | "INVALID"
   | "REVOKED"

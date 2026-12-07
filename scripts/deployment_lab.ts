@@ -22,7 +22,6 @@ import {
   DECISION_CATALOG,
   FRESHNESS_SLO_MS,
   RED_TEAM_FAILURE,
-  REQUIRED_SIGNALS,
   SIGNAL_IDS,
   TIER_IDS,
 } from "../lib/deployment_lab/contracts.ts";
@@ -144,7 +143,7 @@ function printMatrix(json: boolean): void {
     signals: SIGNAL_IDS,
     tiers: TIER_IDS,
     freshnessSlaMs: FRESHNESS_SLO_MS,
-    requiredSignals: REQUIRED_SIGNALS,
+    requiredSignals: SIGNAL_IDS,
     redTeam: RED_TEAM_FAILURE,
   };
   if (json) {

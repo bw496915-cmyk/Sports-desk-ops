@@ -20,7 +20,7 @@ import type { PagesDeploymentId } from "./ids.ts";
 import type { DeploymentLabR2Store } from "./r2_store.ts";
 import { WallClock } from "./wall_clock.ts";
 
-export type DeploySource = "dx-deploy" | "dx-ship";
+type DeploySource = "dx-deploy" | "dx-ship";
 
 export interface BuildDeploymentManifestOptions {
   readonly source: DeploySource;
@@ -42,7 +42,7 @@ async function listFiles(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-export async function hashArtifactTree(dir: string): Promise<string> {
+async function hashArtifactTree(dir: string): Promise<string> {
   const hasher = new Bun.CryptoHasher("sha256");
   for (const path of await listFiles(dir)) {
     hasher.update(`${relative(dir, path)}\0`);

@@ -11,8 +11,6 @@ import {
   type DecisionAnswer,
   type Evaluation,
   type EvaluationState,
-  type RawEvidence,
-  type StateName,
   type TierId,
 } from "./contracts.ts";
 import { loadEvidenceJsonl } from "./evidence.ts";
@@ -207,16 +205,4 @@ export function decisionAnswers(
   return Object.fromEntries(
     evaluation.decisions.map((row) => [row.id, row.answer]),
   );
-}
-
-export function stateName(value: string): StateName | null {
-  return (
-    (["OK", "DEGRADED", "STALE", "UNKNOWN"] as const).find(
-      (candidate) => candidate === value,
-    ) ?? null
-  );
-}
-
-export function evidenceJsonl(rows: readonly RawEvidence[]): string {
-  return `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
 }

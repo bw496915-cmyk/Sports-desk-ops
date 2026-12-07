@@ -17,7 +17,7 @@ import { stableStringify } from "./evidence.ts";
 import type { DeploymentLabLeaseId } from "./ids.ts";
 import { WallClock } from "./wall_clock.ts";
 
-export type DeployLeasePayload = Omit<DeployLease, "hmacSha256">;
+type DeployLeasePayload = Omit<DeployLease, "hmacSha256">;
 
 export interface IssueDeployLeaseOptions {
   readonly evaluation: Evaluation;
@@ -39,10 +39,7 @@ function canonicalLeasePayload(payload: DeployLeasePayload): string {
   return stableStringify(payload);
 }
 
-export function signLeasePayload(
-  payload: DeployLeasePayload,
-  secret: string,
-): string {
+function signLeasePayload(payload: DeployLeasePayload, secret: string): string {
   if (secret.trim() === "") {
     throw new DeploymentLabFault(
       "ERR_DEPLOY_LEASE_SECRET_MISSING",
@@ -163,9 +160,4 @@ export function verifyDeployLease(
     );
   }
   return lease;
-}
-
-export function leasePayload(lease: DeployLease): DeployLeasePayload {
-  const { hmacSha256: _hmac, ...payload } = lease;
-  return payload;
 }

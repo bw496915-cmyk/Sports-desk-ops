@@ -4,7 +4,7 @@
  * audit writes and deployment-manifest production. Messages never include a signing key.
  */
 
-export const DEPLOYMENT_LAB_FAULT_CODES = [
+const DEPLOYMENT_LAB_FAULT_CODES = [
   "ERR_DEPLOY_LEASE_SECRET_MISSING",
   "ERR_DEPLOY_LEASE_DECISION_NOT_YES",
   "ERR_DEPLOY_LEASE_REQUIRED",
@@ -173,10 +173,4 @@ export function operatorActionFault(
       ? "flapping state is quarantined; resolve before deploying"
       : "a known fault must be resolved before deploying",
   );
-}
-
-export function isDeploymentLabFault(
-  value: unknown,
-): value is DeploymentLabFault {
-  return value instanceof DeploymentLabFault;
 }

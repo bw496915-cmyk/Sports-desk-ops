@@ -67,7 +67,7 @@ export function computeUnresolvedGapCentsTotal(
   return total;
 }
 
-export function createDaemonProofDeps(
+function createDaemonProofDeps(
   deskLive: DaemonProofDeskReads,
   env: EnvLike = Bun.env,
   readStateOverride?: ProofEndpointDeps["readState"],

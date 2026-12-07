@@ -38,7 +38,7 @@ import { R2PreconditionFailedError } from "../r2_s3_client.ts";
 import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import { WallClock } from "./wall_clock.ts";
 
-export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
+const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
 export const EVIDENCE_MANIFEST_KEY =
   `manifests/deployment-lab-evidence/latest` as const;
 export const STATE_MANIFEST_KEY =
@@ -47,8 +47,7 @@ export const AUDIT_MANIFEST_KEY =
   `manifests/deployment-lab-audit/latest` as const;
 export const DEPLOYMENT_MANIFEST_KEY =
   `manifests/deployment-lab/latest` as const;
-export const LEASE_MANIFEST_KEY =
-  `manifests/deployment-lab-lease/latest` as const;
+const LEASE_MANIFEST_KEY = `manifests/deployment-lab-lease/latest` as const;
 export const OVERRIDE_MANIFEST_KEY =
   `manifests/deployment-lab-override/latest` as const;
 
@@ -130,8 +129,6 @@ const auditManifestSchema = z
   })
   .strict();
 
-export type AuditManifest = z.infer<typeof auditManifestSchema>;
-
 const leaseRefSchema = z
   .object({
     leaseId: z.string().min(1),
@@ -155,8 +152,6 @@ const leaseManifestSchema = z
   })
   .strict();
 
-export type LeaseManifest = z.infer<typeof leaseManifestSchema>;
-
 const overrideRefSchema = z
   .object({
     overrideId: z.string().min(1),
@@ -178,8 +173,6 @@ const overrideManifestSchema = z
     rows: z.array(overrideRefSchema),
   })
   .strict();
-
-export type OverrideManifest = z.infer<typeof overrideManifestSchema>;
 
 interface ManifestRead<T> {
   readonly payload: T;
@@ -211,7 +204,7 @@ function assertContentKey(
   }
 }
 
-export async function isIdempotentCasWrite(
+async function isIdempotentCasWrite(
   client: CasR2ClientLike,
   key: string,
   writeId: string,
