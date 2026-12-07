@@ -7,7 +7,7 @@
  *   bun scripts/deployment_lab.ts matrix [--json]
  *   bun scripts/deployment_lab.ts questions [--json]
  *   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
- *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert]
+ *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert] [--use-proof --proof-endpoint URL]
  *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
  *   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
  *   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -32,9 +32,22 @@ import {
 } from "../lib/deployment_lab/alerts.ts";
 import {
   collectLiveEvidence,
+  loadEvidenceJsonl,
   sha256Hex,
   stableStringify,
 } from "../lib/deployment_lab/evidence.ts";
+import {
+  expectedActiveSlateFromEvidence,
+  resolveExpectedActiveSlate,
+  runShadowParity,
+} from "../lib/deployment_lab/evaluator.ts";
+import {
+  buildAttestationSchema,
+  keyringDocumentSchema,
+  NonceReplayCache,
+  type ProbeSurface,
+  type RowScope,
+} from "../lib/deployment_lab/probe_proof.ts";
 import { evaluate } from "../lib/deployment_lab/evaluate.ts";
 import { DeploymentLabR2Store } from "../lib/deployment_lab/r2_store.ts";
 import {
@@ -55,7 +68,7 @@ Usage:
   bun scripts/deployment_lab.ts matrix [--json]
   bun scripts/deployment_lab.ts questions [--json]
   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
-  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert]
+  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert] [--use-proof --proof-endpoint URL]
   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -189,10 +202,13 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
   let liveStore: DeploymentLabR2Store | null = null;
   let liveEvidenceManifestHash: string | null = null;
   let liveGeneration = 0;
+  let evidenceRows: readonly import("../lib/deployment_lab/contracts.ts").RawEvidence[] =
+    [];
   if (manifestKey !== undefined) {
     const store = DeploymentLabR2Store.fromEnv();
     liveStore = store;
     const evidence = await store.loadEvidence(manifestKey);
+    evidenceRows = evidence.rows;
     liveEvidenceManifestHash = sha256Hex(stableStringify(evidence.manifest));
     liveGeneration = evidence.manifest.generationU32;
     const loadedState = has(args, "--no-state")
@@ -235,9 +251,73 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
     }
   } else if (evidencePath !== undefined) {
     // Test/fixture path only. It never persists local state or audit rows.
+    evidenceRows = loadEvidenceJsonl(await Bun.file(evidencePath).text());
     evaluation = await replayEvidenceFile(evidencePath, { now });
   } else {
     throw new Error("pass exactly one of --manifest or --fixture");
+  }
+  if (has(args, "--use-proof")) {
+    try {
+      const endpoint =
+        flag(args, "--proof-endpoint") ?? Bun.env.DEPLOYMENT_LAB_PROOF_ENDPOINT;
+      const keyringRaw = Bun.env.DEPLOYMENT_LAB_PROOF_KEYRING;
+      const attestationRaw = Bun.env.DEPLOYMENT_LAB_PROOF_ATTESTATION;
+      if (
+        endpoint === undefined ||
+        keyringRaw === undefined ||
+        attestationRaw === undefined
+      ) {
+        throw new Error(
+          "shadow proof needs DEPLOYMENT_LAB_PROOF_ENDPOINT, DEPLOYMENT_LAB_PROOF_KEYRING and DEPLOYMENT_LAB_PROOF_ATTESTATION",
+        );
+      }
+      const keyring = keyringDocumentSchema.parse(JSON.parse(keyringRaw));
+      const attestation = buildAttestationSchema.parse(
+        JSON.parse(attestationRaw),
+      );
+      const rawSurface =
+        Bun.env.DEPLOYMENT_LAB_PROOF_SURFACE?.trim() ?? "daemon";
+      const surface: ProbeSurface =
+        rawSurface === "worker" || rawSurface === "durable-object"
+          ? rawSurface
+          : "daemon";
+      const rawScope =
+        Bun.env.DEPLOYMENT_LAB_PROOF_SCOPE?.trim() ?? "live-bets";
+      const scope: RowScope =
+        rawScope === "open-wagers" || rawScope === "events"
+          ? rawScope
+          : "live-bets";
+      const expectedActiveSlate = await resolveExpectedActiveSlate(
+        async () => expectedActiveSlateFromEvidence(evidenceRows),
+        now.getTime(),
+      );
+      const authToken = Bun.env.DEPLOYMENT_LAB_PROOF_AUTH_TOKEN?.trim();
+      const parity = await runShadowParity({
+        traceId: crypto.randomUUID(),
+        evaluation,
+        probe: {
+          endpoint,
+          surface,
+          scope,
+          keyring,
+          attestation,
+          replayCache: new NonceReplayCache(),
+          ...(expectedActiveSlate === undefined ? {} : { expectedActiveSlate }),
+          ...(authToken === undefined
+            ? {}
+            : { headers: { authorization: `Bearer ${authToken}` } }),
+        },
+      });
+      process.stderr.write(`${JSON.stringify(parity)}\n`);
+    } catch (error) {
+      // Shadow faults are diagnostic only and never change the legacy exit code.
+      process.stderr.write(
+        `${JSON.stringify({
+          event: "shadow_probe_error",
+          error: error instanceof Error ? error.message : String(error),
+        })}\n`,
+      );
+    }
   }
   if (has(args, "--issue-lease")) {
     if (liveStore === null || liveEvidenceManifestHash === null) {

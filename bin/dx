@@ -804,6 +804,7 @@ VERSION_HELP
     deploy_args=()
     override_reason=""
     lease_id=""
+    use_proof=0
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --override-reason)
@@ -834,6 +835,10 @@ VERSION_HELP
           lease_id="${1#*=}"
           shift
           ;;
+        --use-proof)
+          use_proof=1
+          shift
+          ;;
         *)
           deploy_args+=("$1")
           shift
@@ -848,6 +853,15 @@ VERSION_HELP
     if [[ -n "$override_reason" ]]; then
       gate_args+=(--override-reason "$override_reason")
     fi
+    if [[ "$use_proof" == "1" ]]; then
+      # Step 4 shadow mode: legacy verdict stays authoritative. A missing proof
+      # endpoint or a shadow fault is diagnostic only and never changes the exit.
+      bun "$REPO_ROOT/scripts/deployment_lab.ts" evaluate \
+        --manifest manifests/deployment-lab-evidence/latest \
+        --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --use-proof --no-state --no-audit --no-alert >/dev/null || true
+    fi
+
     env -u CLOUDFLARE_API_TOKEN bun "$REPO_ROOT/scripts/deploy/deploy_lease_gate.ts" "${gate_args[@]}"
 
     "$0" stage
