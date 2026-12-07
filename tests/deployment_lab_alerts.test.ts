@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   detectTransition,
+  mergeAlertState,
   notifyOverride,
   notifyTransition,
   sendTelegramMessage,
@@ -107,6 +108,22 @@ describe("alert dedup persistence", () => {
   });
 });
 
+describe("alert dedup state", () => {
+  test("advances only after a successful Telegram delivery", () => {
+    const previous = { lastKey: "old", lastSentAt: FIXTURE_NOW };
+    expect(
+      mergeAlertState(
+        previous,
+        { ok: false, code: "ERR_TELEGRAM_TIMEOUT" },
+        "later",
+      ),
+    ).toEqual(previous);
+    expect(
+      mergeAlertState(previous, { ok: true, key: "new" }, "later"),
+    ).toEqual({ lastKey: "new", lastSentAt: "later" });
+  });
+});
+
 describe("Telegram delivery", () => {
   test("sends a concise transition and never serializes the bot token", async () => {
     const degraded = evaluate(degradedEvidence(), { now: NOW });
@@ -140,6 +157,24 @@ describe("Telegram delivery", () => {
       timeoutMs: 5,
     });
     expect(result).toEqual({ ok: false, code: "ERR_TELEGRAM_TIMEOUT" });
+    expect(JSON.stringify(result)).not.toContain("api.telegram.org");
+    expect(JSON.stringify(result)).not.toContain(ENV.TELEGRAM_BOT_TOKEN);
+  });
+
+  test("network failures never expose the bot URL or token", async () => {
+    const result = await sendTelegramMessage({
+      message: "x",
+      env: ENV,
+      fetchImpl: Object.assign(
+        async () => {
+          throw new Error("socket closed");
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    expect(result).toEqual({ ok: false, code: "ERR_TELEGRAM_NETWORK" });
+    expect(JSON.stringify(result)).not.toContain("api.telegram.org");
+    expect(JSON.stringify(result)).not.toContain(ENV.TELEGRAM_BOT_TOKEN);
   });
 
   test("HTTP failures are structured", async () => {
@@ -153,6 +188,8 @@ describe("Telegram delivery", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.code).toBe("ERR_TELEGRAM_HTTP");
+    expect(JSON.stringify(result)).not.toContain("api.telegram.org");
+    expect(JSON.stringify(result)).not.toContain(ENV.TELEGRAM_BOT_TOKEN);
   });
 
   test("override alert includes actor/reason and redacts the token", async () => {
