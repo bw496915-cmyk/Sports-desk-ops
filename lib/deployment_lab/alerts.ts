@@ -12,6 +12,7 @@ import type {
   TierId,
 } from "./contracts.ts";
 import { sha256Hex, stableStringify } from "./evidence.ts";
+import type { DeploymentLabOverrideId } from "./ids.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export type AlertCode =
@@ -222,7 +223,7 @@ export async function notifyTransition(
 }
 
 export interface OverrideAlertOptions {
-  readonly overrideId: string;
+  readonly overrideId: DeploymentLabOverrideId;
   readonly actor: string;
   readonly reason: string;
   readonly targetGitSha: string;

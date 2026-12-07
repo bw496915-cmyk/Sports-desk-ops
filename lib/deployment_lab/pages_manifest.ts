@@ -9,6 +9,7 @@ import { join, relative, resolve, sep } from "node:path";
 
 import { sha256Hex } from "./evidence.ts";
 import { stableStringify } from "./canonical_json.ts";
+import type { ProofReleaseId } from "./ids.ts";
 import {
   pagesBundleManifestSchema,
   type PagesAssetEntry,
@@ -26,7 +27,7 @@ export function pagesArtifactSha256(
 
 export function buildPagesBundleManifest(input: {
   readonly entries: readonly PagesAssetEntry[];
-  readonly releaseId: string;
+  readonly releaseId: ProofReleaseId;
   readonly builtAtMs: number;
 }): PagesBundleManifest {
   return pagesBundleManifestSchema.parse({

@@ -13,12 +13,12 @@ they were taken on 1.4.5, and do not leave “the repo pins 1.4.4” as a curren
 
 ## `Bun.semver` (standing)
 
-All versioning, semver comparisons, and range checks in first-party code must use
-native `Bun.semver` (`Bun.semver.satisfies`, `Bun.semver.order`). Do not hand-roll
-version parsing for comparisons, and do not add a third-party semver dependency for
-desk code.
+Enforced by `no-restricted-imports` (`config/oxlintrc.json`, loaded via `bunfig.toml` `[lint].config`) and
+`tests/bun_semver_policy.test.ts` (blocks third-party semver imports, dynamic
+`import()` / `require()`, and non-root-dev dependencies; allowlists only
+`tests/market_index.test.ts`).
 
-Known shape (also in [AGENTS.md](../AGENTS.md)):
+Known shape:
 
 - `Bun.semver.satisfies` takes only `(version, range)`. A third options argument
   such as `{ includePrerelease: true }` is ignored.
@@ -27,14 +27,11 @@ Known shape (also in [AGENTS.md](../AGENTS.md)):
   newer than the floor. Gate a floor with `Bun.semver.order(v, "1.4.4-0") >= 0`
   (see `lib/manager_fetch.ts`).
 
-**Documented exception (do not swap out):** the npm `semver` package in
-`devDependencies` is required by `tests/market_index.test.ts` so the Discover
-catalog’s `engines.dsh` check matches upstream Harness install behaviour
-(`includePrerelease: true`). That is a test-only compatibility shim, not a
-precedent for application code. Measured on stable Bun 1.4.5: for the catalog’s
-`">=0.2.0-0 <0.3.0-0"` range, `semver.satisfies("0.2.2-rc.1", range,
+**Allowlisted exception (`tests/market_index.test.ts`):** root `devDependencies.semver`
+matches upstream Harness install behaviour (`includePrerelease: true`). Measured on
+stable Bun 1.4.5: for `">=0.2.0-0 <0.3.0-0"`, `semver.satisfies("0.2.2-rc.1", range,
 { includePrerelease: true })` is `true` while `Bun.semver.satisfies("0.2.2-rc.1",
-range)` is `false`, so the two are not interchangeable here.
+range)` is `false`.
 
 **Not comparators (leave alone):** the `^\d+\.\d+\.\d+…` regexes in
 `lib/pm_policy.ts` (exact-version check), `lib/build_constants.ts` and
@@ -68,8 +65,8 @@ The gates below are the ones a change most often has to satisfy beyond
 | `check:staged`                                   | Type-checks only the TypeScript files staged for commit                                                       |
 | `check:plugin-boundaries`                        | One `dsh-plugin*` bundle does not import another bundle's tree                                                |
 | `ci:code-mode`                                   | The sequential Code Mode gates: snapshot drift, oracle freeze, tests, mutation, guest probe                   |
-| `lint:verify-surface`                            | The native linter surface: `bunfig.toml` `[lint]` and `.oxlintrc*.json` against the linter's own rules        |
-| `lint:canary:type-aware`                         | Type-aware native lint (`.oxlintrc.type-aware.json`, `--deny-warnings`)                                       |
+| `lint:verify-surface`                            | The native linter surface: `bunfig.toml` `[lint]` and `config/oxlintrc*.json` against the linter's own rules  |
+| `lint:canary:type-aware`                         | Type-aware native lint (`config/oxlintrc.type-aware.json`, `--deny-warnings`)                                 |
 | `typecheck:ui` / `typecheck:ws`                  | Type checks for the UI and dashboard projects, and the workspace project references                           |
 | `pack:check`                                     | Pack boundaries, `files` allowlists and `exports` targets of the `@sportsdesk-ops/*` workspaces               |
 | `verify:licenses`                                | Fail-closed `bun pm licenses --prod` gate                                                                     |

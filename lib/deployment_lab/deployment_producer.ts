@@ -16,6 +16,7 @@ import {
 } from "./contracts.ts";
 import { DeploymentLabFault } from "./errors.ts";
 import { sha256Hex, stableStringify } from "./evidence.ts";
+import type { PagesDeploymentId } from "./ids.ts";
 import type { DeploymentLabR2Store } from "./r2_store.ts";
 import { WallClock } from "./wall_clock.ts";
 
@@ -25,7 +26,7 @@ export interface BuildDeploymentManifestOptions {
   readonly source: DeploySource;
   readonly gitSha: string;
   readonly distDir: string;
-  readonly pagesDeploymentId: string;
+  readonly pagesDeploymentId: PagesDeploymentId;
   readonly additionalSurfaces?: readonly SurfaceProvenance[];
   readonly nowMs?: number;
 }

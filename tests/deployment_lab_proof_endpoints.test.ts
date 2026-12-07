@@ -20,7 +20,11 @@ import {
   handleProofRequest,
   type ProofEndpointDeps,
 } from "../lib/deployment_lab/proof_endpoint.ts";
-import { handleDaemonProofRequest } from "../services/deployment_lab_proof_endpoint.ts";
+import {
+  computeUnresolvedGapCentsTotal,
+  handleDaemonProofRequest,
+} from "../services/deployment_lab_proof_endpoint.ts";
+import { livePendingArtifact, type PendingRow } from "../lib/live_bets.ts";
 
 const NOW = 1_800_000_000_000;
 const ARTIFACT = "a".repeat(64);
@@ -191,6 +195,130 @@ describe("daemon adapter", () => {
     expect(await post.json()).toMatchObject({
       code: "ERR_PROOF_SIGNER_UNAVAILABLE",
     });
+  });
+
+  test("computeUnresolvedGapCentsTotal sums deduped parent pending ticket gaps without touching live_bets artifact", () => {
+    expect(computeUnresolvedGapCentsTotal([])).toBe(0n);
+
+    const balancedRows: PendingRow[] = [
+      {
+        TicketNumber: 1001,
+        WagerNumber: 1,
+        WagerType: "S",
+        AmountWagered: 10000,
+        ToWinAmount: 9091,
+        totalPicks: 1,
+        GameNum: 500,
+      } as PendingRow,
+    ];
+    expect(computeUnresolvedGapCentsTotal(balancedRows)).toBe(0n);
+
+    const mismatchParlayRows: PendingRow[] = [
+      {
+        TicketNumber: "55002",
+        WagerNumber: "1",
+        WagerType: "P",
+        AmountWagered: 50000,
+        ToWinAmount: 130000,
+        FinalMoney: 260,
+        totalPicks: 2,
+        GameNum: 501,
+      } as PendingRow,
+      {
+        TicketNumber: "55002",
+        WagerNumber: "1",
+        WagerType: "P",
+        AmountWagered: 45000,
+        ToWinAmount: 130000,
+        FinalMoney: 260,
+        totalPicks: 2,
+        GameNum: 502,
+      } as PendingRow,
+    ];
+    expect(computeUnresolvedGapCentsTotal(mismatchParlayRows)).toBe(5000n);
+  });
+
+  test("default daemon readState computes conservationGap from live pending rows and fails closed when absent", async () => {
+    const f = await fixture();
+    const authToken = "proof-auth-token";
+    const rows: PendingRow[] = [
+      {
+        TicketNumber: 3001,
+        WagerNumber: 1,
+        WagerType: "S",
+        AmountWagered: 2500,
+        ToWinAmount: 2273,
+        totalPicks: 1,
+        GameNum: 600,
+      } as PendingRow,
+    ];
+    const artifact = livePendingArtifact(rows, {
+      operation: "Report/Pending",
+      capturedAt: new Date(NOW - 1_000).toISOString(),
+    });
+    const env = {
+      DEPLOYMENT_LAB_PROOF_PRIVATE_KEY: f.deps.privateKeyPemOrJwk,
+      DEPLOYMENT_LAB_PROOF_KEY_ID: f.deps.keyId,
+      DEPLOYMENT_LAB_PROOF_ATTESTATION: JSON.stringify(f.attestation),
+      DEPLOYMENT_LAB_PROOF_AUTH_TOKEN: authToken,
+      DEPLOYMENT_LAB_PROOF_SURFACE: "daemon",
+      DEPLOYMENT_LAB_PROOF_SCOPE: "live-bets",
+    };
+
+    const okResponse = await handleDaemonProofRequest(
+      new Request("https://daemon.example/_proof", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${authToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          nonce: f.nonce,
+          expectedScope: "live-bets",
+        }),
+      }),
+      {
+        readLivePendingArtifact: async () => artifact,
+        readLivePendingRows: async () => rows,
+      },
+      env,
+      undefined,
+      () => NOW,
+    );
+    expect(okResponse.status).toBe(200);
+    const envelope: unknown = await okResponse.json();
+    const verified = await verifyProbeProof({
+      proof: envelope,
+      expectedNonceHex: f.nonce,
+      keyring: f.keyring,
+      attestation: f.attestation,
+      replayCache: new NonceReplayCache(),
+      nowMs: NOW,
+    });
+    expect(verified.value).toBe(1);
+
+    // Fails closed with 503 when row source is absent (no silent zero gap)
+    const missingRows = await handleDaemonProofRequest(
+      new Request("https://daemon.example/_proof", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${authToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          nonce: createProbeNonceHex(),
+          expectedScope: "live-bets",
+        }),
+      }),
+      {
+        readLivePendingArtifact: async () => artifact,
+        readLivePendingRows: async () => null,
+      },
+      env,
+      undefined,
+      () => NOW,
+    );
+    expect(missingRows.status).toBe(503);
   });
 });
 

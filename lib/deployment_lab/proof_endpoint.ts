@@ -6,6 +6,7 @@
 
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 import { DeploymentLabFault, type DeploymentLabFaultCode } from "./errors.ts";
+import type { ProofKeyId, ProofReleaseId } from "./ids.ts";
 import type {
   ProbeSurface,
   RowScope,
@@ -26,13 +27,13 @@ export interface ProofStateSnapshot {
   readonly watermarkMs: number;
   readonly rowCount: number;
   readonly conservationGap: number;
-  readonly releaseId: string;
+  readonly releaseId: ProofReleaseId;
   readonly artifactSha256: string;
 }
 
 export interface ProofEndpointDeps {
   readonly surface: ProbeSurface;
-  readonly keyId: string;
+  readonly keyId: ProofKeyId;
   readonly privateKeyPemOrJwk: string;
   readonly attestation: SignedBuildAttestation;
   readonly nowMs: () => number;
@@ -144,6 +145,7 @@ export async function handleProofRequest(
   try {
     text = await request.text();
   } catch {
+    // ignore: unreadable body maps to fail-closed 400 ERR_PROOF_BAD_CHALLENGE
     return proofFault("ERR_PROOF_BAD_CHALLENGE", 400, "unreadable body");
   }
   if (new TextEncoder().encode(text).byteLength > maxBodyBytes) {
@@ -157,6 +159,7 @@ export async function handleProofRequest(
   try {
     parsed = JSON.parse(text);
   } catch {
+    // ignore: invalid JSON maps to fail-closed 400 ERR_PROOF_BAD_CHALLENGE
     return proofFault("ERR_PROOF_BAD_CHALLENGE", 400, "invalid JSON");
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -199,6 +202,7 @@ export async function handleProofRequest(
       deadline,
     ]);
   } catch {
+    // ignore: state read failure or timeout maps to fail-closed 503 ERR_PROOF_SIGNER_UNAVAILABLE
     return proofFault(
       "ERR_PROOF_SIGNER_UNAVAILABLE",
       503,
@@ -259,6 +263,7 @@ export async function handleProofRequest(
       privateKeyPemOrJwk: deps.privateKeyPemOrJwk,
     });
   } catch {
+    // ignore: signer failure maps to fail-closed 503 ERR_PROOF_SIGNER_UNAVAILABLE
     return proofFault(
       "ERR_PROOF_SIGNER_UNAVAILABLE",
       503,

@@ -10,6 +10,9 @@ import { appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { LoopbackAddress } from "../lib/loopback.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
+
 import {
   DECISION_CATALOG,
   FAILURE_DOMAIN_LEGEND,
@@ -50,10 +53,6 @@ function expectedAnswers(evaluation: Evaluation): Record<string, unknown> {
         : decision.answer;
   }
   return rows;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function domainCategories(evaluation: Evaluation): string[] {
@@ -106,7 +105,7 @@ function isCaseId(value: string): value is CaseId {
 }
 
 const server = Bun.serve({
-  hostname: "127.0.0.1",
+  hostname: LoopbackAddress.IPV4_HOST,
   port: Number.parseInt(Bun.env.DRILL_PORT ?? "0", 10),
   async fetch(request) {
     const url = new URL(request.url);
@@ -185,5 +184,7 @@ const server = Bun.serve({
 
 console.log(`DRILL_READY ${server.port} ${resultsPath}`);
 for (const id of Object.keys(CASES) as CaseId[]) {
-  console.log(`DRILL_CASE ${id} http://127.0.0.1:${server.port}/case/${id}`);
+  console.log(
+    `DRILL_CASE ${id} ${LoopbackAddress.httpOrigin(server.port ?? 0)}/case/${id}`,
+  );
 }

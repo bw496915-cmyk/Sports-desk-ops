@@ -17,7 +17,6 @@
  * Stdlib only (bun + node builtins); no third-party dependencies.
  */
 
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
@@ -30,6 +29,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { resolveCitation } from "../lib/ledger_consistency.ts";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 import { loadManifestIndex } from "./apply_captures.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
+export { isRecord };
 
 /* -------------------------------------------------------------------------- */
 /* Shared types                                                               */
@@ -146,14 +147,6 @@ export interface CheckOutcome {
   readonly notes: readonly string[];
 }
 
-/* -------------------------------------------------------------------------- */
-/* Small helpers                                                              */
-/* -------------------------------------------------------------------------- */
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function problem(code: IssueCode, message: string): Issue {
   return { code, message };
 }
@@ -184,9 +177,7 @@ function truncate(text: string, limit = 160): string {
 }
 
 export function sha256(bytes: Buffer | string): string {
-  const hash = createHash("sha256");
-  hash.update(bytes);
-  return hash.digest("hex");
+  return Bun.SHA256.hash(bytes, "hex");
 }
 
 function isHttpMethod(value: string): value is HttpMethod {
@@ -2103,7 +2094,7 @@ async function checkLedgerFile(
   // every captureHash from the record, so a stale manifest cannot vouch for itself.
   const capturesDir = join(root, "docs", "evidence", "captures");
   const captureFiles = existsSync(capturesDir)
-    ? new Set((await loadManifestIndex(capturesDir)).hashes.keys())
+    ? new Set(loadManifestIndex(capturesDir).hashes.keys())
     : undefined;
   return checkLedger(
     parsed.value,

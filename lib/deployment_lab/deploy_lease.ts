@@ -14,6 +14,7 @@ import {
 } from "./contracts.ts";
 import { DeploymentLabFault } from "./errors.ts";
 import { stableStringify } from "./evidence.ts";
+import type { DeploymentLabLeaseId } from "./ids.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export type DeployLeasePayload = Omit<DeployLease, "hmacSha256">;
@@ -24,7 +25,7 @@ export interface IssueDeployLeaseOptions {
   readonly evidenceManifestHash: string;
   readonly secret: string;
   readonly nowMs?: number;
-  readonly leaseId?: string;
+  readonly leaseId?: DeploymentLabLeaseId;
 }
 
 export interface VerifyDeployLeaseOptions {
@@ -118,6 +119,7 @@ function safeEqualHex(expected: string, actual: string): boolean {
     const right = Buffer.from(actual, "hex");
     return left.length === right.length && timingSafeEqual(left, right);
   } catch {
+    // ignore: malformed hex fails closed as unequal
     return false;
   }
 }

@@ -16,6 +16,8 @@
 
 import { resolve, sep } from "node:path";
 
+import { LoopbackAddress } from "../lib/loopback.ts";
+
 import {
   DECISION_CATALOG,
   FRESHNESS_SLO_MS,
@@ -347,7 +349,7 @@ async function replayCommand(args: readonly string[]): Promise<number> {
 
 async function recordCommand(args: readonly string[]): Promise<number> {
   const repo = flag(args, "--repo") ?? process.cwd();
-  const daemon = flag(args, "--daemon") ?? "http://127.0.0.1:4020";
+  const daemon = flag(args, "--daemon") ?? LoopbackAddress.httpOrigin(4020);
   const rexEndpoint = flag(args, "--rex-endpoint");
   const store = DeploymentLabR2Store.fromEnv();
   const deploymentManifest = await store.readDeploymentManifest();

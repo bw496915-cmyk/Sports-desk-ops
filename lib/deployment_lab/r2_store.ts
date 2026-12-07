@@ -7,6 +7,8 @@
 
 import { z } from "zod";
 
+import { isRecord } from "../shared_primitives.ts";
+import type { DeploymentLabOverrideId } from "./ids.ts";
 import {
   deployLeaseSchema,
   deploymentManifestSchema,
@@ -192,10 +194,6 @@ interface PromotionResult {
   readonly r2GenerationKey: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function objectKey(
   kind: "evidence" | "state" | "audit" | "lease" | "override",
   hash: string,
@@ -225,6 +223,7 @@ export async function isIdempotentCasWrite(
       metadata?.["write-id"] === writeId && metadata?.["sha256"] === sha256
     );
   } catch {
+    // ignore: metadata lookup failure fails closed as non-idempotent
     return false;
   }
 }
@@ -746,7 +745,7 @@ export class DeploymentLabR2Store {
     readonly etag: string | null;
     readonly generationU32: number;
     readonly r2GenerationKey: string;
-    readonly overrideId: string;
+    readonly overrideId: DeploymentLabOverrideId;
   }> {
     const overrideId = crypto.randomUUID();
     const overriddenAtEpochMs =

@@ -241,8 +241,6 @@ export interface LiveBetsArtifact {
   readonly capturedAt: string | null;
   readonly operation: string;
   readonly pendingCount: number;
-  /** Sum of per-ticket stake differences observed in the captured rows. */
-  readonly unresolvedGapCentsTotal?: string;
   /** Agent rollup, resolved against the hierarchy when the capture included one. */
   readonly agents: AgentScope;
   readonly games: readonly LiveBetGame[];
@@ -606,7 +604,8 @@ export function extractRowsFromPreview(preview: string): PendingRow[] {
       const parsed: unknown = JSON.parse(preview.slice(i, end));
       if (isRow(parsed)) rows.push(parsed);
     } catch {
-      break; // Truncated by the preview limit: stop, do not invent the tail.
+      // ignore: truncated preview JSON stops scanning without inventing tail rows
+      break;
     }
     i = end;
   }
@@ -728,19 +727,12 @@ export function buildArtifact(
       return a.ticketKey < b.ticketKey ? -1 : a.ticketKey > b.ticketKey ? 1 : 0;
     });
 
-  const parentTickets = dedupeParentPendingTickets(rows);
-  let unresolvedGapCentsTotal = 0n;
-  for (const ticket of parentTickets) {
-    unresolvedGapCentsTotal += ticket.unresolvedGapCents;
-  }
-
   return {
     schemaVersion: 1,
     dataSource,
     capturedAt,
     operation: options.operation,
     pendingCount: cleaned.length,
-    unresolvedGapCentsTotal: unresolvedGapCentsTotal.toString(),
     agents: summarizeAgents(
       games,
       options.hierarchy,
@@ -1213,7 +1205,8 @@ export function dedupeParentPendingTickets(
       status === "won"
         ? asSettledCents(toWinCents)
         : status === "lost"
-          ? asSettledCents(-stakeCents)
+          ? // oxlint-disable-next-line typescript/no-unsafe-unary-minus -- bet-path live_bets settlement left unchanged; Cents is a branded integer
+            asSettledCents(-stakeCents)
           : asSettledCents(0);
 
     const hasCoercionError =

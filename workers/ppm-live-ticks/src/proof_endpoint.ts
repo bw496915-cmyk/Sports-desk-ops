@@ -7,6 +7,7 @@
 
 import { timingSafeBearerMatch } from "./clocks.ts";
 import type { CollectorStatus } from "./collector_do.ts";
+import { isRecord } from "../../../lib/shared_primitives.ts";
 import type { BuildAttestation } from "../../../lib/deployment_lab/probe_proof.ts";
 import { WallClock } from "../../../lib/deployment_lab/wall_clock.ts";
 import {
@@ -19,10 +20,6 @@ interface WorkerStub {
   getStatus(): Promise<CollectorStatus>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function attestationFromEnv(env: Env): BuildAttestation | null {
   const raw = env.DEPLOYMENT_LAB_PROOF_ATTESTATION?.trim();
   if (raw === undefined || raw === "") return null;
@@ -30,6 +27,7 @@ function attestationFromEnv(env: Env): BuildAttestation | null {
   try {
     parsed = JSON.parse(raw);
   } catch {
+    // ignore: malformed attestation env fails closed by returning null
     return null;
   }
   if (!isRecord(parsed)) return null;

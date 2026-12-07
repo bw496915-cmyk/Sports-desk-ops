@@ -12,6 +12,7 @@ import {
   verify as nodeVerify,
 } from "node:crypto";
 import { z } from "zod";
+import type { ProofKeyId } from "./ids.ts";
 
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 import type { TriVal, LeafVerification } from "./witness.ts";
@@ -138,6 +139,7 @@ function verifyEd25519(
       Buffer.from(signatureB64Url, "base64url"),
     );
   } catch {
+    // ignore: malformed Ed25519 key or signature fails closed as invalid
     return false;
   }
 }
@@ -289,7 +291,7 @@ function keyFailure(
 export interface AttestationVerification {
   readonly value: TriVal;
   readonly reason: string;
-  readonly keyId?: string;
+  readonly keyId?: ProofKeyId;
   readonly attestationRef?: string;
   readonly signatureResult: LeafVerification["signatureResult"];
 }
