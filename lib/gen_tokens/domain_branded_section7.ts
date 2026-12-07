@@ -77,6 +77,10 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   auditManifestMaxGenerations: ${deploymentLab?.audit_manifest_max_generations ?? 8},
   telegramAlertTimeoutMs: ${deploymentLab?.telegram_alert_timeout_ms ?? 5000},
   r2SmokeTimeoutMs: ${deploymentLab?.r2_smoke_timeout_ms ?? 15000},
+  probeNonceTtlMs: ${deploymentLab?.probe_nonce_ttl_ms ?? 30000},
+  probeNonceCacheMaxEntries: ${deploymentLab?.probe_nonce_cache_max_entries ?? 4096},
+  probeMaxClockSkewMs: ${deploymentLab?.probe_max_clock_skew_ms ?? 2000},
+  probeWatermarkMaxAgeMs: ${deploymentLab?.probe_watermark_max_age_ms ?? 1800000},
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {

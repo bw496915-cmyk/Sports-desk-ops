@@ -67,6 +67,10 @@ export type TokensDeploymentLabToml = {
   readonly audit_manifest_max_generations: number;
   readonly telegram_alert_timeout_ms: number;
   readonly r2_smoke_timeout_ms: number;
+  readonly probe_nonce_ttl_ms: number;
+  readonly probe_nonce_cache_max_entries: number;
+  readonly probe_max_clock_skew_ms: number;
+  readonly probe_watermark_max_age_ms: number;
 };
 
 export type TokensMotionToml = {
@@ -563,6 +567,26 @@ function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
     r2_smoke_timeout_ms: reqPositiveInt(
       raw,
       "r2_smoke_timeout_ms",
+      "deployment_lab",
+    ),
+    probe_nonce_ttl_ms: reqPositiveInt(
+      raw,
+      "probe_nonce_ttl_ms",
+      "deployment_lab",
+    ),
+    probe_nonce_cache_max_entries: reqPositiveInt(
+      raw,
+      "probe_nonce_cache_max_entries",
+      "deployment_lab",
+    ),
+    probe_max_clock_skew_ms: reqPositiveInt(
+      raw,
+      "probe_max_clock_skew_ms",
+      "deployment_lab",
+    ),
+    probe_watermark_max_age_ms: reqPositiveInt(
+      raw,
+      "probe_watermark_max_age_ms",
       "deployment_lab",
     ),
   };

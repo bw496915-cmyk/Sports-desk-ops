@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite: **71 pass, 1 skip, 0 fail**.
+Total deployment-lab suite after Phase 1 Steps 1–2: **86 pass, 1 skip, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -346,7 +346,32 @@ manifest generation, with no headers or secrets. The Telegram request is bounded
 by `telegram_alert_timeout_ms` through an `AbortController`; delivery failure is
 structured and never changes `deploy_now` or the persisted R2 state.
 
-## 10. R2 persistence contract
+## 10. Phase 1 ProbeProof and Witness
+
+Phase 1 Steps 1–2 add the pure contracts and verifiers; endpoints, shadow
+`--use-proof` and Pages proof follow in Steps 3–5.
+
+- `ProbeProofPayload` binds a 128-bit nonce, release id, artifact SHA-256,
+  surface, active-slate/row scope, watermark, row count, signed conservation gap
+  and surface clock. Ed25519 signatures are verified against a versioned
+  keyring anchored by `trustRootId`; revoked/expired/wrong-scope keys are FALSE,
+  unknown keys are UNKNOWN.
+- `BuildAttestation` is signed by a distinct `release-attestation` key role and
+  binds git SHA, release id and per-surface artifact digests. Missing
+  attestation is UNKNOWN; invalid, expired or mismatched attestation is FALSE.
+- The Phase 1 nonce cache is verifier-local, TTL-bound and bounded by
+  `probe_nonce_cache_max_entries`; atomic Durable Object/R2 replay protection is
+  a Phase 2 prerequisite.
+- `witness.ts` implements strong Kleene `k3And` (min), `k3Or` (max), `k3Not`,
+  an explicit `deploy_allowed` root, `pruneNonTrue` for rendering, and
+  `FALSE → HOLD_AND_RESOLVE`, `UNKNOWN → INVESTIGATE_VISIBILITY`,
+  `TRUE → PROCEED`. Empty AND is UNKNOWN; empty OR is FALSE.
+- The full witness is the audit representation; pruning is render-only.
+- Existing Access/cache heuristics remain shadow-only under the eventual
+  `--use-proof` flag; Pages has no runtime signer until the Worker proof or
+  platform attestation path lands.
+
+## 11. R2 persistence contract
 
 Live persistence is **not local JSONL**:
 
@@ -395,7 +420,7 @@ beyond the Pages producer. Chunked audit generations, 412 idempotency
 reconciliation, the gated live R2 smoke test and Telegram transition alerts are
 in this branch.
 
-## 11. Limitations and assumptions
+## 12. Limitations and assumptions
 
 - The evaluator is only as good as the raw evidence supplied. Live adapters are
   best-effort; if SSH or a service is unavailable, evidence is recorded as
@@ -417,7 +442,7 @@ in this branch.
 - Human time-to-answer has not been measured yet; the protocol above is the
   gate for claiming that result.
 
-## 12. Provenance
+## 13. Provenance
 
 - Rex CLI behavior: measured locally on Rex 1.0.1 (`rex whoami`, `client ls`,
   keymap/actions) and the Rex docs contract for full IDs, JSON output and exit
