@@ -21,6 +21,7 @@ import {
   httpEvidence,
   loadEvidenceJsonl,
   makeEvidence,
+  stableStringify,
   verifyEvidence,
 } from "../lib/deployment_lab/evidence.ts";
 import {
@@ -37,11 +38,13 @@ import {
 import {
   AUDIT_MANIFEST_KEY,
   DEPLOYMENT_MANIFEST_KEY,
+  writeCasManifest,
   EVIDENCE_MANIFEST_KEY,
   STATE_MANIFEST_KEY,
   DeploymentLabR2Store,
 } from "../lib/deployment_lab/r2_store.ts";
 import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
 import {
   FIXTURE_NOW,
   FRESH_AT,
@@ -593,7 +596,7 @@ describe("replay and audit", () => {
     expect(client.objects.size).toBe(0);
   });
 
-  test("R2 stores content-addressed evidence and an audit manifest", async () => {
+  test("R2 stores content-addressed evidence and chunked audit generations", async () => {
     const client = new FakeDeploymentLabR2Client();
     const store = new DeploymentLabR2Store(client);
     const recorded = await store.recordEvidence(baselineEvidence());
@@ -609,12 +612,73 @@ describe("replay and audit", () => {
     const manifest: unknown = JSON.parse(
       new TextDecoder().decode(manifestRaw.body),
     );
-    if (!isRecord(manifest) || !Array.isArray(manifest["rows"])) {
+    if (!isRecord(manifest) || !Array.isArray(manifest["generations"])) {
       throw new Error("audit manifest malformed");
     }
-    const row = manifest["rows"][0];
+    expect(manifest["rows"]).toBeUndefined();
+    expect(typeof manifest["latestChunkKey"]).toBe("string");
+    expect(manifestRaw.metadata?.["write-id"]).toBeTruthy();
+    expect(manifestRaw.metadata?.["sha256"]).toMatch(/^[a-f0-9]{64}$/);
+    expect(manifest["generations"]).toHaveLength(1);
+    const chunkRaw = client.objects.get(String(manifest["latestChunkKey"]));
+    if (chunkRaw === undefined) throw new Error("audit chunk missing");
+    const chunk: unknown = JSON.parse(new TextDecoder().decode(chunkRaw.body));
+    if (!isRecord(chunk) || !Array.isArray(chunk["rows"])) {
+      throw new Error("audit chunk malformed");
+    }
+    const row = chunk["rows"][0];
     if (!isRecord(row)) throw new Error("audit row malformed");
     expect(row["evaluationHash"]).toBe(evaluation.evaluationHash);
+    const generation = manifest["generations"][0];
+    if (!isRecord(generation)) throw new Error("generation pointer missing");
+    expect(client.objects.has(String(generation["generationKey"]))).toBe(true);
+  });
+
+  test("audit latest ring is bounded by the compiled token", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const store = new DeploymentLabR2Store(client);
+    const evaluation = evaluateFixture(baselineEvidence());
+    for (
+      let index = 0;
+      index < DEPLOYMENT_LAB_THRESHOLDS.auditManifestMaxGenerations + 2;
+      index += 1
+    ) {
+      await store.appendAudit(auditRow(evaluation), evaluation.evaluationHash);
+    }
+    const raw = client.objects.get(AUDIT_MANIFEST_KEY);
+    if (raw === undefined) throw new Error("audit manifest missing");
+    const manifest: unknown = JSON.parse(new TextDecoder().decode(raw.body));
+    if (!isRecord(manifest) || !Array.isArray(manifest["generations"])) {
+      throw new Error("audit manifest malformed");
+    }
+    expect(manifest["generations"]).toHaveLength(
+      DEPLOYMENT_LAB_THRESHOLDS.auditManifestMaxGenerations,
+    );
+    expect(manifest["latestChunkKey"]).toBe(
+      (manifest["generations"].at(-1) as { chunkKey?: string }).chunkKey,
+    );
+  });
+
+  test("412 reconciliation succeeds only for the matching write id and digest", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const key = "manifests/deployment-lab-test/latest";
+    const body = stableStringify({ schemaVersion: 1, value: "same" });
+    const first = await writeCasManifest(client, key, body, null);
+    expect(first.idempotent).toBe(false);
+    const retry = await writeCasManifest(client, key, body, null);
+    expect(retry.idempotent).toBe(true);
+    const attempts = client.puts.length;
+    const mismatch = await writeCasManifest(
+      client,
+      key,
+      stableStringify({ schemaVersion: 1, value: "different" }),
+      null,
+    ).catch((error: unknown) => error);
+    expect(mismatch).toBeInstanceOf(Error);
+    if (mismatch instanceof Error) {
+      expect(mismatch.message).toContain("ERR_R2_MANIFEST_CAS_REJECTED");
+    }
+    expect(client.puts.length - attempts).toBe(1);
   });
 
   test("all CAS pointer keys use the canonical manifests/<sink>/latest prefix", () => {

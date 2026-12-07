@@ -64,6 +64,9 @@ export type TokensDeploymentLabToml = {
   readonly edge_cache_max_age_seconds: number;
   readonly live_watermark_max_age_ms: number;
   readonly lease_ttl_ms: number;
+  readonly audit_manifest_max_generations: number;
+  readonly telegram_alert_timeout_ms: number;
+  readonly r2_smoke_timeout_ms: number;
 };
 
 export type TokensMotionToml = {
@@ -547,6 +550,21 @@ function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
       "deployment_lab",
     ),
     lease_ttl_ms: reqPositiveInt(raw, "lease_ttl_ms", "deployment_lab"),
+    audit_manifest_max_generations: reqPositiveInt(
+      raw,
+      "audit_manifest_max_generations",
+      "deployment_lab",
+    ),
+    telegram_alert_timeout_ms: reqPositiveInt(
+      raw,
+      "telegram_alert_timeout_ms",
+      "deployment_lab",
+    ),
+    r2_smoke_timeout_ms: reqPositiveInt(
+      raw,
+      "r2_smoke_timeout_ms",
+      "deployment_lab",
+    ),
   };
 }
 

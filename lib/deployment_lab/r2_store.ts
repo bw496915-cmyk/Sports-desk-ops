@@ -31,7 +31,9 @@ import {
   R2_BUCKET,
   type CasR2ClientLike,
 } from "../r2_manifest_cas.ts";
+import { R2ManifestCasError } from "../r2_manifest_cas.ts";
 import { R2PreconditionFailedError } from "../r2_s3_client.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;
@@ -95,12 +97,16 @@ const stateManifestSchema = z
 
 export type StateManifest = z.infer<typeof stateManifestSchema>;
 
-const auditRefSchema = z
+const auditGenerationPointerSchema = z
   .object({
-    evaluationHash: z.string().regex(/^[a-f0-9]{64}$/),
-    objectHash: z.string().regex(/^[a-f0-9]{64}$/),
-    key: z.string().min(1),
-    appendedAt: z.string().min(1),
+    generationU32: z.number().int().positive(),
+    merkle16: z.string().regex(/^[a-f0-9]{16}$/),
+    chunkKey: z.string().min(1),
+    chunkSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    generationKey: z.string().min(1),
+    parentGenerationU32: z.number().int().positive().nullable(),
+    parentGenerationKey: z.string().nullable(),
+    recordedAtEpochMs: z.number().int().positive(),
   })
   .strict();
 
@@ -112,7 +118,13 @@ const auditManifestSchema = z
     generationU32: z.number().int().positive(),
     previousEtag: z.string().nullable(),
     r2GenerationKey: z.string().min(1),
-    rows: z.array(auditRefSchema),
+    merkle16: z.string().regex(/^[a-f0-9]{16}$/),
+    latestChunkKey: z.string().min(1),
+    latestChunkSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    latestGenerationKey: z.string().min(1),
+    generations: z
+      .array(auditGenerationPointerSchema)
+      .max(DEPLOYMENT_LAB_THRESHOLDS.auditManifestMaxGenerations),
   })
   .strict();
 
@@ -201,6 +213,71 @@ function assertContentKey(
   }
 }
 
+export async function isIdempotentCasWrite(
+  client: CasR2ClientLike,
+  key: string,
+  writeId: string,
+  sha256: string,
+): Promise<boolean> {
+  try {
+    const metadata = await client.getMetadata?.(key);
+    return (
+      metadata?.["write-id"] === writeId && metadata?.["sha256"] === sha256
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function writeCasManifest(
+  client: CasR2ClientLike,
+  key: string,
+  body: string,
+  previousEtag: string | null,
+): Promise<{ readonly etag: string | null; readonly idempotent: boolean }> {
+  const sha256 = sha256Hex(body);
+  const writeId = sha256Hex(`deployment-lab:${key}:${sha256}`);
+  const metadata = { "write-id": writeId, sha256 };
+  try {
+    await client.writeWithMetadata(key, body, {
+      type: "application/json",
+      retry: 0,
+      metadata,
+      ...(previousEtag === null
+        ? { ifNoneMatch: "*" }
+        : { ifMatch: previousEtag }),
+    });
+  } catch (error) {
+    const status =
+      typeof error === "object" && error !== null && "status" in error
+        ? (error as { readonly status?: unknown }).status
+        : undefined;
+    if (
+      error instanceof R2PreconditionFailedError ||
+      status === 412 ||
+      (error instanceof Error && /\b412\b|precondition/i.test(error.message))
+    ) {
+      if (await isIdempotentCasWrite(client, key, writeId, sha256)) {
+        return {
+          etag: normalizeStrongETag(await client.headEtag(key)),
+          idempotent: true,
+        };
+      }
+      throw new R2ManifestCasError(
+        "ERR_R2_MANIFEST_CAS_REJECTED",
+        `ERR_R2_MANIFEST_CAS_REJECTED: HTTP 412 promoting ${key} (zero rebases)`,
+        74,
+        error,
+      );
+    }
+    throw error;
+  }
+  return {
+    etag: normalizeStrongETag(await client.headEtag(key)),
+    idempotent: false,
+  };
+}
+
 export class DeploymentLabR2Store {
   constructor(private readonly client: CasR2ClientLike) {}
 
@@ -271,6 +348,26 @@ export class DeploymentLabR2Store {
     return { key, hash };
   }
 
+  private async putChunk(
+    sha256: string,
+    body: string,
+  ): Promise<{ readonly key: string; readonly sha256: string }> {
+    const key = `chunks/${sha256}.bin`;
+    if (normalizeStrongETag(await this.client.headEtag(key)) !== null) {
+      return { key, sha256 };
+    }
+    try {
+      await this.client.writeWithMetadata(key, body, {
+        type: "application/octet-stream",
+        ifNoneMatch: "*",
+        retry: 0,
+      });
+    } catch (error) {
+      if (!(error instanceof R2PreconditionFailedError)) throw error;
+    }
+    return { key, sha256 };
+  }
+
   private async promote(
     sinkId: string,
     manifestKey: string,
@@ -291,21 +388,49 @@ export class DeploymentLabR2Store {
     const merkleRootSha256 = sha256Hex(stableStringify(base));
     const r2GenerationKey = `generations/${sinkId}/gen-${generationU32}-${merkleRootSha256.slice(0, 16)}`;
     const manifest = { ...base, r2GenerationKey };
-    const result = await promoteCanonicalManifestWithCas({
-      client: this.client,
-      sinkId,
-      manifestKey,
-      prevETag: previousEtag,
-      nextGenerationU32: generationU32,
-      merkleRootSha256,
-      manifest,
-      unresolvedGapCents: "0",
-    });
-    return {
-      etag: result.newETag,
-      generationU32,
-      r2GenerationKey,
-    };
+    const manifestSha256 = sha256Hex(JSON.stringify(manifest));
+    const writeId = sha256Hex(
+      `deployment-lab:${sinkId}:${manifestKey}:${manifestSha256}`,
+    );
+    try {
+      const result = await promoteCanonicalManifestWithCas({
+        client: this.client,
+        sinkId,
+        manifestKey,
+        prevETag: previousEtag,
+        nextGenerationU32: generationU32,
+        merkleRootSha256,
+        manifest,
+        unresolvedGapCents: "0",
+        metadata: { "write-id": writeId, sha256: manifestSha256 },
+      });
+      return {
+        etag: result.newETag,
+        generationU32,
+        r2GenerationKey,
+      };
+    } catch (error) {
+      if (
+        error instanceof R2ManifestCasError &&
+        error.code === "ERR_R2_MANIFEST_CAS_REJECTED"
+      ) {
+        if (
+          await isIdempotentCasWrite(
+            this.client,
+            manifestKey,
+            writeId,
+            manifestSha256,
+          )
+        ) {
+          return {
+            etag: normalizeStrongETag(await this.client.headEtag(manifestKey)),
+            generationU32,
+            r2GenerationKey,
+          };
+        }
+      }
+      throw error;
+    }
   }
 
   private assertNoUnredactedSecrets(row: RawEvidence): void {
@@ -464,38 +589,78 @@ export class DeploymentLabR2Store {
     readonly generationU32: number;
     readonly r2GenerationKey: string;
   }> {
-    const appendedAt = new Date().toISOString();
-    const body = stableStringify({ schemaVersion: 1, appendedAt, row });
-    const content = await this.putContent("audit", body);
+    const nowMs = WallClock.nowMs();
+    const appendedAt = new Date(nowMs).toISOString();
+    const chunkBody = stableStringify({
+      schemaVersion: 1,
+      kind: "audit-chunk",
+      appendedAt,
+      evaluationHash,
+      rows: [row],
+    });
+    const chunkSha256 = sha256Hex(chunkBody);
+    const chunk = await this.putChunk(chunkSha256, chunkBody);
     const current = await this.readManifest(
       AUDIT_MANIFEST_KEY,
       auditManifestSchema,
     );
-    const priorRows = current?.payload.rows ?? [];
-    const result = await this.promote(
-      "deployment-lab-audit",
-      AUDIT_MANIFEST_KEY,
+    const generationU32 = Math.max(
+      1,
+      (current?.payload.generationU32 ?? 0) + 1,
+    );
+    const merkle16 = chunkSha256.slice(0, 16);
+    const generationKey = `generations/deployment-lab/gen-${generationU32}-${merkle16}`;
+    const descriptor = stableStringify({
+      schemaVersion: 1,
+      generationU32,
+      merkle16,
+      chunkKey: chunk.key,
+      chunkSha256,
+      generationKey,
+      parentGenerationU32: current?.payload.generationU32 ?? null,
+      parentGenerationKey: current?.payload.latestGenerationKey ?? null,
+      recordedAtEpochMs: nowMs,
+    });
+    await this.client.write(generationKey, descriptor, {
+      type: "application/json",
+    });
+    const pointers = [
+      ...(current?.payload.generations ?? []),
       {
-        schemaVersion: 1,
-        kind: "audit",
-        updatedAt: appendedAt,
-        rows: [
-          ...priorRows,
-          {
-            evaluationHash,
-            objectHash: content.hash,
-            key: content.key,
-            appendedAt,
-          },
-        ],
+        generationU32,
+        merkle16,
+        chunkKey: chunk.key,
+        chunkSha256,
+        generationKey,
+        parentGenerationU32: current?.payload.generationU32 ?? null,
+        parentGenerationKey: current?.payload.latestGenerationKey ?? null,
+        recordedAtEpochMs: nowMs,
       },
-      current,
+    ].slice(-DEPLOYMENT_LAB_THRESHOLDS.auditManifestMaxGenerations);
+    const latest = stableStringify({
+      schemaVersion: 1,
+      kind: "audit",
+      updatedAt: appendedAt,
+      generationU32,
+      previousEtag: current?.etag ?? null,
+      r2GenerationKey: generationKey,
+      merkle16,
+      latestChunkKey: chunk.key,
+      latestChunkSha256: chunkSha256,
+      latestGenerationKey: generationKey,
+      generations: pointers,
+    });
+    const result = await writeCasManifest(
+      this.client,
+      AUDIT_MANIFEST_KEY,
+      latest,
+      current?.etag ?? null,
     );
     return {
       manifestKey: AUDIT_MANIFEST_KEY,
       etag: result.etag,
-      generationU32: result.generationU32,
-      r2GenerationKey: result.r2GenerationKey,
+      generationU32,
+      r2GenerationKey: generationKey,
     };
   }
 
@@ -561,6 +726,7 @@ export class DeploymentLabR2Store {
     readonly etag: string | null;
     readonly generationU32: number;
     readonly r2GenerationKey: string;
+    readonly overrideId: string;
   }> {
     const overrideId = crypto.randomUUID();
     const overriddenAtEpochMs =
@@ -603,7 +769,7 @@ export class DeploymentLabR2Store {
       },
       current,
     );
-    return { ...result, manifestKey: OVERRIDE_MANIFEST_KEY };
+    return { ...result, manifestKey: OVERRIDE_MANIFEST_KEY, overrideId };
   }
 
   async persistDeploymentManifest(

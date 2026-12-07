@@ -7,7 +7,7 @@
  *   bun scripts/deployment_lab.ts matrix [--json]
  *   bun scripts/deployment_lab.ts questions [--json]
  *   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
- *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit]
+ *   bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert]
  *   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
  *   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
  *   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -26,6 +26,7 @@ import {
 } from "../lib/deployment_lab/contracts.ts";
 import { issueDeployLease } from "../lib/deployment_lab/deploy_lease.ts";
 import { DeploymentLabFault } from "../lib/deployment_lab/errors.ts";
+import { notifyTransition } from "../lib/deployment_lab/alerts.ts";
 import {
   collectLiveEvidence,
   sha256Hex,
@@ -51,7 +52,7 @@ Usage:
   bun scripts/deployment_lab.ts matrix [--json]
   bun scripts/deployment_lab.ts questions [--json]
   bun scripts/deployment_lab.ts record [--repo DIR] [--daemon ORIGIN] [--rex-endpoint ENDPOINT] [--json]
-  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit]
+  bun scripts/deployment_lab.ts evaluate --manifest KEY --at ISO [--json] [--explain] [--issue-lease --target-sha SHA] [--fail-on-blocked] [--no-state] [--no-audit] [--no-alert]
   bun scripts/deployment_lab.ts evaluate --fixture FILE --at ISO [--json] [--explain] [--fail-on-blocked]
   bun scripts/deployment_lab.ts replay --manifest KEY --at ISO [--expect HASH]
   bun scripts/deployment_lab.ts replay --fixture FILE --at ISO [--expect HASH]
@@ -184,11 +185,13 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
   let evaluation;
   let liveStore: DeploymentLabR2Store | null = null;
   let liveEvidenceManifestHash: string | null = null;
+  let liveGeneration = 0;
   if (manifestKey !== undefined) {
     const store = DeploymentLabR2Store.fromEnv();
     liveStore = store;
     const evidence = await store.loadEvidence(manifestKey);
     liveEvidenceManifestHash = sha256Hex(stableStringify(evidence.manifest));
+    liveGeneration = evidence.manifest.generationU32;
     const loadedState = has(args, "--no-state")
       ? null
       : await loadLiveState(store);
@@ -198,10 +201,29 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
       now,
       ...(previous === undefined ? {} : { previous }),
     });
+    let alerts = loadedState?.state.alerts;
+    if (!has(args, "--no-alert")) {
+      const alert = await notifyTransition({
+        previous: loadedState?.state,
+        evaluation,
+        evidenceManifestHash: liveEvidenceManifestHash,
+        generation: liveGeneration,
+        ...(alerts?.lastKey === undefined ? {} : { priorKey: alerts.lastKey }),
+        env: Bun.env,
+      });
+      if (alert.ok && alert.key !== undefined) {
+        alerts = {
+          lastKey: alert.key,
+          lastSentAt: new Date(now.getTime()).toISOString(),
+        };
+      } else if (!alert.ok && alert.code !== undefined) {
+        console.error(`deployment-lab alert: ${alert.code}`);
+      }
+    }
     if (!has(args, "--no-state")) {
       await persistLiveState(
         store,
-        stateFromEvaluation(evaluation),
+        stateFromEvaluation(evaluation, alerts),
         loadedState?.etag ?? null,
       );
     }

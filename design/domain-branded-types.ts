@@ -676,6 +676,9 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   edgeCacheMaxAgeSeconds: 60,
   liveWatermarkMaxAgeMs: 1800000,
   leaseTtlMs: 120000,
+  auditManifestMaxGenerations: 8,
+  telegramAlertTimeoutMs: 5000,
+  r2SmokeTimeoutMs: 15000,
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {

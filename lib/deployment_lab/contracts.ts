@@ -156,6 +156,13 @@ export const evaluationStateSchema = z
         data: persistedTierStateSchema,
       })
       .strict(),
+    alerts: z
+      .object({
+        lastKey: z.string().nullable().optional(),
+        lastSentAt: isoTimestamp.nullable().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

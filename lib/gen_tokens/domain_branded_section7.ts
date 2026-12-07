@@ -74,6 +74,9 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   edgeCacheMaxAgeSeconds: ${deploymentLab?.edge_cache_max_age_seconds ?? 60},
   liveWatermarkMaxAgeMs: ${deploymentLab?.live_watermark_max_age_ms ?? 1800000},
   leaseTtlMs: ${deploymentLab?.lease_ttl_ms ?? 120000},
+  auditManifestMaxGenerations: ${deploymentLab?.audit_manifest_max_generations ?? 8},
+  telegramAlertTimeoutMs: ${deploymentLab?.telegram_alert_timeout_ms ?? 5000},
+  r2SmokeTimeoutMs: ${deploymentLab?.r2_smoke_timeout_ms ?? 15000},
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {

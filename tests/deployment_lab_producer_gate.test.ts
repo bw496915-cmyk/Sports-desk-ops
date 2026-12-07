@@ -260,6 +260,7 @@ describe("override audit", () => {
   test("writes an immutable override record with actor", async () => {
     const client = new FakeDeploymentLabR2Client();
     const r2 = store(client);
+    let notified = "";
     const result = await enforceDeployGate({
       store: r2,
       secret: "",
@@ -267,8 +268,14 @@ describe("override audit", () => {
       actor: "operator-test",
       overrideReason: "OPS-123",
       nowMs: NOW.getTime(),
+      overrideNotifier: async ({ overrideId, record }) => {
+        notified = `${overrideId}:${record.reason}`;
+        return { ok: true };
+      },
     });
     expect(result.mode).toBe("override");
+    expect(result.mode === "override" ? result.overrideId : "").toBeTruthy();
+    expect(notified).toContain("OPS-123");
     expect(client.objects.has(OVERRIDE_MANIFEST_KEY)).toBe(true);
     const manifest = JSON.parse(
       new TextDecoder().decode(client.objects.get(OVERRIDE_MANIFEST_KEY)?.body),
@@ -283,6 +290,27 @@ describe("override audit", () => {
       expect(recordText).toContain("operator-test");
       expect(recordText).toContain("OPS-123");
     }
+  });
+
+  test("a Telegram failure does not abort an already-audited override", async () => {
+    const client = new FakeDeploymentLabR2Client();
+    const result = await enforceDeployGate({
+      store: store(client),
+      secret: "",
+      currentHeadSha: HEAD,
+      actor: "operator-test",
+      overrideReason: "OPS-456",
+      nowMs: NOW.getTime(),
+      overrideNotifier: async () => ({
+        ok: false,
+        code: "ERR_TELEGRAM_TIMEOUT",
+      }),
+    });
+    expect(result.mode).toBe("override");
+    if (result.mode === "override") {
+      expect(result.alertError?.code).toBe("ERR_TELEGRAM_TIMEOUT");
+    }
+    expect(client.objects.has(OVERRIDE_MANIFEST_KEY)).toBe(true);
   });
 
   test("fails closed when the override audit write fails", async () => {
