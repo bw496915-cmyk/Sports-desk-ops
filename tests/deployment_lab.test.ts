@@ -21,6 +21,7 @@ import {
   httpEvidence,
   loadEvidenceJsonl,
   makeEvidence,
+  sha256Hex,
   stableStringify,
   verifyEvidence,
 } from "../lib/deployment_lab/evidence.ts";
@@ -39,11 +40,13 @@ import {
   AUDIT_MANIFEST_KEY,
   DEPLOYMENT_MANIFEST_KEY,
   writeCasManifest,
+  writeContentAddressedChunk,
   EVIDENCE_MANIFEST_KEY,
   STATE_MANIFEST_KEY,
   DeploymentLabR2Store,
 } from "../lib/deployment_lab/r2_store.ts";
 import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
+import { R2PreconditionFailedError, R2S3Client } from "../lib/r2_s3_client.ts";
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
 import {
   FIXTURE_NOW,
@@ -659,14 +662,75 @@ describe("replay and audit", () => {
     );
   });
 
+  test("duplicate content-addressed chunk upload is idempotent and verified", async () => {
+    const body = stableStringify({ schemaVersion: 1, chunk: "same" });
+    const hash = sha256Hex(body);
+    const client = new FakeDeploymentLabR2Client();
+    const first = await writeContentAddressedChunk(client, hash, body);
+    const second = await writeContentAddressedChunk(client, hash, body);
+    expect(second.key).toBe(first.key);
+    expect(client.objects.get(`chunks/${hash}.bin`)).toBeTruthy();
+
+    class RacingChunkClient extends FakeDeploymentLabR2Client {
+      constructor() {
+        super();
+        this.putRaw(`chunks/${hash}.bin`, body);
+      }
+      override async headEtag(): Promise<string | null> {
+        return null;
+      }
+      override async writeWithMetadata(): Promise<number> {
+        throw new R2PreconditionFailedError(`chunks/${hash}.bin`);
+      }
+    }
+    await expect(
+      writeContentAddressedChunk(new RacingChunkClient(), hash, body),
+    ).resolves.toEqual({ key: `chunks/${hash}.bin`, sha256: hash });
+
+    const corrupt = new FakeDeploymentLabR2Client();
+    corrupt.putRaw(`chunks/${hash}.bin`, "not-the-same-bytes");
+    await expect(
+      writeContentAddressedChunk(corrupt, hash, body),
+    ).rejects.toThrow("ERR_DEPLOYMENT_LAB_CHUNK_HASH");
+  });
+
+  test("R2 metadata reader lowercases x-amz-meta headers", async () => {
+    const client = R2S3Client.fromOptions({
+      bucket: "test-bucket",
+      endpoint: "https://account.r2.cloudflarestorage.com",
+      publicBase: "https://public.example",
+      accessKeyId: "access",
+      secretAccessKey: "secret",
+    });
+    const fetchImpl = Object.assign(
+      async () =>
+        new Response(null, {
+          status: 200,
+          headers: new Headers({
+            "X-Amz-Meta-Write-Id": "write-123",
+            "X-Amz-Meta-Sha256": "a".repeat(64),
+          }),
+        }),
+      { preconnect: fetch.preconnect },
+    );
+    const metadata = await client.getMetadata("manifests/x/latest", {
+      fetchImpl,
+    });
+    expect(metadata?.["write-id"]).toBe("write-123");
+    expect(metadata?.["sha256"]).toBe("a".repeat(64));
+  });
+
   test("412 reconciliation succeeds only for the matching write id and digest", async () => {
     const client = new FakeDeploymentLabR2Client();
     const key = "manifests/deployment-lab-test/latest";
     const body = stableStringify({ schemaVersion: 1, value: "same" });
     const first = await writeCasManifest(client, key, body, null);
     expect(first.idempotent).toBe(false);
+    const writeId = client.objects.get(key)?.metadata?.["write-id"];
+    expect(writeId).toBeTruthy();
     const retry = await writeCasManifest(client, key, body, null);
     expect(retry.idempotent).toBe(true);
+    expect(client.objects.get(key)?.metadata?.["write-id"]).toBe(writeId);
     const attempts = client.puts.length;
     const mismatch = await writeCasManifest(
       client,

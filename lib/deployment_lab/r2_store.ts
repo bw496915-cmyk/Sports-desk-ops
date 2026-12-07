@@ -278,6 +278,39 @@ export async function writeCasManifest(
   };
 }
 
+export async function writeContentAddressedChunk(
+  client: CasR2ClientLike,
+  sha256: string,
+  body: string,
+): Promise<{ readonly key: string; readonly sha256: string }> {
+  if (!/^[a-f0-9]{64}$/.test(sha256)) {
+    throw new Error("ERR_DEPLOYMENT_LAB_INVALID_CHUNK_HASH");
+  }
+  const key = `chunks/${sha256}.bin`;
+  const verifyExisting = async (): Promise<void> => {
+    const bytes = await client.file(key).bytes();
+    const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    if (actual !== sha256) {
+      throw new Error(`ERR_DEPLOYMENT_LAB_CHUNK_HASH: ${key}`);
+    }
+  };
+  if (normalizeStrongETag(await client.headEtag(key)) !== null) {
+    await verifyExisting();
+    return { key, sha256 };
+  }
+  try {
+    await client.writeWithMetadata(key, body, {
+      type: "application/octet-stream",
+      ifNoneMatch: "*",
+      retry: 0,
+    });
+  } catch (error) {
+    if (!(error instanceof R2PreconditionFailedError)) throw error;
+    await verifyExisting();
+  }
+  return { key, sha256 };
+}
+
 export class DeploymentLabR2Store {
   constructor(private readonly client: CasR2ClientLike) {}
 
@@ -352,20 +385,7 @@ export class DeploymentLabR2Store {
     sha256: string,
     body: string,
   ): Promise<{ readonly key: string; readonly sha256: string }> {
-    const key = `chunks/${sha256}.bin`;
-    if (normalizeStrongETag(await this.client.headEtag(key)) !== null) {
-      return { key, sha256 };
-    }
-    try {
-      await this.client.writeWithMetadata(key, body, {
-        type: "application/octet-stream",
-        ifNoneMatch: "*",
-        retry: 0,
-      });
-    } catch (error) {
-      if (!(error instanceof R2PreconditionFailedError)) throw error;
-    }
-    return { key, sha256 };
+    return writeContentAddressedChunk(this.client, sha256, body);
   }
 
   private async promote(

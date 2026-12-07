@@ -211,11 +211,11 @@ monitor.
 | Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **40 pass, 0 fail**.
+`bun test tests/deployment_lab.test.ts` → **42 pass, 0 fail**.
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
-`bun test tests/deployment_lab_alerts.test.ts` → **8 pass, 0 fail**.
+`bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite: **67 pass, 1 skip, 0 fail**.
+Total deployment-lab suite: **71 pass, 1 skip, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and

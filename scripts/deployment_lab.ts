@@ -26,7 +26,10 @@ import {
 } from "../lib/deployment_lab/contracts.ts";
 import { issueDeployLease } from "../lib/deployment_lab/deploy_lease.ts";
 import { DeploymentLabFault } from "../lib/deployment_lab/errors.ts";
-import { notifyTransition } from "../lib/deployment_lab/alerts.ts";
+import {
+  mergeAlertState,
+  notifyTransition,
+} from "../lib/deployment_lab/alerts.ts";
 import {
   collectLiveEvidence,
   sha256Hex,
@@ -211,12 +214,12 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
         ...(alerts?.lastKey === undefined ? {} : { priorKey: alerts.lastKey }),
         env: Bun.env,
       });
-      if (alert.ok && alert.key !== undefined) {
-        alerts = {
-          lastKey: alert.key,
-          lastSentAt: new Date(now.getTime()).toISOString(),
-        };
-      } else if (!alert.ok && alert.code !== undefined) {
+      alerts = mergeAlertState(
+        alerts,
+        alert,
+        new Date(now.getTime()).toISOString(),
+      );
+      if (!alert.ok && alert.code !== undefined) {
         console.error(`deployment-lab alert: ${alert.code}`);
       }
     }

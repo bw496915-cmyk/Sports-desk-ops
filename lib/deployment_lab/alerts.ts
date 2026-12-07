@@ -177,6 +177,15 @@ export async function sendTelegramMessage(
   }
 }
 
+export function mergeAlertState(
+  previous: EvaluationState["alerts"],
+  result: AlertResult,
+  sentAt: string,
+): EvaluationState["alerts"] | undefined {
+  if (!result.ok || result.key === undefined) return previous;
+  return { lastKey: result.key, lastSentAt: sentAt };
+}
+
 export interface TransitionAlertOptions {
   readonly previous: EvaluationState | undefined;
   readonly evaluation: Evaluation;
