@@ -24,10 +24,20 @@ import { stableStringify } from "./canonical_json.ts";
 import { sha256Hex } from "./evidence.ts";
 import { WallClock } from "./wall_clock.ts";
 
-export const PROBE_SURFACES = ["worker", "durable-object", "daemon"] as const;
+export const PROBE_SURFACES = [
+  "worker",
+  "durable-object",
+  "daemon",
+  "pages",
+] as const;
 export type ProbeSurface = (typeof PROBE_SURFACES)[number];
 
-export const ROW_SCOPES = ["live-bets", "open-wagers", "events"] as const;
+export const ROW_SCOPES = [
+  "live-bets",
+  "open-wagers",
+  "events",
+  "pages-bundle",
+] as const;
 export type RowScope = (typeof ROW_SCOPES)[number];
 
 export const KEY_ROLES = ["probe", "release-attestation"] as const;
@@ -58,6 +68,8 @@ export const signedProbeProofSchema = z
   .object({
     payload: probeProofPayloadSchema,
     signatureB64Url: z.string().min(1),
+    // Pages embeds the release-signed BuildAttestation; Bun/Worker proofs omit it.
+    attestation: z.unknown().optional(),
   })
   .strict();
 
