@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../lib/deployment_lab/thresholds.ts";
 import {
   NonceReplayCache,
   createProbeNonceHex,

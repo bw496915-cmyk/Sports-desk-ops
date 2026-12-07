@@ -14,7 +14,7 @@ import {
 import { z } from "zod";
 import type { ProofKeyId } from "./ids.ts";
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import type { TriVal, LeafVerification } from "./witness.ts";
 import {
   canonicalAttestationPayload,

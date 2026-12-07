@@ -4,7 +4,7 @@
  * override deploys. The bot token is never placed in a message, error or cause.
  */
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import type {
   Evaluation,
   EvaluationState,

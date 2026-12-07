@@ -35,7 +35,7 @@ import {
 } from "../r2_manifest_cas.ts";
 import { R2ManifestCasError } from "../r2_manifest_cas.ts";
 import { R2PreconditionFailedError } from "../r2_s3_client.ts";
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export const DEPLOYMENT_LAB_PREFIX = "deployment-lab" as const;

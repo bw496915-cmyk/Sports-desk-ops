@@ -4,7 +4,7 @@
  * cloudflare:workers so it can be unit-tested under Bun.
  */
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../../../lib/deployment_lab/thresholds.ts";
 import type { NonceLedgerInput } from "../../../lib/deployment_lab/proof_nonce_ledger.ts";
 
 const SURFACES = new Set(["worker", "durable-object", "daemon", "pages"]);

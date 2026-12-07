@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import type { Evaluation, RawEvidence } from "./contracts.ts";
 import type { DeploymentLabTraceId } from "./ids.ts";
 import {

@@ -26,26 +26,6 @@ min_adjacent_channel_delta_e00_milli = 10000 # 10.00 CIEDE2000 between adjacent 
 # ------------------------------------------------------------------------------
 # Zero-Float Layout, Focus Geometry & Coalesce Timing Constants (Integer px / ms)
 # ------------------------------------------------------------------------------
-[deployment_lab]
-# Decision/recovery thresholds compiled into design/domain-branded-types.ts.
-recovery_min_spacing_ms = 30000
-flap_window_ms = 900000
-flap_limit = 3
-clock_skew_tolerance_ms = 30000
-edge_cache_max_age_seconds = 60
-live_watermark_max_age_ms = 1800000
-lease_ttl_ms = 120000
-audit_manifest_max_generations = 8
-telegram_alert_timeout_ms = 5000
-r2_smoke_timeout_ms = 15000
-probe_nonce_ttl_ms = 30000
-probe_nonce_cache_max_entries = 4096
-probe_max_clock_skew_ms = 2000
-probe_watermark_max_age_ms = 1800000
-probe_pages_max_age_ms = 7776000000
-probe_proof_timeout_ms = 5000
-probe_proof_max_body_bytes = 4096
-
 [layout]
 grid_unit_px = 4
 card_padding_px = 12

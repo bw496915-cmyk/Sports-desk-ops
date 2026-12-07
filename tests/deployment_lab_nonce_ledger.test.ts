@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../lib/deployment_lab/thresholds.ts";
 
 import {
   HttpNonceLedgerClient,

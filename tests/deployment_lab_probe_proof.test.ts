@@ -23,7 +23,7 @@ import type {
   NonceLedgerConsumer,
   NonceLedgerDecision,
 } from "../lib/deployment_lab/proof_nonce_ledger.ts";
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../lib/deployment_lab/thresholds.ts";
 
 const NOW = 1_800_000_000_000;
 const ARTIFACT = "a".repeat(64);

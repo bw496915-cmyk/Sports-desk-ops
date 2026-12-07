@@ -47,7 +47,7 @@ import {
 } from "../lib/deployment_lab/r2_store.ts";
 import { FakeDeploymentLabR2Client } from "./support/deployment_lab_r2_fake.ts";
 import { R2PreconditionFailedError, R2S3Client } from "../lib/r2_s3_client.ts";
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../lib/deployment_lab/thresholds.ts";
 import {
   FIXTURE_NOW,
   FRESH_AT,

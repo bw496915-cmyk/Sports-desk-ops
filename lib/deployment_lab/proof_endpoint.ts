@@ -4,7 +4,7 @@
  * Method, auth, body-size, challenge and signer failures are fail-closed.
  */
 
-import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
+import { DEPLOYMENT_LAB_THRESHOLDS } from "./thresholds.ts";
 import { DeploymentLabFault, type DeploymentLabFaultCode } from "./errors.ts";
 import type { ProofKeyId, ProofReleaseId } from "./ids.ts";
 import type {
