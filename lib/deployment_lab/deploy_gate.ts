@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 
 import type { DeployLease } from "./contracts.ts";
+import type { DeploymentLabLeaseId, DeploymentLabOverrideId } from "./ids.ts";
 import {
   notifyOverride,
   type AlertResult,
@@ -58,12 +59,12 @@ export interface DeployGateOptions {
   readonly secret: string;
   readonly currentHeadSha: string;
   readonly actor: string;
-  readonly leaseId?: string;
+  readonly leaseId?: DeploymentLabLeaseId;
   readonly overrideReason?: string;
   readonly nowMs?: number;
   readonly env?: TelegramEnv;
   readonly overrideNotifier?: (options: {
-    readonly overrideId: string;
+    readonly overrideId: DeploymentLabOverrideId;
     readonly record: OverrideRecord;
   }) => Promise<AlertResult>;
 }
@@ -73,7 +74,7 @@ export type DeployGateResult =
   | {
       readonly mode: "override";
       readonly record: OverrideRecord;
-      readonly overrideId: string;
+      readonly overrideId: DeploymentLabOverrideId;
       readonly alertError?: AlertResult;
     };
 
@@ -114,7 +115,7 @@ export async function enforceDeployGate(
     const notifier =
       options.overrideNotifier ??
       ((input: {
-        readonly overrideId: string;
+        readonly overrideId: DeploymentLabOverrideId;
         readonly record: OverrideRecord;
       }) =>
         notifyOverride({

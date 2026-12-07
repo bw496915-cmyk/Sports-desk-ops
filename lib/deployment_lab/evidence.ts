@@ -7,6 +7,8 @@
 
 import { resolve4, resolveCname } from "node:dns/promises";
 
+import { LoopbackAddress } from "../loopback.ts";
+import { isRecord, sha256Hex } from "../shared_primitives.ts";
 import { stableStringify } from "./canonical_json.ts";
 import {
   rawEvidenceSchema,
@@ -20,15 +22,8 @@ export class EvidenceIntegrityError extends Error {
   override name = "EvidenceIntegrityError";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
+export { sha256Hex } from "../shared_primitives.ts";
 export { stableStringify } from "./canonical_json.ts";
-
-export function sha256Hex(value: string): string {
-  return new Bun.CryptoHasher("sha256").update(value).digest("hex");
-}
 
 export function evidenceHash(input: {
   readonly payload: unknown;
@@ -129,6 +124,7 @@ export function sanitizeHttpUrl(raw: string): string {
     }
     return url.toString();
   } catch {
+    // ignore: malformed URL string falls back to regex redaction
     return raw.replace(
       /([?&](?:[^=&]*(?:token|secret|signature|sig|credential|password|auth)[^=&]*)=)[^&]*/gi,
       "$1REDACTED",
@@ -241,7 +237,7 @@ export function daemonEvidence(
     collectedAt,
     provenance: {
       adapter: "daemon-health-http",
-      url: "http://127.0.0.1:4020/health",
+      url: `${LoopbackAddress.httpOrigin(4020)}/health`,
       httpStatus,
       headers: { ...headers },
     },
@@ -264,7 +260,7 @@ export function liveBetsEvidence(
     collectedAt,
     provenance: {
       adapter: "live-bets-http",
-      url: "http://127.0.0.1:4020/api/v2/live-bets?source=db&fallback=strict",
+      url: `${LoopbackAddress.httpOrigin(4020)}/api/v2/live-bets?source=db&fallback=strict`,
       httpStatus,
     },
     payload,
@@ -459,7 +455,7 @@ export async function collectDaemonEvidence(url: string): Promise<RawEvidence> {
     try {
       payload = JSON.parse(text);
     } catch {
-      // Keep the raw body; the evaluator will mark unparseable health UNKNOWN.
+      // ignore: keep raw body so evaluator marks unparseable health UNKNOWN
     }
     return daemonEvidence(
       payload,
@@ -489,7 +485,7 @@ export async function collectLiveBetsEvidence(
     try {
       payload = JSON.parse(text);
     } catch {
-      // Raw text without a parseable payload becomes UNKNOWN in evaluation.
+      // ignore: raw text without parseable JSON becomes UNKNOWN in evaluation
     }
     return liveBetsEvidence(
       payload,
@@ -523,6 +519,7 @@ function appClientIdFromClientsText(text: string): string | null {
   try {
     parsed = JSON.parse(text);
   } catch {
+    // ignore: malformed clients JSON returns null client id
     return null;
   }
   if (!isRecord(parsed) || !Array.isArray(parsed["clients"])) return null;
@@ -662,7 +659,7 @@ export interface LiveCollectionOptions {
 export async function collectLiveEvidence(
   options: LiveCollectionOptions,
 ): Promise<RawEvidence[]> {
-  const daemon = options.daemonOrigin ?? "http://127.0.0.1:4020";
+  const daemon = options.daemonOrigin ?? LoopbackAddress.httpOrigin(4020);
   const [scalar, docs, r2Graph, r2Spec, docsDns, daemonHealth, liveBets] =
     await Promise.all([
       collectHttpEvidence(

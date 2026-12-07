@@ -8,6 +8,10 @@
 import { timingSafeEqual } from "node:crypto";
 
 import type { DeskLiveReads } from "../lib/desk_live_reads.ts";
+import {
+  dedupeParentPendingTickets,
+  type PendingRow,
+} from "../lib/live_bets.ts";
 import { buildAttestationSchema } from "../lib/deployment_lab/probe_proof.ts";
 import { WallClock } from "../lib/deployment_lab/wall_clock.ts";
 import {
@@ -47,8 +51,24 @@ function parseScope(raw: string | undefined): RowScope {
   throw new Error("ERR_PROOF_SIGNER_UNAVAILABLE: invalid proof scope");
 }
 
+export type DaemonProofDeskReads = Pick<
+  DeskLiveReads,
+  "readLivePendingArtifact"
+> &
+  Partial<Pick<DeskLiveReads, "readLivePendingRows">>;
+
+export function computeUnresolvedGapCentsTotal(
+  rows: readonly PendingRow[],
+): bigint {
+  let total = 0n;
+  for (const ticket of dedupeParentPendingTickets(rows)) {
+    total += ticket.unresolvedGapCents;
+  }
+  return total;
+}
+
 export function createDaemonProofDeps(
-  deskLive: Pick<DeskLiveReads, "readLivePendingArtifact">,
+  deskLive: DaemonProofDeskReads,
   env: EnvLike = Bun.env,
   readStateOverride?: ProofEndpointDeps["readState"],
   nowMsOverride?: () => number,
@@ -73,12 +93,14 @@ export function createDaemonProofDeps(
   try {
     attestation = buildAttestationSchema.parse(JSON.parse(attestationRaw));
   } catch {
+    // ignore: malformed or invalid attestation env fails closed by disabling the signer
     return null;
   }
   let surface: ProbeSurface;
   try {
     surface = parseSurface(env.DEPLOYMENT_LAB_PROOF_SURFACE);
   } catch {
+    // ignore: invalid surface env fails closed by disabling the signer
     return null;
   }
   const expectedScope = parseScope(env.DEPLOYMENT_LAB_PROOF_SCOPE);
@@ -110,18 +132,48 @@ export function createDaemonProofDeps(
         if (!Number.isFinite(watermarkMs)) {
           throw new Error("ERR_PROOF_SIGNER_UNAVAILABLE: watermark absent");
         }
-        // The Pending artifact carries no monetary conservation gap. Refuse to
-        // sign a zero gap until the evaluator's reconciliation source is wired.
-        throw new Error(
-          "ERR_PROOF_SIGNER_UNAVAILABLE: conservation gap source unavailable",
-        );
+        const rows =
+          deskLive.readLivePendingRows === undefined
+            ? null
+            : await deskLive.readLivePendingRows();
+        if (rows === null) {
+          throw new Error(
+            "ERR_PROOF_SIGNER_UNAVAILABLE: conservation gap source unavailable",
+          );
+        }
+        const unresolvedGapCentsTotal = computeUnresolvedGapCentsTotal(rows);
+        if (
+          unresolvedGapCentsTotal < 0n ||
+          unresolvedGapCentsTotal > BigInt(Number.MAX_SAFE_INTEGER)
+        ) {
+          throw new Error(
+            "ERR_PROOF_SIGNER_UNAVAILABLE: conservation gap out of range",
+          );
+        }
+        const artifactSha256 =
+          surface === "daemon"
+            ? attestation.artifacts["daemon"]
+            : attestation.artifacts["worker"];
+        if (artifactSha256 === undefined || artifactSha256 === "") {
+          throw new Error(
+            "ERR_PROOF_SIGNER_UNAVAILABLE: attestation artifact digest absent",
+          );
+        }
+        return {
+          activeSlate: artifact.pendingCount > 0,
+          watermarkMs,
+          rowCount: artifact.pendingCount,
+          conservationGap: Number(unresolvedGapCentsTotal),
+          releaseId: attestation.releaseId,
+          artifactSha256,
+        };
       }),
   };
 }
 
 export async function handleDaemonProofRequest(
   request: Request,
-  deskLive: Pick<DeskLiveReads, "readLivePendingArtifact">,
+  deskLive: DaemonProofDeskReads,
   env: EnvLike = Bun.env,
   readStateOverride?: ProofEndpointDeps["readState"],
   nowMsOverride?: () => number,

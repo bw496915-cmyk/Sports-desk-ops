@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 import type { Evaluation, RawEvidence } from "./contracts.ts";
+import type { DeploymentLabTraceId } from "./ids.ts";
 import {
   NonceReplayCache,
   createProbeNonceHex,
@@ -127,7 +128,7 @@ function collectFailingLeaves(witness: Witness): string[] {
 }
 
 export function buildShadowParityDiff(input: {
-  readonly traceId: string;
+  readonly traceId: DeploymentLabTraceId;
   readonly surface: ProbeSurface;
   readonly evaluation: Evaluation;
   readonly witness: Witness;
@@ -237,6 +238,7 @@ export async function probeShadowWitness(
     try {
       envelope = await response.json();
     } catch {
+      // ignore: invalid JSON proof body maps to explicit FALSE malformed_probe_response witness
       return {
         witness: deployAllowedWitness([
           {
@@ -277,6 +279,7 @@ export async function probeShadowWitness(
     ]);
     return { witness, latencyMs, httpStatus: status };
   } catch {
+    // ignore: network/timeout error maps to explicit UNKNOWN endpoint_unavailable witness
     return {
       witness: unavailableWitness(options.surface, "endpoint_unavailable"),
       latencyMs: Date.now() - startedMs,
@@ -313,7 +316,7 @@ export function expectedActiveSlateFromEvidence(
 }
 
 export async function runShadowParity(input: {
-  readonly traceId: string;
+  readonly traceId: DeploymentLabTraceId;
   readonly evaluation: Evaluation;
   readonly probe: ShadowProbeOptions;
 }): Promise<ShadowParityDiff> {

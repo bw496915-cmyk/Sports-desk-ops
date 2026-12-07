@@ -19,6 +19,14 @@ type Authority = { readonly host: string; readonly port: string | null };
 
 /** Static-only policy namespace; there is no state and no instances. */
 export class LoopbackAddress {
+  /** Canonical IPv4 loopback host literal. */
+  static readonly IPV4_HOST = "127.0.0.1";
+
+  /** Build an HTTP loopback origin for a given TCP port. */
+  static httpOrigin(port: number): string {
+    return `http://${LoopbackAddress.IPV4_HOST}:${port}`;
+  }
+
   /** Dual-stack macOS/Linux can report IPv4 loopback as an IPv6 mapping. */
   static readonly PEER_ADDRESSES: ReadonlySet<string> = new Set([
     "127.0.0.1",

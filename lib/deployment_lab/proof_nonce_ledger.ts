@@ -177,6 +177,7 @@ export class HttpNonceLedgerClient implements NonceLedgerConsumer {
       if (response.status === 409) return "REPLAY";
       return "UNAVAILABLE";
     } catch {
+      // ignore: network/timeout error maps to explicit UNAVAILABLE verdict
       return "UNAVAILABLE";
     } finally {
       clearTimeout(timer);

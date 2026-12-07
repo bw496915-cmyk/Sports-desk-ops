@@ -29,11 +29,7 @@ interface Ed25519Subtle {
 }
 
 function subtle(): Ed25519Subtle {
-  const candidate = (
-    globalThis as unknown as {
-      crypto?: { readonly subtle?: unknown };
-    }
-  ).crypto?.subtle;
+  const candidate = globalThis.crypto?.subtle;
   if (candidate === undefined) {
     throw new Error("ERR_PROOF_SIGNER_UNAVAILABLE: Web Crypto is unavailable");
   }

@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 
+import { isRecord } from "../shared_primitives.ts";
 import type { BuildAttestation } from "./probe_proof.ts";
 import {
   handleProofRequest,
@@ -31,15 +32,12 @@ export interface PagesAssetEntry {
   readonly sha256: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function parseAttestation(raw: string): BuildAttestation | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
+    // ignore: malformed attestation JSON fails closed by returning null
     return null;
   }
   if (!isRecord(parsed)) return null;
@@ -127,6 +125,7 @@ export function createPagesProofDeps(
     attestation = parsedAttestation;
     manifest = pagesBundleManifestSchema.parse(JSON.parse(manifestRaw));
   } catch {
+    // ignore: malformed pages bundle manifest fails closed by returning null
     return null;
   }
   if (attestation.artifacts["pages"] !== manifest.artifactSha256) {
@@ -218,6 +217,7 @@ export async function handlePagesProofRequest(
     }
     envelope = parsed as Record<string, unknown>;
   } catch {
+    // ignore: non-JSON response passes through unchanged
     return response;
   }
   return new Response(

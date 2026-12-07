@@ -44,6 +44,7 @@ import {
   livePendingArtifact,
   type LiveBetsArtifact,
   type LiveBetsSummary,
+  type PendingRow,
 } from "./live_bets.ts";
 import { resolveLiveBets } from "../src/live_bets/resolve.ts";
 import {
@@ -225,6 +226,7 @@ interface TickerCacheEntry {
 interface PendingCacheEntry {
   readonly status: LivePendingStatusBody;
   readonly artifact: LiveBetsArtifact | null;
+  readonly rows?: readonly PendingRow[] | null;
 }
 
 const LIVE_TICKER_GATE = "SPORTSDESK_LIVE_TICKER";
@@ -876,7 +878,9 @@ export function createDeskLiveReads(options: DeskLiveReadsOptions) {
 
       const status = pendingStatusFromFetch(mode, false, result, scope.source);
       let artifact: LiveBetsArtifact | null = null;
+      let rows: readonly PendingRow[] | null = null;
       if (result.ok) {
+        rows = result.rows;
         artifact = livePendingArtifact(result.rows, {
           operation: REPORT_PENDING_OPERATION,
           capturedAt: result.observedAt,
@@ -884,7 +888,7 @@ export function createDeskLiveReads(options: DeskLiveReadsOptions) {
         await persistPending(artifact, result.transport, false);
       }
 
-      const entry: PendingCacheEntry = { status, artifact };
+      const entry: PendingCacheEntry = { status, artifact, rows };
       if (
         pendingCacheMachine.state.kind === "fetching" &&
         pendingCacheMachine.state.flight === flight
@@ -1061,6 +1065,11 @@ export function createDeskLiveReads(options: DeskLiveReadsOptions) {
     async readLivePendingArtifact(): Promise<LiveBetsArtifact | null> {
       const live = await readPendingLive("live", false);
       return live.status.status === "live" ? live.artifact : null;
+    },
+
+    async readLivePendingRows(): Promise<readonly PendingRow[] | null> {
+      const live = await readPendingLive("live", false);
+      return live.status.status === "live" ? (live.rows ?? null) : null;
     },
 
     async serveLiveBets(mode: LiveSourceMode): Promise<LiveBetsServeResult> {

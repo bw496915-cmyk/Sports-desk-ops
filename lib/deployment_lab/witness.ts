@@ -4,6 +4,8 @@
  * both block but route to different operator actions.
  */
 
+import type { ProofKeyId, ProofReleaseId } from "./ids.ts";
+
 export type TriVal = 1 | 0 | -1; // 1 = TRUE, 0 = UNKNOWN, -1 = FALSE
 
 export type OperatorAction =
@@ -26,9 +28,9 @@ export type SignatureResult =
 export interface LeafVerification {
   readonly surface: WitnessSurface;
   readonly nonceHex?: string;
-  readonly keyId?: string;
+  readonly keyId?: ProofKeyId;
   readonly signatureResult: SignatureResult;
-  readonly releaseId?: string;
+  readonly releaseId?: ProofReleaseId;
   readonly artifactSha256?: string;
   readonly attestationRef?: string;
 }
