@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Phase 2A Gate 0 hardening: **127 pass, 1 skip, 0 fail, 807 assertions**.
+Total deployment-lab suite after shared CLI runner: **133 pass, 1 skip, 0 fail, 825 assertions**.
 Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
@@ -453,6 +453,10 @@ never changes the legacy exit code. `bun scripts/deployment_lab.ts evaluate --us
 - `HttpNonceLedgerClient` maps 200/409 to OK/REPLAY and every transport/auth/5xx fault to
   `UNAVAILABLE`. `verifyProbeProof` uses the ledger when supplied; `UNAVAILABLE` is UNKNOWN with
   `NONCE_LEDGER_UNAVAILABLE`, never TRUE. The verifier-local cache remains the default.
+- All deployment-lab CLI entrypoints share `lib/deployment_lab/cli_runner.ts`, which owns shadow
+  proof parsing, ledger config resolution, `ShadowParityDiff` stderr emission and diagnostic-only
+  failures. `packages/sportsdesk-ops/bin/sportsdesk-deployment-lab.ts` is a symlink to
+  `scripts/deployment_lab.ts`, not a second implementation.
 - `scripts/deployment_lab.ts --use-proof` uses the ledger when
   `PROOF_NONCE_LEDGER_URL` and `PROOF_NONCE_AUTH_TOKEN` are configured; enforcement stays
   shadow-only until Phase 2C. A partial configuration is `MISCONFIGURED` and resolves to a
