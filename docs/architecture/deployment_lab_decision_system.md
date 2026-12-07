@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Step 4 shadow parity: **106 pass, 1 skip, 0 fail, 724 assertions**.
+Total deployment-lab suite after Step 5 Pages proof: **114 pass, 1 skip, 0 fail, 753 assertions**.
 Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
@@ -418,6 +418,24 @@ never changes the legacy exit code. `bun scripts/deployment_lab.ts evaluate --us
   for the Phase 2 atomic nonce store.
 - Red-team parity tests cover spoofed activeSlate, daemon 503, revoked key, nonce replay, cache
   saturation, clock skew and stale watermark.
+
+### Phase 1 Step 5: Pages proof
+
+- `scripts/build_pages_attestation.ts` computes a canonical SHA-256 over the sorted
+  `{relative path, file sha256}` Pages dist manifest, then signs a `BuildAttestation` with the
+  **release-attestation** key (`PAGES_RELEASE_ATTESTATION_KEY`). This key is CI-only and is never
+  present in the Pages Function environment.
+- `functions/_proof.ts` implements POST `/_proof` through the shared handler with
+  `surface: "pages"`. It embeds the release-signed attestation, signs the nonce challenge with
+  `PAGES_PROOF_SIGNING_KEY`, and returns `Cache-Control: no-store, no-cache, must-revalidate`.
+- Before signing, the Function rejects a runtime `CF_PAGES_COMMIT_SHA` that differs from the
+  attested `releaseId`, a manifest digest that differs from `attestation.artifacts.pages`, or a
+  missing signer/attestation with 503. It never self-signs an attestation.
+- Pages state semantics: `rowScope = "pages-bundle"`, `rowCount = assetCount`,
+  `watermarkMs = builtAtMs`, `activeSlate = true`, `conservationGap = 0`.
+- Tests cover manifest determinism, build-script attestation verification, Function round-trip,
+  embedded attestation, GET 405, tampered digest/commit drift/missing attestation 503, wrong
+  surface key FALSE and payload semantics.
 
 ## 11. R2 persistence contract
 

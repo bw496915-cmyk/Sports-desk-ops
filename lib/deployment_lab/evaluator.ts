@@ -41,7 +41,7 @@ export type ParityMismatchClass =
 export const shadowParityDiffSchema = z
   .object({
     traceId: z.string().min(1),
-    surface: z.enum(["worker", "durable-object", "daemon"]),
+    surface: z.enum(["worker", "durable-object", "daemon", "pages"]),
     legacyVerdict: z.enum(["PROCEED", "HOLD"]),
     k3Root: z.union([z.literal(1), z.literal(0), z.literal(-1)]),
     witnessAction: z.enum([

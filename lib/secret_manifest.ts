@@ -269,6 +269,29 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
       "When 1 in production, explicitly disable operator session authentication",
   },
   {
+    envName: "PAGES_PROOF_SIGNING_KEY",
+    keychainName: "PAGES_PROOF_SIGNING_KEY",
+    groups: ["deploy"],
+    inject: true,
+    description:
+      "Ed25519 surface probe signing key embedded in the Pages Function environment",
+  },
+  {
+    envName: "PAGES_RELEASE_ATTESTATION_KEY",
+    keychainName: "PAGES_RELEASE_ATTESTATION_KEY",
+    groups: ["deploy"],
+    inject: false,
+    description:
+      "Ed25519 release-attestation signing key used only by the build/CI pipeline",
+  },
+  {
+    envName: "PAGES_PROOF_AUTH_TOKEN",
+    keychainName: "PAGES_PROOF_AUTH_TOKEN",
+    groups: ["deploy"],
+    inject: true,
+    description: "Bearer token required by the Pages /_proof Function",
+  },
+  {
     envName: "DEPLOYMENT_LAB_PROOF_PRIVATE_KEY",
     keychainName: "DEPLOYMENT_LAB_PROOF_PRIVATE_KEY",
     groups: ["deploy"],
@@ -380,4 +403,5 @@ export const NON_SECRET_ALLOWLIST: Readonly<Record<string, string>> = {
     "R2 object key (a path, default ingestion-audit.jsonl)",
   DEPLOYMENT_LAB_PROOF_KEY_ID:
     "public Ed25519 key identifier, not key material",
+  PAGES_PROOF_KEY_ID: "public Pages proof key identifier, not key material",
 };

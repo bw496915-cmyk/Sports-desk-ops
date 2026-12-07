@@ -41,6 +41,13 @@ declare module "bun" {
     readonly DEPLOYMENT_LAB_PROOF_ATTESTATION?: string;
     readonly DEPLOYMENT_LAB_PROOF_ENDPOINT?: string;
     readonly DEPLOYMENT_LAB_PROOF_KEYRING?: string;
+    readonly PAGES_PROOF_SIGNING_KEY?: string;
+    readonly PAGES_RELEASE_ATTESTATION_KEY?: string;
+    readonly PAGES_PROOF_AUTH_TOKEN?: string;
+    readonly PAGES_PROOF_KEY_ID?: string;
+    readonly PAGES_PROOF_ATTESTATION?: string;
+    readonly PAGES_PROOF_MANIFEST?: string;
+    readonly CF_PAGES_COMMIT_SHA?: string;
     readonly DEPLOYMENT_LAB_PROOF_SURFACE?: string;
     readonly DEPLOYMENT_LAB_PROOF_SCOPE?: string;
     readonly SPORTSDESK_CURSOR_SECRET?: string;

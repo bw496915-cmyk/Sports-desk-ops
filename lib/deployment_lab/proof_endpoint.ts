@@ -70,7 +70,12 @@ function proofFault(
 }
 
 function isRowScope(value: string): value is RowScope {
-  return value === "live-bets" || value === "open-wagers" || value === "events";
+  return (
+    value === "live-bets" ||
+    value === "open-wagers" ||
+    value === "events" ||
+    value === "pages-bundle"
+  );
 }
 
 function validState(state: ProofStateSnapshot): boolean {
