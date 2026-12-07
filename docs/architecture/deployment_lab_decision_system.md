@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Step 5 Pages proof: **114 pass, 1 skip, 0 fail, 753 assertions**.
+Total deployment-lab suite after Step 5 Pages proof: **115 pass, 1 skip, 0 fail, 757 assertions**.
 Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
@@ -432,7 +432,11 @@ never changes the legacy exit code. `bun scripts/deployment_lab.ts evaluate --us
   attested `releaseId`, a manifest digest that differs from `attestation.artifacts.pages`, or a
   missing signer/attestation with 503. It never self-signs an attestation.
 - Pages state semantics: `rowScope = "pages-bundle"`, `rowCount = assetCount`,
-  `watermarkMs = builtAtMs`, `activeSlate = true`, `conservationGap = 0`.
+  `watermarkMs = builtAtMs`, `activeSlate = true`, `conservationGap = 0`. Pages freshness uses
+  the separate `probe_pages_max_age_ms` (90 days); the short live-tick watermark TTL does not apply
+  to a static deploy.
+- The build script excludes its own `--out` file from the recursive dist hash, so writing the
+  attestation inside `dist/` stays deterministic across re-runs.
 - Tests cover manifest determinism, build-script attestation verification, Function round-trip,
   embedded attestation, GET 405, tampered digest/commit drift/missing attestation 503, wrong
   surface key FALSE and payload semantics.

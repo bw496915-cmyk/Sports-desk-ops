@@ -42,6 +42,7 @@ probe_nonce_ttl_ms = 30000
 probe_nonce_cache_max_entries = 4096
 probe_max_clock_skew_ms = 2000
 probe_watermark_max_age_ms = 1800000
+probe_pages_max_age_ms = 7776000000
 probe_proof_timeout_ms = 5000
 probe_proof_max_body_bytes = 4096
 

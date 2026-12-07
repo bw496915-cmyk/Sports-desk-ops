@@ -71,6 +71,7 @@ export type TokensDeploymentLabToml = {
   readonly probe_nonce_cache_max_entries: number;
   readonly probe_max_clock_skew_ms: number;
   readonly probe_watermark_max_age_ms: number;
+  readonly probe_pages_max_age_ms: number;
   readonly probe_proof_timeout_ms: number;
   readonly probe_proof_max_body_bytes: number;
 };
@@ -589,6 +590,11 @@ function parseDeploymentLab(raw: unknown): TokensDeploymentLabToml | undefined {
     probe_watermark_max_age_ms: reqPositiveInt(
       raw,
       "probe_watermark_max_age_ms",
+      "deployment_lab",
+    ),
+    probe_pages_max_age_ms: reqPositiveInt(
+      raw,
+      "probe_pages_max_age_ms",
       "deployment_lab",
     ),
     probe_proof_timeout_ms: reqPositiveInt(

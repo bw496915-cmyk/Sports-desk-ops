@@ -5,7 +5,7 @@
  */
 
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { sha256Hex } from "./evidence.ts";
 import { stableStringify } from "./canonical_json.ts";
@@ -38,7 +38,12 @@ export function buildPagesBundleManifest(input: {
   });
 }
 
-export function readPagesBundleEntries(root: string): PagesAssetEntry[] {
+export function readPagesBundleEntries(
+  root: string,
+  excludedAbsolutePaths: readonly string[] = [],
+): PagesAssetEntry[] {
+  const rootAbsolute = resolve(root);
+  const excluded = new Set(excludedAbsolutePaths.map((path) => resolve(path)));
   const entries: PagesAssetEntry[] = [];
   const visit = (dir: string): void => {
     for (const child of readdirSync(dir, { withFileTypes: true })) {
@@ -48,7 +53,8 @@ export function readPagesBundleEntries(root: string): PagesAssetEntry[] {
         continue;
       }
       if (!child.isFile()) continue;
-      const path = relative(root, absolute).split(sep).join("/");
+      if (excluded.has(absolute)) continue;
+      const path = relative(rootAbsolute, absolute).split(sep).join("/");
       entries.push({
         path,
         sha256: new Bun.CryptoHasher("sha256")
@@ -57,6 +63,6 @@ export function readPagesBundleEntries(root: string): PagesAssetEntry[] {
       });
     }
   };
-  visit(root);
+  visit(rootAbsolute);
   return entries.sort((left, right) => left.path.localeCompare(right.path));
 }

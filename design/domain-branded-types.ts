@@ -683,6 +683,7 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   probeNonceCacheMaxEntries: 4096,
   probeMaxClockSkewMs: 2000,
   probeWatermarkMaxAgeMs: 1800000,
+  probePagesMaxAgeMs: 7776000000,
   probeProofTimeoutMs: 5000,
   probeProofMaxBodyBytes: 4096,
 } as const;
