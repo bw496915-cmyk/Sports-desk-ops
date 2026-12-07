@@ -1827,7 +1827,6 @@ export const BUN_WEB_GLOBAL_SHAPES: readonly BunWebGlobalShape[] = [
     category: "encoding",
     topic: "Base64",
     expectedTypeof: "function",
-    status: "declared-only",
     note: "Base64 encode.",
   },
   {
