@@ -23,7 +23,6 @@ import {
   actionFromWitness,
   deployAllowedWitness,
   pruneNonTrue,
-  type TriVal,
   type Witness,
 } from "./witness.ts";
 

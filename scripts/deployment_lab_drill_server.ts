@@ -6,7 +6,9 @@
  * Usage: bun scripts/deployment_lab_drill_server.ts [--port 0]
  */
 
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   DECISION_CATALOG,
@@ -36,7 +38,7 @@ interface ActiveCase {
 }
 
 const active = new Map<string, ActiveCase>();
-const resultsPath = "/tmp/deployment-lab-drill-results.jsonl";
+const resultsPath = join(tmpdir(), "deployment-lab-drill-results.jsonl");
 const now = new Date(FIXTURE_NOW);
 
 function expectedAnswers(evaluation: Evaluation): Record<string, unknown> {
@@ -169,7 +171,6 @@ const server = Bun.serve({
         actual: answers,
         evaluationHash: evaluation.evaluationHash,
       };
-      await mkdir("/tmp", { recursive: true });
       await appendFile(resultsPath, `${JSON.stringify(result)}\n`);
       active.delete(token);
       return Response.json(result);

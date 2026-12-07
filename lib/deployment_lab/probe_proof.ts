@@ -120,20 +120,6 @@ export {
   canonicalProbePayload,
 } from "./proof_canonical.ts";
 
-function toBytes(value: Uint8Array): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(value.byteLength);
-  out.set(value);
-  return out;
-}
-
-function bytesToB64Url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
-function b64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  return toBytes(new Uint8Array(Buffer.from(value, "base64url")));
-}
-
 function verifyEd25519(
   publicKeyB64Url: string,
   signatureB64Url: string,

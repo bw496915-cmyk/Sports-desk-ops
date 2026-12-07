@@ -6,7 +6,6 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 
-import { evaluate } from "../lib/deployment_lab/evaluate.ts";
 import { loadEvidenceJsonl } from "../lib/deployment_lab/evidence.ts";
 import { replayEvidenceFile } from "../lib/deployment_lab/replay.ts";
 import {

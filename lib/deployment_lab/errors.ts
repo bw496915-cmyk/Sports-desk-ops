@@ -136,14 +136,6 @@ const FAULT_METADATA: Readonly<Record<DeploymentLabFaultCode, FaultMetadata>> =
     },
   } as const;
 
-const EXIT_BY_CODE: Readonly<Record<DeploymentLabFaultCode, number>> =
-  Object.fromEntries(
-    Object.entries(FAULT_METADATA).map(([code, metadata]) => [
-      code,
-      metadata.exitCode,
-    ]),
-  ) as Record<DeploymentLabFaultCode, number>;
-
 export class DeploymentLabFault extends Error {
   readonly code: DeploymentLabFaultCode;
   readonly exitCode: number;

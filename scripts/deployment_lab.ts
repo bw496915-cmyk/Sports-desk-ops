@@ -317,6 +317,7 @@ async function evaluateCommand(args: readonly string[]): Promise<number> {
           keyring,
           attestation,
           replayCache: new NonceReplayCache(),
+          ...(nonceLedger === undefined ? {} : { nonceLedger }),
           ...(expectedActiveSlate === undefined ? {} : { expectedActiveSlate }),
           ...(authToken === undefined
             ? {}

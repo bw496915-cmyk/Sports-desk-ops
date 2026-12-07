@@ -123,7 +123,7 @@ export const SENSITIVE_QUERY_NAMES =
 export function sanitizeHttpUrl(raw: string): string {
   try {
     const url = new URL(raw);
-    for (const key of [...url.searchParams.keys()]) {
+    for (const key of url.searchParams.keys()) {
       if (SENSITIVE_QUERY_NAMES.test(key))
         url.searchParams.set(key, "REDACTED");
     }

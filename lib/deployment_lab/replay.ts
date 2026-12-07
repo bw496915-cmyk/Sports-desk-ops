@@ -7,7 +7,6 @@
 import { readFile } from "node:fs/promises";
 
 import {
-  STATE_NAMES,
   type Decision,
   type DecisionAnswer,
   type Evaluation,

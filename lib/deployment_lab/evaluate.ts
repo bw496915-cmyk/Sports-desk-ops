@@ -9,7 +9,6 @@ import { z } from "zod";
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 
 import {
-  DECISION_CATALOG,
   EVALUATOR_VERSION,
   FRESHNESS_SLO_MS,
   REQUIRED_SIGNALS,
@@ -17,7 +16,6 @@ import {
   isoTimestamp,
   type Decision,
   type DecisionAnswer,
-  type DecisionId,
   type Evaluation,
   type EvidenceProvenance,
   type RawEvidence,
@@ -549,12 +547,6 @@ function freshnessDecision(signals: readonly Signal[]): Decision {
     detail,
     evidenceIds: [...new Set(signals.flatMap((row) => row.evidenceIds))],
   };
-}
-
-function precedenceAnswer(answers: readonly DecisionAnswer[]): DecisionAnswer {
-  if (answers.includes("UNKNOWN")) return "UNKNOWN";
-  if (answers.includes("NO") || answers.includes("DEGRADED")) return "NO";
-  return "YES";
 }
 
 function applyHysteresis(

@@ -8,7 +8,6 @@ import { generateKeyPairSync } from "node:crypto";
 
 import {
   NonceReplayCache,
-  canonicalAttestationPayload,
   canonicalProbePayload,
   createProbeNonceHex,
   keyringDocumentSchema,
