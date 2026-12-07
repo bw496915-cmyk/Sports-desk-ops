@@ -259,6 +259,18 @@ describe("proof endpoint handler", () => {
     expect(await oversized.json()).toMatchObject({
       code: "ERR_PROOF_BODY_TOO_LARGE",
     });
+    const chunked = await handleProofRequest(
+      new Request("https://daemon.example/_proof", {
+        method: "POST",
+        headers: { "transfer-encoding": "chunked" },
+        body: "x".repeat(DEPLOYMENT_LAB_THRESHOLDS.probeProofMaxBodyBytes + 1),
+      }),
+      f.deps,
+    );
+    expect(chunked.status).toBe(413);
+    expect(await chunked.json()).toMatchObject({
+      code: "ERR_PROOF_BODY_TOO_LARGE",
+    });
   });
 
   test("missing signer/state fails 503 without an unsigned fallback", async () => {

@@ -215,7 +215,7 @@ Executed (2026-12-06, Bun 1.4.5):
 `bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
 `bun test tests/deployment_lab_alerts.test.ts` → **10 pass, 0 fail**.
 `bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
-Total deployment-lab suite after Step 3 endpoints: **98 pass, 1 skip, 0 fail, 680 assertions**.
+Total deployment-lab suite after Step 4 shadow parity: **106 pass, 1 skip, 0 fail, 724 assertions**.
 Worker suite: **8 pass, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
@@ -396,6 +396,28 @@ Node built-ins.
 The Bun daemon route reads the live Pending artifact for watermark/row count and fails closed
 until a conservation-gap source is available; it will not sign a fabricated zero gap. The Worker
 route reads the collector Durable Object flush watermark/counts and signs a Worker-surface proof.
+
+### Phase 1 Step 4: shadow `--use-proof`
+
+`lib/deployment_lab/evaluator.ts` computes a ShadowParityDiff alongside the legacy
+evaluation: legacy verdict and next_action stay authoritative, while a ProbeProof POST is verified
+through the same K3 witness. The diff carries traceId, surface, legacy verdict, K3 root, witness
+action, mismatch class, non-leaf reasons and probe latency; it is emitted as JSON on stderr and
+never changes the legacy exit code. `bun scripts/deployment_lab.ts evaluate --use-proof` and
+`./bin/dx deploy --use-proof` (including `ship`, which delegates to deploy) use this path.
+
+- Expected active slate is read from the verifier-side evidence manifest
+  (`expectedActiveSlateFromEvidence`), never from the displayed surface. Missing or stale snapshots
+  leave it undefined.
+- The daemon proof state now reads the live Pending artifact's real
+  `unresolvedGapCentsTotal`, row count and capture watermark. A missing gap, a gap above the safe
+  integer range, or a watermark older than `probe_watermark_max_age_ms` keeps the endpoint
+  fail-closed at 503.
+- `ERR_DEPLOY_HOLD_AND_RESOLVE` and `ERR_DEPLOY_INVESTIGATE_VISIBILITY` carry distinct exit codes
+  40/41 and HTTP 409/503. They are unit-tested but not yet used for enforcement; hard blocking waits
+  for the Phase 2 atomic nonce store.
+- Red-team parity tests cover spoofed activeSlate, daemon 503, revoked key, nonce replay, cache
+  saturation, clock skew and stale watermark.
 
 ## 11. R2 persistence contract
 

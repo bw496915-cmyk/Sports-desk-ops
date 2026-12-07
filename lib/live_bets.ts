@@ -241,6 +241,8 @@ export interface LiveBetsArtifact {
   readonly capturedAt: string | null;
   readonly operation: string;
   readonly pendingCount: number;
+  /** Sum of per-ticket stake differences observed in the captured rows. */
+  readonly unresolvedGapCentsTotal?: string;
   /** Agent rollup, resolved against the hierarchy when the capture included one. */
   readonly agents: AgentScope;
   readonly games: readonly LiveBetGame[];
@@ -726,12 +728,19 @@ export function buildArtifact(
       return a.ticketKey < b.ticketKey ? -1 : a.ticketKey > b.ticketKey ? 1 : 0;
     });
 
+  const parentTickets = dedupeParentPendingTickets(rows);
+  let unresolvedGapCentsTotal = 0n;
+  for (const ticket of parentTickets) {
+    unresolvedGapCentsTotal += ticket.unresolvedGapCents;
+  }
+
   return {
     schemaVersion: 1,
     dataSource,
     capturedAt,
     operation: options.operation,
     pendingCount: cleaned.length,
+    unresolvedGapCentsTotal: unresolvedGapCentsTotal.toString(),
     agents: summarizeAgents(
       games,
       options.hierarchy,

@@ -7,6 +7,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 
+import { DEPLOYMENT_LAB_THRESHOLDS } from "../design/domain-branded-types.ts";
 import type { DeskLiveReads } from "../lib/desk_live_reads.ts";
 import { buildAttestationSchema } from "../lib/deployment_lab/probe_proof.ts";
 import { WallClock } from "../lib/deployment_lab/wall_clock.ts";
