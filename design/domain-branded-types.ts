@@ -679,6 +679,10 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   auditManifestMaxGenerations: 8,
   telegramAlertTimeoutMs: 5000,
   r2SmokeTimeoutMs: 15000,
+  probeNonceTtlMs: 30000,
+  probeNonceCacheMaxEntries: 4096,
+  probeMaxClockSkewMs: 2000,
+  probeWatermarkMaxAgeMs: 1800000,
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {

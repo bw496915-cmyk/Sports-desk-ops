@@ -38,6 +38,10 @@ lease_ttl_ms = 120000
 audit_manifest_max_generations = 8
 telegram_alert_timeout_ms = 5000
 r2_smoke_timeout_ms = 15000
+probe_nonce_ttl_ms = 30000
+probe_nonce_cache_max_entries = 4096
+probe_max_clock_skew_ms = 2000
+probe_watermark_max_age_ms = 1800000
 
 [layout]
 grid_unit_px = 4
