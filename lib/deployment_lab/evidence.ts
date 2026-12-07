@@ -7,6 +7,7 @@
 
 import { resolve4, resolveCname } from "node:dns/promises";
 
+import { stableStringify } from "./canonical_json.ts";
 import {
   rawEvidenceSchema,
   type DeploymentManifest,
@@ -23,23 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function stableStringify(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number" || typeof value === "boolean") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
-  }
-  if (isRecord(value)) {
-    const keys = Object.keys(value).sort();
-    return `{${keys
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-      .join(",")}}`;
-  }
-  throw new TypeError(`unsupported evidence value: ${typeof value}`);
-}
+export { stableStringify } from "./canonical_json.ts";
 
 export function sha256Hex(value: string): string {
   return new Bun.CryptoHasher("sha256").update(value).digest("hex");

@@ -15,7 +15,13 @@ import { z } from "zod";
 
 import { DEPLOYMENT_LAB_THRESHOLDS } from "../../design/domain-branded-types.ts";
 import type { TriVal, LeafVerification } from "./witness.ts";
-import { sha256Hex, stableStringify } from "./evidence.ts";
+import {
+  canonicalAttestationPayload,
+  canonicalProbePayload,
+  type AttestationPayload,
+} from "./proof_canonical.ts";
+import { stableStringify } from "./canonical_json.ts";
+import { sha256Hex } from "./evidence.ts";
 import { WallClock } from "./wall_clock.ts";
 
 export const PROBE_SURFACES = ["worker", "durable-object", "daemon"] as const;
@@ -96,24 +102,15 @@ export const buildAttestationSchema = z
 
 export type BuildAttestation = z.infer<typeof buildAttestationSchema>;
 
-type AttestationPayload = Omit<BuildAttestation, "signatureB64Url">;
+export {
+  canonicalAttestationPayload,
+  canonicalProbePayload,
+} from "./proof_canonical.ts";
 
 function toBytes(value: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(value.byteLength);
   out.set(value);
   return out;
-}
-
-export function canonicalProbePayload(
-  payload: ProbeProofPayload,
-): Uint8Array<ArrayBuffer> {
-  return toBytes(new TextEncoder().encode(stableStringify(payload)));
-}
-
-export function canonicalAttestationPayload(
-  attestation: AttestationPayload,
-): Uint8Array<ArrayBuffer> {
-  return toBytes(new TextEncoder().encode(stableStringify(attestation)));
 }
 
 function bytesToB64Url(bytes: Uint8Array): string {

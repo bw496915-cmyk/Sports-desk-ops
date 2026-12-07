@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { CollectorStatus } from "../src/collector_do.ts";
+import { handleWorkerProofRequest } from "../src/proof_endpoint.ts";
 import {
   computeReconnectBackoffMs,
   defaultMonotonicClock,
@@ -405,6 +407,38 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
   });
 });
 
+describe("Worker /_proof adapter", () => {
+  const stub = {
+    async getStatus(): Promise<CollectorStatus> {
+      throw new Error("stub should not be read");
+    },
+  };
+
+  test("GET is 405 and missing signer is 503 before any DO read", async () => {
+    const get = await handleWorkerProofRequest(
+      new Request("https://ticks.example/_proof"),
+      { TICKS_API_TOKEN: "token" } as Env,
+      stub,
+    );
+    expect(get.status).toBe(405);
+    expect(await get.json()).toMatchObject({
+      code: "ERR_PROOF_METHOD_NOT_ALLOWED",
+    });
+    const post = await handleWorkerProofRequest(
+      new Request("https://ticks.example/_proof", {
+        method: "POST",
+        body: '{"nonce":"' + "a".repeat(32) + '","expectedScope":"events"}',
+      }),
+      { TICKS_API_TOKEN: "token" } as Env,
+      stub,
+    );
+    expect(post.status).toBe(503);
+    expect(await post.json()).toMatchObject({
+      code: "ERR_PROOF_SIGNER_UNAVAILABLE",
+    });
+  });
+});
+
 describe("wrangler.jsonc production guardrails", () => {
   test("enforces compatibility_date, SQLite DO migration, full observability, custom domain, and zero workers.dev", () => {
     const raw = readFileSync(
@@ -441,6 +475,7 @@ describe("wrangler.jsonc production guardrails", () => {
       "clocks.ts",
       "collector_do.ts",
       "index.ts",
+      "proof_endpoint.ts",
       "r2_cas_flush.ts",
       "spandora_wire.ts",
     ]);
