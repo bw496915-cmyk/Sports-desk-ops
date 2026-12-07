@@ -124,6 +124,7 @@ async function verify(
     readonly attestation?: BuildAttestation | null;
     readonly cache?: NonceReplayCache;
     readonly keyring?: KeyringDocument;
+    readonly expectedActiveSlate?: boolean;
   } = {},
 ) {
   const body = payload(overrides);
@@ -135,6 +136,9 @@ async function verify(
     attestation:
       options.attestation === undefined ? set.attestation : options.attestation,
     replayCache: options.cache ?? new NonceReplayCache(),
+    ...(options.expectedActiveSlate === undefined
+      ? {}
+      : { expectedActiveSlate: options.expectedActiveSlate }),
     nowMs: NOW,
   });
 }
@@ -273,6 +277,27 @@ describe("ProbeProof verification matrix", () => {
     expect(expired.value).toBe(-1);
   });
 
+  test("verifier-side activeSlate mismatch is FALSE and match is TRUE", async () => {
+    const set = await keys();
+    const mismatch = await verify(
+      set,
+      { activeSlate: true },
+      {
+        expectedActiveSlate: false,
+      },
+    );
+    expect(mismatch.value).toBe(-1);
+    expect(mismatch.reason).toBe("ACTIVE_SLATE_MISMATCH");
+    const match = await verify(
+      set,
+      { activeSlate: true },
+      {
+        expectedActiveSlate: true,
+      },
+    );
+    expect(match.value).toBe(1);
+  });
+
   test("clock skew and missing attestation are UNKNOWN", async () => {
     const set = await keys();
     const skewed = await verify(set, {
@@ -352,12 +377,70 @@ describe("ProbeProof verification matrix", () => {
     expect(result.reason).toBe("missing_attestation");
   });
 
-  test("nonce replay cache evicts only after its bounded window", () => {
+  test("verifier maps an evicted unexpired nonce to UNKNOWN", async () => {
+    const set = await keys();
+    const cache = new NonceReplayCache(
+      DEPLOYMENT_LAB_THRESHOLDS.probeNonceTtlMs,
+      1,
+    );
+    const firstBody = payload({
+      nonceHex: "1".repeat(32),
+      issuedAtMs: NOW - 2_000,
+      nonceExpiresAtMs: NOW + 10_000,
+    });
+    const firstProof = await signProbeProofPayload(
+      firstBody,
+      set.probe.privateB64Url,
+    );
+    const first = await verifyProbeProof({
+      proof: firstProof,
+      expectedNonceHex: firstBody.nonceHex,
+      keyring: set.keyring,
+      attestation: set.attestation,
+      replayCache: cache,
+      nowMs: NOW,
+    });
+    expect(first.value).toBe(1);
+    const secondBody = payload({
+      nonceHex: "2".repeat(32),
+      issuedAtMs: NOW - 1_000,
+      nonceExpiresAtMs: NOW + 10_000,
+    });
+    const secondProof = await signProbeProofPayload(
+      secondBody,
+      set.probe.privateB64Url,
+    );
+    const second = await verifyProbeProof({
+      proof: secondProof,
+      expectedNonceHex: secondBody.nonceHex,
+      keyring: set.keyring,
+      attestation: set.attestation,
+      replayCache: cache,
+      nowMs: NOW,
+    });
+    expect(second.value).toBe(1);
+    const evicted = await verifyProbeProof({
+      proof: firstProof,
+      expectedNonceHex: firstBody.nonceHex,
+      keyring: set.keyring,
+      attestation: set.attestation,
+      replayCache: cache,
+      nowMs: NOW,
+    });
+    expect(evicted.value).toBe(0);
+    expect(evicted.reason).toBe("NONCE_CACHE_SATURATED");
+  });
+
+  test("nonce cache expiry and eviction floor fail closed", () => {
     const cache = new NonceReplayCache(10, 2);
-    expect(cache.consume("a".repeat(32), 0)).toBe(true);
-    expect(cache.consume("a".repeat(32), 1)).toBe(false);
-    expect(cache.consume("b".repeat(32), 2)).toBe(true);
-    expect(cache.consume("c".repeat(32), 3)).toBe(true);
-    expect(cache.consume("a".repeat(32), 20)).toBe(true);
+    expect(cache.checkAndRecord("a".repeat(32), 0, 0)).toBe("OK");
+    expect(cache.checkAndRecord("a".repeat(32), 0, 1)).toBe("REPLAY");
+    expect(cache.checkAndRecord("b".repeat(32), 2, 2)).toBe("OK");
+    expect(cache.checkAndRecord("c".repeat(32), 3, 3)).toBe("OK");
+    expect(cache.checkAndRecord("a".repeat(32), 0, 20)).toBe("SATURATED");
+    const expires = new NonceReplayCache(10, 1);
+    expect(expires.checkAndRecord("d".repeat(32), 0, 0)).toBe("OK");
+    expect(expires.checkAndRecord("e".repeat(32), 11, 11)).toBe("OK");
+    expect(expires.checkAndRecord("d".repeat(32), 0, 12)).toBe("OK");
   });
 });
