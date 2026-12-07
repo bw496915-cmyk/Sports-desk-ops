@@ -200,6 +200,33 @@ test("build script emits a verifiable release attestation", async () => {
     readonly attestation: BuildAttestation;
   };
   expect(parsed.manifest.artifactSha256).toMatch(/^[a-f0-9]{64}$/);
+  const rerun = Bun.spawnSync(
+    [
+      process.execPath,
+      "scripts/build_pages_attestation.ts",
+      "--dist",
+      dist,
+      "--release-id",
+      RELEASE_ID,
+      "--key-id",
+      "pages-release-1",
+      "--built-at-ms",
+      "1000",
+      "--out",
+      out,
+    ],
+    {
+      cwd: process.cwd(),
+      env: { ...Bun.env, PAGES_RELEASE_ATTESTATION_KEY: release.privateB64Url },
+    },
+  );
+  expect(rerun.exitCode).toBe(0);
+  const rerunParsed = JSON.parse(readFileSync(out, "utf8")) as {
+    readonly manifest: { readonly artifactSha256: string };
+  };
+  expect(rerunParsed.manifest.artifactSha256).toBe(
+    parsed.manifest.artifactSha256,
+  );
   const keyring = keyringDocumentSchema.parse({
     schemaVersion: 1,
     trustRootId: "root-1",
@@ -264,6 +291,38 @@ describe("Pages /_proof", () => {
     expect(verified.value).toBe(1);
     expect(verified.verification.surface).toBe("pages");
     expect(verified.verification.signatureResult).toBe("VALID");
+  });
+
+  test("Pages uses its own watermark age window, not the live-tick TTL", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(f.env.PAGES_PROOF_MANIFEST ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    const oldBuiltAtMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
+    const oldManifest: PagesProofEnv = {
+      ...f.env,
+      PAGES_PROOF_MANIFEST: JSON.stringify({
+        ...manifest,
+        builtAtMs: oldBuiltAtMs,
+      }),
+    };
+    const response = await handlePagesProofRequest(
+      request(f.nonce),
+      oldManifest,
+    );
+    expect(response.status).toBe(200);
+    const envelope: unknown = await response.json();
+    const verified = await verifyProbeProof({
+      proof: envelope,
+      expectedNonceHex: f.nonce,
+      keyring: f.keyring,
+      attestation: f.attestation,
+      replayCache: new NonceReplayCache(),
+      expectedActiveSlate: true,
+      nowMs: Date.now(),
+    });
+    expect(verified.value).toBe(1);
   });
 
   test("GET is 405 before signer loading", async () => {

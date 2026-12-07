@@ -530,10 +530,11 @@ export async function verifyProbeProof(
       verification: probeVerification(payload, "VALID"),
     };
   }
-  if (
-    nowMs - payload.dataWatermarkMs >
-    DEPLOYMENT_LAB_THRESHOLDS.probeWatermarkMaxAgeMs
-  ) {
+  const watermarkMaxAgeMs =
+    payload.surface === "pages"
+      ? DEPLOYMENT_LAB_THRESHOLDS.probePagesMaxAgeMs
+      : DEPLOYMENT_LAB_THRESHOLDS.probeWatermarkMaxAgeMs;
+  if (nowMs - payload.dataWatermarkMs > watermarkMaxAgeMs) {
     return {
       value: -1,
       reason: "stale_watermark",

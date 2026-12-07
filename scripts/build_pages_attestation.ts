@@ -9,6 +9,7 @@
  *     --dist dist --release-id "$CF_PAGES_COMMIT_SHA" --key-id pages-release-1 --out pages-attestation.json
  */
 
+import { resolve } from "node:path";
 import { writeFileSync } from "node:fs";
 
 import {
@@ -58,7 +59,11 @@ function main(argv: readonly string[]): Promise<number> {
         ? requestedBuiltAt
         : Date.now();
     const expiresAtMs = builtAtMs + 30 * 24 * 60 * 60 * 1000;
-    const entries = readPagesBundleEntries(dist);
+    const out = flag(argv, "--out");
+    const entries = readPagesBundleEntries(
+      dist,
+      out === undefined ? [] : [resolve(out)],
+    );
     if (entries.length === 0) {
       throw new Error("Pages dist has no files to attest");
     }
@@ -82,7 +87,6 @@ function main(argv: readonly string[]): Promise<number> {
     );
     const output = buildAttestationSchema.parse(attestation);
     const text = `${JSON.stringify({ manifest, attestation: output }, null, 2)}\n`;
-    const out = flag(argv, "--out");
     if (out === undefined) {
       process.stdout.write(text);
     } else {

@@ -81,6 +81,7 @@ export const DEPLOYMENT_LAB_THRESHOLDS = {
   probeNonceCacheMaxEntries: ${deploymentLab?.probe_nonce_cache_max_entries ?? 4096},
   probeMaxClockSkewMs: ${deploymentLab?.probe_max_clock_skew_ms ?? 2000},
   probeWatermarkMaxAgeMs: ${deploymentLab?.probe_watermark_max_age_ms ?? 1800000},
+  probePagesMaxAgeMs: ${deploymentLab?.probe_pages_max_age_ms ?? 7776000000},
   probeProofTimeoutMs: ${deploymentLab?.probe_proof_timeout_ms ?? 5000},
   probeProofMaxBodyBytes: ${deploymentLab?.probe_proof_max_body_bytes ?? 4096},
 } as const;
