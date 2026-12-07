@@ -91,6 +91,7 @@ async function main(argv: readonly string[]): Promise<number> {
     secret: Bun.env.SPORTSDESK_DEPLOY_LEASE_SECRET ?? "",
     currentHeadSha: currentHeadSha(root),
     actor: Bun.env.SPORTSDESK_DEPLOY_ACTOR?.trim() || Bun.env.USER || "unknown",
+    env: Bun.env,
     ...(leaseId === undefined ? {} : { leaseId }),
     ...(overrideReason === undefined ? {} : { overrideReason }),
   });
@@ -105,6 +106,11 @@ async function main(argv: readonly string[]): Promise<number> {
       }),
     );
   } else {
+    if (result.alertError !== undefined) {
+      console.error(
+        `deploy_lease_gate: ${result.alertError.code ?? "ERR_TELEGRAM_NETWORK"}: override alert was not delivered`,
+      );
+    }
     console.log(
       JSON.stringify({
         mode: "override",

@@ -86,7 +86,10 @@ function persistedTier(
   };
 }
 
-export function stateFromEvaluation(evaluation: Evaluation): EvaluationState {
+export function stateFromEvaluation(
+  evaluation: Evaluation,
+  alerts?: EvaluationState["alerts"],
+): EvaluationState {
   return {
     schemaVersion: 1,
     updatedAt: evaluation.evaluatedAt,
@@ -96,6 +99,7 @@ export function stateFromEvaluation(evaluation: Evaluation): EvaluationState {
       runtime: persistedTier(evaluation.tiers.runtime),
       data: persistedTier(evaluation.tiers.data),
     },
+    ...(alerts === undefined ? {} : { alerts }),
   };
 }
 

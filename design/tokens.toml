@@ -35,6 +35,9 @@ clock_skew_tolerance_ms = 30000
 edge_cache_max_age_seconds = 60
 live_watermark_max_age_ms = 1800000
 lease_ttl_ms = 120000
+audit_manifest_max_generations = 8
+telegram_alert_timeout_ms = 5000
+r2_smoke_timeout_ms = 15000
 
 [layout]
 grid_unit_px = 4

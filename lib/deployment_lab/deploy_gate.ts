@@ -7,6 +7,11 @@
 import { spawnSync } from "node:child_process";
 
 import type { DeployLease } from "./contracts.ts";
+import {
+  notifyOverride,
+  type AlertResult,
+  type TelegramEnv,
+} from "./alerts.ts";
 import { verifyDeployLease } from "./deploy_lease.ts";
 import { DeploymentLabFault } from "./errors.ts";
 import type { DeploymentLabR2Store } from "./r2_store.ts";
@@ -56,11 +61,21 @@ export interface DeployGateOptions {
   readonly leaseId?: string;
   readonly overrideReason?: string;
   readonly nowMs?: number;
+  readonly env?: TelegramEnv;
+  readonly overrideNotifier?: (options: {
+    readonly overrideId: string;
+    readonly record: OverrideRecord;
+  }) => Promise<AlertResult>;
 }
 
 export type DeployGateResult =
   | { readonly mode: "lease"; readonly lease: DeployLease }
-  | { readonly mode: "override"; readonly record: OverrideRecord };
+  | {
+      readonly mode: "override";
+      readonly record: OverrideRecord;
+      readonly overrideId: string;
+      readonly alertError?: AlertResult;
+    };
 
 export async function enforceDeployGate(
   options: DeployGateOptions,
@@ -85,8 +100,10 @@ export async function enforceDeployGate(
       evidenceManifestHash: existingLease?.evidenceManifestHash ?? null,
       overriddenAtEpochMs: nowMs,
     };
+    let overrideId: string;
     try {
-      await options.store.appendOverride(record);
+      const appended = await options.store.appendOverride(record);
+      overrideId = appended.overrideId;
     } catch (cause) {
       throw new DeploymentLabFault(
         "ERR_DEPLOY_OVERRIDE_AUDIT_FAILED",
@@ -94,7 +111,27 @@ export async function enforceDeployGate(
         cause,
       );
     }
-    return { mode: "override", record };
+    const notifier =
+      options.overrideNotifier ??
+      ((input: {
+        readonly overrideId: string;
+        readonly record: OverrideRecord;
+      }) =>
+        notifyOverride({
+          overrideId: input.overrideId,
+          actor: input.record.actor,
+          reason: input.record.reason,
+          targetGitSha: input.record.targetGitSha,
+          overriddenAtEpochMs: input.record.overriddenAtEpochMs,
+          env: options.env ?? {},
+        }));
+    const alert = await notifier({ overrideId, record });
+    return {
+      mode: "override",
+      record,
+      overrideId,
+      ...(alert.ok ? {} : { alertError: alert }),
+    };
   }
 
   const lease = await options.store

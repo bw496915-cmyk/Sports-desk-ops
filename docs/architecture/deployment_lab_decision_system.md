@@ -206,13 +206,16 @@ monitor.
 | Missing evidence              | Unknown fixture asserts UNKNOWN, never OK.                                                                                                                                                                                                              |
 | Hysteresis                    | Degrade immediately; one clean sample stays degraded; two clean samples recover.                                                                                                                                                                        |
 | Deterministic replay          | Same evidence and `--at` produce the same evaluation hash twice.                                                                                                                                                                                        |
-| Audit                         | Audit row contains the evidence provenance and evaluation hash.                                                                                                                                                                                         |
+| Audit                         | Audit chunk contains evidence provenance/evaluation hash; generation descriptor + bounded latest ring.                                                                                                                                                  |     |
 | R2 persistence                | Evidence objects and state/audit objects are content-addressed; manifests use strict CAS and the fake R2 client proves a stale ETag yields HTTP 412 with zero rebases.                                                                                  |
 | Live adapters                 | Before the R2 cutover, `record` captured 11 raw rows against the local services. The live R2 path is implemented and covered by the in-memory CAS client; no live R2 write was performed in this session because R2 credentials are not available here. |
 
 Executed (2026-12-06, Bun 1.4.5):
-`bun test tests/deployment_lab.test.ts` → **38 pass, 0 fail**.
-`bun test tests/deployment_lab_producer_gate.test.ts` → **16 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
+`bun test tests/deployment_lab.test.ts` → **40 pass, 0 fail**.
+`bun test tests/deployment_lab_producer_gate.test.ts` → **17 pass, 0 fail** (lease issuance/verification, R2 lease round-trip, gate, override audit, producer CAS).
+`bun test tests/deployment_lab_alerts.test.ts` → **8 pass, 0 fail**.
+`bun test tests/deployment_lab_r2_live.test.ts` → **2 pass, 1 skip** by default (the real-R2 case is gated).
+Total deployment-lab suite: **67 pass, 1 skip, 0 fail**.
 The live capture result before the R2 cutover was `deploy_now=NO`,
 `production_health=DEGRADED`, failure domains including Pages token, docs
 DNS/HTTP, R2 401, daemon degraded/stale and VPS SSH, and
@@ -316,20 +319,48 @@ override timestamps do not call `Date.now()` directly. The signing secret is
 registered in `lib/secret_manifest.ts` and never appears in output, errors or
 serialized leases.
 
+### Audit generations and 412 reconciliation
+
+Audit writes no longer grow one manifest array. Each evaluation batch becomes
+`chunks/<sha256>.bin`; an immutable
+`generations/deployment-lab/gen-<u32>-<merkle16>` descriptor records chunk SHA,
+parent generation and `WallClock.nowMs()`. The latest manifest is fixed-size:
+`generationU32`, `merkle16`, `latestChunkKey`, `latestGenerationKey`, and a ring
+bounded by `audit_manifest_max_generations`.
+
+Every deployment-lab CAS promotion attaches `x-amz-meta-write-id` and
+`x-amz-meta-sha256` (deterministic write id + canonical manifest digest). On
+HTTP 412, one read-only metadata read distinguishes an already-committed retry
+from a true conflict. Matching metadata returns idempotent success; a mismatch
+raises `ERR_R2_MANIFEST_CAS_REJECTED` with zero rebases. Credentials and signed
+headers never appear in these errors.
+
+### Telegram transition alerts
+
+`lib/deployment_lab/alerts.ts` sends only on reportable transitions: `OK` to a
+non-OK state, non-OK to `OK`, entering/exiting `QUARANTINED_FLAPPING`, and
+`--override-reason` bypasses. The transition key is persisted in the R2 replay
+state's `alerts.lastKey`; steady polls and duplicate retries are suppressed.
+The body carries the verdict, failing predicates with evidence SHA-256, and the
+manifest generation, with no headers or secrets. The Telegram request is bounded
+by `telegram_alert_timeout_ms` through an `AbortController`; delivery failure is
+structured and never changes `deploy_now` or the persisted R2 state.
+
 ## 10. R2 persistence contract
 
 Live persistence is **not local JSONL**:
 
-| Object              | Key                                        | Rule                                                        |
-| ------------------- | ------------------------------------------ | ----------------------------------------------------------- |
-| Evidence row        | `deployment-lab/evidence/<sha256>.json`    | Content-addressed, immutable; `If-None-Match: *`            |
-| Evidence manifest   | `manifests/deployment-lab-evidence/latest` | Generation object + strict CAS; 412 fails with zero rebases |
-| Replay state        | `manifests/deployment-lab-state/latest`    | Content-addressed state object + CAS manifest               |
-| Audit row           | `deployment-lab/audit/<sha256>.json`       | Content-addressed, immutable                                |
-| Audit manifest      | `manifests/deployment-lab-audit/latest`    | Appends row refs; strict CAS                                |
-| Deployment manifest | `manifests/deployment-lab/latest`          | CAS-written by the post-deploy producer                     |
-| DeployLease         | `manifests/deployment-lab-lease/latest`    | CAS-written lease rows; no local files                      |
-| Override audit      | `manifests/deployment-lab-override/latest` | Immutable CAS audit row before an override deploy           |
+| Object              | Key                                               | Rule                                                            |
+| ------------------- | ------------------------------------------------- | --------------------------------------------------------------- |
+| Evidence row        | `deployment-lab/evidence/<sha256>.json`           | Content-addressed, immutable; `If-None-Match: *`                |
+| Evidence manifest   | `manifests/deployment-lab-evidence/latest`        | Generation object + strict CAS; 412 fails with zero rebases     |
+| Replay state        | `manifests/deployment-lab-state/latest`           | Content-addressed state object + CAS manifest                   |
+| Audit chunk         | `chunks/<sha256>.bin`                             | Immutable content-addressed batch; idempotent PUT               |
+| Audit generation    | `generations/deployment-lab/gen-<u32>-<merkle16>` | Immutable descriptor: chunk SHA, parent generation, timestamp   |
+| Audit manifest      | `manifests/deployment-lab-audit/latest`           | Fixed-size latest pointer + bounded generation ring; strict CAS |
+| Deployment manifest | `manifests/deployment-lab/latest`                 | CAS-written by the post-deploy producer                         |
+| DeployLease         | `manifests/deployment-lab-lease/latest`           | CAS-written lease rows; no local files                          |
+| Override audit      | `manifests/deployment-lab-override/latest`        | Immutable CAS audit row before an override deploy               |
 
 The store locks the bucket to `sportsdesk-ops-reports`. Manifest promotion reuses
 `lib/r2_manifest_cas.ts`: a signed PUT with `If-Match` / `If-None-Match`, and an
@@ -359,9 +390,10 @@ HTTP evidence is sanitized before hashing: `Authorization`, `Cookie`,
 `REDACTED`, as are signed query parameters. `r2_store.recordEvidence` rejects
 any unredacted secret header/query as a second fail-closed boundary.
 
-Deferred producer work: signed Deploy Lease + `dx deploy`/`dx ship` gate,
-per-surface Cloudflare deployment metadata collection, chunked audit
-generations, 412 idempotency reconciliation, and the gated live R2 smoke test.
+Deferred producer work: per-surface Cloudflare deployment metadata collection
+beyond the Pages producer. Chunked audit generations, 412 idempotency
+reconciliation, the gated live R2 smoke test and Telegram transition alerts are
+in this branch.
 
 ## 11. Limitations and assumptions
 

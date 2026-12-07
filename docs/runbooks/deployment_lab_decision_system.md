@@ -69,7 +69,13 @@ they are unavailable, record fails closed. Tests use an in-memory CAS client.
 
 Lease and override pointers use the same root convention:
 `manifests/deployment-lab-lease/latest` and
-`manifests/deployment-lab-override/latest`.
+`manifests/deployment-lab-override/latest`. Audit chunks use
+`chunks/<sha256>.bin`; audit generation descriptors use
+`generations/deployment-lab/gen-<u32>-<merkle16>`.
+
+Live CAS smoke: `SPORTSDESK_LIVE_INGEST=1 bun test tests/deployment_lab_r2_live.test.ts`
+runs against a scratch key and requires `CLOUDFLARE_R2_API_TOKEN` without
+`CLOUDFLARE_API_TOKEN`; it deletes the scratch object in `finally`.
 
 ## Record raw evidence
 
@@ -116,9 +122,17 @@ bun scripts/deployment_lab.ts evaluate \
 - `next_action` is an action enum: `PROCEED`, `HOLD_AND_RESOLVE` or
   `COLLECT_EVIDENCE`; it is deliberately not a health state.
 - Evaluate loads replay state from `manifests/deployment-lab-state/latest`, updates it with
-  CAS, and appends an audit row to
+  CAS, and appends an audit chunk/generation under
   `manifests/deployment-lab-audit/latest` by default.
 - `--no-state` and `--no-audit` disable those writes for a read-only evaluation.
+- `--no-alert` suppresses Telegram delivery for one evaluation; transitions are
+  otherwise deduplicated through the R2 replay state (`alerts.lastKey`).
+- Telegram delivery is transition-only and bounded by the compiled
+  `telegram_alert_timeout_ms`; a failure is printed as a structured alert code
+  and never changes the evaluation or R2 state.
+- Audit writes promote `chunks/<sha256>.bin` plus an immutable
+  `generations/deployment-lab/...` descriptor; `latest` carries only a bounded
+  generation ring.
 - `--json` prints the full evaluation.
 - `--explain` prints the deterministic Proof Trace: failing predicates, exact
   evidence hashes, and passing gates.

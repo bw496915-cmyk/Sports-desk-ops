@@ -10,6 +10,7 @@ import { R2PreconditionFailedError } from "../../lib/r2_s3_client.ts";
 interface ObjectRecord {
   readonly body: Uint8Array;
   readonly etag: string;
+  readonly metadata?: Readonly<Record<string, string>>;
 }
 
 function digest(body: Uint8Array): string {
@@ -37,6 +38,7 @@ export class FakeDeploymentLabR2Client implements CasR2ClientLike {
     options: {
       readonly ifMatch?: string;
       readonly ifNoneMatch?: string;
+      readonly metadata?: Readonly<Record<string, string>>;
     } = {},
   ): Promise<number> {
     const headers = new Headers();
@@ -56,8 +58,18 @@ export class FakeDeploymentLabR2Client implements CasR2ClientLike {
     }
     const body =
       typeof data === "string" ? new TextEncoder().encode(data) : data;
-    this.objects.set(key, { body, etag: digest(body) });
+    this.objects.set(key, {
+      body,
+      etag: digest(body),
+      ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
+    });
     return body.byteLength;
+  }
+
+  async getMetadata(
+    key: string,
+  ): Promise<Readonly<Record<string, string>> | null> {
+    return this.objects.get(key)?.metadata ?? null;
   }
 
   file(key: string): {
