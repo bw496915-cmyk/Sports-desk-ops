@@ -9,6 +9,7 @@ import {
 import {
   EVIDENCE_BUNDLE_WIRE_VERSION,
   assertSupportedManifestWireVersion,
+  normalizeAsciiArchivePath,
   sha256Hex,
   type EvidenceArchiveInputEntry,
   type EvidenceCustomerId,
@@ -39,6 +40,7 @@ export type EvidenceChunkRef = {
 export type CustomerEvidenceRecord = {
   readonly recordId: EvidenceRecordId;
   readonly customerId: EvidenceCustomerId;
+  readonly idempotencyKey?: string;
   readonly uploadedAtUtc: string;
   readonly notes: Readonly<Record<string, string>>;
   readonly files: readonly Omit<EvidenceChunkRef, "idempotentHit">[];
@@ -293,6 +295,25 @@ export function createR2EvidenceStore(
         );
       }
       const existing = parseCustomerManifest(manifestKey, current.body);
+      if (upload.idempotencyKey !== undefined) {
+        const prior = existing.records.find(
+          (r) => r.idempotencyKey === upload.idempotencyKey,
+        );
+        if (prior !== undefined) {
+          return {
+            recordId: prior.recordId,
+            immutableKeys: prior.files.map((f) => f.chunkKey),
+            chunkRefs: prior.files.map((f) => ({
+              ...f,
+              idempotentHit: true,
+            })),
+            manifestKey,
+            generationKey: `generations/evidence/${upload.customerId}/gen-${existing.generation}-${existing.merkleRootSha256.slice(0, 16)}.json`,
+            generation: existing.generation,
+            newETag: prevETag,
+          };
+        }
+      }
       prevRecords = existing.records;
       nextGeneration = existing.generation + 1;
     }
@@ -302,6 +323,9 @@ export function createR2EvidenceStore(
     const newRecord: CustomerEvidenceRecord = {
       recordId,
       customerId: upload.customerId,
+      ...(upload.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: upload.idempotencyKey }),
       uploadedAtUtc,
       notes: upload.notes,
       files: chunkRefs.map(({ idempotentHit: _hit, ...rest }) => rest),
@@ -456,13 +480,15 @@ export function createR2EvidenceStore(
           }
 
           let rawPath = `attachments/${record.recordId.slice(0, 8)}/${file.originalFilename}`;
-          if (seenAttachmentPaths.has(rawPath)) {
+          let normalizedPath = normalizeAsciiArchivePath(rawPath);
+          if (seenAttachmentPaths.has(normalizedPath)) {
             rawPath = `attachments/${record.recordId.slice(0, 8)}/${file.sha256.slice(0, 8)}_${file.originalFilename}`;
+            normalizedPath = normalizeAsciiArchivePath(rawPath);
           }
-          seenAttachmentPaths.add(rawPath);
+          seenAttachmentPaths.add(normalizedPath);
 
           attachments.push({
-            rawPath,
+            rawPath: normalizedPath,
             mimeType: file.mimeType,
             bytes: chunkObj.body,
           });

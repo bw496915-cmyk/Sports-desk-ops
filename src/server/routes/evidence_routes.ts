@@ -33,6 +33,7 @@ const MAX_FORM_PARTS = 24;
 const REQUEST_DEADLINE_MS = 10_000;
 
 const CUSTOMER_ID_RE = /^[A-Z0-9_-]{2,24}$/;
+const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 
 export type ValidatedUploadedFile = {
   readonly fieldName: string;
@@ -45,6 +46,7 @@ export type ValidatedUploadedFile = {
 
 export type ValidatedEvidenceUpload = {
   readonly customerId: EvidenceCustomerId;
+  readonly idempotencyKey?: string;
   readonly notes: Readonly<Record<string, string>>;
   readonly files: readonly ValidatedUploadedFile[];
 };
@@ -227,10 +229,32 @@ export function createEvidenceRoutes(deps: EvidenceRouteDeps) {
           }
         }
 
+        const rawIdempotencyKey = req.headers.get("idempotency-key")?.trim();
+        let idempotencyKey: string | undefined;
+        if (rawIdempotencyKey !== undefined && rawIdempotencyKey.length > 0) {
+          if (!IDEMPOTENCY_KEY_RE.test(rawIdempotencyKey)) {
+            return jsonError(
+              HTTP_BAD_REQUEST,
+              ERR_OPS_UPLOAD_BAD_MULTIPART,
+              "Invalid Idempotency-Key header",
+              traceId,
+            );
+          }
+          idempotencyKey = rawIdempotencyKey;
+        }
+
         try {
           const persisted = await withDeadline(
             (signal) =>
-              deps.persistUpload({ customerId, notes, files }, signal),
+              deps.persistUpload(
+                {
+                  customerId,
+                  ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+                  notes,
+                  files,
+                },
+                signal,
+              ),
             REQUEST_DEADLINE_MS,
           );
 

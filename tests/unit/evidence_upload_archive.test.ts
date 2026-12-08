@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   assertSupportedManifestWireVersion,
   buildEvidenceTarGzBundle,
+  ERR_ARCHIVE_DUPLICATE_PATH,
   ERR_ARCHIVE_INVALID_PATH,
   ERR_DOD_WIRE_VERSION,
   EVIDENCE_BUNDLE_WIRE_VERSION,
@@ -12,11 +13,17 @@ import {
   type EvidenceBundleManifest,
 } from "../../src/server/evidence/evidence_archive";
 import {
+  ERR_OPS_UPLOAD_EMPTY,
   ERR_OPS_UPLOAD_MAGIC_MISMATCH,
   ERR_OPS_UPLOAD_UNSUPPORTED_TYPE,
   sniffEvidenceMime,
 } from "../../src/server/evidence/magic_bytes";
-import { createEvidenceRoutes } from "../../src/server/routes/evidence_routes";
+import {
+  createEvidenceRoutes,
+  ERR_OPS_CUSTOMER_ID_INVALID,
+  ERR_OPS_UPLOAD_BAD_MULTIPART,
+  ERR_OPS_UPLOAD_TOO_MANY_PARTS,
+} from "../../src/server/routes/evidence_routes";
 
 const VALID_PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01,
@@ -286,6 +293,210 @@ describe("Bun.Archive evidence bundle + redaction + SHA-256 manifest", () => {
       expect(sha256Hex(tarGzBytes)).toBe(
         bundleRes.headers.get("x-evidence-sha256") ?? "",
       );
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("magic_bytes covers empty, JPEG, GZIP, ZIP, JSON, malformed JSON, invalid UTF-8, and MIME spoofing", () => {
+    const emptyRes = sniffEvidenceMime(
+      new Uint8Array(0),
+      "empty.png",
+      "image/png",
+    );
+    expect(emptyRes.ok).toBe(false);
+    if (!emptyRes.ok) expect(emptyRes.code).toBe(ERR_OPS_UPLOAD_EMPTY);
+
+    const jpgRes = sniffEvidenceMime(
+      new Uint8Array([0xff, 0xd8, 0xff, 0xe0]),
+      "photo.jpg",
+      "image/jpeg",
+    );
+    expect(jpgRes).toEqual({ ok: true, mime: "image/jpeg" });
+
+    const gzRes = sniffEvidenceMime(
+      new Uint8Array([0x1f, 0x8b, 0x08, 0x00]),
+      "dump.tar.gz",
+      "application/gzip",
+    );
+    expect(gzRes).toEqual({ ok: true, mime: "application/gzip" });
+
+    const zipLocal = sniffEvidenceMime(
+      new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+      "pack.zip",
+      "application/zip",
+    );
+    expect(zipLocal).toEqual({ ok: true, mime: "application/zip" });
+
+    const zipEmpty = sniffEvidenceMime(
+      new Uint8Array([0x50, 0x4b, 0x05, 0x06]),
+      "empty.zip",
+      "application/zip",
+    );
+    expect(zipEmpty).toEqual({ ok: true, mime: "application/zip" });
+
+    const validJson = sniffEvidenceMime(
+      new TextEncoder().encode('{"ok":true}'),
+      "meta.json",
+      "application/json",
+    );
+    expect(validJson).toEqual({ ok: true, mime: "application/json" });
+
+    const badJson = sniffEvidenceMime(
+      new TextEncoder().encode("{not-json"),
+      "broken.json",
+      "application/json",
+    );
+    expect(badJson.ok).toBe(false);
+    if (!badJson.ok) expect(badJson.code).toBe(ERR_OPS_UPLOAD_MAGIC_MISMATCH);
+
+    const badUtf8 = sniffEvidenceMime(
+      new Uint8Array([0xff, 0xfe, 0xfd]),
+      "bad.txt",
+      "text/plain",
+    );
+    expect(badUtf8.ok).toBe(false);
+    if (!badUtf8.ok) expect(badUtf8.code).toBe(ERR_OPS_UPLOAD_UNSUPPORTED_TYPE);
+
+    const declaredConflict = sniffEvidenceMime(
+      VALID_PNG_BYTES,
+      "slip.png",
+      "image/jpeg",
+    );
+    expect(declaredConflict.ok).toBe(false);
+    if (!declaredConflict.ok) {
+      expect(declaredConflict.code).toBe(ERR_OPS_UPLOAD_MAGIC_MISMATCH);
+    }
+  });
+
+  test("buildEvidenceTarGzBundle fails closed on colliding ASCII-normalized paths and redactForEvidence caps depth", async () => {
+    try {
+      await buildEvidenceTarGzBundle({
+        customerId: "BD166",
+        entries: [
+          {
+            rawPath: "attachments/café.png",
+            mimeType: "image/png",
+            bytes: VALID_PNG_BYTES,
+          },
+          {
+            rawPath: "attachments/cafè.png",
+            mimeType: "image/png",
+            bytes: VALID_PNG_BYTES,
+          },
+        ],
+      });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as { code?: string }).code).toBe(ERR_ARCHIVE_DUPLICATE_PATH);
+    }
+
+    let deep: Record<string, unknown> = { leaf: "ok" };
+    for (let i = 0; i < 15; i += 1) {
+      deep = { child: deep };
+    }
+    const redacted = redactForEvidence(deep) as Record<string, unknown>;
+    let cursor: unknown = redacted;
+    for (let i = 0; i < 12; i += 1) {
+      cursor = (cursor as Record<string, unknown>).child;
+    }
+    expect(cursor).toBe("[REDACTED_MAX_DEPTH]");
+  });
+
+  test("evidence routes reject invalid customerId, non-multipart, spoofed MIME, too many parts, and bad Idempotency-Key", async () => {
+    const routes = createEvidenceRoutes({
+      async persistUpload() {
+        return { recordId: "rec_unused", immutableKeys: [] };
+      },
+      async loadCustomerEvidence() {
+        return { customerSummary: {}, wagersSnapshot: [], attachments: [] };
+      },
+    });
+
+    const server = Bun.serve({ port: 0, routes });
+    try {
+      const badIdPost = await fetch(`${server.url}api/customers/!/evidence`, {
+        method: "POST",
+      });
+      expect(badIdPost.status).toBe(400);
+      expect(
+        ((await badIdPost.json()) as { error: { code: string } }).error.code,
+      ).toBe(ERR_OPS_CUSTOMER_ID_INVALID);
+
+      const badIdGet = await fetch(
+        `${server.url}api/customers/!/evidence/bundle.tar.gz`,
+      );
+      expect(badIdGet.status).toBe(400);
+
+      const nonMultipart = await fetch(
+        `${server.url}api/customers/BD166/evidence`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        },
+      );
+      expect(nonMultipart.status).toBe(415);
+      expect(
+        ((await nonMultipart.json()) as { error: { code: string } }).error.code,
+      ).toBe(ERR_OPS_UPLOAD_BAD_MULTIPART);
+
+      const badMultipart = await fetch(
+        `${server.url}api/customers/BD166/evidence`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "multipart/form-data; boundary=missing-end",
+          },
+          body: "not-a-valid-multipart-body",
+        },
+      );
+      expect(badMultipart.status).toBe(400);
+
+      const spoofForm = new FormData();
+      spoofForm.append(
+        "file",
+        new File([VALID_PNG_BYTES], "spoof.pdf", { type: "application/pdf" }),
+      );
+      const spoofRes = await fetch(
+        `${server.url}api/customers/BD166/evidence`,
+        {
+          method: "POST",
+          body: spoofForm,
+        },
+      );
+      expect(spoofRes.status).toBe(415);
+      expect(
+        ((await spoofRes.json()) as { error: { code: string } }).error.code,
+      ).toBe(ERR_OPS_UPLOAD_MAGIC_MISMATCH);
+
+      const tooManyForm = new FormData();
+      for (let i = 0; i < 25; i += 1) {
+        tooManyForm.append(`note_${i}`, "ok");
+      }
+      const tooManyRes = await fetch(
+        `${server.url}api/customers/BD166/evidence`,
+        {
+          method: "POST",
+          body: tooManyForm,
+        },
+      );
+      expect(tooManyRes.status).toBe(413);
+      expect(
+        ((await tooManyRes.json()) as { error: { code: string } }).error.code,
+      ).toBe(ERR_OPS_UPLOAD_TOO_MANY_PARTS);
+
+      const badIdemForm = new FormData();
+      badIdemForm.append("note", "ok");
+      const badIdemRes = await fetch(
+        `${server.url}api/customers/BD166/evidence`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": "invalid key with spaces" },
+          body: badIdemForm,
+        },
+      );
+      expect(badIdemRes.status).toBe(400);
     } finally {
       server.stop(true);
     }

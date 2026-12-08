@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { R2ManifestCasError } from "../../lib/r2_manifest_cas";
 import { R2S3Client } from "../../lib/r2_s3_client";
-import { sha256Hex } from "../../src/server/evidence/evidence_archive";
+import {
+  buildEvidenceTarGzBundle,
+  sha256Hex,
+} from "../../src/server/evidence/evidence_archive";
 import {
   createR2EvidenceStore,
   ERR_R2_EVIDENCE_CHUNK_DIGEST_MISMATCH,
@@ -372,5 +375,128 @@ describe("SigV4 R2 evidence store adapter (chunks/<sha256>.bin + CAS)", () => {
     await expect(
       store.loadCustomerEvidence("BD166", new AbortController().signal),
     ).rejects.toThrow(ERR_R2_EVIDENCE_CHUNK_DIGEST_MISMATCH);
+  });
+
+  test("Idempotency-Key deduplicates retries without bumping manifest generation", async () => {
+    const mock = createMockSigV4R2Fetch();
+    const client = createTestR2Client();
+    const store = createR2EvidenceStore({
+      client,
+      fetchImpl: mock.fetchImpl,
+    });
+    const routes = createEvidenceRoutes(store);
+    const server = Bun.serve({ port: 0, routes });
+
+    try {
+      const makeForm = () => {
+        const form = new FormData();
+        form.append("note", "retry-safe");
+        form.append(
+          "attachment",
+          new File([PNG_BYTES], "slip.png", { type: "image/png" }),
+        );
+        return form;
+      };
+
+      const res1 = await fetch(`${server.url}api/customers/BD166/evidence`, {
+        method: "POST",
+        headers: { "idempotency-key": "idem-upload-001" },
+        body: makeForm(),
+      });
+      expect(res1.status).toBe(201);
+      const body1 = (await res1.json()) as { recordId: string };
+
+      const res2 = await fetch(`${server.url}api/customers/BD166/evidence`, {
+        method: "POST",
+        headers: { "idempotency-key": "idem-upload-001" },
+        body: makeForm(),
+      });
+      expect(res2.status).toBe(201);
+      const body2 = (await res2.json()) as { recordId: string };
+
+      expect(body2.recordId).toBe(body1.recordId);
+
+      const manifestPuts = mock.requests.filter(
+        (r) =>
+          r.method === "PUT" && r.key === "manifests/evidence/BD166/latest",
+      );
+      expect(manifestPuts).toHaveLength(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test("loadCustomerEvidence disambiguates colliding non-ASCII filenames and handles 404 manifest, missing chunk, and aborted signal", async () => {
+    const mock = createMockSigV4R2Fetch();
+    const client = createTestR2Client();
+    const store = createR2EvidenceStore({
+      client,
+      fetchImpl: mock.fetchImpl,
+    });
+
+    // Empty customer (404 on manifest)
+    const empty = await store.loadCustomerEvidence(
+      "UNKNOWN99",
+      new AbortController().signal,
+    );
+    expect(empty.customerSummary.generation).toBe(0);
+    expect(empty.attachments).toEqual([]);
+
+    // Aborted signal fails fast before any network call
+    const aborted = new AbortController();
+    aborted.abort(new Error("aborted-before-start"));
+    await expect(
+      store.loadCustomerEvidence("BD166", aborted.signal),
+    ).rejects.toThrow("aborted-before-start");
+
+    // Two distinct files whose non-ASCII names normalize to the same ASCII path (café.png & cafè.png)
+    const pngB = new Uint8Array([...PNG_BYTES, 0x99]);
+    await store.persistUploadDetailed(
+      {
+        customerId: "BD166",
+        notes: {},
+        files: [
+          {
+            fieldName: "a",
+            originalFilename: "café.png",
+            mimeType: "image/png",
+            byteLength: PNG_BYTES.byteLength,
+            sha256: sha256Hex(PNG_BYTES),
+            bytes: PNG_BYTES,
+          },
+          {
+            fieldName: "b",
+            originalFilename: "cafè.png",
+            mimeType: "image/png",
+            byteLength: pngB.byteLength,
+            sha256: sha256Hex(pngB),
+            bytes: pngB,
+          },
+        ],
+      },
+      new AbortController().signal,
+    );
+
+    const loaded = await store.loadCustomerEvidence(
+      "BD166",
+      new AbortController().signal,
+    );
+    expect(loaded.attachments).toHaveLength(2);
+    expect(loaded.attachments[0]?.rawPath).not.toBe(
+      loaded.attachments[1]?.rawPath,
+    );
+
+    // Confirm bundle builds cleanly with zero duplicate-path collisions
+    const built = await buildEvidenceTarGzBundle({
+      customerId: "BD166",
+      entries: loaded.attachments,
+    });
+    expect(built.manifest.entryCount).toBe(2);
+
+    // Deleting a referenced chunk makes loadCustomerEvidence fail closed
+    mock.objects.delete(`chunks/${sha256Hex(pngB)}.bin`);
+    await expect(
+      store.loadCustomerEvidence("BD166", new AbortController().signal),
+    ).rejects.toThrow(R2ManifestCasError);
   });
 });
