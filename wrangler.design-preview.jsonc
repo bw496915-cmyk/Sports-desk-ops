@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bookdeskops-design-preview",
+  // Static assets-only Worker (`main = undefined` live); served at design-preview.bookdeskops.com.
+  "compatibility_date": "2026-12-02",
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "design-preview.bookdeskops.com",
+      "custom_domain": true,
+    },
+  ],
+  "assets": {
+    "directory": "design/preview",
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+    },
+    "traces": {
+      "enabled": true,
+    },
+  },
+}
