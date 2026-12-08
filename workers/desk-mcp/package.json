@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "desk-mcp": "./bin/desk-mcp.ts"
+  },
   "scripts": {
-    "build": "bun run build.ts",
-    "dev": "bun run build.ts && wrangler dev",
-    "deploy": "bun run build.ts && ../../bin/wrangler deploy",
-    "test": "bun test tests/"
+    "build": "bun run bin/desk-mcp.ts build",
+    "dev": "bun run bin/desk-mcp.ts dev",
+    "test": "bun run bin/desk-mcp.ts test",
+    "check": "bun run bin/desk-mcp.ts check",
+    "deploy": "bun run bin/desk-mcp.ts deploy"
   }
 }

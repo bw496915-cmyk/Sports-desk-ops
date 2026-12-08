@@ -93,6 +93,25 @@ function toolCalls(): readonly ToolCall[] {
   ];
 }
 
+function workerEnv(): Record<string, string | undefined> {
+  // `bun run` exports a NODE shim, npm_* bookkeeping, and a PATH entry for that
+  // shim. Wrangler resolves `node` from PATH and never serves while it is set.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key === "NODE" || key.startsWith("npm_")) delete env[key];
+  }
+  delete env.BUN_OPTIONS;
+  if (env.PATH !== undefined) {
+    env.PATH = env.PATH.split(":")
+      .filter((dir) => !dir.includes("bun-node-"))
+      .join(":");
+  }
+  env.CI = "1";
+  env.WRANGLER_SEND_METRICS = "false";
+  env.NO_COLOR = "1";
+  return env;
+}
+
 function freePort(): number {
   const probe = Bun.serve({
     port: 0,
@@ -111,7 +130,9 @@ async function waitForHealth(url: string, timeoutMs: number): Promise<void> {
   let lastError = "no attempt";
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${url}/health`);
+      const response = await fetch(`${url}/health`, {
+        signal: AbortSignal.timeout(2_000),
+      });
       if (response.ok) {
         await response.text();
         return;
@@ -178,12 +199,7 @@ describe.skipIf(!wranglerAvailable)("desk-mcp worker (workerd)", () => {
         `SPORTSDESK_ADMIN_TOKEN:${TOKEN}`,
       ],
       cwd: WORKER_DIR,
-      env: {
-        ...process.env,
-        CI: "1",
-        WRANGLER_SEND_METRICS: "false",
-        NO_COLOR: "1",
-      },
+      env: workerEnv(),
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",

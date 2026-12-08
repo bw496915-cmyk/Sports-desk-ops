@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["src/**/*.ts", "tests/**/*.ts", "build.ts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "bin/**/*.ts", "build.ts"],
   "exclude": ["dist"]
 }
