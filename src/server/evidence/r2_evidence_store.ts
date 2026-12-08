@@ -22,13 +22,12 @@ import type {
 
 export const ERR_R2_EVIDENCE_CHUNK_DIGEST_MISMATCH =
   "ERR_R2_EVIDENCE_CHUNK_DIGEST_MISMATCH";
-export const ERR_R2_EVIDENCE_MANIFEST_CORRUPT =
-  "ERR_R2_EVIDENCE_MANIFEST_CORRUPT";
+const ERR_R2_EVIDENCE_MANIFEST_CORRUPT = "ERR_R2_EVIDENCE_MANIFEST_CORRUPT";
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const UTF8_ENCODER = new TextEncoder();
 
-export type EvidenceChunkRef = {
+type EvidenceChunkRef = {
   readonly chunkKey: string;
   readonly sha256: string;
   readonly mimeType: string;
@@ -37,7 +36,7 @@ export type EvidenceChunkRef = {
   readonly idempotentHit: boolean;
 };
 
-export type CustomerEvidenceRecord = {
+type CustomerEvidenceRecord = {
   readonly recordId: EvidenceRecordId;
   readonly customerId: EvidenceCustomerId;
   readonly idempotencyKey?: string;
@@ -46,7 +45,7 @@ export type CustomerEvidenceRecord = {
   readonly files: readonly Omit<EvidenceChunkRef, "idempotentHit">[];
 };
 
-export type CustomerEvidenceCasManifest = {
+type CustomerEvidenceCasManifest = {
   readonly wireVersion: typeof EVIDENCE_BUNDLE_WIRE_VERSION;
   readonly customerId: EvidenceCustomerId;
   readonly generation: number;
@@ -58,7 +57,7 @@ export type CustomerEvidenceCasManifest = {
 /**
  * Minimal SigV4 R2 client surface satisfied by `R2S3Client` (`lib/r2_s3_client.ts`).
  */
-export type SigV4EvidenceR2Client = {
+type SigV4EvidenceR2Client = {
   writeWithMetadata(
     key: string,
     data: Uint8Array | string,
@@ -169,7 +168,7 @@ function parseCustomerManifest(
  * Put an immutable content-addressed chunk `chunks/<sha256>.bin` with `If-None-Match: *`.
  * HTTP 412 indicates the exact SHA-256 object already exists and is treated as an idempotent hit.
  */
-export async function putImmutableEvidenceChunk(params: {
+async function putImmutableEvidenceChunk(params: {
   readonly client: SigV4EvidenceR2Client;
   readonly bytes: Uint8Array;
   readonly sha256: string;

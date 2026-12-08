@@ -12,11 +12,11 @@ import {
   type AllowedEvidenceMime,
 } from "../evidence/magic_bytes";
 
-export const ERR_OPS_UPLOAD_TOO_LARGE = "ERR_OPS_UPLOAD_TOO_LARGE";
+const ERR_OPS_UPLOAD_TOO_LARGE = "ERR_OPS_UPLOAD_TOO_LARGE";
 export const ERR_OPS_UPLOAD_TOO_MANY_PARTS = "ERR_OPS_UPLOAD_TOO_MANY_PARTS";
 export const ERR_OPS_UPLOAD_BAD_MULTIPART = "ERR_OPS_UPLOAD_BAD_MULTIPART";
 export const ERR_OPS_CUSTOMER_ID_INVALID = "ERR_OPS_CUSTOMER_ID_INVALID";
-export const ERR_OPS_DEADLINE_EXCEEDED = "ERR_OPS_DEADLINE_EXCEEDED";
+const ERR_OPS_DEADLINE_EXCEEDED = "ERR_OPS_DEADLINE_EXCEEDED";
 
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
@@ -35,7 +35,7 @@ const REQUEST_DEADLINE_MS = 10_000;
 const CUSTOMER_ID_RE = /^[A-Z0-9_-]{2,24}$/;
 const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 
-export type ValidatedUploadedFile = {
+type ValidatedUploadedFile = {
   readonly fieldName: string;
   readonly originalFilename: string;
   readonly mimeType: AllowedEvidenceMime;

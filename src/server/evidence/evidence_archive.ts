@@ -7,9 +7,7 @@ export const ERR_ARCHIVE_DUPLICATE_PATH = "ERR_ARCHIVE_DUPLICATE_PATH";
 export const ERR_DOD_WIRE_VERSION = "ERR_DOD_WIRE_VERSION";
 
 export const EVIDENCE_BUNDLE_WIRE_VERSION = 1;
-export const SUPPORTED_WIRE_VERSIONS = new Set<number>([
-  EVIDENCE_BUNDLE_WIRE_VERSION,
-]);
+const SUPPORTED_WIRE_VERSIONS = new Set<number>([EVIDENCE_BUNDLE_WIRE_VERSION]);
 
 const GZIP_DEFAULT_LEVEL = 6;
 const MAX_ARCHIVE_PATH_LEN = 180;
@@ -38,7 +36,7 @@ const ET_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   timeZoneName: "short",
 });
 
-export function formatDeskDateTimeEt(wallTimeMs: number): string {
+function formatDeskDateTimeEt(wallTimeMs: number): string {
   const parts = ET_DATE_FORMATTER.formatToParts(new Date(wallTimeMs));
   const byType: Record<string, string> = {};
   for (const part of parts) {
@@ -49,7 +47,7 @@ export function formatDeskDateTimeEt(wallTimeMs: number): string {
 
 export type SafeArchivePath = string & { readonly __brand: "SafeArchivePath" };
 export type EvidenceCustomerId = string;
-export type EvidenceBundleId = string;
+type EvidenceBundleId = string;
 export type EvidenceRecordId = string;
 
 export type EvidenceArchiveInputEntry = {
@@ -58,7 +56,7 @@ export type EvidenceArchiveInputEntry = {
   readonly bytes: Uint8Array;
 };
 
-export type EvidenceManifestEntry = {
+type EvidenceManifestEntry = {
   readonly path: SafeArchivePath;
   readonly mimeType: string;
   readonly byteLength: number;
