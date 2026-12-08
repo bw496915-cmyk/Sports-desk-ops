@@ -11,6 +11,8 @@ import {
   assertSupportedManifestWireVersion,
   sha256Hex,
   type EvidenceArchiveInputEntry,
+  type EvidenceCustomerId,
+  type EvidenceRecordId,
 } from "./evidence_archive";
 import type {
   EvidenceRouteDeps,
@@ -35,8 +37,8 @@ export type EvidenceChunkRef = {
 };
 
 export type CustomerEvidenceRecord = {
-  readonly recordId: string;
-  readonly customerId: string;
+  readonly recordId: EvidenceRecordId;
+  readonly customerId: EvidenceCustomerId;
   readonly uploadedAtUtc: string;
   readonly notes: Readonly<Record<string, string>>;
   readonly files: readonly Omit<EvidenceChunkRef, "idempotentHit">[];
@@ -44,7 +46,7 @@ export type CustomerEvidenceRecord = {
 
 export type CustomerEvidenceCasManifest = {
   readonly wireVersion: typeof EVIDENCE_BUNDLE_WIRE_VERSION;
-  readonly customerId: string;
+  readonly customerId: EvidenceCustomerId;
   readonly generation: number;
   readonly updatedAtUtc: string;
   readonly merkleRootSha256: string;
@@ -170,7 +172,7 @@ export async function putImmutableEvidenceChunk(params: {
   readonly bytes: Uint8Array;
   readonly sha256: string;
   readonly mimeType: string;
-  readonly customerId: string;
+  readonly customerId: EvidenceCustomerId;
   readonly originalFilename: string;
   readonly fetchImpl?: typeof fetch;
 }): Promise<{ readonly chunkKey: string; readonly idempotentHit: boolean }> {
@@ -212,7 +214,7 @@ export async function putImmutableEvidenceChunk(params: {
 }
 
 export type PersistEvidenceR2Result = {
-  readonly recordId: string;
+  readonly recordId: EvidenceRecordId;
   readonly immutableKeys: readonly string[];
   readonly chunkRefs: readonly EvidenceChunkRef[];
   readonly manifestKey: string;
@@ -392,7 +394,7 @@ export function createR2EvidenceStore(
       upload: ValidatedEvidenceUpload,
       signal: AbortSignal,
     ): Promise<{
-      readonly recordId: string;
+      readonly recordId: EvidenceRecordId;
       readonly immutableKeys: readonly string[];
     }> {
       const res = await persistUploadDetailed(upload, signal);

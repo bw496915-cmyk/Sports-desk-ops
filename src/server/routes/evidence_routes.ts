@@ -4,6 +4,8 @@ import {
   serializeRedactedJsonEntry,
   sha256Hex,
   type EvidenceArchiveInputEntry,
+  type EvidenceCustomerId,
+  type EvidenceRecordId,
 } from "../evidence/evidence_archive";
 import {
   sniffEvidenceMime,
@@ -42,7 +44,7 @@ export type ValidatedUploadedFile = {
 };
 
 export type ValidatedEvidenceUpload = {
-  readonly customerId: string;
+  readonly customerId: EvidenceCustomerId;
   readonly notes: Readonly<Record<string, string>>;
   readonly files: readonly ValidatedUploadedFile[];
 };
@@ -53,7 +55,7 @@ export type EvidenceRouteDeps = {
     upload: ValidatedEvidenceUpload,
     signal: AbortSignal,
   ) => Promise<{
-    readonly recordId: string;
+    readonly recordId: EvidenceRecordId;
     readonly immutableKeys: readonly string[];
   }>;
   /** Fetch customer snapshot + attachment entries for .tar.gz evidence export. */

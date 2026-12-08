@@ -48,6 +48,9 @@ export function formatDeskDateTimeEt(wallTimeMs: number): string {
 }
 
 export type SafeArchivePath = string & { readonly __brand: "SafeArchivePath" };
+export type EvidenceCustomerId = string;
+export type EvidenceBundleId = string;
+export type EvidenceRecordId = string;
 
 export type EvidenceArchiveInputEntry = {
   readonly rawPath: string;
@@ -64,8 +67,8 @@ export type EvidenceManifestEntry = {
 
 export type EvidenceBundleManifest = {
   readonly wireVersion: typeof EVIDENCE_BUNDLE_WIRE_VERSION;
-  readonly bundleId: string;
-  readonly customerId: string;
+  readonly bundleId: EvidenceBundleId;
+  readonly customerId: EvidenceCustomerId;
   readonly generatedAtUtc: string;
   readonly generatedAtEt: string;
   readonly entryCount: number;
@@ -173,7 +176,7 @@ export function serializeRedactedJsonEntry(
 }
 
 export async function buildEvidenceTarGzBundle(params: {
-  readonly customerId: string;
+  readonly customerId: EvidenceCustomerId;
   readonly entries: readonly EvidenceArchiveInputEntry[];
   readonly wallTimeMs?: number;
   readonly compressionLevel?: number;
