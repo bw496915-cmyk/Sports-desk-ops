@@ -54,19 +54,7 @@ export function isSharedInfraIp(
   return classes.has(classifyWeblogIpExtended(ip));
 }
 
-export type EvidenceType =
-  | "shared_ip"
-  | "same_device_timing"
-  | "transfer"
-  | "same_entered_by"
-  | "matching_deposit_withdrawal"
-  | "shared_parlay_legs"
-  | "stake_fingerprint"
-  | "steam_chase"
-  | "sport_market_mix"
-  | "clv_beat"
-  | "middling_arb"
-  | "login_then_bet";
+export type EvidenceType = LinkEvidenceTypeName;
 
 export interface EvidenceItem {
   readonly type: EvidenceType;
@@ -142,7 +130,7 @@ function evidenceWeight(
   type: EvidenceType,
   config: AnalyzeConfig | undefined,
 ): number {
-  return config?.weights.link[type as LinkEvidenceTypeName] ?? 1;
+  return config?.weights.link[type] ?? 1;
 }
 
 function clamp01(value: number): number {
