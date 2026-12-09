@@ -109,14 +109,14 @@ describe("10-Mode Forensic, Risk, Cross-Market & Data Integrity Engine", () => {
     const res = evaluateMode3SharedIpOverview({
       dateWindowStartMdy: "2026-10-25",
       dateWindowEndMdy: "2026-10-31",
-      officeFilter: "CUB22HR",
+      officeFilter: "EXOFFICE3",
     });
     assert.equal(res.mode, 3);
     assert.equal(res.dateWindowStartMdy, "10/25/2026");
     assert.equal(res.totalAccountGroups, 1);
     const grp = res.groups[0]!;
-    assert.equal(grp.normalizedIp, "104.28.55.19");
-    assert.equal(grp.subnetCidr, "104.28.55.0/24");
+    assert.equal(grp.normalizedIp, "203.0.113.12");
+    assert.equal(grp.subnetCidr, "203.0.113.0/24");
     assert.equal(grp.scope, "CROSS_OFFICE_GLOBAL");
     assert.equal(grp.distinctCustomerCount, 8);
   });

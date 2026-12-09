@@ -1,0 +1,277 @@
+{
+  "$comment": "FAKE placeholder data (RFC 5737 TEST-NET IPs, EXAMPLE logins, 0x000…NN wallets). Copy to config/private/office_clusters.json and replace with the real registry; never commit the real file.",
+  "version": 1,
+  "clusters": [
+    {
+      "officeAgentId": "EXOFFICE1",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "192.0.2.10 (192.0.2.0/24)",
+      "matchedLoginsInOffice": [
+        "EXAMPLE1",
+        "EXAMPLE2",
+        "EXAMPLE3",
+        "EXAMPLE4",
+        "EXAMPLE5"
+      ],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000001",
+        "0x0000000000000000000000000000000000000002",
+        "0x0000000000000000000000000000000000000003",
+        "0x0000000000000000000000000000000000000004"
+      ],
+      "modeASessionDwellSeconds": 4.2,
+      "mfcsCompositeScore": 98,
+      "activeRotations": ["ROT 501", "ROT 507"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 1 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE2",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "198.51.100.11 (198.51.100.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE6", "EXAMPLE7"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000005"
+      ],
+      "modeASessionDwellSeconds": 3.8,
+      "mfcsCompositeScore": 95,
+      "activeRotations": ["ROT 465", "ROT 5501", "ROT 315", "ROT 501"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 2 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE3",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "BOTH_PER_OFFICE_AND_CROSS_OFFICE",
+      "sharedIpOrSubnet": "203.0.113.12 (203.0.113.0/24)",
+      "matchedLoginsInOffice": [
+        "EXAMPLE8",
+        "EXAMPLE9",
+        "EXAMPLE10",
+        "EXAMPLE11",
+        "EXAMPLE12"
+      ],
+      "crossOfficeLogins": [
+        {
+          "loginId": "EXAMPLE13",
+          "officeAgentId": "EXMASTER1"
+        },
+        {
+          "loginId": "EXAMPLE14",
+          "officeAgentId": "EXMASTER1"
+        },
+        {
+          "loginId": "EXAMPLE15",
+          "officeAgentId": "EXOFFICE4"
+        }
+      ],
+      "bridgedPolymarketWallets": [
+        "0x000000000000000000000000000000006",
+        "0x000000000000000000000000000000007",
+        "0x000000000000000000000000000000008",
+        "0x000000000000000000000000000000009",
+        "0x000000000000000000000000000000010",
+        "0x000000000000000000000000000000011",
+        "0x000000000000000000000000000000012",
+        "0x0000000000000000000000000000000000000013"
+      ],
+      "modeASessionDwellSeconds": 6.1,
+      "mfcsCompositeScore": 96,
+      "activeRotations": ["ROT 315", "ROT 341", "ROT 451"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 3 (BOTH_PER_OFFICE_AND_CROSS_OFFICE)"
+    },
+    {
+      "officeAgentId": "EXOFFICE5",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "192.0.2.13 (192.0.2.0/24)",
+      "matchedLoginsInOffice": [
+        "EXAMPLE16",
+        "EXAMPLE17",
+        "EXAMPLE18",
+        "EXAMPLE19",
+        "EXAMPLE20"
+      ],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000014",
+        "0x000000000000000000000000000000015",
+        "0x0000000000000000000000000000000000000016",
+        "0x0000000000000000000000000000000000000017"
+      ],
+      "modeASessionDwellSeconds": 5.4,
+      "mfcsCompositeScore": 92,
+      "activeRotations": ["ROT 505", "ROT 509", "ROT 341"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 4 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE6",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "198.51.100.14 (198.51.100.0/24 & 203.0.113.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE21", "EXAMPLE22"],
+      "crossOfficeLogins": [
+        {
+          "loginId": "EXAMPLE23",
+          "officeAgentId": "EXOFFICE7"
+        }
+      ],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000018",
+        "0x000000000000000000000000000000019",
+        "0x000000000000000000000000000000020"
+      ],
+      "modeASessionDwellSeconds": 7.2,
+      "mfcsCompositeScore": 89,
+      "activeRotations": ["ROT 501", "ROT 511"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 5 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE8",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "203.0.113.15 (203.0.113.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE24", "EXAMPLE25"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000021",
+        "0x0000000000000000000000000000000000000022"
+      ],
+      "modeASessionDwellSeconds": 6.8,
+      "mfcsCompositeScore": 88,
+      "activeRotations": ["ROT 507", "ROT 511"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 6 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE9",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "192.0.2.16 (192.0.2.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE26", "EXAMPLE27"],
+      "crossOfficeLogins": [
+        {
+          "loginId": "EXAMPLE28",
+          "officeAgentId": "EXOFFICE10"
+        },
+        {
+          "loginId": "EXAMPLE29",
+          "officeAgentId": "EXOFFICE10"
+        }
+      ],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000023",
+        "0x000000000000000000000000000000024",
+        "0x000000000000000000000000000000025",
+        "0x000000000000000000000000000000026"
+      ],
+      "modeASessionDwellSeconds": 8.1,
+      "mfcsCompositeScore": 87,
+      "activeRotations": ["ROT 451", "ROT 465", "ROT 511"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 7 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE11",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "198.51.100.17 (198.51.100.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE30", "EXAMPLE31"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000027"
+      ],
+      "modeASessionDwellSeconds": 4.9,
+      "mfcsCompositeScore": 91,
+      "activeRotations": ["ROT 315", "ROT 451", "ROT 501"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 8 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE12",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "203.0.113.18 (203.0.113.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE32", "EXAMPLE33"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000028"
+      ],
+      "modeASessionDwellSeconds": 5.1,
+      "mfcsCompositeScore": 90,
+      "activeRotations": ["ROT 501", "ROT 451", "ROT 315"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 9 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE13",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "192.0.2.19 (192.0.2.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE34", "EXAMPLE35"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000029"
+      ],
+      "modeASessionDwellSeconds": 6.4,
+      "mfcsCompositeScore": 85,
+      "activeRotations": ["ROT 315", "ROT 341", "ROT 451"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 10 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE14",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "PER_OFFICE_IP_MATCH",
+      "sharedIpOrSubnet": "198.51.100.20 (198.51.100.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE36", "EXAMPLE37"],
+      "crossOfficeLogins": [],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000030",
+        "0x000000000000000000000000000000031"
+      ],
+      "modeASessionDwellSeconds": 7.5,
+      "mfcsCompositeScore": 84,
+      "activeRotations": ["ROT 505", "ROT 315"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 11 (PER_OFFICE_IP_MATCH)"
+    },
+    {
+      "officeAgentId": "EXOFFICE15",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "CROSS_OFFICE_BEARD_BRIDGE",
+      "sharedIpOrSubnet": "203.0.113.21 (203.0.113.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE38"],
+      "crossOfficeLogins": [
+        {
+          "loginId": "EXAMPLE39",
+          "officeAgentId": "EXOFFICE16"
+        }
+      ],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000032",
+        "0x0000000000000000000000000000000000000033"
+      ],
+      "modeASessionDwellSeconds": 4.6,
+      "mfcsCompositeScore": 93,
+      "activeRotations": ["ROT 5501", "ROT 501"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 12 (CROSS_OFFICE_BEARD_BRIDGE)"
+    },
+    {
+      "officeAgentId": "EXOFFICE17",
+      "masterAgentId": "EXMASTER1",
+      "matchClassification": "CROSS_OFFICE_BEARD_BRIDGE",
+      "sharedIpOrSubnet": "192.0.2.22 (192.0.2.0/24)",
+      "matchedLoginsInOffice": ["EXAMPLE40"],
+      "crossOfficeLogins": [
+        {
+          "loginId": "EXAMPLE41",
+          "officeAgentId": "EXOFFICE18"
+        }
+      ],
+      "bridgedPolymarketWallets": [
+        "0x0000000000000000000000000000000000000034"
+      ],
+      "modeASessionDwellSeconds": 5.8,
+      "mfcsCompositeScore": 86,
+      "activeRotations": ["ROT 511"],
+      "recommendedDeskAction": "Placeholder desk action for example cluster 13 (CROSS_OFFICE_BEARD_BRIDGE)"
+    }
+  ]
+}
