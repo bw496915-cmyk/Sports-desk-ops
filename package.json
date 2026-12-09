@@ -217,6 +217,7 @@
     "deps": "bun-deps",
     "check:staged": "bun run scripts/check_staged.ts",
     "check:secrets": "bun run bin/check-secrets.ts",
+    "check:private-identifiers": "bun run scripts/check_private_identifiers.ts",
     "audit:secrets": "bun run scripts/audit_secrets.ts",
     "audit:data-handling": "bun run scripts/audit_data_handling.ts",
     "check:rotations": "bun run scripts/check_rotation_stability.ts",

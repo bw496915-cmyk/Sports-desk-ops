@@ -1,10 +1,10 @@
 {
   "countsByKind": {
-    "doc": 126,
+    "doc": 127,
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 23,
-    "script": 429,
+    "script": 430,
     "skill": 11
   },
   "entries": [
@@ -3266,6 +3266,40 @@
       "name": "SportsDesk security/fraud plugin v1 — frozen contract (rev 3)",
       "path": "docs/security-plugin-contract.md",
       "summary": "SportsDesk security/fraud plugin v1 — frozen contract (rev 3) — Owner: Lead. Freeze for `fraud-core` (lib + CLI + tests) and `fraud-ui` (Client half).",
+      "surface": "doc"
+    },
+    {
+      "id": "doc:docs/security/office-cluster-history-scrub.md",
+      "keywords": [
+        "against",
+        "already",
+        "been",
+        "clean",
+        "cluster",
+        "come",
+        "doc",
+        "docs",
+        "done",
+        "first",
+        "git",
+        "has",
+        "head",
+        "here",
+        "history",
+        "identifiers",
+        "identifiers:",
+        "leaked",
+        "must",
+        "not",
+        "nothing",
+        "office",
+        "office-cluster",
+        "office-cluster-history-scrub"
+      ],
+      "kind": "doc",
+      "name": "Office-cluster identifiers: git history scrub plan",
+      "path": "docs/security/office-cluster-history-scrub.md",
+      "summary": "Office-cluster identifiers: git history scrub plan — Status: PLAN ONLY. Nothing here has been run against the remote. Rewriting history and",
       "surface": "doc"
     },
     {
@@ -8601,6 +8635,25 @@
       "name": "check:pr-duplicate-commits",
       "path": "package.json",
       "summary": "bun run scripts/check_pr_duplicate_commits.ts"
+    },
+    {
+      "id": "script:check:private-identifiers",
+      "keywords": [
+        "bun",
+        "check",
+        "check:private-identifiers",
+        "check_private_identifiers",
+        "identifiers",
+        "private",
+        "run",
+        "script",
+        "scripts",
+        "ts"
+      ],
+      "kind": "script",
+      "name": "check:private-identifiers",
+      "path": "package.json",
+      "summary": "bun run scripts/check_private_identifiers.ts"
     },
     {
       "id": "script:check:profile-code-mode-host-allowlist",
@@ -15547,5 +15600,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 683
+  "totalEntries": 685
 }

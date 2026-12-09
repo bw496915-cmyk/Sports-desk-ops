@@ -41,6 +41,10 @@ data/threshold-alert-state.json
 # The built-in registry stays in source; this file is local state only.
 config/watchlist-accounts.json
 config/watchlist-accounts.json.tmp-*
+# Private operator registries (customer logins, shared IPs, wallets). Only the fake
+# `*.example.json` templates are tracked; see docs/security/office-cluster-history-scrub.md.
+config/private/*
+!config/private/*.example.json
 Untitled.txt.rtf
 
 # Customer and downline datasets stay local (public repo)

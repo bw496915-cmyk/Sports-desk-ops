@@ -24,7 +24,8 @@ PR CI runs `bun fmt --no-script --check --changed` + `--debug-check`, `pm:prune:
 `audit:deps`, `typecheck`, `check:agent-guards`, `check:agent-text`, `check:closing-keywords`, `check:derived-contracts`, `governance_check.ts --report-only-expiry`,
 `check:hygiene-baselines`, `check:bet-path-guard`, `check:pr-duplicate-commits`, `check:hotspot-ssot`, `check:changed-test-coverage`, `bun:docs-mcp surfaces --check` + `bun_shape_contracts.ts --check`,
 `bin/check-innerhtml.ts` + `dashboard_credentials.test.ts`, the promoted fast main gates
-(`artifacts:lock`, `check:route-surface`, `check:secrets`, `audit:secrets`, `audit:ops`,
+(`artifacts:lock`, `check:route-surface`, `check:secrets`, `check:private-identifiers`,
+`audit:secrets`, `audit:ops`,
 `bin/check-fetch-init.ts`, `bin/check-signal-honesty.ts`, `verify:manager-oracle-slices`,
 `gen:tokens:gate`, `test:docs`, `f402_har_redaction_proof_verify.test.ts`),
 `check_demo_fixture.ts`, `project_rankings_summary.ts --policy`, `verify:docs`, install-graph
@@ -109,6 +110,7 @@ bun run test:docs
 bun run verify:docs
 bun run check:route-surface
 bun run check:secrets
+bun run check:private-identifiers
 bun run audit:secrets
 bun run bun:docs-mcp surfaces --check tests/bun_docs_surface_baseline.json
 bun run audit:ops
