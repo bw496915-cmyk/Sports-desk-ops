@@ -39,6 +39,7 @@ import {
   type GroupIntegrityPolicy,
   type GroupIntegritySummary,
 } from "./fraud_integrity.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 
 /* -------------------------------------------------------------------------- */
 /* Constants                                                                   */
@@ -1413,9 +1414,14 @@ interface StateInput {
 function buildSourceState(input: StateInput): FraudSourceState {
   const exists = input.mtime !== null;
   const ageSeconds = input.ageSeconds;
+  // A future mtime is clock skew: age clamps to 0, which must not read as fresh.
+  const futureMtime =
+    input.mtime !== null &&
+    isFutureTimestamp(input.now.getTime(), input.mtime.getTime());
   const stale =
-    exists && ageSeconds !== null && input.staleAfterSeconds !== null
-      ? ageSeconds > input.staleAfterSeconds
+    exists && input.staleAfterSeconds !== null
+      ? futureMtime ||
+        (ageSeconds !== null && ageSeconds > input.staleAfterSeconds)
       : false;
   const derivedState: FraudSourceState["state"] =
     input.state === "ok" && stale ? "stale" : input.state;
@@ -1525,7 +1531,7 @@ async function readSha256Sidecar(
 
 function ageSecondsOf(now: Date, then: Date | null): number | null {
   if (then === null) return null;
-  return Math.max(0, Math.floor((now.getTime() - then.getTime()) / 1000));
+  return Math.floor(ageMs(now.getTime(), then.getTime()) / 1000);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2115,8 +2121,13 @@ async function loadWeblogPosture(
   const latestInfo = await statFile(join(dirPath, latestName));
   const latestAge = ageSecondsOf(now, latestMtime);
   const staleAfter = sourceConfig.staleAfterSeconds;
+  const latestMtimeMs = (latestInfo?.mtime ?? latestMtime)?.getTime() ?? null;
   const stale =
-    staleAfter !== null && latestAge !== null && latestAge > staleAfter;
+    staleAfter !== null &&
+    latestAge !== null &&
+    ((latestMtimeMs !== null &&
+      isFutureTimestamp(now.getTime(), latestMtimeMs)) ||
+      latestAge > staleAfter);
   const state = buildSourceState({
     id: "f402_weblog_rollup",
     root,

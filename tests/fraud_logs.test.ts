@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, utimesSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -547,6 +547,10 @@ describe("source discovery and provenance", () => {
 
   test("staleness is measured against the pinned clock", async () => {
     const root = track(buildFixtureRoot());
+    // The fixture is written at test time, so its mtime is the wall clock. Pin it in the past
+    // or the corpus looks fresh whenever the pinned clock is behind the real one.
+    const pinnedMtime = new Date("2026-11-01T00:00:00.000Z");
+    utimesSync(join(root, CORPUS_PRIMARY_REL), pinnedMtime, pinnedMtime);
     const later = new Date("2026-12-01T00:00:00.000Z");
     const perception = await loadFraudPerception({ root, now: later });
     const staleIds = perception.sources
@@ -561,6 +565,20 @@ describe("source discovery and provenance", () => {
       // Sources with a null staleness budget (fixtures) are never "stale"; they are labelled.
       expect(source.state).toBe(source.stale ? "stale" : "ok");
     }
+  });
+
+  test("a corpus mtime in the future is stale, not fresh", async () => {
+    const root = track(buildFixtureRoot());
+    const now = new Date("2026-12-01T00:00:00.000Z");
+    const future = new Date("2026-12-20T00:00:00.000Z");
+    utimesSync(join(root, CORPUS_PRIMARY_REL), future, future);
+    const perception = await loadFraudPerception({ root, now });
+    const corpus = perception.sources.find(
+      (source) => source.id === "gslive_bet_report",
+    );
+    expect(corpus?.ageSeconds).toBe(0);
+    expect(corpus?.stale).toBe(true);
+    expect(corpus?.state).toBe("stale");
   });
 
   test("an unparseable corpus is reported unreadable, not zero", async () => {
