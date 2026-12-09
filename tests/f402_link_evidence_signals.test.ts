@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   AnalyzedAccount,
   LedgerRow,
@@ -24,7 +26,7 @@ function makeAccount(accountId: string): AnalyzedAccount {
 
 function makeProjection(overrides: Partial<PullProjection>): PullProjection {
   return {
-    inDir: "/tmp/example-f402-evidence",
+    inDir: join(tmpdir(), "example-f402-evidence"),
     accounts: [],
     ledger: [],
     weblog: [],
