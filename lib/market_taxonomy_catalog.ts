@@ -27,6 +27,7 @@ import type {
   SubSportTaxonomySpec,
   TaxonomyRiskStatus,
 } from "../types/shadow_pricing.ts";
+import { isLiveRotationNumber } from "./rotation_normalizer.ts";
 
 export const SPORT_CODES: readonly SportCode[] = [
   "Football",
@@ -1477,7 +1478,7 @@ export function classifyLegIntoTaxonomy(input: {
   const rotMatch = ROTATION_RE.exec(desc);
   if (rotMatch !== null) {
     rotNum = Number(rotMatch[1]);
-    if (rotNum >= 9000 && rotNum <= 9999) {
+    if (isLiveRotationNumber(rotNum)) {
       isLive = true;
     }
   }

@@ -20,6 +20,29 @@ export const DGS_ROTATION_OFFSETS = {
   LIVE_IN_PLAY: 9000,
 } as const;
 
+export const DGS_ROTATION_RANGES = {
+  PREGAME_MAIN: { min: 100, max: 999 },
+  FIRST_HALF: { min: 1000, max: 1999 },
+  SECOND_HALF: { min: 2000, max: 2999 },
+  ALT_SPREAD_TOTAL: { min: 5000, max: 5999 },
+  LIVE_IN_PLAY: { min: 9000, max: 9999 },
+  LIVE_PARENT_OFFSET_MIN: 9100,
+} as const;
+
+export function isLiveRotationNumber(rot: number): boolean {
+  return (
+    rot >= DGS_ROTATION_RANGES.LIVE_IN_PLAY.min &&
+    rot <= DGS_ROTATION_RANGES.LIVE_IN_PLAY.max
+  );
+}
+
+export function isAltRotationNumber(rot: number): boolean {
+  return (
+    rot >= DGS_ROTATION_RANGES.ALT_SPREAD_TOTAL.min &&
+    rot <= DGS_ROTATION_RANGES.ALT_SPREAD_TOTAL.max
+  );
+}
+
 export type RotationKind =
   | "PREGAME_MAIN"
   | "FIRST_HALF"
@@ -59,30 +82,42 @@ export function normalizeRotationNumber(rawRot: number): NormalizedRotation {
   let isDerivative = false;
   let isAlt = false;
 
-  if (rot >= 9000 && rot < 10000) {
+  if (isLiveRotationNumber(rot)) {
     rotationKind = "LIVE_IN_PLAY";
     period = "LIVE";
     isLive = true;
     isDerivative = true;
     // Map DGS 9000-series offset back to parent if in 9000 + parent range
-    parentRotation = rot >= 9100 ? rot - 9000 : rot;
-  } else if (rot >= 5000 && rot < 6000) {
+    parentRotation =
+      rot >= DGS_ROTATION_RANGES.LIVE_PARENT_OFFSET_MIN
+        ? rot - DGS_ROTATION_OFFSETS.LIVE_IN_PLAY
+        : rot;
+  } else if (isAltRotationNumber(rot)) {
     rotationKind = "ALT_SPREAD_TOTAL";
     period = "GAME";
     isAlt = true;
     isDerivative = true;
-    parentRotation = rot - 5000;
-  } else if (rot >= 2000 && rot < 3000) {
+    parentRotation = rot - DGS_ROTATION_OFFSETS.ALT_SPREAD_TOTAL;
+  } else if (
+    rot >= DGS_ROTATION_RANGES.SECOND_HALF.min &&
+    rot <= DGS_ROTATION_RANGES.SECOND_HALF.max
+  ) {
     rotationKind = "SECOND_HALF";
     period = "2H";
     isDerivative = true;
-    parentRotation = rot - 2000;
-  } else if (rot >= 1000 && rot < 2000) {
+    parentRotation = rot - DGS_ROTATION_OFFSETS.SECOND_HALF;
+  } else if (
+    rot >= DGS_ROTATION_RANGES.FIRST_HALF.min &&
+    rot <= DGS_ROTATION_RANGES.FIRST_HALF.max
+  ) {
     rotationKind = "FIRST_HALF";
     period = "1H";
     isDerivative = true;
-    parentRotation = rot - 1000;
-  } else if (rot >= 100 && rot < 1000) {
+    parentRotation = rot - DGS_ROTATION_OFFSETS.FIRST_HALF;
+  } else if (
+    rot >= DGS_ROTATION_RANGES.PREGAME_MAIN.min &&
+    rot <= DGS_ROTATION_RANGES.PREGAME_MAIN.max
+  ) {
     rotationKind = "PREGAME_MAIN";
     period = "GAME";
     parentRotation = rot;

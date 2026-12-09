@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { portalIso } from "../lib/bet_flags.ts";
 import { sha256Hex, stableJson } from "../lib/f402_bet_ticker_delta.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
+import { isLiveRotationNumber } from "../lib/rotation_normalizer.ts";
 import {
   type CasR2ClientLike,
   type R2CasEnv,
@@ -199,8 +200,7 @@ function parseLegAttributes(
   const subSportCode6 = inferSportCode6(
     `${prevContext} ${segment} ${ticketPrefix}`,
   );
-  const isLive =
-    /^L[:.]/i.test(ticketPrefix) || (rawRot >= 9000 && rawRot <= 9999);
+  const isLive = /^L[:.]/i.test(ticketPrefix) || isLiveRotationNumber(rawRot);
   const wagerTypeCode3 = isLive ? LIVE_WAGER_TYPE_CODE3 : 0;
   const periodCode4 = inferPeriodCode4(segment);
 
