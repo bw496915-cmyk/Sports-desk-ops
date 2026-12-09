@@ -23,7 +23,7 @@
     "lib/parlay_combo_backtest_engine.ts": "504cfb10eec7d52907bf26a8a8953f61bdd1703512159d42f90c70a97a00e37c",
     "lib/polymarket_combo.ts": "0b34161f5f78a8411b90e4969d9b70c3f535bfb6de2e07b9e533f0bdcd23eeba",
     "lib/polymarket_profile.ts": "c1cc404e034abebb9a118addcee8b88ce5bcf8e99b4541bc25e6f33bee2cdb89",
-    "lib/venue_market_kinds.ts": "e3b268e49870c8dd73b95795735f0903c66dd2fe48eb5bcd444cdeef760c985b",
+    "lib/venue_market_kinds.ts": "1dd06258d7850933a68796c41489deff8a4d5add4d4a793154323c6eca0cb639",
     "scripts/generate_value_artifacts.ts": "4f73f2d6dd407567159d79641e35adb7f8f8e2e432e73c8f4bd64d936c4a5f4d"
   }
 }
