@@ -807,14 +807,19 @@ interface TaskResult {
 
 /**
  * Whether a task runs the Bun test runner, directly (`bun test`) or through a
- * `test*` script (`bun run test:changed`). Spawned tests must not inherit
- * FORCE_COLOR: it outranks the NO_COLOR their assertions rely on.
+ * `test`/`test:<script>` script (`bun run test:changed`). Runtime flags before
+ * the subcommand (`bun --bun run test`) are skipped, and `tests:render` is not
+ * a test run. Spawned tests must not inherit FORCE_COLOR: it outranks the
+ * NO_COLOR their assertions rely on.
  */
 export function spawnsBunTest(cmd: readonly string[]): boolean {
   const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
   if (bin !== "bun" && bin !== "bun.exe") return false;
-  if (cmd[1] === "test") return true;
-  return cmd[1] === "run" && (cmd[2] ?? "").startsWith("test");
+  const [sub, script] = cmd.slice(1).filter((arg) => !arg.startsWith("-"));
+  if (sub === "test") return true;
+  return (
+    sub === "run" && (script === "test" || (script ?? "").startsWith("test:"))
+  );
 }
 
 async function runTask(
