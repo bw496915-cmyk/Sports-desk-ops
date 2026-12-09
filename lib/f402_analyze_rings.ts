@@ -3,6 +3,7 @@
  * minimum edge score, plus a ring-level summary. Every ring is a guess.
  */
 
+import { AccountGraph, type AccountComponent } from "./account_graph.ts";
 import type { PullProjection } from "./f402_analyze_ingest.ts";
 import type { AccountEdge } from "./f402_analyze_link.ts";
 
@@ -21,44 +22,8 @@ export interface RingSummary {
   readonly totalStake: number;
 }
 
-export interface AccountRing {
-  readonly id: string;
-  readonly accounts: readonly string[];
-  readonly score: number;
-  readonly label: "evidence-scored guess";
-  readonly edges: readonly AccountEdge[];
+export interface AccountRing extends AccountComponent<AccountEdge> {
   readonly summary: RingSummary;
-}
-
-function pairUnion(edges: readonly AccountEdge[]): Map<string, string> {
-  const parent = new Map<string, string>();
-  const find = (id: string): string => {
-    const cur = parent.get(id) ?? id;
-    if (cur !== id) {
-      const root = find(cur);
-      parent.set(id, root);
-      return root;
-    }
-    parent.set(id, cur);
-    return cur;
-  };
-  const union = (a: string, b: string): void => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(ra, rb);
-  };
-  for (const edge of edges) union(edge.a, edge.b);
-  return parent;
-}
-
-function findRoot(parent: Map<string, string>, id: string): string {
-  const cur = parent.get(id) ?? id;
-  if (cur !== id) {
-    const root = findRoot(parent, cur);
-    parent.set(id, root);
-    return root;
-  }
-  return cur;
 }
 
 function summarizeRing(
@@ -116,32 +81,19 @@ export function buildRings(
 ): AccountRing[] {
   const minEdgeScore = options.minEdgeScore ?? 0.2;
   const used = edges.filter((edge) => edge.score >= minEdgeScore);
-  const parent = pairUnion(used);
-  const groups = new Map<string, AccountEdge[]>();
-  for (const edge of used) {
-    const root = findRoot(parent, edge.a);
-    const list = groups.get(root) ?? [];
-    list.push(edge);
-    groups.set(root, list);
-  }
-  const rings: AccountRing[] = [];
-  for (const groupEdges of groups.values()) {
-    const accounts = [
-      ...new Set(groupEdges.flatMap((edge) => [edge.a, edge.b])),
-    ].sort();
-    const score = groupEdges.reduce(
-      (max, edge) => Math.max(max, edge.score),
-      0,
-    );
-    rings.push({
-      id: "ring-0",
-      accounts,
-      score: Number(score.toFixed(4)),
-      label: "evidence-scored guess",
-      edges: groupEdges,
-      summary: summarizeRing(accounts, groupEdges, options.projection),
-    });
-  }
+  const components = AccountGraph.connectedEdgeComponents(used);
+  const rings: AccountRing[] = components.map((component) => ({
+    id: "ring-0",
+    accounts: component.accounts,
+    score: component.score,
+    label: "evidence-scored guess",
+    edges: component.edges,
+    summary: summarizeRing(
+      component.accounts,
+      component.edges,
+      options.projection,
+    ),
+  }));
   rings.sort(
     (a, b) =>
       b.score - a.score ||
