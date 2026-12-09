@@ -52,6 +52,15 @@ describe("f402 session watch", () => {
     expect(verdict.message).toContain("older than 12 min");
   });
 
+  test("a journal mtime in the future alerts instead of reading fresh", () => {
+    const verdict = evaluateSessionWatch(input(-10, [tick()]));
+    expect(verdict.status).toBe("alert");
+    expect(verdict.code).toBe("journal-stale");
+    // A skewed mtime has no trustworthy age; 0.0 would read as "just refreshed".
+    expect(verdict.ageMinutes).toBeNull();
+    expect(verdict.message).toContain("clock skew");
+  });
+
   test("exactly at the threshold is not stale", () => {
     const verdict = evaluateSessionWatch(input(12, [tick()]));
     expect(verdict.status).toBe("ok");

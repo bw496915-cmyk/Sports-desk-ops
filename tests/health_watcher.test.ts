@@ -201,6 +201,36 @@ describe("capture freshness", () => {
     }
   });
 
+  test("a capture stamped in the future is stale, not fresh", async () => {
+    const dir = tempDir();
+    try {
+      const path = join(dir, "capture-health.json");
+      writeFileSync(
+        path,
+        JSON.stringify({
+          schemaVersion: 1,
+          updatedAt: "2026-11-28T18:00:00.000Z",
+          transport: "session-file",
+          sources: {
+            Pending: { finishedAt: "2026-11-29T18:00:00.000Z" },
+            getBetTicker: { finishedAt: "2026-11-28T17:50:00.000Z" },
+          },
+        }),
+      );
+      const stale = await findStaleCaptureArtifacts({ healthPath: path, now });
+      expect(stale).toEqual([
+        {
+          name: "live-bets",
+          ageMinutes: null,
+          limitMinutes: 240,
+          skewed: true,
+        },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a missing health file reports every API artifact stale", async () => {
     const dir = tempDir();
     try {
@@ -223,6 +253,12 @@ describe("capture freshness", () => {
   test("formats stale artifacts as a degraded page", () => {
     const stale: StaleCaptureArtifact[] = [
       { name: "live-bets", ageMinutes: 1560, limitMinutes: 240 },
+      {
+        name: "live-wagers",
+        ageMinutes: null,
+        limitMinutes: 240,
+        skewed: true,
+      },
     ];
     const html = formatHealthWatcherMessage(
       {
@@ -235,6 +271,7 @@ describe("capture freshness", () => {
     expect(html).toContain("System degraded");
     expect(html).toContain("Stale capture artifacts");
     expect(html).toContain("live-bets: 1560 min old (limit 240 min)");
+    expect(html).toContain("live-wagers: clock skew");
   });
 
   test("pages a healthy service with stale capture artifacts", async () => {

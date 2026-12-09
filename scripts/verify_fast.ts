@@ -805,6 +805,18 @@ interface TaskResult {
   output: string;
 }
 
+/**
+ * Whether a task runs the Bun test runner, directly (`bun test`) or through a
+ * `test*` script (`bun run test:changed`). Spawned tests must not inherit
+ * FORCE_COLOR: it outranks the NO_COLOR their assertions rely on.
+ */
+export function spawnsBunTest(cmd: readonly string[]): boolean {
+  const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
+  if (bin !== "bun" && bin !== "bun.exe") return false;
+  if (cmd[1] === "test") return true;
+  return cmd[1] === "run" && (cmd[2] ?? "").startsWith("test");
+}
+
 async function runTask(
   name: string,
   cmd: readonly string[],
@@ -816,9 +828,9 @@ async function runTask(
     ...Bun.env,
     ...extraEnv,
   };
-  // FORCE_COLOR outranks the NO_COLOR that test suites set, and a colorized child
-  // breaks their plain-text assertions. Color is for verify_fast's own output only.
-  if (cmd[0] === "bun" && cmd[1] === "test") delete env.FORCE_COLOR;
+  // Color is for verify_fast's own output only: a colorized child breaks the
+  // plain-text assertions test suites make.
+  if (spawnsBunTest(cmd)) delete env.FORCE_COLOR;
   const proc = Bun.spawn([...cmd], {
     cwd: ROOT,
     env,
