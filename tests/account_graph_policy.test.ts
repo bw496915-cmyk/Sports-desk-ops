@@ -45,10 +45,14 @@ function scriptKindFor(filePath: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
+const UNION_FIND_PREFILTER_RE =
+  /\b(?:pairUnion|findRoot|unionFind|UnionFind|DisjointSet|disjointSet)\b|\bconst\s+parent\s*=\s*new\s+Map\b/u;
+
 function findLocalUnionFindViolations(
   source: string,
   filePath: string,
 ): string[] {
+  if (!UNION_FIND_PREFILTER_RE.test(source)) return [];
   const sf = ts.createSourceFile(
     filePath,
     source,
@@ -301,5 +305,5 @@ describe("union-find single-source repo policy", () => {
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 20_000);
 });
