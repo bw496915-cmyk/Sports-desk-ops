@@ -16,6 +16,11 @@ import {
 } from "../../design/domain-branded-types.ts";
 import { normalizeCustomerId } from "../../lib/customer_wager_artifacts.ts";
 import {
+  DGS_ROTATION_OFFSETS,
+  isAltRotationNumber,
+  isLiveRotationNumber,
+} from "../../lib/rotation_normalizer.ts";
+import {
   COMBO_KEY15_MASK,
   MARKET_KIND_MASK,
   MARKET_KIND_SHIFT,
@@ -173,15 +178,15 @@ export function normalizeCanonicalRotation20(rawRotation: number): {
       `ERR_DOD_BITFIELD_RANGE_OVERFLOW: rawRotation=${String(rawRotation)}`,
     );
   }
-  if (rawRotation >= 9000 && rawRotation <= 9999) {
+  if (isLiveRotationNumber(rawRotation)) {
     return {
-      canonicalRot20: rawRotation - 9000,
+      canonicalRot20: rawRotation - DGS_ROTATION_OFFSETS.LIVE_IN_PLAY,
       flagMask32: LEG_FLAG_IS_LIVE_INPLAY,
     };
   }
-  if (rawRotation >= 5000 && rawRotation <= 5999) {
+  if (isAltRotationNumber(rawRotation)) {
     return {
-      canonicalRot20: rawRotation - 5000,
+      canonicalRot20: rawRotation - DGS_ROTATION_OFFSETS.ALT_SPREAD_TOTAL,
       flagMask32: LEG_FLAG_IS_ALT_SPREAD_PLUS_5000,
     };
   }
