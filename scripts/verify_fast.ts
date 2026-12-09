@@ -557,10 +557,24 @@ export function inferTestsForFiles(
         "tests/wager_tiers_toml.test.ts",
         "tests/slice_metrics.test.ts",
       );
-    } else if (f === "design/tokens.toml") {
+    } else if (
+      f === "design/tokens.toml" ||
+      f === "packages/contracts/src/tokens.toml"
+    ) {
       candidates.push(
         "tests/verify_tokens.test.ts",
         "tests/gen_tokens_tokens_ssot.test.ts",
+        "tests/contracts_channel_ssot.test.ts",
+        "tests/contracts_package_boundary.test.ts",
+      );
+    } else if (
+      f === "packages/contracts/package.json" ||
+      f === "packages/contracts/src/tokens.loader.js" ||
+      f.startsWith("packages/contracts/scripts/")
+    ) {
+      candidates.push(
+        "tests/contracts_channel_ssot.test.ts",
+        "tests/contracts_package_boundary.test.ts",
       );
     } else if (
       f.startsWith("packages/ui/src/config/") ||
@@ -797,9 +811,17 @@ async function runTask(
   extraEnv?: Record<string, string>,
 ): Promise<TaskResult> {
   const t0 = performance.now();
+  const env: Record<string, string | undefined> = {
+    FORCE_COLOR: "1",
+    ...Bun.env,
+    ...extraEnv,
+  };
+  // FORCE_COLOR outranks the NO_COLOR that test suites set, and a colorized child
+  // breaks their plain-text assertions. Color is for verify_fast's own output only.
+  if (cmd[0] === "bun" && cmd[1] === "test") delete env.FORCE_COLOR;
   const proc = Bun.spawn([...cmd], {
     cwd: ROOT,
-    env: { FORCE_COLOR: "1", ...Bun.env, ...extraEnv },
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
