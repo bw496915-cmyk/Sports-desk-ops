@@ -2,6 +2,7 @@
  * Evidence-scored account linker. Every edge is a guess, never a confirmed identity.
  */
 
+import { AccountGraph, type AccountComponent } from "./account_graph.ts";
 import { classifyWeblogIpExtended } from "./f402_weblog_pattern_tracker.ts";
 import {
   F402AnalyzeError,
@@ -85,13 +86,7 @@ export interface AccountEdge {
   readonly evidence: readonly EvidenceItem[];
 }
 
-export interface AccountCluster {
-  readonly id: string;
-  readonly accounts: readonly string[];
-  readonly score: number;
-  readonly label: "evidence-scored guess";
-  readonly edges: readonly AccountEdge[];
-}
+export type AccountCluster = AccountComponent<AccountEdge>;
 
 export interface WeblogBetLink {
   readonly loginId: string;
@@ -1057,56 +1052,7 @@ function buildEdges(
 }
 
 function clustersFromEdges(edges: readonly AccountEdge[]): AccountCluster[] {
-  const parent = new Map<string, string>();
-  const find = (id: string): string => {
-    const cur = parent.get(id) ?? id;
-    if (cur !== id) {
-      const root = find(cur);
-      parent.set(id, root);
-      return root;
-    }
-    parent.set(id, cur);
-    return cur;
-  };
-  const union = (a: string, b: string): void => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(ra, rb);
-  };
-  for (const edge of edges) union(edge.a, edge.b);
-  const groups = new Map<string, AccountEdge[]>();
-  for (const edge of edges) {
-    const root = find(edge.a);
-    const list = groups.get(root) ?? [];
-    list.push(edge);
-    groups.set(root, list);
-  }
-  const clusters: AccountCluster[] = [];
-  let n = 1;
-  for (const groupEdges of groups.values()) {
-    const accounts = [
-      ...new Set(groupEdges.flatMap((edge) => [edge.a, edge.b])),
-    ].sort();
-    const score = groupEdges.reduce(
-      (max, edge) => Math.max(max, edge.score),
-      0,
-    );
-    clusters.push({
-      id: `cluster-${n}`,
-      accounts,
-      score: Number(score.toFixed(4)),
-      label: "evidence-scored guess",
-      edges: groupEdges,
-    });
-    n += 1;
-  }
-  clusters.sort(
-    (a, b) => b.score - a.score || a.accounts[0]!.localeCompare(b.accounts[0]!),
-  );
-  return clusters.map((cluster, index) => ({
-    ...cluster,
-    id: `cluster-${index + 1}`,
-  }));
+  return AccountGraph.clusterEdges(edges);
 }
 
 export function linkAccounts(
