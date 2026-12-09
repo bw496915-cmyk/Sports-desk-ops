@@ -39,11 +39,11 @@ wager numbers are `990xxx`, so a stray copy is obvious.
   `lifetime_volume_usd = 0`); empty `recent_tickets` array.
 - `SYNTH_REC_04` — recreational path with **no** `recent_tickets` key at all;
   falls back to the default `lastActiveAt`.
-- `PEY101` — id present in the committed `CUSTOMER_TO_POLY_WALLET` map, not in
+- `EXAMPLE30` — id present in the committed `CUSTOMER_TO_POLY_WALLET` map, not in
   the curated featured list, so it exercises the wallet-link branch
   (`proxyWallet` / `polymarketProfileUrl` / `polymarketPositionsApiUrl`).
   The row data is synthetic; only the id is reused to reach that branch.
-- `BGD101` — duplicate of a curated featured account with deliberately absurd
+- `EXAMPLE6` — duplicate of a curated featured account with deliberately absurd
   numbers; the engine must skip it, so the featured row is unchanged.
 
 Not covered here (only reachable with the full book, still asserted by the

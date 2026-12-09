@@ -242,7 +242,7 @@ with `bun run audit:tool-calls`.
   `scripts/install_session_refresh_agent.sh install --target session-refresh-env`
   (`docs/runbooks/f402_session_refresh.md`).
 - **`Manager/getWebLog` is scoped by two fields.** `agentOwner` must be the session agent
-  (e.g. `BILLY666`) and `customerID` a specific bettor; if either is empty the endpoint returns
+  (e.g. `EXMASTER1`) and `customerID` a specific bettor; if either is empty the endpoint returns
   `{"LIST":"","INFO":""}` with HTTP 200. `ip` does not filter (empty, account and lowercase
   account returned identical counts). Whole-book (`customerID=""`) is always empty.
   `buildWebLogFormFields` now defaults `agentOwner` to `agentID`; the hourly job uses

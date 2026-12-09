@@ -3,7 +3,7 @@
 ## Document Overview
 
 - **Repository**: `sportsdesk-ops`
-- **Scope**: Master Book `BILLY666` (668 Sub-Agents, 9,435 Accounts, 2,236 Active Sports Bettors)
+- **Scope**: Master Book `EXMASTER1` (668 Sub-Agents, 9,435 Accounts, 2,236 Active Sports Bettors)
 - **Architecture Reference**: Native Bun v1.4+ Runtime, `domain-branded-types.ts`, `tokens.toml`
 - **Target Audience**: Risk Officers, Downline Desk Managers, Forensic Quant Engineers
 
@@ -102,12 +102,12 @@ Bettor attrition is not homogeneous. Applying identical marketing retention cred
 
 ### 4.1 Churn Taxonomy & Action Matrix
 
-| Churn Mode                 | Root Mechanism                         | Key Indicators                                                     | Target Cohort                           | Operational Playbook                                                                        |
-| :------------------------- | :------------------------------------- | :----------------------------------------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------ |
-| **Friction Exit**          | Confirmation delay fatigue             | High bet cancel rate ($>25\%$), drop-off after 10s–15s delay gates | Retail bettors misclassified as snipers | Step down delay gate from 10s $\to$ 2s; verify non-steam status; provide bonus credit       |
-| **Void Disgust**           | Frustration with pushed/cancelled legs | High ticket count with voided legs, immediate session termination  | Prop & parlay players                   | Issue discretionary goodwill cash credit for pushes; review automated void settlement rules |
-| **Subnet Burnout**         | Syndicate burning exhausted accounts   | Sudden volume halt across 3+ linked accounts within 48h            | Syndicate beards (`BGD101`, `PEY101`)   | Do not attempt retention; mark sub-agent accounts as permanently decommissioned             |
-| **Beaten-Price Departure** | Price sensitivity to wide vig          | CLV drop below -250 bps after +20c vig adjustment                  | Price-conscious recreational bettors    | Restore standard -110 pricing on straight spreads; monetize via live in-play and parlays    |
+| Churn Mode                 | Root Mechanism                         | Key Indicators                                                     | Target Cohort                              | Operational Playbook                                                                        |
+| :------------------------- | :------------------------------------- | :----------------------------------------------------------------- | :----------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **Friction Exit**          | Confirmation delay fatigue             | High bet cancel rate ($>25\%$), drop-off after 10s–15s delay gates | Retail bettors misclassified as snipers    | Step down delay gate from 10s $\to$ 2s; verify non-steam status; provide bonus credit       |
+| **Void Disgust**           | Frustration with pushed/cancelled legs | High ticket count with voided legs, immediate session termination  | Prop & parlay players                      | Issue discretionary goodwill cash credit for pushes; review automated void settlement rules |
+| **Subnet Burnout**         | Syndicate burning exhausted accounts   | Sudden volume halt across 3+ linked accounts within 48h            | Syndicate beards (`EXAMPLE6`, `EXAMPLE30`) | Do not attempt retention; mark sub-agent accounts as permanently decommissioned             |
+| **Beaten-Price Departure** | Price sensitivity to wide vig          | CLV drop below -250 bps after +20c vig adjustment                  | Price-conscious recreational bettors       | Restore standard -110 pricing on straight spreads; monetize via live in-play and parlays    |
 
 ---
 
@@ -117,12 +117,12 @@ Bettor attrition is not homogeneous. Applying identical marketing retention cred
 
 In the Fantasy402 Manager portal under **Reporting** (`data-action="get-ip-tracker"`), the native selector (`#responsive_single`) exposes four discrete forensic query modes:
 
-| Wire Value | Action Name           | Portal Query Scope                | Behavioral & Forensic Surveillance Utility                                                                        |
-| :--------- | :-------------------- | :-------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
-| **`A`**    | **Web Access Log**    | Chronological session access log  | Ingests session timestamps, dwell times, and pre-move execution velocity; tracks login decay for `FRICTION_EXIT`. |
-| **`B`**    | **Global IP Matcher** | Entire book / downline scan       | Identifies cross-agent and cross-branch IP collisions across all 668 sub-agents under `BILLY666`.                 |
-| **`C`**    | **Acct IP Match**     | Single-account sibling search     | Pinpoints all auxiliary accounts sharing IP history with a designated target bettor (e.g., `BGD101` or `RF2003`). |
-| **`I`**    | **Users by IP**       | Reverse IP-to-Account enumeration | Resolves all usernames associated with a specific IP address or `/24` subnet to evaluate cluster breadth.         |
+| Wire Value | Action Name           | Portal Query Scope                | Behavioral & Forensic Surveillance Utility                                                                          |
+| :--------- | :-------------------- | :-------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| **`A`**    | **Web Access Log**    | Chronological session access log  | Ingests session timestamps, dwell times, and pre-move execution velocity; tracks login decay for `FRICTION_EXIT`.   |
+| **`B`**    | **Global IP Matcher** | Entire book / downline scan       | Identifies cross-agent and cross-branch IP collisions across all 668 sub-agents under `EXMASTER1`.                  |
+| **`C`**    | **Acct IP Match**     | Single-account sibling search     | Pinpoints all auxiliary accounts sharing IP history with a designated target bettor (e.g., `EXAMPLE6` or `RF2003`). |
+| **`I`**    | **Users by IP**       | Reverse IP-to-Account enumeration | Resolves all usernames associated with a specific IP address or `/24` subnet to evaluate cluster breadth.           |
 
 #### 5.1.1 Wire format (`getWebLog`)
 
@@ -227,13 +227,13 @@ Confirmation delay gates (0s to 15s) hold incoming wagers in a pending queue whi
 
 ### 6.2 Empirical Elasticity Schedule
 
-| Delay Tier         | Target Profile                 | Churn Hazard Mult      | Max Hold Protection | Usage Policy                                                |
-| :----------------- | :----------------------------- | :--------------------- | :------------------ | :---------------------------------------------------------- |
-| **0.0s (Instant)** | Verified Retail (`AAA`, `AA`)  | $1.0\times$ (Baseline) | $0\%$               | Standard default for all recreational accounts              |
-| **2.0s – 3.0s**    | Mild Steam Followers           | $1.2\times$            | $45\%$              | Soft defense; minimal perceived friction on mobile          |
-| **5.0s – 6.0s**    | Active Steam Chasers (`GP300`) | $1.8\times$            | $80\%$              | Standard sharp defense for fast-moving lines                |
-| **10.0s**          | Chronic Extractors             | $3.4\times$            | $95\%$              | Severe control; reserved for accounts with CLV $> +200$ bps |
-| **15.0s (Max)**    | Confirmed Snipers (`BGD101`)   | $6.2\times$            | $99\%$              | Intentional friction gate to force syndicate abandonment    |
+| Delay Tier         | Target Profile                     | Churn Hazard Mult      | Max Hold Protection | Usage Policy                                                |
+| :----------------- | :--------------------------------- | :--------------------- | :------------------ | :---------------------------------------------------------- |
+| **0.0s (Instant)** | Verified Retail (`AAA`, `AA`)      | $1.0\times$ (Baseline) | $0\%$               | Standard default for all recreational accounts              |
+| **2.0s – 3.0s**    | Mild Steam Followers               | $1.2\times$            | $45\%$              | Soft defense; minimal perceived friction on mobile          |
+| **5.0s – 6.0s**    | Active Steam Chasers (`EXAMPLE21`) | $1.8\times$            | $80\%$              | Standard sharp defense for fast-moving lines                |
+| **10.0s**          | Chronic Extractors                 | $3.4\times$            | $95\%$              | Severe control; reserved for accounts with CLV $> +200$ bps |
+| **15.0s (Max)**    | Confirmed Snipers (`EXAMPLE6`)     | $6.2\times$            | $99\%$              | Intentional friction gate to force syndicate abandonment    |
 
 _Operational Constraint_: Any account placed on $\ge 10.0\text{s}$ delay must have its 7-day attrition rate monitored via the At-Risk Churn Cohort. If the account's CLV drops below +50 bps, the gate must automatically step down to 3.0s.
 
@@ -316,7 +316,7 @@ Sanitized request fixture: `tests/fixtures/f402-weblog-mode-c-observed-2026-11-2
 
 `agentOwner` and `customerID` are scope keys, not decoration. The same per-account Mode `A`
 request returned `{"LIST":"","INFO":""}` when `agentOwner` was empty, and 53 rows for 2026-12-03
-and 30 rows for 2026-12-04 when `agentOwner=BILLY666` (the session agent) and `customerID` named
+and 30 rows for 2026-12-04 when `agentOwner=EXMASTER1` (the session agent) and `customerID` named
 the account. Setting `ip` to the account or its lowercase form changed nothing. A whole-book
 request (`customerID=""`) returned no rows even with `agentOwner` set, so capture stays per account
 (`--customer-id <account>` or `--capture-pending`). Builders now default `agentOwner` to `agentID`;

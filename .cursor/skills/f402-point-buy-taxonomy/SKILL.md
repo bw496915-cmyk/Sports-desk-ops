@@ -42,7 +42,7 @@ Instead of only scoping by customer logins, desk risk rules must be scoped by **
 │ SportSubType (e.g. College Football)         │ College           │ NCAAF Live                               │
 │ SportSubType (e.g. NFL Football)             │ NFL               │ NFL Live                                 │
 │ SportSubType (e.g. Hockey)                   │ NHL               │ NHL Live                                 │
-│ ChosenTeamID Format                          │ "Lakers"          │ "Lakers (Live)"                          │
+│ ChosenTeamID Format                          │ "EXOFFICE15"          │ "EXOFFICE15 (Live)"                          │
 │ Team1ID / Team2ID                            │ "Penn State"      │ "Penn St (Live)"                         │
 │ Rotation Number Range                        │ 100–999           │ 9000-series (9000–9999 = 9000 + base_rot)│
 │ Point Buys Allowed?                          │ Allowed (Fball/BB)│ STRICTLY BLOCKED (0 buys across feed)    │
@@ -52,7 +52,7 @@ Instead of only scoping by customer logins, desk risk rules must be scoped by **
 
 ### Rotation Mapping Convention
 
-- Pre-Game `#544 Lakers` $\to$ In-Play **`#9544 Lakers (Live)`** (`SportSubType: "NBA Live"`)
+- Pre-Game `#544 EXOFFICE15` $\to$ In-Play **`#9544 EXOFFICE15 (Live)`** (`SportSubType: "NBA Live"`)
 - Pre-Game `#111 Penn St` $\to$ In-Play **`#9111 Penn St (Live)`** (`SportSubType: "NCAAF Live"`)
 - Pre-Game `#40 Stars` $\to$ In-Play **`#9040 Stars (Live)`** (`SportSubType: "NHL Live"`)
 
@@ -106,7 +106,7 @@ Across the live intake corpus resolved via `resolveF402BetsJsonlPath()` (`$F402_
   | **Oilers Alt +315** ($d=4.15$)       |     24.10%     |                **+4.10 pp**                 |        **+17.0%**        |                 **+2.10 pp**                 |        **+8.7%**         |
   | **Ducks Alt +375** ($d=4.75$)        |     21.05%     |                **+1.05 pp**                 |        **+5.0%**         |                 **−0.95 pp**                 |        **−4.5%**         |
 
-  Across the 3 tickets actually fired by `GX195` (Leafs, CBJ, Oilers), the unhedged single-bet expected hold retained by the desk was **+17.0% to +28.0%** (at $p=20\%$) or **+8.7% to +20.8%** (at $p=22\%$).
+  Across the 3 tickets actually fired by `EXAMPLE32` (Leafs, CBJ, Oilers), the unhedged single-bet expected hold retained by the desk was **+17.0% to +28.0%** (at $p=20\%$) or **+8.7% to +20.8%** (at $p=22\%$).
 
 - **Empty-Net Mechanics & Empirical Margin Evidence**:
   - **Unconditional League Rate**: Across historical full-season NHL regular-season data, **~42% to 45% of all games finish with a 1-goal margin**.
@@ -117,8 +117,8 @@ Across the live intake corpus resolved via `resolveF402BetsJsonlPath()` (`$F402_
       - Equalizer (trailing team forces OT): **12.1%**
       - No change (1-goal final): **58.5%**
     - _Critical distinction_: This 58.5% rate is strictly conditional on the late-game goalie-pull state, not the unconditional 1-goal rate across all games.
-  - **Sample Illustrative Data (2026-11-03 GX195 Portfolio Slate)**:
-    - On this date, there were **11 scheduled NHL games league-wide**. Customer `GX195` placed 8 wagers across **7 of the 11 games (63.6% slate coverage, leaving 4 games unbet)**.
+  - **Sample Illustrative Data (2026-11-03 EXAMPLE32 Portfolio Slate)**:
+    - On this date, there were **11 scheduled NHL games league-wide**. Customer `EXAMPLE32` placed 8 wagers across **7 of the 11 games (63.6% slate coverage, leaving 4 games unbet)**.
     - These 8 wagers represent **0.286%** of the 2,794 deduplicated hockey puck line wagers in the intake corpus (or 0.203% of the 3,932 raw intake sightings).
     - In this 7-game slate, **4 of 7 games (57.1%)** ended with a 1-goal margin (Mammoth 3–2, Devils 4–3, Ducks 5–4, Stars 6–5).
     - With $n=7$, the 95% confidence interval is roughly **25% to 86%**; these observations **illustrate** and are consistent with the historical ~42–45% rate, but do not replace larger-sample validation across all graded tickets.
@@ -152,7 +152,7 @@ The backend database stores `PeriodDescription` as fixed-width `CHAR(20)`, which
 
 - Point buying is programmatically **locked out** on halves (`1st Half`: 1, `2nd Half`: 2) and quarters (1Q..4Q: 3..6).
 - Sharp accounts betting 2nd Halves (`CCC88412`, `BRT5235`) bet **straight posted lines** with zero point adjustments.
-- Live in-play handicap lines (`SportType: "LIVE"`, e.g. `LIVE #9548 Lakers (Live)`) grade on the full final score, so their `PeriodDescription` is always `"Game"` (`PeriodNumber: 0`).
+- Live in-play handicap lines (`SportType: "LIVE"`, e.g. `LIVE #9548 EXOFFICE15 (Live)`) grade on the full final score, so their `PeriodDescription` is always `"Game"` (`PeriodNumber: 0`).
 
 ### Text Parsing Regex for Ticker Strings
 

@@ -57,7 +57,7 @@
       "responseStatus": 200,
       "responseBodySha256": "3eeb9db890d90b53b1c51cf04b7d9c3a47cba5f4c64eac3b541e7f50d39a37e1",
       "resolvesContradiction": true,
-      "previousContradictionReason": "Example-level contradiction: the spec's getInfoPlayer request example is the 11-char padded 'CB112_1    ' (docs/openapi.json:765-772), while the observed request sent a 7-char trimmed customerID (operational_guardrails_runbook.md:213). The response schema is also unpublished by any capture (runbook:214)."
+      "previousContradictionReason": "Example-level contradiction: the spec's getInfoPlayer request example is the 11-char padded 'EXAMPLE8    ' (docs/openapi.json:765-772), while the observed request sent a 7-char trimmed customerID (operational_guardrails_runbook.md:213). The response schema is also unpublished by any capture (runbook:214)."
     },
     {
       "file": "2026-10-31/getSportsVigSetup.post.json",

@@ -22,10 +22,10 @@ match the portal.
 ## 2. Quick start
 
 ```sh
-bun run performance:player --acc BB55103 --agent BILLY666
-bun run performance:player --acc BB55103 --agent BILLY666 --drill-down
-bun run performance:player --acc BB55103 --acc BRT106 --agent BILLY666 --carryover --drill-down --json
-bun run performance:player --acc-file watchlist.txt --agent BILLY666 --drill-down --out scratch/perf.json
+bun run performance:player --acc BB55103 --agent EXMASTER1
+bun run performance:player --acc BB55103 --agent EXMASTER1 --drill-down
+bun run performance:player --acc BB55103 --acc BRT106 --agent EXMASTER1 --carryover --drill-down --json
+bun run performance:player --acc-file watchlist.txt --agent EXMASTER1 --drill-down --out scratch/perf.json
 ```
 
 `--agent` falls back to `$F402_AGENT_ID`. `--dry-run` prints the exact request bodies and exits
@@ -116,7 +116,7 @@ verdict.
 
 ```cron
 # 07:10 desk time, weekdays: reconcile the watchlist, fail loudly on a divergent day
-10 7 * * 1-5 cd /srv/sportsdesk-ops && bun run performance:player --acc-file watchlist.txt --agent BILLY666 --carryover --drill-down --fail-on-mismatch --out "scratch/perf-$(date +\%F).json" >> scratch/perf-cron.log 2>&1
+10 7 * * 1-5 cd /srv/sportsdesk-ops && bun run performance:player --acc-file watchlist.txt --agent EXMASTER1 --carryover --drill-down --fail-on-mismatch --out "scratch/perf-$(date +\%F).json" >> scratch/perf-cron.log 2>&1
 ```
 
 A non-zero exit is the signal: `3` means a day's tickets and the daily figure disagree (read the

@@ -217,7 +217,7 @@ or malformed; logs list cookie names only.
 
 ### Observed: Data API v2 probe (2026-11-04T11:16:36Z)
 
-Direct `GET /v2/positions?user=0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612&limit=500`: HTTP 200,
+Direct `GET /v2/positions?user=0x0000000000000000000000000000000000000005&limit=500`: HTTP 200,
 one page (`has_more: false`, `next_cursor: null`), **223 rows** in ~0.45 s: **72 `OPEN`** and
 **151 `REDEEMABLE`**; all 151 carried `redeemable: true`. Over the 72 `OPEN` rows: current value
 **$3,236.22**, fee-exclusive basis **$8,628.69** (gross `total_cost_usdc` $8,662.43), total PnL
@@ -229,7 +229,7 @@ mapping change.
 
 `bun scripts/graph_feed_poller_daemon.ts --once --live`: **39 requested, 23 ok, 16 failed, 0 stale,
 0 truncated** in **1513 ms**. All 16 failures are `invalid address` — the fixture wallet table
-contains short/placeholder addresses such as `0x9cD44e12A8b7F30192c44d8E11a08B3e7` (truncated) and
+contains short/placeholder addresses such as `0x000000000000000000000000000000008` (truncated) and
 `0x3af8…0000…1cfa` (synthetic). Result: `dataMode: "PARTIAL"`, 23 wallet rows `LIVE` and 16
 `FIXTURE`; **94 open legs**, **$64,479** current value, **$69,564** cost basis and **−$5,040.45**
 open PnL across the 23 live wallets; `docs/graph-live-feed.json` (and the gitignored

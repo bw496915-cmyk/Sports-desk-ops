@@ -2,22 +2,6 @@
   "version": 1,
   "genericAllowlist": ["config/private/"],
   "removedValues": {
-    ".cursor/skills/customer-poly-bridge/SKILL.md": {
-      "login": 2
-    },
-    ".cursor/skills/f402-point-buy-taxonomy/SKILL.md": {
-      "login": 3,
-      "office": 5
-    },
-    ".cursor/skills/polymarket-profile/SKILL.md": {
-      "wallet": 1
-    },
-    ".env.example": {
-      "master": 1
-    },
-    "AGENTS.md": {
-      "master": 1
-    },
     "cli/sportsdesk_cli.ts": {
       "login": 6,
       "office": 6,
@@ -53,22 +37,6 @@
       "login": 1,
       "office": 3,
       "master": 1
-    },
-    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": {
-      "login": 10,
-      "office": 7,
-      "master": 1,
-      "ipv4": 1,
-      "wallet": 2
-    },
-    "docs/REAL_INGESTION.md": {
-      "wallet": 2
-    },
-    "docs/REMAINING_TASKS.md": {
-      "login": 2
-    },
-    "docs/analysis/defense-measurement-2026-11-03/02-authz-matrix.md": {
-      "master": 5
     },
     "docs/api-reference.md": {
       "master": 1
@@ -118,22 +86,6 @@
       "office": 7,
       "wallet": 7
     },
-    "docs/cross-market-parlay-matching.md": {
-      "login": 1
-    },
-    "docs/customer-poly-bridge.md": {
-      "login": 9
-    },
-    "docs/evidence/agent-graph-operator.md": {
-      "master": 1
-    },
-    "docs/evidence/capture-requests.md": {
-      "login": 1,
-      "master": 7
-    },
-    "docs/evidence/captures/applied-2026-10-31.json": {
-      "login": 1
-    },
     "docs/evidence/captures/har/manager-boot-pipeline-proven.redacted.har.json": {
       "master": 58
     },
@@ -143,10 +95,6 @@
     },
     "docs/evidence/manager-ui-2026-11-03/01-manage-players-agent-profiles.webp": {
       "office": 1
-    },
-    "docs/evidence/surfaces.md": {
-      "office": 5,
-      "master": 4
     },
     "docs/graph-live-feed.json": {
       "login": 317,
@@ -164,19 +112,6 @@
     },
     "docs/openapi.json": {
       "master": 1
-    },
-    "docs/polymarket-combos.md": {
-      "wallet": 1
-    },
-    "docs/runbooks/bun_server_runtime_shapes_runbook.md": {
-      "office": 1
-    },
-    "docs/runbooks/f402_player_performance.md": {
-      "master": 5
-    },
-    "docs/runbooks/operational_guardrails_runbook.md": {
-      "login": 5,
-      "master": 3
     },
     "dsh-plugin-watchlist-autobet/client.js": {
       "office": 2
@@ -656,9 +591,6 @@
       "office": 5,
       "master": 3
     },
-    "tests/fixtures/backtest/README.md": {
-      "login": 2
-    },
     "tests/fixtures/backtest/enriched_customers_full.json": {
       "login": 2
     },
@@ -867,7 +799,6 @@
   "genericIpv4": {
     "config/fraud-model.json": 2,
     "config/fraud-research.json": 1,
-    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": 1,
     "docs/assets/bun-logo.svg": 1,
     "docs/assets/pipeline-10-mode-architecture.svg": 1,
     "docs/assets/pipeline-per-office-ip-and-reconciliation.svg": 4,
@@ -932,16 +863,12 @@
     "workers/ppm-live-ticks/worker-configuration.d.ts": 4
   },
   "genericWallet": {
-    ".cursor/skills/polymarket-profile/SKILL.md": 1,
     "cli/sportsdesk_layoff_risk_cli.ts": 12,
-    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": 2,
-    "docs/REAL_INGESTION.md": 1,
     "docs/assets/pipeline-per-office-ip-and-reconciliation.svg": 1,
     "docs/backtest-4wk-cfb-nba.json": 63,
     "docs/cross-domain-bridge.json": 8,
     "docs/graph-live-feed.json": 222,
     "docs/graph.html": 190,
-    "docs/polymarket-combos.md": 1,
     "lib/customer_poly_bridge.ts": 8,
     "lib/f402_get_info_player.test.ts": 2,
     "lib/forensic_diagnostic_modes.ts": 6,

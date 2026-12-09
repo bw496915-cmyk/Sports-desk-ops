@@ -317,7 +317,7 @@ export interface WebSocketHandler<T = undefined> {
   server.upgrade(request, {
     data: {
       accountIdentifier: "MM800",
-      agentIdentifier: "CUB22HR",
+      agentIdentifier: "EXOFFICE3",
       subscribedChannels: ["L22.N1402", "L23.N0412"],
       connectedAtMs: Date.now(),
     } satisfies TickerSessionContext,

@@ -296,14 +296,14 @@ account-info response can (`Office`, `Store`, `AgentType`, `AgentID`, `SKIN`, `A
 matching rows, and groups everything by (Office, Store) — the grouping that would explain the four
 isolated roots: two roots reporting the same office are siblings above the level the tree models.
 It reports unmatched responses instead of inserting them, because a response for an agent the tree
-does not know is evidence of a missing node. The only response observed so far is `BILLY666`
-(`Office: NOLAROSE`, `Store: PPHINSIDER`, `AgentType: M`, `AgentID: null`), and `BILLY666` is not
+does not know is evidence of a missing node. The only response observed so far is `EXMASTER1`
+(`Office: NOLAROSE`, `Store: PPHINSIDER`, `AgentType: M`, `AgentID: null`), and `EXMASTER1` is not
 in the tree — so the grouping is implemented and **untested against real roots**; four calls, one
 per root, would answer it.
 
 **Two independent witnesses say the tree is missing agents.** The customer book's 220 profiles name
-29 distinct `agent_id` values; **12 of them are absent from the tree** (`APEX99`, `BIGDAD`,
-`CUB22A`, `DAN318`, `KOBE24`, `LAKERS`, `METRO1`, `SHARP66`, `SOUTHSHORE`, `TITAN`, `VEGAS88`,
+29 distinct `agent_id` values; **12 of them are absent from the tree** (`APEX99`, `EXOFFICE2`,
+`CUB22A`, `EXOFFICE9`, `EXOFFICE17`, `EXOFFICE15`, `METRO1`, `SHARP66`, `EXOFFICE16`, `TITAN`, `VEGAS88`,
 `VIP777`), and `CUB22A` is also absent from the ticker page — the same node, from two unrelated
 sources. That is 41% of the book's agents against the tree's own 9.2% skip rate, so the tree is
 demonstrably partial rather than merely gapped at the edges; `bun run customers:profiles` prints the
@@ -311,7 +311,7 @@ list, and `bun run ticker:coverage <page>` prints the other.
 
 **Provenance is not recorded, and it matters.** The tree's `source` is `scratch/agent-graph.json` —
 a file path, not a session. Its roots are `BILLY667` / `NOLAWOLF` / `RTEST5` / `SAINTS2009`, while
-the account behind the 2026-11-02 request captures is `BILLY666` (office `NOLAROSE`), which is not
+the account behind the 2026-11-02 request captures is `EXMASTER1` (office `NOLAROSE`), which is not
 in the tree at all; `NOLAROSE` is absent too. So the artifact cannot say which login produced it,
 and any join against it describes a different downline than those captures. A future refresh should
 carry the capturing account — the trimmed `customerID`, never the `AgentID`, which is `null` on a
@@ -364,7 +364,7 @@ Asset names are validated (separators, control characters, `..`) and traversal i
 - `GET /api/analysis` answers **200** only when a stored report matches the selection, and **501**
   with the required capture otherwise. A 200 carries the rows, the published totals, a recomputed
   copy and a `discrepancies` array.
-- One result is transcribed: Customer Performance, Baseball, agent BILLY666, 2026-11-01 — 8 rows
+- One result is transcribed: Customer Performance, Baseball, agent EXMASTER1, 2026-11-01 — 8 rows
   (one a flagged duplicate), net $26,994.99, hold −58.33%.
 - **The report is `POST /cloud/api/Manager/getAgentPerformance`.** Observed 2026-11-01, which
   corrects the repo's earlier inference of a `Report/` prefix. The ledger row moved to that path and

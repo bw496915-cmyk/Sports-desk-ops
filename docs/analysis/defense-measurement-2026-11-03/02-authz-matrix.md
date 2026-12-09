@@ -25,9 +25,9 @@ Three outcomes, each with a different consequence:
 
 ## Known-account check (2026-11-03) — no second unblock path
 
-The only live account appearing in this repository's evidence is **`BILLY666`, and it is a
-master**: the 2026-11-01 boot HAR posts `agentID=BILLY666&agentType=M&operation=getListAgenstByAgent&RRO=1&agentOwner=BILLY666`, and `.env.example` (`F402_AGENT_ID=BILLY666`) plus the CLI label it
-`MASTER: BILLY666`. A master session cannot serve as item 2's low-privilege account: it tests the
+The only live account appearing in this repository's evidence is **`EXMASTER1`, and it is a
+master**: the 2026-11-01 boot HAR posts `agentID=EXMASTER1&agentType=M&operation=getListAgenstByAgent&RRO=1&agentOwner=EXMASTER1`, and `.env.example` (`F402_AGENT_ID=EXMASTER1`) plus the CLI label it
+`MASTER: EXMASTER1`. A master session cannot serve as item 2's low-privilege account: it tests the
 wrong role and materially widens the authorization scope. **Provisioning a subordinate agent remains
 the first decision**; cached session material is not a substitute, because item 2 needs authorized
 tamper testing against a named test account, not a borrowed master session.

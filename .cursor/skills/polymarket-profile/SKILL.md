@@ -17,7 +17,7 @@ A user gives a 0x address, a Polymarket profile URL, or a username and wants tra
 ## Command
 
 ```bash
-./bin/dx profile 0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612
+./bin/dx profile 0x0000000000000000000000000000000000000005
 ./bin/dx profile <username>            # resolved via v2 leaderboard cursor
 ./bin/dx profile 0x… --json            # full structured profile
 ./bin/dx profile 0x… --max-activity-pages 40 --timeout-ms 15000
