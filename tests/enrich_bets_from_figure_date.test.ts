@@ -36,7 +36,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
             WagerStatus: "L",
             Description: "Basketball #546 Grizzlies +1 -115 - For 1st Quarter",
             AcceptedDateTime: "2026-11-06 20:09:35.077",
-            CustomerID: "DAN245    ",
+            CustomerID: "EXAMPLE26    ",
             TicketWriter: "Internet",
             GameDateTime: "2026-11-06 20:10:00.000",
             SportType: "Basketball          ",
@@ -59,7 +59,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
     const tickerData = [
       JSON.stringify({
         WagerNumber: 767671190,
-        CustomerID: "DAN245    ",
+        CustomerID: "EXAMPLE26    ",
         AmountWagered: 230000,
         ToWinAmount: 200000,
         VolumeAmount: 0,
@@ -69,7 +69,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
       }),
       JSON.stringify({
         WagerNumber: 767671201,
-        CustomerID: "DAN245    ",
+        CustomerID: "EXAMPLE26    ",
         AmountWagered: 230000,
         ToWinAmount: 200000,
         VolumeAmount: 200000,
@@ -148,7 +148,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
             WagerStatus: "L",
             Description: "Basketball #546 Grizzlies +1 -115 - For 1st Quarter",
             AcceptedDateTime: "2026-11-06 20:09:35.077",
-            CustomerID: "DAN245    ",
+            CustomerID: "EXAMPLE26    ",
             TicketWriter: "Internet",
             GameDateTime: "2026-11-06 20:10:00.000",
             SportType: "Basketball          ",
@@ -171,7 +171,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
     const tickerData = [
       JSON.stringify({
         WagerNumber: 767671190,
-        CustomerID: "DAN245    ",
+        CustomerID: "EXAMPLE26    ",
         AmountWagered: 230000,
         ToWinAmount: 200000,
         VolumeAmount: 0,
@@ -181,7 +181,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
       }),
       JSON.stringify({
         WagerNumber: 767671201,
-        CustomerID: "DAN245    ",
+        CustomerID: "EXAMPLE26    ",
         AmountWagered: 230000,
         ToWinAmount: 200000,
         VolumeAmount: 200000,
@@ -201,7 +201,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
     expect(figureFile.name).toBe("figure.json");
     expect(figureFile.type).toContain("application/json");
     expect(figureFile.size).toBeGreaterThan(0);
-    expect(await figureFile.text()).toContain("DAN245");
+    expect(await figureFile.text()).toContain("EXAMPLE26");
 
     expect(tickerFile.name).toBe("ticker.jsonl");
     expect(tickerFile.type).toContain("application/x-ndjson");
@@ -226,7 +226,7 @@ describe("Streaming Enrichment CLI Pipeline", () => {
     expect(result.inspection.samples.length).toBe(1);
     expect(result.inspection.samples[0]!.ticketNumber).toBe("1075710577");
     expect(result.customerLeaderboard).toHaveLength(1);
-    expect<string>(result.customerLeaderboard[0]!.customerId).toBe("DAN245");
+    expect<string>(result.customerLeaderboard[0]!.customerId).toBe("EXAMPLE26");
     expect(result.lineWindows.get("1075710577")?.boardLineAtBet).toBe(1);
   });
 

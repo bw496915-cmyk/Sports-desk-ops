@@ -36,8 +36,8 @@ describe("padField", () => {
 
 describe("isPadded", () => {
   test("detects the portal's trailing padding", () => {
-    expect(isPadded("BILLY666".padEnd(50, " "))).toBe(true);
-    expect(isPadded("BILLY666")).toBe(false);
+    expect(isPadded("EXMASTER1".padEnd(50, " "))).toBe(true);
+    expect(isPadded("EXMASTER1")).toBe(false);
     expect(isPadded("on ")).toBe(true);
     expect(isPadded("off")).toBe(false);
   });

@@ -103,10 +103,10 @@ describe("parseAnalysisQuery", () => {
 describe("describeSelection", () => {
   test("restates a selection in portal vocabulary", () => {
     const selection = parse(
-      "report=CPV&activity=4&group=2&week=0&agent=MJ2026",
+      "report=CPV&activity=4&group=2&week=0&agent=EXOFFICE1",
     ).selection;
     expect(describeSelection(selection!)).toBe(
-      "Customer Volume · Live Betting · Sorting Columns · This Week · agent MJ2026",
+      "Customer Volume · Live Betting · Sorting Columns · This Week · agent EXOFFICE1",
     );
   });
 

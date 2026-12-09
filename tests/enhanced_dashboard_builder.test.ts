@@ -149,7 +149,7 @@ describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
       `);
 
       db.run("INSERT INTO account VALUES (1, 'GP301')");
-      db.run("INSERT INTO account VALUES (2, 'GP300')");
+      db.run("INSERT INTO account VALUES (2, 'EXAMPLE21')");
       db.run("INSERT INTO account VALUES (3, 'RET999')");
 
       // GP301: 2 legs onto Key 3 & 7 at -120/-125
@@ -162,7 +162,7 @@ describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
         "INSERT INTO bet_leg VALUES (2, 2, -125, 'Football #114 TeamB  7 -125 - buying ½ For Game', 'lost')",
       );
 
-      // GP300: 2 legs onto Key 3 already paying -150 (1pt buy)
+      // EXAMPLE21: 2 legs onto Key 3 already paying -150 (1pt buy)
       db.run("INSERT INTO bet VALUES (3, 2, 1500)");
       db.run(
         "INSERT INTO bet_leg VALUES (3, 3, -150, 'Football #210 TeamC  3 -150 - buying 1 For Game', 'won')",
@@ -210,7 +210,7 @@ describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
         expect(exactArena.elasticityFrontier.length).toBe(9);
         expect(exactArena.presetComparison.length).toBe(4);
 
-        // Floor mode must NOT cheapen GP300's -150 buy down to -140, so sharp savings strictly improve!
+        // Floor mode must NOT cheapen EXAMPLE21's -150 buy down to -140, so sharp savings strictly improve!
         const floorArena = await runShadowPricingDashboard({
           dbPath,
           ladderKey3: -140,
@@ -225,7 +225,7 @@ describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
           floorArena.simulation.sharpCohort.sharpSavingsUsd,
         ).toBeGreaterThan(exactArena.simulation.sharpCohort.sharpSavingsUsd);
         const gp300Floor = floorArena.simulation.topSharpBuyers.find(
-          (b) => b.account === "GP300",
+          (b) => b.account === "EXAMPLE21",
         )!;
         expect(gp300Floor.netDeskImprovementUsd).toBe(0);
       } finally {

@@ -21,21 +21,21 @@ const FIXTURE = resolve(
 describe("buildPerformancePlayerRequest", () => {
   it("reproduces the observed body", () => {
     expect(
-      buildPerformancePlayerRequest({ acc: "BRT106", agentID: "BILLY666" }),
+      buildPerformancePlayerRequest({ acc: "BRT106", agentID: "EXMASTER1" }),
     ).toEqual({
       acc: "BRT106",
       period: 0,
       operation: "getPerformancePlayer",
       RRO: 1,
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
     });
   });
 
   it("keeps period and agentOwner overridable", () => {
     const body = buildPerformancePlayerRequest({
       acc: "BRT106",
-      agentID: "BILLY666",
+      agentID: "EXMASTER1",
       agentOwner: "MASTER_A",
       period: 2,
     });

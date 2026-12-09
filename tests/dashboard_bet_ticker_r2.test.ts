@@ -409,7 +409,7 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
             ToWinAmount: 270,
             VIP: "0",
             LiveFlag: "Y",
-            ShortDesc: "[NBA] - Lakers LIVE +4.5",
+            ShortDesc: "[NBA] - EXOFFICE15 LIVE +4.5",
             InsertDateTime: "2026-11-12T17:51:00Z",
           },
           {

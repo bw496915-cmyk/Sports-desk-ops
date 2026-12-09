@@ -12,17 +12,17 @@ import { openSportsdeskSqlite } from "../lib/sportsdesk_sqlite.ts";
 /**
  * `getAccountInfoOwner` is the only thing that can say which office a tree node sits in — the tree
  * itself carries `{ l, p, t }` and nothing else. The values below are the fields observed on
- * 2026-11-02 for BILLY666; the second envelope is synthetic and is labelled as such.
+ * 2026-11-02 for EXMASTER1; the second envelope is synthetic and is labelled as such.
  */
 
 const observedBilly = {
   accountInfo: {
-    customerID: "BILLY666",
+    customerID: "EXMASTER1",
     AgentID: null,
     AgentType: "M",
     Office: "NOLAROSE",
     Store: "PPHINSIDER          ",
-    Login: "BILLY666  ",
+    Login: "EXMASTER1  ",
     DefaultSiteSkin: "RiseOfSnake",
     AgentMenuStyle: "Tile Menu",
     Password: "",
@@ -35,9 +35,9 @@ const observedBilly = {
 describe("parseAccountInfo", () => {
   test("trims the padded login and keeps customerID unpadded", () => {
     const info = parseAccountInfo(observedBilly);
-    expect(info.login).toBe("BILLY666");
-    expect(info.customerId).toBe("BILLY666");
-    expect(info.key).toBe("BILLY666");
+    expect(info.login).toBe("EXMASTER1");
+    expect(info.customerId).toBe("EXMASTER1");
+    expect(info.key).toBe("EXMASTER1");
     expect(info.store).toBe("PPHINSIDER");
     expect(info.office).toBe("NOLAROSE");
   });
@@ -50,7 +50,7 @@ describe("parseAccountInfo", () => {
 
   test("accepts the inner object as well as the envelope", () => {
     const info = parseAccountInfo(observedBilly.accountInfo);
-    expect(info.key).toBe("BILLY666");
+    expect(info.key).toBe("EXMASTER1");
     expect(info.skin).toBeNull(); // SKIN lives on the envelope
   });
 

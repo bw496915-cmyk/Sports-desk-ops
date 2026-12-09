@@ -10,7 +10,7 @@ import {
   type AgentTreeFile,
 } from "./agent_tree.ts";
 
-/** Shape mirrors a real slice of `data/agent-tree.json` (BILLY666's four children). */
+/** Shape mirrors a real slice of `data/agent-tree.json` (EXMASTER1's four children). */
 const file: AgentTreeFile = {
   schemaVersion: 1,
   source: "scratch/agent-graph.json",

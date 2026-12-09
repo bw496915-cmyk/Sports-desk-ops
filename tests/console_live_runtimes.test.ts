@@ -21,7 +21,7 @@ const WAGER_ROW = {
   TicketWriter: "GSLIVE",
   AmountWagered: 5_000,
   InsertDateTime: "2026-11-19 18:15:00.487",
-  ShortDesc: "S.Football #312 Texans -12.5 -110 - For Game",
+  ShortDesc: "S.Football #312 EXOFFICE13 -12.5 -110 - For Game",
 } as const;
 
 const BASE = {

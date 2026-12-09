@@ -173,7 +173,7 @@ describe("runBatchedRanking", () => {
           JSON.stringify({
             Login: "HOOK_SHARP",
             CustomerID: idx < 2 ? "HOOK_SHARP_0" : "HOOK_SHARP_1",
-            AgentLogin: "MOOSEM",
+            AgentLogin: "EXOFFICE10",
             AmountWagered: 50000,
             ToWinAmount: 45450,
             InsertDateTime: `2026-11-0${idx + 1} 12:00:00`,

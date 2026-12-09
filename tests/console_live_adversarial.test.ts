@@ -281,7 +281,9 @@ describe("wager tick producer: wire grammars", () => {
     expect(parseTickLineHundredths("0")).toBe(asLineHundredths(0));
     // Spread/total descriptions keep only the line token immediately before the price.
     expect(
-      parseTickLineHundredths("S.Football #312 Texans -12½ -110 - For Game"),
+      parseTickLineHundredths(
+        "S.Football #312 EXOFFICE13 -12½ -110 - For Game",
+      ),
     ).toBe(asLineHundredths(-1_250));
     expect(
       parseTickLineHundredths(

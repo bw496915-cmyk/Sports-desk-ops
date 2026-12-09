@@ -137,9 +137,9 @@ describe("buildGsliveWeblogArtifact", () => {
       source: "keychain",
     });
 
-    const bgd = accountIn(artifact, "BGD101");
+    const bgd = accountIn(artifact, "EXAMPLE6");
     expect(bgd.betCount).toBe(2);
-    expect(bgd.agentId).toBe("BIGDAD");
+    expect(bgd.agentId).toBe("EXOFFICE2");
     expect(bgd.placedAtIso).toBe(new Date(1793762000000).toISOString());
     expect(bgd.lastLogIso).toBe(new Date(1793762001000).toISOString());
     expect(bgd.flags).toEqual([
@@ -148,7 +148,7 @@ describe("buildGsliveWeblogArtifact", () => {
       { code: "ODDS_DRIFT", severity: "MEDIUM", count: 1 },
     ]);
 
-    const mj = accountIn(artifact, "MJ102");
+    const mj = accountIn(artifact, "EXAMPLE1");
     expect(mj.betCount).toBe(2);
     expect(mj.flags.map((flag) => flag.code)).toEqual([
       "ADMIN_USER",
@@ -163,7 +163,7 @@ describe("buildGsliveWeblogArtifact", () => {
       "MEDIUM",
     ]);
 
-    const cb = accountIn(artifact, "CB112_1");
+    const cb = accountIn(artifact, "EXAMPLE8");
     expect(cb.betCount).toBe(1);
     expect(cb.flags).toEqual([]);
     expect(cb.placedAtIso).toBeNull();
@@ -171,9 +171,9 @@ describe("buildGsliveWeblogArtifact", () => {
 
     // Most severe finding first, then busiest, then login.
     expect(artifact.accounts.map((account) => account.customerLogin)).toEqual([
-      "BGD101",
-      "MJ102",
-      "CB112_1",
+      "EXAMPLE6",
+      "EXAMPLE1",
+      "EXAMPLE8",
     ]);
     expect(artifact.summary.accounts).toBe(3);
     expect(artifact.summary.bets).toBe(5);
@@ -191,7 +191,7 @@ describe("buildGsliveWeblogArtifact", () => {
       SUB_15S_SCORE_SNIPE: 1,
     });
     // The same bet supplied twice must not inflate flags or bet counts.
-    const bgd = fixtureAccount("BGD101");
+    const bgd = fixtureAccount("EXAMPLE6");
     const duplicated = buildFixtureArtifact({
       reports: [{ account: bgd, rows: fixture.reports[0]?.rows ?? [] }],
       bets: [
@@ -218,7 +218,7 @@ describe("buildGsliveWeblogArtifact", () => {
   });
 
   test("counts an unparseable or failed bet log, never inventing flags", () => {
-    const cb = fixtureAccount("CB112_1");
+    const cb = fixtureAccount("EXAMPLE8");
     const unparseable = buildFixtureArtifact({
       reports: [{ account: cb, rows: [] }],
       bets: [
@@ -236,7 +236,7 @@ describe("buildGsliveWeblogArtifact", () => {
 
   test("a manual-override bet surfaces the existing auditor flags", () => {
     const artifact = buildFixtureArtifact();
-    const mj = accountIn(artifact, "MJ102");
+    const mj = accountIn(artifact, "EXAMPLE1");
     expect(mj.flags).toContainEqual({
       code: "MANUAL_ADMIN_INTERVENTION",
       severity: "HIGH",

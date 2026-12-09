@@ -446,7 +446,7 @@ describe("source discovery and provenance", () => {
         outcome: "auth_failed",
         httpStatus: 401,
         error: "getBetReport returned HTTP 401 (text/html); login page",
-        account: "BGD101",
+        account: "EXAMPLE6",
         artifactWritten: false,
         window: {
           fromIso: "2026-11-22T02:44:16.000Z",
@@ -479,7 +479,7 @@ describe("source discovery and provenance", () => {
         outcome: "fetch_failed",
         httpStatus: 502,
         error: "getBetReport returned HTTP 502 from the gateway",
-        account: "BGD101",
+        account: "EXAMPLE6",
         artifactWritten: false,
         window: {
           fromIso: "2026-11-22T02:44:16.000Z",

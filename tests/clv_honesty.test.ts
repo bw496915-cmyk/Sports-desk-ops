@@ -99,12 +99,12 @@ describe("formatProvenanceBadge", () => {
 describe("customer book CLV separation & summarizeWagersClv", () => {
   test("customerBookLookup attaches customerClvBps without fabricating ticket clvCents", () => {
     const projected = projectLiveWagerRow(
-      { WagerNumber: "19", CustomerID: "BGD101", AmountWagered: 5000 },
+      { WagerNumber: "19", CustomerID: "EXAMPLE6", AmountWagered: 5000 },
       0,
       {
         ...deps,
         customerBookLookup: (cid: string) =>
-          cid === "BGD101" ? { clvBps: 295, sharpScore: 91.4 } : null,
+          cid === "EXAMPLE6" ? { clvBps: 295, sharpScore: 91.4 } : null,
       } as never,
     );
     expect(projected.clvCents).toBeNull();

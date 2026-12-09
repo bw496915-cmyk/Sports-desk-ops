@@ -6,7 +6,7 @@ import { resolve } from "node:path";
  * Checks `data/agent-tree.json` against the tree the portal actually renders.
  *
  * The sidebar shows one root — the logged-in account — with four children at level 1. The committed
- * tree has four roots and no BILLY666. Both are correct: `listAgenstByAgent` returns a downline, so
+ * tree has four roots and no EXMASTER1. Both are correct: `listAgenstByAgent` returns a downline, so
  * the master node comes from the page's session, not from the response. This file exists so that
  * distinction stays explicit instead of looking like a lost node.
  */
@@ -49,7 +49,7 @@ describe("the agent tree sidebar", () => {
       "SAINTS2009",
     ]);
     expect(rows.every((row) => row.level === "1")).toBe(true);
-    expect(rows.every((row) => row.header === "BILLY666")).toBe(true);
+    expect(rows.every((row) => row.header === "EXMASTER1")).toBe(true);
   });
 
   test("each row carries an agent type, and both values appear", () => {
@@ -77,11 +77,11 @@ describe("the committed tree against that sidebar", () => {
   });
 
   test("the logged-in master is absent, on purpose", () => {
-    // BILLY666 is the page's own account. It is on every report call as agentID and agentOwner, but
+    // EXMASTER1 is the page's own account. It is on every report call as agentID and agentOwner, but
     // it is not a row of listAgenstByAgent, so it cannot be a node of this artifact.
-    expect(sidebar).toContain('data-ag="BILLY666"');
-    expect(Object.keys(tree.nodes)).not.toContain("BILLY666");
-    expect(tree.roots).not.toContain("BILLY666");
+    expect(sidebar).toContain('data-ag="EXMASTER1"');
+    expect(Object.keys(tree.nodes)).not.toContain("EXMASTER1");
+    expect(tree.roots).not.toContain("EXMASTER1");
   });
 
   test("each root has no parent in the capture and sits at level 1", () => {

@@ -50,7 +50,7 @@ describe("f402_agent_graph", () => {
       ingestManagerHierarchy(db, { GENERAL: envelope.GENERAL }, CTX);
       const bare = cytoscapeGraphFromAgentsDb(db);
       const weekly = {
-        agentId: "BILLY666",
+        agentId: "EXMASTER1",
         figure: {
           kind: "figures",
           activePlayers: 7,
@@ -62,7 +62,7 @@ describe("f402_agent_graph", () => {
       const withWeekly = cytoscapeGraphFromAgentsDb(db, { weekly });
       expect("weekly" in bare).toBe(false);
       expect(withWeekly.weekly).toEqual(weekly);
-      expect(withWeekly.nodes.some((n) => n.data.id === "BILLY666")).toBe(
+      expect(withWeekly.nodes.some((n) => n.data.id === "EXMASTER1")).toBe(
         false,
       );
       expect(withWeekly.nodes.every((n) => n.data.metrics === null)).toBe(true);

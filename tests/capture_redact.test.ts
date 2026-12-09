@@ -96,8 +96,8 @@ describe("redactJson", () => {
     INFO: true,
     Player: {
       customerID: 4821,
-      login: "BGD101",
-      Login: "BGD101",
+      login: "EXAMPLE6",
+      Login: "EXAMPLE6",
       agentID: "AGENT-X",
       ip: "203.0.113.9",
       ipAddress: "203.0.113.9",
@@ -142,7 +142,7 @@ describe("redactJson", () => {
     const infoPlayerSample = {
       INFO: {
         data: {
-          Login: "BILLY666  ",
+          Login: "EXMASTER1  ",
           Password: " ",
           Passwordt: "temp-secret",
           NameFirst: "          ",
@@ -155,7 +155,7 @@ describe("redactJson", () => {
           ParlayName: "8 Team Max               ",
         },
         added: {
-          CustomerID: "BILLY666  ",
+          CustomerID: "EXMASTER1  ",
           TelegramID: "@billy_desk",
           RebatePercent: 0,
         },
@@ -265,14 +265,14 @@ describe("schema skeletons carry no values", () => {
 
   test("enum candidates are limited to approved, token-like keys", () => {
     const skeleton = inferSkeleton([
-      { type: "B", Status: "Active", login: "BGD101", wagerNumber: 900001 },
+      { type: "B", Status: "Active", login: "EXAMPLE6", wagerNumber: 900001 },
       { type: "A", Status: "Inactive", login: "BGD102", wagerNumber: 900002 },
     ]);
     const serialized = JSON.stringify(skeleton);
     expect(serialized).toContain('"enumCandidates":["A","B"]');
     expect(serialized).toContain("Active");
     // A sensitive key and an unapproved numeric key publish no candidates.
-    expect(serialized).not.toContain("BGD101");
+    expect(serialized).not.toContain("EXAMPLE6");
     expect(serialized).not.toContain("900001");
   });
 

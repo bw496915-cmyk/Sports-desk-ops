@@ -565,15 +565,15 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     const noop = () => {};
     const [row] = backtestRowsToProfiles([
       {
-        customerId: "MJ102",
-        agentId: "MJ2026",
-        masterAgent: "BILLY666",
+        customerId: "EXAMPLE1",
+        agentId: "EXOFFICE1",
+        masterAgent: "EXMASTER1",
         contextType: "EXECUTION_SNIPER",
         sharpScore: 91.4,
         avgClvBps: 295,
         totalParlayTickets: 62,
         totalParlayHandleUsd: 310000,
-        ipSubnet: "104.28.34.0/24",
+        ipSubnet: "192.0.2.0/24",
       },
     ]);
     const html = renderToStaticMarkup(
@@ -618,7 +618,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       "1 cohort customers · 0 fixture rows + 1 backtest rows",
     );
     expect(html).toContain("BACKTEST");
-    expect(html).toContain("MJ102");
+    expect(html).toContain("EXAMPLE1");
     // VaR, correlation and cap were never measured for a parlay-cohort row.
     expect(html).toContain("Σ VaR (0/1)");
     expect(html).toContain("Σ Caps (0/1)");

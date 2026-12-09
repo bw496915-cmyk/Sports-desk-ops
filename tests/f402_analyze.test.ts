@@ -132,7 +132,7 @@ describe("reuse of #219 weblog helpers", () => {
       "API LOG | Bet :\nFootball #243 Cardinals/Cowboys O 26&#189; -115 - For 2nd Half":
         ["Football", "243", "2nd Half"],
       "API LOG | Bet : #123 something": [null, "123", null],
-      "CHANGE LINE #455 Lakers -4 - For Game": [null, "455", "Game"],
+      "CHANGE LINE #455 EXOFFICE15 -4 - For Game": [null, "455", "Game"],
       "API LOG | Ticket: 1061060064 Risk:300 Win:345": [null, null, null],
       "Login successful": [null, null, null],
     };

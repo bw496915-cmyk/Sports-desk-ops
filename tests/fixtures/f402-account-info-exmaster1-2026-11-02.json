@@ -1,9 +1,9 @@
 {
-  "_note": "Projection of the getAccountInfoOwner response observed 2026-11-02 for BILLY666: the fields the parser reads, the timestamp trio used to place it in a timezone, and the ticker-state pair. Password is empty in the source; no credential is represented here.",
+  "_note": "Projection of the getAccountInfoOwner response observed 2026-11-02 for EXMASTER1: the fields the parser reads, the timestamp trio used to place it in a timezone, and the ticker-state pair. Password is empty in the source; no credential is represented here.",
   "accountInfo": {
-    "customerID": "BILLY666",
+    "customerID": "EXMASTER1",
     "AgentID": null,
-    "Login": "BILLY666  ",
+    "Login": "EXMASTER1  ",
     "Office": "NOLAROSE",
     "Store": "PPHINSIDER          ",
     "AgentType": "M",

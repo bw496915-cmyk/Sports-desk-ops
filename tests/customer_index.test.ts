@@ -12,9 +12,9 @@ import {
 
 function record(overrides: Partial<CustomerRecord>): CustomerRecord {
   return {
-    id: "BGD101",
+    id: "EXAMPLE6",
     source: "artifact",
-    agent: "BIGDAD",
+    agent: "EXOFFICE2",
     name: "",
     updatedAt: "2026-11-01T00:00:00Z",
     ...overrides,
@@ -27,12 +27,12 @@ describe("customer index", () => {
     try {
       await ensureCustomerSchema(db);
       await upsertCustomers(db, [
-        record({ id: "BGD101", source: "artifact", agent: "BIGDAD" }),
-        record({ id: "BGD101", source: "demo-book", agent: "BIGDAD" }),
+        record({ id: "EXAMPLE6", source: "artifact", agent: "EXOFFICE2" }),
+        record({ id: "EXAMPLE6", source: "demo-book", agent: "EXOFFICE2" }),
         record({ id: "RF2003", source: "demo-book", agent: "FAKEMONEY" }),
       ]);
 
-      const found = await findCustomer(db, "BGD101");
+      const found = await findCustomer(db, "EXAMPLE6");
       expect(found.map((row) => row.source)).toEqual(["artifact", "demo-book"]);
       expect(
         (await countBySource(db)).find((row) => row.source === "demo-book")
@@ -49,7 +49,7 @@ describe("customer index", () => {
       await ensureCustomerSchema(db);
       await upsertCustomers(db, [record({ name: "old" })]);
       await upsertCustomers(db, [record({ name: "new" })]);
-      const rows = await findCustomer(db, "BGD101");
+      const rows = await findCustomer(db, "EXAMPLE6");
       expect(rows).toHaveLength(1);
       expect(rows[0]?.name).toBe("new");
     } finally {
@@ -62,7 +62,7 @@ describe("customer index", () => {
     try {
       await ensureCustomerSchema(db);
       await upsertCustomers(db, [
-        record({ id: "BGD101", source: "artifact", agent: "BIGDAD" }),
+        record({ id: "EXAMPLE6", source: "artifact", agent: "EXOFFICE2" }),
         record({
           id: "RF2003",
           source: "demo-book",
@@ -72,7 +72,7 @@ describe("customer index", () => {
       ]);
 
       const artifacts = await listCustomers(db, { source: "artifact" });
-      expect(artifacts.map((row) => row.id)).toEqual(["BGD101"]);
+      expect(artifacts.map((row) => row.id)).toEqual(["EXAMPLE6"]);
 
       expect((await searchCustomers(db, "fake")).map((row) => row.id)).toEqual([
         "RF2003",

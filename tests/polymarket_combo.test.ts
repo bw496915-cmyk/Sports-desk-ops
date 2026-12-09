@@ -11,7 +11,7 @@ import {
   summarizeComboWallet,
 } from "../lib/polymarket_combo.ts";
 
-const WALLET = "0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612";
+const WALLET = "0x0000000000000000000000000000000000000005";
 const EVENT = {
   id: "1",
   slug: "cfb-a-b-2026-10-31",

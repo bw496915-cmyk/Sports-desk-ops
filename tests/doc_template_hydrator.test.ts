@@ -79,7 +79,7 @@ Real body text without placeholders.
     const hydratedDoc = `
 # Specification for Partner John-Pats-guy
 Customer Handle: BB55103
-Sub-Agent: MOOSEM
+Sub-Agent: EXOFFICE10
 Initial Credit: $8,212.50
 Fallback Login: NONE
     `.trim();
@@ -313,7 +313,7 @@ PLAYER_HANDLE=KP406
 
     it("validates substitutions against required keys for a kind", () => {
       const validSubstitutions = {
-        PLAYER_HANDLE: "MOOSEM",
+        PLAYER_HANDLE: "EXOFFICE10",
         AGENT_ID: "118",
         REVIEW_PERIOD: "2026-Q4",
       };
@@ -325,7 +325,7 @@ PLAYER_HANDLE=KP406
       expect(checkValid.missing).toHaveLength(0);
 
       const invalidSubstitutions = {
-        PLAYER_HANDLE: "MOOSEM",
+        PLAYER_HANDLE: "EXOFFICE10",
       };
       const checkInvalid = validateKindSubstitutions(
         "partner-review",

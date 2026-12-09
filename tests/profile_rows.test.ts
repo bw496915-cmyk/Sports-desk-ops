@@ -268,11 +268,11 @@ describe("source tier", () => {
 
 describe("backtestRowsToProfiles", () => {
   const backtestRow = {
-    customerId: "MJ102",
-    agentId: "MJ2026",
-    masterAgent: "BILLY666",
+    customerId: "EXAMPLE1",
+    agentId: "EXOFFICE1",
+    masterAgent: "EXMASTER1",
     contextType: "EXECUTION_SNIPER",
-    ipSubnet: "104.28.34.0/24",
+    ipSubnet: "192.0.2.0/24",
     avgClvBps: 295,
     sharpScore: 91.4,
     totalParlayTickets: 62,
@@ -283,7 +283,7 @@ describe("backtestRowsToProfiles", () => {
   const [profile] = backtestRowsToProfiles([backtestRow]);
 
   test("derives score, CLV and mean stake from the parlay cohort fields", () => {
-    expect(profile?.id).toBe("MJ102");
+    expect(profile?.id).toBe("EXAMPLE1");
     expect(profile?.source).toBe("backtest");
     expect(profile?.score).toBe(9.14);
     expect(profile?.clvScore).toBe(2.95);
@@ -344,16 +344,16 @@ describe("mergeProfileRows", () => {
 
   test("preserves backtest avgClvBps and maps on-demand /api/customer/profile payloads", () => {
     const [bt] = backtestRowsToProfiles([
-      { customerId: "BGD101", sharpScore: 91.4, avgClvBps: 295 },
+      { customerId: "EXAMPLE6", sharpScore: 91.4, avgClvBps: 295 },
     ]);
     expect(bt?.clvBps).toBe(295);
 
     const hydrated = profileApiPayloadToShowcase(
       {
         profile: {
-          customerId: "BGD101",
-          agentId: "BIGDAD",
-          masterAgent: "BILLY666",
+          customerId: "EXAMPLE6",
+          agentId: "EXOFFICE2",
+          masterAgent: "EXMASTER1",
           contextType: "EXECUTION_SNIPER",
           riskForensics: {
             lifetimeNetUsd: -152600,
@@ -371,7 +371,7 @@ describe("mergeProfileRows", () => {
         },
       },
       {
-        customerId: "BGD101",
+        customerId: "EXAMPLE6",
         score: 8.6,
         tier: "ELITE_SHARP",
         riskLevel: "CRITICAL",
@@ -394,7 +394,7 @@ describe("mergeProfileRows", () => {
         clvSource: "book_clv_bps",
       },
     );
-    expect(hydrated?.id).toBe("BGD101");
+    expect(hydrated?.id).toBe("EXAMPLE6");
     expect(hydrated?.clvBps).toBe(295);
     expect(hydrated?.source).toBe("book");
     expect(hydrated?.holdPct).toBe(-49.2);
@@ -431,7 +431,7 @@ describe("mergeProfileRows", () => {
     const withComposite = profileApiPayloadToShowcase({
       profile: {
         customerId: "BCC2730",
-        agentId: "SPEN",
+        agentId: "EXOFFICE14",
         masterAgent: "NOLAWOLF",
         compositeSharpness: {
           overallScore: 4.1,

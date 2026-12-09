@@ -40,7 +40,7 @@ function capture(): string {
     VolumeAmount: 100,
     TicketWriter: "Internet",
     InsertDateTime: `2026-11-04 21:${15 + index}:00.000`,
-    ShortDesc: `S.G999999001\r\nBasketball - Lakers vs Kings / ${period} / Total / Over 55 -110&#x0D;\n`,
+    ShortDesc: `S.G999999001\r\nBasketball - EXOFFICE15 vs Kings / ${period} / Total / Over 55 -110&#x0D;\n`,
     VIP: "0",
   }));
   const path = join(TMP, "capture.json");
@@ -291,7 +291,7 @@ describe("flags CLI", () => {
       810000001,
       "2020-01-01",
       "OLDCUST",
-      "Lakers vs Kings",
+      "EXOFFICE15 vs Kings",
     );
     // `--week` keeps tickets with insertedAt >= Date.now() - 7d.
     // A hardcoded calendar day eventually falls out of that window,

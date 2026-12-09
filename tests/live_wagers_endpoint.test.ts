@@ -366,7 +366,7 @@ describe("GET /api/live-wagers deterministic flags", () => {
     VolumeAmount: 100,
     TicketWriter: "Internet",
     InsertDateTime: `2026-11-04 21:${15 + index}:00.000`,
-    ShortDesc: `S.G999999001\r\nBasketball - Lakers vs Kings / ${period} / Total / Over 55 -110&#x0D;\n`,
+    ShortDesc: `S.G999999001\r\nBasketball - EXOFFICE15 vs Kings / ${period} / Total / Over 55 -110&#x0D;\n`,
     VIP: "0",
   }));
 

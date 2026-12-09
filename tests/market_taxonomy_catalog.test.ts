@@ -419,7 +419,7 @@ describe("classifyLegIntoTaxonomy", () => {
   test("promotes marked and #9000-series legs to the live sub-sport", () => {
     expect(
       classifyLegIntoTaxonomy({
-        rawDescription: "NBA Basketball Los Angeles Lakers (Live)",
+        rawDescription: "NBA Basketball Los Angeles EXOFFICE15 (Live)",
         hasPositiveBuyPoints: false,
       }),
     ).toEqual({

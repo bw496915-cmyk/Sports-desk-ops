@@ -2,34 +2,34 @@
   "note": "Synthetic GSLive WebLog payloads for offline tests. Shapes follow lib/gslive_bet_event_log.ts and the retained fixture tests/fixtures/gslive-bet-event-log-350826311.json; no live capture is reproduced here.",
   "accounts": [
     {
-      "customerLogin": "BGD101",
+      "customerLogin": "EXAMPLE6",
       "gsLivePlayerId": "player_BGD101",
-      "agentId": "BIGDAD",
+      "agentId": "EXOFFICE2",
       "sourceCategory": "POLY_ONCHAIN_CTF_WHALE",
       "archetype": "On-Chain CTF Whale #1"
     },
     {
-      "customerLogin": "MJ102",
+      "customerLogin": "EXAMPLE1",
       "gsLivePlayerId": "player_MJ102",
-      "agentId": "MJ2026",
+      "agentId": "EXOFFICE1",
       "sourceCategory": "POLY_PARLAY_SYNDICATE",
       "archetype": "Parlay Syndicate"
     },
     {
-      "customerLogin": "CB112_1",
+      "customerLogin": "EXAMPLE8",
       "gsLivePlayerId": "player_CB112_1",
-      "agentId": "CUB22HR",
+      "agentId": "EXOFFICE3",
       "sourceCategory": "SUBNET_BRIDGED_SHARP",
       "archetype": "Subnet Bridged Sharp"
     }
   ],
   "reports": [
     {
-      "customerLogin": "BGD101",
+      "customerLogin": "EXAMPLE6",
       "rows": [
         {
           "id": "350826311",
-          "partnerUserId": "BGD101",
+          "partnerUserId": "EXAMPLE6",
           "eID": "207059651",
           "logTime": "1793761946",
           "acceptTime": "1793761947",
@@ -45,7 +45,7 @@
         },
         {
           "id": "350826312",
-          "partnerUserId": "BGD101",
+          "partnerUserId": "EXAMPLE6",
           "eID": "",
           "logTime": "1793762000",
           "acceptTime": "1793762001",
@@ -62,11 +62,11 @@
       ]
     },
     {
-      "customerLogin": "MJ102",
+      "customerLogin": "EXAMPLE1",
       "rows": [
         {
           "id": "990001",
-          "partnerUserId": "MJ102",
+          "partnerUserId": "EXAMPLE1",
           "eID": "",
           "logTime": "1793762200",
           "acceptTime": "1793762200",
@@ -82,7 +82,7 @@
         },
         {
           "id": "990002",
-          "partnerUserId": "MJ102",
+          "partnerUserId": "EXAMPLE1",
           "eID": "",
           "logTime": "1793762300",
           "acceptTime": "1793762301",
@@ -99,11 +99,11 @@
       ]
     },
     {
-      "customerLogin": "CB112_1",
+      "customerLogin": "EXAMPLE8",
       "rows": [
         {
           "id": "990003",
-          "partnerUserId": "CB112_1",
+          "partnerUserId": "EXAMPLE8",
           "eID": "",
           "logTime": "1793762400",
           "acceptTime": "1793762401",
@@ -122,7 +122,7 @@
   ],
   "bets": [
     {
-      "customerLogin": "BGD101",
+      "customerLogin": "EXAMPLE6",
       "betId": "350826311",
       "betLog": {
         "r": [
@@ -168,7 +168,7 @@
       "eventState": "unblocked"
     },
     {
-      "customerLogin": "BGD101",
+      "customerLogin": "EXAMPLE6",
       "betId": "350826312",
       "betLog": {
         "r": [
@@ -192,7 +192,7 @@
       }
     },
     {
-      "customerLogin": "MJ102",
+      "customerLogin": "EXAMPLE1",
       "betId": "990001",
       "betLog": {
         "r": [
@@ -209,7 +209,7 @@
       }
     },
     {
-      "customerLogin": "MJ102",
+      "customerLogin": "EXAMPLE1",
       "betId": "990002",
       "betLog": {
         "r": [
@@ -233,7 +233,7 @@
       }
     },
     {
-      "customerLogin": "CB112_1",
+      "customerLogin": "EXAMPLE8",
       "betId": "990003",
       "betLog": {
         "r": [

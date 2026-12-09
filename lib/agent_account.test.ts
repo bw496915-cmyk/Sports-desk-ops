@@ -10,8 +10,8 @@ describe("account config projection", () => {
   test("drops the JWT, passwords, names and trims padding", () => {
     const projected = projectAccountInfoOwner({
       accountInfo: {
-        customerID: "BILLY666  ",
-        AgentID: "BILLY666                                          ",
+        customerID: "EXMASTER1  ",
+        AgentID: "EXMASTER1                                          ",
         Office: "NOLAROSE",
         Store: "PPHINSIDER          ",
         AgentType: "M",
@@ -26,7 +26,7 @@ describe("account config projection", () => {
       SERVER: { date: "2026-11-16 19:04:08.687" },
       preferenceDate: [{ BettingMode: "advance" }],
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.store).toBe("PPHINSIDER");
     expect(projected.office).toBe("NOLAROSE");
     expect(projected.displayFlags.showPassword).toBe("on");
@@ -45,15 +45,15 @@ describe("web-reports config projection", () => {
   test("trims AgentID and keeps only display flags plus weeklyScroll", () => {
     const projected = projectWebReportsConfig({
       INFO: {
-        AgentID: "BILLY666                                          ",
+        AgentID: "EXMASTER1                                          ",
         Config: "",
         showPassword: "on",
         showPending: "on",
-        adds: { AgentID: "BILLY666  ", weeklyScroll: "off" },
+        adds: { AgentID: "EXMASTER1  ", weeklyScroll: "off" },
         Password: "should-not-survive",
       },
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.displayFlags.showPassword).toBe("on");
     expect(projected.displayFlags.showPending).toBe("on");
     expect(projected.weeklyScroll).toBe("off");
@@ -65,7 +65,7 @@ describe("pending web-reports config projection", () => {
   test("keeps column flags and trims the AgentID", () => {
     const projected = projectWebReportsPendingConfig({
       INFO: {
-        AgentID: "BILLY666                                          ",
+        AgentID: "EXMASTER1                                          ",
         CustomerIDF: "on",
         PasswordF: "off",
         NameF: "on",
@@ -73,7 +73,7 @@ describe("pending web-reports config projection", () => {
         Config: "",
       },
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.columnFlags).toEqual({
       CustomerIDF: "on",
       PasswordF: "off",
@@ -131,8 +131,8 @@ describe("admin account config projection", () => {
   test("keeps the master link and week-start fields, trimmed", () => {
     const projected = projectAccountAdminConfig({
       INFO: {
-        CustomerID: "BILLY666  ",
-        AgentID: "BILLY666                                          ",
+        CustomerID: "EXMASTER1  ",
+        AgentID: "EXMASTER1                                          ",
         MasterAgentID: "CSLEVEL2                                          ",
         MasterLogin: "CSLEVEL2",
         StartOfWeek: 1,
@@ -141,7 +141,7 @@ describe("admin account config projection", () => {
         Password: "should-not-survive",
       },
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.masterAgentId).toBe("CSLEVEL2");
     expect(projected.masterLogin).toBe("CSLEVEL2");
     expect(projected.startOfWeek).toBe(1);
@@ -154,20 +154,20 @@ describe("admin account config projection", () => {
 describe("bare INFO shape", () => {
   test("web-reports accepts the INFO object without the wrapper", () => {
     const projected = projectWebReportsConfig({
-      AgentID: "BILLY666  ",
+      AgentID: "EXMASTER1  ",
       showPending: "on",
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.displayFlags).toEqual({ showPending: "on" });
   });
 
   test("pending web-reports accepts the bare INFO object", () => {
     const projected = projectWebReportsPendingConfig({
-      AgentID: "BILLY666  ",
+      AgentID: "EXMASTER1  ",
       NameF: "on",
       PasswordF: "off",
     });
-    expect(projected.agentId).toBe("BILLY666");
+    expect(projected.agentId).toBe("EXMASTER1");
     expect(projected.columnFlags).toEqual({ NameF: "on", PasswordF: "off" });
   });
 });

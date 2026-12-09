@@ -334,7 +334,7 @@ describe("5. F402 browser token manager mid-remint schedule(null) & dispose()", 
     let scheduledTimers = 0;
 
     const storage = memoryStorage({
-      customerID: "BILLY666",
+      customerID: "EXMASTER1",
       credentials: JSON.stringify({ password: "pw" }),
     });
     const mgr = new F402TokenManager({
@@ -459,7 +459,7 @@ describe("7. Desk live reads cache isolation & singleflight", () => {
         wagerListDir: dir,
         liveTicker: {
           enabled: true,
-          agentId: "BILLY666",
+          agentId: "EXMASTER1",
           ttlMs: 30_000,
           env: { NODE_ENV: "test", SPORTSDESK_LIVE_TICKER: "1" },
           session: {

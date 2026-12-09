@@ -96,7 +96,7 @@ describe("buildCaptureRequest", () => {
 
     const pending = buildCaptureRequest(pendingOp, {
       base: "https://fantasy402.com",
-      agentId: "BILLY666",
+      agentId: "EXMASTER1",
       customerId: "H1716",
     });
     expect(pending.url).toBe("https://fantasy402.com/cloud/api/Report/Pending");
@@ -107,14 +107,14 @@ describe("buildCaptureRequest", () => {
 
     const ticker = buildCaptureRequest(tickerOp, {
       base: "https://fantasy402.com",
-      agentId: "BILLY666",
+      agentId: "EXMASTER1",
       customerId: "H1716",
     });
     expect(ticker.url).toBe(
       "https://fantasy402.com/cloud/api/Manager/getBetTicker",
     );
     expect(ticker.body).toContain("wagerNumber=0");
-    expect(ticker.body).toContain("agentOwner=BILLY666");
+    expect(ticker.body).toContain("agentOwner=EXMASTER1");
   });
 });
 

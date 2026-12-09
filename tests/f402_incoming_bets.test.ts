@@ -70,7 +70,7 @@ function tickerRow(
 ): Record<string, unknown> {
   return {
     WagerNumber: 767463594,
-    AgentID: "SPEN",
+    AgentID: "EXOFFICE14",
     CustomerID: "BCC1413",
     Login: "bcc1413",
     WagerType: "S",
@@ -82,7 +82,7 @@ function tickerRow(
     ShortDesc:
       "Basketball - Phoenix Suns vs Portland Trail Blazers / Game / Winner (2 way)",
     VIP: "0",
-    AgentLogin: "SPEN",
+    AgentLogin: "EXOFFICE14",
     ...overrides,
   };
 }
@@ -186,7 +186,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
 
     const result = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       limit: 10,
       now: FIXED_NOW,
       session: SESSION,
@@ -195,7 +195,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
 
     expect(result.ok).toBe(true);
     expect(result.source).toBe("live-ticker");
-    expect(result.agentId).toBe("SPEN");
+    expect(result.agentId).toBe("EXOFFICE14");
     expect(result.fetchedAt).toBe(OBSERVED_AT);
     expect(result.rows).toHaveLength(2);
     expect(result.diagnostic).toMatchObject({
@@ -220,8 +220,8 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
     expect(call?.init.method).toBe("POST");
     const body = String(call?.init.body);
     expect(body).toContain("operation=getBetTicker");
-    expect(body).toContain("agentID=SPEN");
-    expect(body).toContain("agentOwner=SPEN");
+    expect(body).toContain("agentID=EXOFFICE14");
+    expect(body).toContain("agentOwner=EXOFFICE14");
     expect(body).toContain("wagerNumber=0");
     const headers = call?.init.headers as Record<string, string>;
     expect(headers["cookie"]).toBe(SECRET_COOKIE);
@@ -236,7 +236,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
     ];
     const result = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       limit: 2,
       now: FIXED_NOW,
       session: SESSION,
@@ -253,7 +253,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
     for (const status of [401, 403]) {
       const result = await fetchIncomingBets({
         source: "live",
-        agentId: "SPEN",
+        agentId: "EXOFFICE14",
         now: FIXED_NOW,
         session: SESSION,
         fetchImpl: recordingFetch(new Response("denied", { status }), []),
@@ -276,7 +276,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
   test("reports other statuses as http_error", async () => {
     const result = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       fetchImpl: recordingFetch(new Response("boom", { status: 500 }), []),
@@ -294,7 +294,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
   test("reports non-JSON bodies and missing LIST arrays as parse_error", async () => {
     const nonJson = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       fetchImpl: recordingFetch(
@@ -307,7 +307,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
 
     const noList = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       fetchImpl: recordingFetch(jsonResponse({ error: "nope" }), []),
@@ -321,7 +321,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
   test("reports unrecognizable ticker rows as parse_error instead of an empty ok", async () => {
     const result = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       fetchImpl: recordingFetch(jsonResponse({ LIST: [{}, { nope: 1 }] }), []),
@@ -337,7 +337,7 @@ describe("fetchIncomingBets live path (injected session + fetch, offline)", () =
   test("refuses a live read with no session and no proxy, with the three configuration hints", async () => {
     const result = await fetchIncomingBets({
       source: "live",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: null,
     });
@@ -385,7 +385,7 @@ describe("fetchIncomingBets capture fallback (source auto)", () => {
 
     const result = await fetchIncomingBets({
       source: "auto",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: null,
       rootDir: root,
@@ -428,7 +428,7 @@ describe("fetchIncomingBets capture fallback (source auto)", () => {
 
     const result = await fetchIncomingBets({
       source: "auto",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       rootDir: root,
@@ -444,7 +444,7 @@ describe("fetchIncomingBets capture fallback (source auto)", () => {
     const root = makeRoot();
     const result = await fetchIncomingBets({
       source: "auto",
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: null,
       rootDir: root,

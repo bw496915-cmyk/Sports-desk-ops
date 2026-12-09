@@ -7,7 +7,7 @@ import {
 
 const SUNS_SPREAD = "S.Basketball #520 Suns +3 -110 - For Game";
 const SUNS_TOTAL = "S.Basketball #520 Suns OVER 210 -110 - For Game";
-const LAKERS = "S.Basketball #521 Lakers -2 -105";
+const EXOFFICE15 = "S.Basketball #521 EXOFFICE15 -2 -105";
 const CHIEFS = "S.Football #400 Chiefs -3 -110 - For Game";
 const GOLF = "S.Golf #900 Round Leader -120";
 const JUNK = "not a market at all";
@@ -65,11 +65,13 @@ describe("describeWagerComposition", () => {
   });
 
   test("classifies one sport, two events as cross_game", () => {
-    const composition = describeWagerComposition(`${SUNS_SPREAD} | ${LAKERS}`);
+    const composition = describeWagerComposition(
+      `${SUNS_SPREAD} | ${EXOFFICE15}`,
+    );
     expect(composition.kind).toBe("cross_game");
     expect(composition.events).toEqual([
       "basketball|suns",
-      "basketball|lakers",
+      "basketball|exoffice15",
     ]);
     expect(composition.sports).toEqual(["Basketball"]);
   });
@@ -82,13 +84,13 @@ describe("describeWagerComposition", () => {
 
   test("classifies a repeated event alongside a new one as mixed", () => {
     const composition = describeWagerComposition(
-      `${SUNS_SPREAD} | ${SUNS_TOTAL} | ${LAKERS}`,
+      `${SUNS_SPREAD} | ${SUNS_TOTAL} | ${EXOFFICE15}`,
     );
     expect(composition.kind).toBe("mixed");
     expect(composition.legCount).toBe(3);
     expect(composition.events).toEqual([
       "basketball|suns",
-      "basketball|lakers",
+      "basketball|exoffice15",
     ]);
   });
 
@@ -142,12 +144,12 @@ describe("describeWagerComposition", () => {
 
   test("dedupes sports and events across legs", () => {
     const composition = describeWagerComposition(
-      `${SUNS_SPREAD} | ${SUNS_TOTAL} | ${LAKERS} | ${CHIEFS}`,
+      `${SUNS_SPREAD} | ${SUNS_TOTAL} | ${EXOFFICE15} | ${CHIEFS}`,
     );
     expect(composition.sports).toEqual(["Basketball", "Football"]);
     expect(composition.events).toEqual([
       "basketball|suns",
-      "basketball|lakers",
+      "basketball|exoffice15",
       "football|chiefs",
     ]);
   });

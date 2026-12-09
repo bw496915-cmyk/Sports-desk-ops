@@ -9,12 +9,12 @@ import { parseAccountInfo } from "../lib/account_info.ts";
 import { lineValue, margin, resolveSpreads } from "../lib/game_line.ts";
 
 /**
- * The anchor fixture is the observed account-info response for BILLY666 (2026-11-02), projected to
+ * The anchor fixture is the observed account-info response for EXMASTER1 (2026-11-02), projected to
  * the fields the pipeline reads. Everything below is one walk through it.
  */
 
 const fixture = (await Bun.file(
-  join(import.meta.dir, "fixtures/f402-account-info-billy666-2026-11-02.json"),
+  join(import.meta.dir, "fixtures/f402-account-info-exmaster1-2026-11-02.json"),
 ).json()) as unknown;
 
 describe("the anchor fixture", () => {
@@ -25,12 +25,12 @@ describe("the anchor fixture", () => {
     expect(anchor).toEqual({
       office: "NOLAROSE",
       store: "PPHINSIDER",
-      rootId: "BILLY666",
+      rootId: "EXMASTER1",
     });
     // Login is padded in this payload and would fail an equality test against the ticker.
-    expect(info.login).toBe("BILLY666");
+    expect(info.login).toBe("EXMASTER1");
     expect(JSON.parse(JSON.stringify(fixture)).accountInfo.Login).toBe(
-      "BILLY666  ",
+      "EXMASTER1  ",
     );
   });
 
@@ -38,7 +38,7 @@ describe("the anchor fixture", () => {
     expect(info.agentType).toBe("M");
     expect(info.agentId).toBeNull();
     expect(isInScope(info, anchor)).toBe(true);
-    expect(checkAgentScope("BILLY666", info, anchor)).toEqual([]);
+    expect(checkAgentScope("EXMASTER1", info, anchor)).toEqual([]);
   });
 
   test("DenyLiveBetting is carried, because the scope check needs it", () => {

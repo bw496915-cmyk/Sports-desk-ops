@@ -70,8 +70,8 @@ describe("parseRenewTokenCode", () => {
 
 describe("buildRenewTokenFormBody", () => {
   test("emits operation then the agent fields the portal prefilter adds", () => {
-    expect(buildRenewTokenFormBody("BILLY666", "BILLY666")).toBe(
-      "operation=renewToken&agentID=BILLY666&agentOwner=BILLY666",
+    expect(buildRenewTokenFormBody("EXMASTER1", "EXMASTER1")).toBe(
+      "operation=renewToken&agentID=EXMASTER1&agentOwner=EXMASTER1",
     );
   });
 });
@@ -90,7 +90,7 @@ describe("renewF402Session", () => {
     const outcome = await renewF402Session({
       session,
       nowMs: NOW,
-      agentID: "BILLY666",
+      agentID: "EXMASTER1",
       fetchImpl: async (url, init) => {
         seen.url = url;
         seen.headers = new Headers(init.headers);
@@ -113,7 +113,7 @@ describe("renewF402Session", () => {
       session.authorizationHeader ?? null,
     );
     expect(seen.body).toBe(
-      "operation=renewToken&agentID=BILLY666&agentOwner=BILLY666",
+      "operation=renewToken&agentID=EXMASTER1&agentOwner=EXMASTER1",
     );
     if (captured.session === null)
       throw new Error("expected a rotated session");
@@ -180,7 +180,7 @@ describe("renewF402Session", () => {
     const outcome = await renewF402Session({
       session: sessionAt(NOW_SEC + 600),
       nowMs: NOW,
-      agentID: "BILLY666",
+      agentID: "EXMASTER1",
       fetchImpl: async () => new Response("", { status: 401 }),
       writeSession: () => {
         wrote = true;
@@ -195,7 +195,7 @@ describe("renewF402Session", () => {
     const base = {
       session: sessionAt(NOW_SEC + 600),
       nowMs: NOW,
-      agentID: "BILLY666",
+      agentID: "EXMASTER1",
       writeSession: () => join(tmpdir(), "x"),
     };
     expect(

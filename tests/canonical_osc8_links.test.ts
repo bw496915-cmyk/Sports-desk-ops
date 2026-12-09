@@ -32,16 +32,16 @@ describe("Canonical OSC 8 Links & Terminal Hyperlinks Engine", () => {
   });
 
   it("formats markdown links for customer and agent entities", () => {
-    const custMd = formatCustomerOsc8Markdown("bgd101");
+    const custMd = formatCustomerOsc8Markdown("example6");
     assert.equal(
       custMd,
-      "[BGD101](https://fantasy402.com/manager.html?customer=BGD101)",
+      "[EXAMPLE6](https://fantasy402.com/manager.html?customer=EXAMPLE6)",
     );
 
-    const agentMd = formatAgentOsc8Markdown("bigdad");
+    const agentMd = formatAgentOsc8Markdown("exoffice2");
     assert.equal(
       agentMd,
-      "[BIGDAD](https://desk.bookdeskops.com/agent/BIGDAD)",
+      "[EXOFFICE2](https://desk.bookdeskops.com/agent/EXOFFICE2)",
     );
   });
 

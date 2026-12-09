@@ -210,14 +210,14 @@ describe("packages/nsh-desk model and capability contracts", () => {
           league: "NBA",
           status: "live",
           period: "Q3",
-          team1: { name: "Lakers", score: 78 },
+          team1: { name: "EXOFFICE15", score: 78 },
           team2: { name: "Celtics", score: 81 },
         },
       ],
     });
     expect(buildScoreboardRows(board.games, "ALL").length).toBe(2);
     expect(buildScoreboardRows(board.games, "NBA")).toEqual([
-      ["NBA", "LIVE", "Q3", "Lakers @ Celtics", "78 - 81"],
+      ["NBA", "LIVE", "Q3", "EXOFFICE15 @ Celtics", "78 - 81"],
     ]);
   });
 
@@ -1476,8 +1476,8 @@ describe("packages/nsh-desk model and capability contracts", () => {
           },
           accounts: [
             {
-              login: "MJ102",
-              agentId: "MJ2026",
+              login: "EXAMPLE1",
+              agentId: "EXOFFICE1",
               archetype: "Whale",
               riskUsd: 16200,
             },
@@ -1523,7 +1523,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
       perOfficeIpTrackerClusters: [
         {
           clusterId: "C1",
-          office: "BILLY666",
+          office: "EXMASTER1",
           accountCount: 2,
           ipPrefix: "10.0.0.0/24",
         },
@@ -1609,7 +1609,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
       rows: [
         {
           customerId: "DK121",
-          agentId: "BILLY666",
+          agentId: "EXMASTER1",
           wagers: 4,
           riskCents: 150000,
           netCents: 45000,
@@ -1623,7 +1623,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
       parseCustomerProfilePayload({
         profile: {
           customerId: "DK121",
-          agentId: "BILLY666",
+          agentId: "EXMASTER1",
           lifetime: { netUsd: 1200 },
         },
       }).id,
@@ -1845,7 +1845,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
               accounts: [
                 {
                   login: "VIP_WHALE_99",
-                  agentId: "BILLY666",
+                  agentId: "EXMASTER1",
                   archetype: "Whale",
                   riskUsd: 12000,
                 },
@@ -1880,7 +1880,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
               league: "NBA",
               status: "live",
               clock: "Q3 06:14",
-              teams: ["Lakers", "Celtics"],
+              teams: ["EXOFFICE15", "Celtics"],
               score: [78, 82],
               openers: { spread: "-2.5" },
               spread: ["-3.5 (-110)"],
@@ -1899,7 +1899,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
           source: "captured",
           games: [
             {
-              matchup: "Lakers @ Celtics",
+              matchup: "EXOFFICE15 @ Celtics",
               league: "NBA",
               total: { wagers: 18, wagered: 32000, toWin: 28500 },
               positions: {},
@@ -2034,7 +2034,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
                   accounts: [
                     {
                       login: "VIP_WHALE_99",
-                      agentId: "BILLY666",
+                      agentId: "EXMASTER1",
                       archetype: "Whale",
                       riskUsd: 12000,
                     },
@@ -2056,7 +2056,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
           source: "captured",
           games: [
             {
-              matchup: "Lakers @ Celtics",
+              matchup: "EXOFFICE15 @ Celtics",
               league: "NBA",
               total: { wagers: 18, wagered: 32000, toWin: 28500 },
               positions: {},
@@ -2109,7 +2109,7 @@ describe("packages/nsh-desk model and capability contracts", () => {
     });
 
     expect(unhedgedSnap.blotterRows.map((r) => r.account)).toEqual([
-      "VIP_WHALE_99 (BILLY666)",
+      "VIP_WHALE_99 (EXMASTER1)",
     ]);
     expect(
       unhedgedSnap.liabilityMatrix.some(

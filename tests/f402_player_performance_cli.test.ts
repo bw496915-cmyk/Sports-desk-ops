@@ -53,10 +53,10 @@ function run(
 
 describe("buildOptions", () => {
   it("applies the documented defaults", () => {
-    expect(options(["--acc", "BB55103", "--agent", "BILLY666"])).toEqual({
+    expect(options(["--acc", "BB55103", "--agent", "EXMASTER1"])).toEqual({
       accounts: ["BB55103"],
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
       period: 0,
       drillDown: false,
       carryover: false,
@@ -83,7 +83,7 @@ describe("buildOptions", () => {
       "--acc",
       "BB55103",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
       "--carryover",
       "--refresh-carryover",
       "--carryover-cache-ttl-min",
@@ -108,7 +108,7 @@ describe("buildOptions", () => {
         "--acc",
         "BB2",
         "--agent",
-        "BILLY666",
+        "EXMASTER1",
         "--carryover",
         "--max-carryover-fetches",
         "1",
@@ -125,7 +125,7 @@ describe("buildOptions", () => {
       "--acc",
       "BB55103",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
       "--min-interval-ms",
       "900",
       "--cooldown-min",
@@ -134,7 +134,7 @@ describe("buildOptions", () => {
     expect(fromFlags.minIntervalMs).toBe(900);
     expect(fromFlags.cooldownMs).toBe(15 * 60_000);
 
-    const fromEnv = options(["--acc", "BB55103", "--agent", "BILLY666"], {
+    const fromEnv = options(["--acc", "BB55103", "--agent", "EXMASTER1"], {
       F402_MIN_INTERVAL_MS: "250",
       F402_COOLDOWN_MIN: "5",
     });
@@ -146,7 +146,7 @@ describe("buildOptions", () => {
         "--acc",
         "BB55103",
         "--agent",
-        "BILLY666",
+        "EXMASTER1",
         "--min-interval-ms",
         "0",
       ]),
@@ -156,7 +156,7 @@ describe("buildOptions", () => {
         "--acc",
         "BB55103",
         "--agent",
-        "BILLY666",
+        "EXMASTER1",
         "--cooldown-min",
         "0",
       ]),
@@ -172,7 +172,7 @@ describe("buildOptions", () => {
       "--acc",
       "BB55103",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
     ]);
     expect(parsed.accounts).toEqual(["BB55103", "BRT106"]);
   });
@@ -185,7 +185,7 @@ describe("buildOptions", () => {
         file,
         "# desk watchlist\nBB55103\n\n  BRT106  \nBB55103\n# trailing comment\n",
       );
-      const parsed = options(["--acc-file", file, "--agent", "BILLY666"]);
+      const parsed = options(["--acc-file", file, "--agent", "EXMASTER1"]);
       expect(parsed.accounts).toEqual(["BB55103", "BRT106"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -199,9 +199,11 @@ describe("buildOptions", () => {
   });
 
   it("takes the agent from F402_AGENT_ID when --agent is omitted", () => {
-    const parsed = options(["--acc", "BB55103"], { F402_AGENT_ID: "BILLY666" });
-    expect(parsed.agentID).toBe("BILLY666");
-    expect(parsed.agentOwner).toBe("BILLY666");
+    const parsed = options(["--acc", "BB55103"], {
+      F402_AGENT_ID: "EXMASTER1",
+    });
+    expect(parsed.agentID).toBe("EXMASTER1");
+    expect(parsed.agentOwner).toBe("EXMASTER1");
   });
 
   it("keeps --owner independent of --agent", () => {
@@ -209,18 +211,18 @@ describe("buildOptions", () => {
       "--acc",
       "BB55103",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
       "--owner",
       "MASTER_A",
     ]);
-    expect(parsed.agentID).toBe("BILLY666");
+    expect(parsed.agentID).toBe("EXMASTER1");
     expect(parsed.agentOwner).toBe("MASTER_A");
   });
 
   it("requires an account in live mode and names a runnable example", () => {
-    expect(() => options(["--agent", "BILLY666"])).toThrow(UsageError);
+    expect(() => options(["--agent", "EXMASTER1"])).toThrow(UsageError);
     try {
-      options(["--agent", "BILLY666"]);
+      options(["--agent", "EXMASTER1"]);
     } catch (error) {
       expect(error).toBeInstanceOf(UsageError);
       expect((error as UsageError).example).toContain("performance:player");
@@ -297,7 +299,7 @@ describe("buildOptions", () => {
       "--acc",
       "BB55103",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
       "--out",
       "scratch/report.json",
       "--wagers-dir",
@@ -410,16 +412,18 @@ describe("serialize bodies", () => {
   it("emits the portal's performance parameter order", () => {
     expect(
       serializePerformanceFormBody(
-        buildPerformancePlayerRequest({ acc: "BB55103", agentID: "BILLY666" }),
+        buildPerformancePlayerRequest({ acc: "BB55103", agentID: "EXMASTER1" }),
       ),
     ).toBe(
-      "acc=BB55103&period=0&operation=getPerformancePlayer&RRO=1&agentID=BILLY666&agentOwner=BILLY666",
+      "acc=BB55103&period=0&operation=getPerformancePlayer&RRO=1&agentID=EXMASTER1&agentOwner=EXMASTER1",
     );
   });
 
   it("emits the observed getInfoPlayer body", () => {
-    expect(serializeInfoPlayerFormBody("BB55103", "BILLY666", "BILLY666")).toBe(
-      "customerID=BB55103&agentID=BILLY666&operation=getInfoPlayer&RRO=0&agentOwner=BILLY666",
+    expect(
+      serializeInfoPlayerFormBody("BB55103", "EXMASTER1", "EXMASTER1"),
+    ).toBe(
+      "customerID=BB55103&agentID=EXMASTER1&operation=getInfoPlayer&RRO=0&agentOwner=EXMASTER1",
     );
   });
 });
@@ -457,14 +461,14 @@ describe("f402_player_performance CLI", () => {
   });
 
   it("fails fast with a copy-pasteable example when the account is missing", () => {
-    const result = run(["--agent", "BILLY666"]);
+    const result = run(["--agent", "EXMASTER1"]);
     expect(result.code).toBe(2);
     expect(result.stderr).toContain("no customer account specified");
     expect(result.stderr).toContain("bun run performance:player --acc");
   });
 
   it("exits 2 on an unknown flag", () => {
-    const result = run(["--acc", "BB55103", "--agent", "BILLY666", "--bogus"]);
+    const result = run(["--acc", "BB55103", "--agent", "EXMASTER1", "--bogus"]);
     expect(result.code).toBe(2);
     expect(result.stderr).toContain("unknown flag --bogus");
   });
@@ -476,7 +480,7 @@ describe("f402_player_performance CLI", () => {
       "--acc",
       "BRT106",
       "--agent",
-      "BILLY666",
+      "EXMASTER1",
       "--carryover",
       "--drill-down",
       "--dry-run",
@@ -499,10 +503,10 @@ describe("f402_player_performance CLI", () => {
       "BRT106",
     ]);
     expect(plan.accounts[0]?.requests[0]?.body).toBe(
-      "acc=BB55103&period=0&operation=getPerformancePlayer&RRO=1&agentID=BILLY666&agentOwner=BILLY666",
+      "acc=BB55103&period=0&operation=getPerformancePlayer&RRO=1&agentID=EXMASTER1&agentOwner=EXMASTER1",
     );
     expect(plan.accounts[0]?.requests[1]?.body).toBe(
-      "customerID=BB55103&agentID=BILLY666&operation=getInfoPlayer&RRO=0&agentOwner=BILLY666",
+      "customerID=BB55103&agentID=EXMASTER1&operation=getInfoPlayer&RRO=0&agentOwner=EXMASTER1",
     );
     expect(plan.drillDown?.concurrency).toBe(4);
   });

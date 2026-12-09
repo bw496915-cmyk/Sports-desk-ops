@@ -477,7 +477,7 @@ describe("Customer Rating Engine", () => {
 
     const bookRated = rateCustomerBookRow({
       customer_id: "SYNTH_SYN_01",
-      agent_id: "BILLY666",
+      agent_id: "EXMASTER1",
       status: "Active",
       lifetime_volume_usd: 500_000,
       lifetime_net_usd: -25_000, // desk lost $25k, same sign as negative hold_pct -> player won +$25k
