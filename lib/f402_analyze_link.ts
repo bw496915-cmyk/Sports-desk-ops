@@ -24,13 +24,15 @@ import {
 export const LINK_DISCLAIMER =
   "Links are evidence-scored guesses, not confirmed identities.";
 
-export const SHARED_IP_WINDOW_MS = 2 * 60 * 60_000;
-export const DEVICE_WINDOW_MS = 15 * 60_000;
-export const TRANSFER_WINDOW_MS = 2 * 60 * 60_000;
-export const CASH_MATCH_WINDOW_MS = 24 * 60 * 60_000;
+export {
+  CASH_MATCH_WINDOW_MS,
+  DEVICE_WINDOW_MS,
+  PARLAY_WINDOW_MS,
+  SHARED_IP_WINDOW_MS,
+  STEAM_WINDOW_MS,
+  TRANSFER_WINDOW_MS,
+} from "./detection_windows.ts";
 export const EDGE_SCORE_MIN = 0.2;
-export const PARLAY_WINDOW_MS = 60 * 60_000;
-export const STEAM_WINDOW_MS = 5 * 60_000;
 export const PARLAY_JACCARD_MIN = 0.8;
 
 export const GENERIC_ENTERED_BY: ReadonlySet<string> = new Set(

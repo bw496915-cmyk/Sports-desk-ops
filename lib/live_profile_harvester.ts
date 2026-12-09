@@ -17,6 +17,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { CompositeSharpnessTier } from "./customer_profiling_enhanced.ts";
 import {
   createDod6V54LifetimeReader,
   type Dod6LifetimeLookupTarget,
@@ -34,12 +35,7 @@ export type LiveAnomalyFlag =
   | "POSITIVE_CLV_OR_NET_SHARP"
   | "SUB_ACCOUNT_SUFFIX_SPLITTING";
 
-export type HarvestedTier =
-  | "TIER_1_ELITE_ORIGINATOR"
-  | "TIER_2_STEAM_SYNDICATE"
-  | "TIER_3_SHARP_DISCIPLINED"
-  | "TIER_4_SEMI_SHARP"
-  | "TIER_5_RECREATIONAL";
+export type HarvestedTier = CompositeSharpnessTier;
 
 export interface HarvestedSampleWager {
   readonly sport: string;

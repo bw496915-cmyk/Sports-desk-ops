@@ -3,6 +3,7 @@
  * fail loudly; omitted keys keep the stock defaults so existing tests stay put.
  */
 
+import { LINK_DETECTION_WINDOWS_MS } from "./detection_windows.ts";
 import { F402AnalyzeError } from "./f402_analyze_ingest.ts";
 
 export const LINK_EVIDENCE_TYPES = [
@@ -36,15 +37,15 @@ export type ConfigPredictSignalName = (typeof PREDICT_SIGNAL_NAMES)[number];
 export const DEFAULT_LINK_THRESHOLDS = {
   minEdgeScore: 0.2,
   ringMinEdgeScore: 0.2,
-  sharedIpWindowMs: 2 * 60 * 60_000,
-  deviceWindowMs: 15 * 60_000,
-  transferWindowMs: 2 * 60 * 60_000,
-  cashMatchWindowMs: 24 * 60 * 60_000,
-  parlayWindowMs: 60 * 60_000,
-  steamWindowMs: 5 * 60_000,
+  sharedIpWindowMs: LINK_DETECTION_WINDOWS_MS.SHARED_IP_WINDOW_MS,
+  deviceWindowMs: LINK_DETECTION_WINDOWS_MS.DEVICE_WINDOW_MS,
+  transferWindowMs: LINK_DETECTION_WINDOWS_MS.TRANSFER_WINDOW_MS,
+  cashMatchWindowMs: LINK_DETECTION_WINDOWS_MS.CASH_MATCH_WINDOW_MS,
+  parlayWindowMs: LINK_DETECTION_WINDOWS_MS.PARLAY_WINDOW_MS,
+  steamWindowMs: LINK_DETECTION_WINDOWS_MS.STEAM_WINDOW_MS,
   parlayJaccardMin: 0.8,
-  middleWindowMs: 24 * 60 * 60_000,
-  loginBetWindowMs: 2 * 60 * 60_000,
+  middleWindowMs: LINK_DETECTION_WINDOWS_MS.MIDDLE_WINDOW_MS,
+  loginBetWindowMs: LINK_DETECTION_WINDOWS_MS.LOGIN_BET_WINDOW_MS,
   loginBetMinPairs: 3,
   clvMinSharedEvents: 2,
 } as const;
