@@ -81,7 +81,7 @@ export function ipv6To64(ip: string): bigint | null {
   return value;
 }
 
-const IPV6_CARRIERS: ReadonlyArray<{
+export const IPV6_CARRIERS: ReadonlyArray<{
   readonly name: string;
   readonly value: bigint;
   readonly bits: number;
@@ -94,7 +94,7 @@ const IPV6_CARRIERS: ReadonlyArray<{
   { name: "IPV6_CARRIER:ICLOUD", value: ipv6To64("2a09:bac0::")!, bits: 29 },
 ];
 
-const IPV4_CIDRS: ReadonlyArray<{
+export const IPV4_CIDRS: ReadonlyArray<{
   readonly name: string;
   readonly net: number;
   readonly mask: number;

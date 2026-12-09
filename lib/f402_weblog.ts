@@ -1,4 +1,8 @@
 /** F402 WebLog + Mode 6 overlap bridge: streaming corpus profiling, IP clusters, sessions, gates. */
+import {
+  IPV4_CIDRS,
+  IPV6_CARRIERS,
+} from "@sportsdesk-ops/contracts/weblog-detectors";
 import type { WeblogAccountCoverage } from "./f402_weblog_capture.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
@@ -115,23 +119,6 @@ export function ipv6To64(ip: string): bigint | null {
   return value;
 }
 
-const IPV6_CARRIERS: ReadonlyArray<{
-  readonly name: string;
-  readonly value: bigint;
-  readonly bits: number;
-}> = [
-  ["IPV6_CARRIER:T_MOBILE", ipv6To64("2607:fb90::")!, 28],
-  ["IPV6_CARRIER:T_MOBILE", ipv6To64("2607:fc20::")!, 32],
-  ["IPV6_CARRIER:VERIZON", ipv6To64("2600:1000::")!, 24],
-  ["IPV6_CARRIER:ATT", ipv6To64("2600:380::")!, 24],
-  ["IPV6_CARRIER:ICLOUD", ipv6To64("2606:54c0::")!, 32],
-  ["IPV6_CARRIER:ICLOUD", ipv6To64("2a09:bac0::")!, 29],
-].map(([name, value, bits]) => ({
-  name: name as string,
-  value: value as bigint,
-  bits: bits as number,
-}));
-
 export function classifyIpv6(ip: string): {
   className: string;
   prefix64: string | null;
@@ -149,48 +136,11 @@ export function classifyIpv6(ip: string): {
   return { className: "IPV6_OTHER_64", prefix64: value.toString(16) };
 }
 
-const CIDRS: ReadonlyArray<{
-  readonly name: string;
-  readonly net: number;
-  readonly mask: number;
-}> = [
-  {
-    name: "CGNAT",
-    net: ipToUint32("100.64.0.0")!,
-    mask: ipToUint32("255.192.0.0")!,
-  },
-  {
-    name: "T_MOBILE",
-    net: ipToUint32("172.56.0.0")!,
-    mask: ipToUint32("255.252.0.0")!,
-  },
-  {
-    name: "VERIZON_192",
-    net: ipToUint32("174.192.0.0")!,
-    mask: ipToUint32("255.240.0.0")!,
-  },
-  {
-    name: "VERIZON_208",
-    net: ipToUint32("174.208.0.0")!,
-    mask: ipToUint32("255.240.0.0")!,
-  },
-  {
-    name: "ICLOUD_RELAY",
-    net: ipToUint32("146.75.0.0")!,
-    mask: ipToUint32("255.255.0.0")!,
-  },
-  {
-    name: "BOT_RING_140_248",
-    net: ipToUint32("140.248.0.0")!,
-    mask: ipToUint32("255.255.0.0")!,
-  },
-];
-
 export function classifyIp(ip: string): string {
   if (ip.trim() === "") return "UNKNOWN";
   const value = ipToUint32(ip);
   if (value === null) return classifyIpv6(ip).className;
-  for (const cidr of CIDRS)
+  for (const cidr of IPV4_CIDRS)
     if ((value & cidr.mask) >>> 0 === cidr.net) return cidr.name;
   return "OTHER";
 }

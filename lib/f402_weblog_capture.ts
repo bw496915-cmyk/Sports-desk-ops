@@ -1,5 +1,5 @@
 /** Account-scoped Mode A capture for the existing hourly weblog bridge. */
-import { parseAccessMs } from "./f402_weblog.ts";
+import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
 import { parseWebLogListPayload } from "./f402_weblog_fetch.ts";
 import { isRecord } from "./shared_primitives.ts";
 
@@ -187,7 +187,7 @@ export async function capturePendingAccountWeblog(options: {
         activity.some(
           (row) =>
             typeof row.AccessDateTime !== "string" ||
-            !Number.isFinite(parseAccessMs(row.AccessDateTime)) ||
+            !Number.isFinite(parseF402ServerTimestampMs(row.AccessDateTime)) ||
             typeof row.Operation !== "string" ||
             typeof row.LoginID !== "string" ||
             typeof row.IPAddress !== "string",
