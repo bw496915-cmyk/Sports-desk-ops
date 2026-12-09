@@ -48,6 +48,7 @@ import type {
   WatchlistSignal,
 } from "./watchlist_signal_engine.ts";
 import { comboProfile, type ComboProfile } from "./market_type_registry.ts";
+import { MarketVocabulary } from "./market_vocabulary.ts";
 
 const LEAGUES: ReadonlySet<League> = new Set([
   "NBA",
@@ -80,13 +81,6 @@ const PERIOD_TOKEN: Readonly<Record<string, string>> = {
   "1st set": "1s",
   "2nd set": "2s",
   "3rd set": "3s",
-};
-
-const MARKET_KIND: Readonly<Record<string, string>> = {
-  total: "total",
-  spread: "spread",
-  moneyline: "moneyline",
-  team_total: "team_total",
 };
 
 export interface BetVenueSignalMapping {
@@ -140,7 +134,9 @@ export function betToVenueSignal(
       combo,
     };
   }
-  const kindBase = MARKET_KIND[record.marketType] ?? record.marketType;
+  const kindBase =
+    MarketVocabulary.fromBetMarketParseType(record.marketType) ??
+    record.marketType;
   const periodToken =
     PERIOD_TOKEN[record.periodLabel.trim().toLowerCase()] ?? "";
   const marketKind =

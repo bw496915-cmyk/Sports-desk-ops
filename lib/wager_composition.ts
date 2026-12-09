@@ -17,6 +17,7 @@ import {
   parseBetMarket,
   type ParsedMarket,
 } from "./bet_market_parse.ts";
+import { MarketVocabulary } from "./market_vocabulary.ts";
 
 export type WagerCompositionKind =
   "single" | "same_game" | "cross_game" | "cross_sport" | "mixed" | "unknown";
@@ -78,7 +79,7 @@ function legSummary(market: ParsedMarket | null): ComboLegSummary {
     sport: market.sport === "" ? null : market.sport,
     eventLabel: market.eventLabel === "" ? null : market.eventLabel,
     eventKey: eventKey === "" ? null : eventKey,
-    marketType: market.marketType,
+    marketType: MarketVocabulary.fromBetMarketParseType(market.marketType),
     parsed: true,
   };
 }
