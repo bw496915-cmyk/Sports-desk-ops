@@ -90,7 +90,7 @@ function findLocalWindowMsDeclarations(
     if (
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      /_WINDOW_MS$/.test(node.name.text)
+      node.name.text.endsWith("_WINDOW_MS")
     ) {
       const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
       hits.push(`${filePath}:${line + 1} (${node.name.text})`);
