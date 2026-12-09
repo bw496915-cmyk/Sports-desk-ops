@@ -6,6 +6,12 @@
  */
 
 import {
+  LIVE_BOT_FOLLOW_WINDOW_MS,
+  LIVE_BROADCAST_SURGE_WINDOW_MS,
+  PREGAME_API_BOT_WINDOW_MS,
+  PREGAME_TIP_CHANNEL_WINDOW_MS,
+} from "../../lib/detection_windows.ts";
+import {
   COMBO_KEY15_MASK,
   MARKET_KIND_MASK,
   WAGER_TYPE_MASK,
@@ -13,18 +19,21 @@ import {
   type SubSportComboPackedKey15,
 } from "./portal_taxonomy_normalizer.ts";
 
+export {
+  LIVE_BOT_FOLLOW_WINDOW_MS,
+  LIVE_BROADCAST_SURGE_WINDOW_MS,
+  PREGAME_API_BOT_WINDOW_MS,
+  PREGAME_TIP_CHANNEL_WINDOW_MS,
+} from "../../lib/detection_windows.ts";
+
 const RING_HASH = 0x9e3779b1;
 const EDGE_HASH = 0x85ebca6b;
 const BURST_MS = 350;
-export const LIVE_BROADCAST_SURGE_WINDOW_MS = 3_000 as const;
 const SURGE_SLOTS = 1024;
 const SURGE_SLOT_MASK = SURGE_SLOTS - 1;
 const SURGE_MEMBER_CAP = 16;
 
 export const LIVE_WAGER_TYPE_CODE3 = 7 as const;
-export const LIVE_BOT_FOLLOW_WINDOW_MS = 1_500 as const;
-export const PREGAME_API_BOT_WINDOW_MS = 5_000 as const;
-export const PREGAME_TIP_CHANNEL_WINDOW_MS = 90_000 as const;
 export const LIVE_BROADCAST_SURGE_ACCOUNT_CAP = 8 as const;
 export const BROADCAST_SURGE_DISTINCT_THRESHOLD =
   LIVE_BROADCAST_SURGE_ACCOUNT_CAP;
