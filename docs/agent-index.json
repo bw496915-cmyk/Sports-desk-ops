@@ -1,6 +1,6 @@
 {
   "countsByKind": {
-    "doc": 126,
+    "doc": 127,
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 23,
@@ -1921,6 +1921,40 @@
       "name": "Decisions",
       "path": "docs/decisions/README.md",
       "summary": "Decisions — One page per decision that is waiting on a person, not on code. Each states what is already true,",
+      "surface": "architecture"
+    },
+    {
+      "id": "doc:docs/decisions/linking-markets-styles.md",
+      "keywords": [
+        "09",
+        "12",
+        "2026",
+        "2026-12-09",
+        "account",
+        "already",
+        "architecture",
+        "awaiting",
+        "behavior",
+        "bets",
+        "bettor",
+        "choices",
+        "constraint",
+        "decision",
+        "decision:",
+        "decisions",
+        "doc",
+        "docs",
+        "linking",
+        "linking-markets-styles",
+        "login",
+        "login-normalization",
+        "markets",
+        "nine"
+      ],
+      "kind": "doc",
+      "name": "Decision: account linking, markets/sub-markets, shared bets, and bettor styles",
+      "path": "docs/decisions/linking-markets-styles.md",
+      "summary": "Decision: account linking, markets/sub-markets, shared bets, and bettor styles — Status: open — awaiting B's decision on nine behavior choices (2026-12-09). Wave 1",
       "surface": "architecture"
     },
     {
@@ -15547,5 +15581,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 683
+  "totalEntries": 684
 }
