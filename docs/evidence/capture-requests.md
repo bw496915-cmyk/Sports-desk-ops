@@ -114,7 +114,7 @@ customerID=<same ID, try trimmed first>&agentID=<direct sub-agent>
 ```
 
 Record: (a) whether the padded **11**-char ID is accepted, the **10**-char form, or the trimmed 7-char
-form; (b) the exact `Result` envelope; (c) a wrong-scope attempt (master `BILLY666`) if safe on a test
+form; (b) the exact `Result` envelope; (c) a wrong-scope attempt (master `EXMASTER1`) if safe on a test
 account, to confirm `-1`; (d) the before/after `getInfoPlayer` body — `runbook:213` observed reads sending a
 **trimmed** 7-char ID while the spec example sends the padded form; (e) whether a `path` field really
 produces the empty-body 500 the spec claims.
@@ -494,20 +494,20 @@ Eagles (Live) -160 - For Game`, `S:LIVE #9540 Warriors (Live) -2½ -115` and
   does not. So the join key is the trimmed **login**, never `AgentID`.
 - **Trailing punctuation is real.** `RM11.` and `CONNOR.HAD` are tree keys; a normaliser that strips
   trailing dots mangles them. `agentLoginKey` only trims, which is why the tree keeps both.
-- `CustomerID` and `Login` are not interchangeable: `MM1023_0` marks a child account of `MM1023`
+- `CustomerID` and `Login` are not interchangeable: `MM1023_0` marks a child account of `EXAMPLE29`
   (`_0` suffix), and one row shows `CustomerID: "GB57 "` with `Login: "GB57 "` (space kept) while
   another strips an `_0`. Treating the two as one key collapses sub-accounts into their parents.
 
 ### `getAccountInfoOwner`: the enrichment payload, and what it says about identity
 
-Observed 2026-11-02 for `BILLY666` (operator transcript; no secrets — `Password` is empty):
+Observed 2026-11-02 for `EXMASTER1` (operator transcript; no secrets — `Password` is empty):
 
-- **`AgentID` is `null` on a master account.** `AgentType: "M"`, `customerID: "BILLY666"`,
+- **`AgentID` is `null` on a master account.** `AgentType: "M"`, `customerID: "EXMASTER1"`,
   `AgentID: null`, `Office: "NOLAROSE"`. So the agent id is not the identity of a top-level account:
   anything that keys on `AgentID` drops it, and the login is the only join key. This is the same
   conclusion the ticker reached from the other side (`AgentID` carries trailing periods the login
   does not).
-- **Padding, again**: `Login: "BILLY666  "` (padded to 10) while `customerID` is not padded;
+- **Padding, again**: `Login: "EXMASTER1  "` (padded to 10) while `customerID` is not padded;
   `Store`, `CustProfile`, `ParlayName`, `NameFirst` and `PlayerName` are space-padded too.
   `Password: ""` and `PasswordFix: "‡"`.
 - **`AgentMenuStyle: "Tile Menu"`** is the value that selects the deferred hierarchy load in
@@ -528,7 +528,7 @@ to 10. So "join on Login in the ticker, customerID in accountInfo" is wrong as a
 column is padded in some rows and clean in others on _both_ endpoints. `trim()` on both sides, and
 `AgentID` needs period tolerance rather than trimming.
 
-**The anchor is a fixture now, and its timestamps are Eastern.** `tests/fixtures/f402-account-info-billy666-2026-11-02.json`
+**The anchor is a fixture now, and its timestamps are Eastern.** `tests/fixtures/f402-account-info-exmaster1-2026-11-02.json`
 carries the observed fields plus the timestamp trio, so the pipeline can import it instead of
 quoting prose. The trio settles the timezone: `test` is `1793589916` = `2026-11-02T03:25:16Z`, and
 `SERVER.date` is `2026-11-01 22:25:16.233` — exactly five hours earlier, i.e. the same instant at
@@ -546,7 +546,7 @@ surfaces instead of being resolved by whichever rule ran first.
 example row is the negative case on purpose: Eagles +3.5 held, market at +5.5, so `lineValue = -2`.
 
 **Scope checks the enrichment pass can run without a probe.** From the anchor account
-(`Office: NOLAROSE`, `Store: PPHINSIDER`, `customerID: BILLY666`, `AgentID: null`):
+(`Office: NOLAROSE`, `Store: PPHINSIDER`, `customerID: EXMASTER1`, `AgentID: null`):
 
 - _out of scope_ — an agent whose (Office, Store) differs from the anchor's is a cross-office row in
   the ticker, which is a finding; it is annotated, never filtered.
@@ -579,7 +579,7 @@ is now deprecated and ignored — they warn and name the bridge instead — and 
 `session:login --from-profile <dir>` rather than at `F402_WEBVIEW_PROFILE`. That is the step that turns
 a signed-in WebView into the auth every capture and crawl needs.
 
-**Provenance: this account is not in the tree.** `BILLY666` is absent from `data/agent-tree.json`
+**Provenance: this account is not in the tree.** `EXMASTER1` is absent from `data/agent-tree.json`
 entirely, and so is its office `NOLAROSE`; the tree's roots are `BILLY667`, `NOLAWOLF`, `RTEST5`
 and `SAINTS2009`, and it carries `NOLAROB`/`NOLAROBPPH` but no `NOLAROSE`. The tree was therefore
 built from a different login than the one behind these request captures, and every cross-endpoint

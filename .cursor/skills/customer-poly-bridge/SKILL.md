@@ -17,9 +17,9 @@ Do not shell out to curl; do not add npm packages.
 ```bash
 ./bin/dx bridge coverage                       # link yield, attribution types, quarantine
 ./bin/dx bridge value --live --top 15          # cross-venue PnL (live Polymarket profiles)
-./bin/dx bridge value --customer BGD101 --json # one customer, auditable rows
+./bin/dx bridge value --customer EXAMPLE6 --json # one customer, auditable rows
 ./bin/dx bridge match --seed --db scratch/cross-domain.sqlite
-./bin/dx bridge match --customer GP300 --max-delta 50 --json
+./bin/dx bridge match --customer EXAMPLE21 --max-delta 50 --json
 ```
 
 ## The three joins

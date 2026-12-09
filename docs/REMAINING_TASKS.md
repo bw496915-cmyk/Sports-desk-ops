@@ -170,7 +170,7 @@ so an id resolves without guessing which artifact it came from.
   - **Ref:** `RT-PREFEE-PNL`
   - **Owner:** settlement team + risk-desk-analyst
   - **Goal:** Reconcile the 110,637.44 USD Polymarket fee residual (`usdcSize - size * price`) in `docs/cross-domain-bridge.json` against official PnL so cross-domain bridge priority rankings are 100% cashflow-verified.
-  - **Direction:** Capture full fill-level activity rows (`size`, `price`, `usdcSize`) for one taker-heavy bridge wallet (such as `EJ8834` or `BGD101`) and run `bun run artifacts:value --offline` to promote `[UNVERIFIED]` to `[OBSERVED]`.
+  - **Direction:** Capture full fill-level activity rows (`size`, `price`, `usdcSize`) for one taker-heavy bridge wallet (such as `EXAMPLE2` or `EXAMPLE6`) and run `bun run artifacts:value --offline` to promote `[UNVERIFIED]` to `[OBSERVED]`.
   - **Basis:** `[UNVERIFIED]` — inferred from a third-party toolkit and the `usdcSize − size × price` residual.
   - **Done when:** on one taker-heavy wallet, the residual reconciles to the gap between the official PnL and a
     cashflow replay, with the capture path recorded.

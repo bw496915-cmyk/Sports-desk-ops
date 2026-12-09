@@ -33,7 +33,7 @@
   - Path B: Polygon FastLane `eth_subscribe("logs")` on CTF Exchange `OrderFilled` (`~164ms` ingest).
   - Total end-to-end execution (`WSS + 4-Way Intent Classifier + F402 HTTP/2 updateByColumn`): **`334ms–394ms`** (`152x–179x` faster than 60s cron), stepping `CFB_TXST_ULL +14.5 → +13.0` (`345ms`) and `NFL_KC_BUF -1.5 → -2.5` (`394ms`) behind a `-125/-125` Vig Curtain.
 - [x] **Autonomous 180-Second State-Machine `Quarantine_Auto_Resolver`**
-  - **Branch 1 (`SCALP_EXIT_REVERT` `< 180s`)**: Un-quarantined `SHD_NBA_06_TRAP` (`DEN/PHX Under 223.5`) at `T+112s` after `AT10359` sold `$30K` of its `$34.5K` position at a scratch loss and PM reverted to `51.4c`.
+  - **Branch 1 (`SCALP_EXIT_REVERT` `< 180s`)**: Un-quarantined `SHD_NBA_06_TRAP` (`DEN/PHX Under 223.5`) at `T+112s` after `EXAMPLE16` sold `$30K` of its `$34.5K` position at a scratch loss and PM reverted to `51.4c`.
   - **Branch 2 (`TRUE_STEAM_CONFIRMED` `@ 180s`)**: Promoted `PHI/MIL -4.5 → -6.0` after PM held `57.2c` for 180s AND Pinnacle moved `-1.5pt`.
   - **Branch 3 (`ISOLATED_ILLIQUID_SHADE` `@ 180s`)**: Un-quarantined `SAC/NOP 1H U116.5` with Asymmetric Vig Shade (`-125/+105`) and `$2,500` half-limit.
 

@@ -61,7 +61,7 @@ Caveats:
 ./bin/dx combo price --legs "cfb-fl-ga-2026-10-31=Georgia,cfb-nd-navy-2026-10-31=Notre Dame"
 
 # a wallet's combo positions/activity
-./bin/dx combo wallet 0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612
+./bin/dx combo wallet 0x0000000000000000000000000000000000000005
 
 # three gates: permissive → all-legs-cfb → full-game
 ./bin/dx combo uniqueness --seed-trades --max-seed-markets 20 --limit-games 20

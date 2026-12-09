@@ -49,7 +49,7 @@ recorded here). Rendering rules are from pinned `verification/manager-boot-oracl
 `parseWeeklyFigureLite` (`lib/f402_weekly_figure_lite.ts`) turns this into `figures` / `withheld` /
 `empty` and rejects anything else. `bun run graph:agent -- --live --account <fixture> --weekly` requests
 it for the account fixture's `agentID` and stores `{ agentId, figure, fetchedAt }` as top-level `weekly`
-in `agent-graph.json`, not on a node: the logged-in account (e.g. `BILLY666`) sits above every GENERAL
+in `agent-graph.json`, not on a node: the logged-in account (e.g. `EXMASTER1`) sits above every GENERAL
 root and is not in the tree. `/views` shows it; `/agent/<id>` shows it only when `id` is that agent. The repo's
 `.env` points `F402_BASE_URL` at `https://fantasy402.com`; the browser calls `www.fantasy402.com`.
 

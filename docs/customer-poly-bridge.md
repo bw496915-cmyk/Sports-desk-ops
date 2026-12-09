@@ -32,13 +32,13 @@ Read-only. Public APIs only. `dx bridge` joins three layers, in increasing stren
 ./bin/dx bridge value --top 15
 
 # Cross-venue PnL with live Polymarket profiles
-./bin/dx bridge value --live --customer BGD101 --customer MJ102
+./bin/dx bridge value --live --customer EXAMPLE6 --customer EXAMPLE1
 ./bin/dx bridge value --live --fresh --json > scratch/bridge-live-all.json
 
 # Leg-level matching over the observation store (seeds the demo scenario if empty)
 ./bin/dx bridge match --db scratch/cross-domain.sqlite
 ./bin/dx bridge match --reset --db scratch/cross-domain.sqlite      # rebuild the demo store
-./bin/dx bridge match --customer GP300 --max-delta 50 --json
+./bin/dx bridge match --customer EXAMPLE21 --max-delta 50 --json
 ```
 
 `--seed` is a no-op on a populated store; `--reset` clears it first. Matching never mutates
@@ -195,12 +195,12 @@ Verdicts over the 8 rows with PnL: `POLY_ONLY_UP` 5, `BOTH_DOWN` 3, `BOTH_UP` 0,
 
 Top leads (customer won on Polymarket, lost at the desk, lifetime-to-lifetime):
 
-| Customer                        |  Desk P/L | Polymarket gross |
-| :------------------------------ | --------: | ---------------: |
-| BGD101 / BB5127 (shared wallet) | −$137,400 |        +$685,666 |
-| GP300                           |  −$33,858 |        +$339,843 |
-| DN2019                          |  −$78,000 |         +$78,321 |
-| DAN245                          |  −$42,000 |         +$68,515 |
+| Customer                            |  Desk P/L | Polymarket gross |
+| :---------------------------------- | --------: | ---------------: |
+| EXAMPLE6 / EXAMPLE7 (shared wallet) | −$137,400 |        +$685,666 |
+| EXAMPLE21                           |  −$33,858 |        +$339,843 |
+| DN2019                              |  −$78,000 |         +$78,321 |
+| EXAMPLE26                           |  −$42,000 |         +$68,515 |
 
 Reading it honestly:
 
@@ -209,7 +209,7 @@ Reading it honestly:
   prediction market than on our book.
 - It is not proof. Gross is pre-fee, 11 of 22 wallets have no leaderboard PnL, and only one wallet
   replayed to completion. Net and fee numbers are lower bounds on the available subset.
-- Four shared wallets (8 rows) are excluded from the advantage total; BGD101 and BB5127 are the
+- Four shared wallets (8 rows) are excluded from the advantage total; EXAMPLE6 and EXAMPLE7 are the
   same `0x26cf…c612`, so they are one economic actor, not two.
 - `BOTH_UP` is zero, but that is a sample artifact: 11 linked customers have no PnL figure at all.
 
