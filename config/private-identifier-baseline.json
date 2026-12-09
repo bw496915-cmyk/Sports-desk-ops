@@ -1,8 +1,6 @@
 {
   "version": 1,
-  "genericAllowlist": [
-    "config/private/"
-  ],
+  "genericAllowlist": ["config/private/"],
   "removedValues": {
     ".cursor/skills/customer-poly-bridge/SKILL.md": {
       "login": 2

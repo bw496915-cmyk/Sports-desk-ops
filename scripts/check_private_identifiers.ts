@@ -27,6 +27,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { OfficeClusterRegistry } from "../lib/office_cluster_registry.ts";
 import { looksBinary } from "../lib/secret_scan.ts";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
@@ -473,12 +474,7 @@ export class PrivateIdentifierScan {
    * (`lib/office_cluster_registry.ts` schema). Reads values, writes only digests.
    */
   static hashesFromClusters(doc: unknown): IdentifierHashes {
-    const clusters = (doc as { clusters?: unknown }).clusters;
-    if (!Array.isArray(clusters)) {
-      throw new Error(
-        "ERR_PRIVATE_IDENTIFIER_SOURCE_INVALID: expected { clusters: [...] }",
-      );
-    }
+    const clusters = OfficeClusterRegistry.parse(doc, "hash source");
     const sets: Record<RemovedCategory, Set<string>> = {
       login: new Set(),
       office: new Set(),
@@ -487,14 +483,7 @@ export class PrivateIdentifierScan {
       wallet: new Set(),
     };
     const id = PrivateIdentifierScan.normalizeIdentifier;
-    for (const c of clusters as {
-      officeAgentId: string;
-      masterAgentId: string;
-      sharedIpOrSubnet: string;
-      matchedLoginsInOffice: string[];
-      crossOfficeLogins: { loginId: string; officeAgentId: string }[];
-      bridgedPolymarketWallets: string[];
-    }[]) {
+    for (const c of clusters) {
       sets.master.add(id(c.masterAgentId));
       sets.office.add(id(c.officeAgentId));
       for (const x of c.crossOfficeLogins) {
@@ -586,6 +575,17 @@ function main(argv: readonly string[]): number {
       baseline.genericAllowlist,
     );
     writeFileSync(baselinePath, `${JSON.stringify(next, null, 2)}\n`);
+    // Keep the committed file in `bun fmt` style so a regeneration never trips the format gate.
+    const fmt = spawnSyncBounded(
+      [process.execPath, "fmt", "--no-script", baselinePath],
+      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    if (fmt.exitCode !== 0) {
+      console.error(
+        `check:private-identifiers: bun fmt failed on the baseline (${fmt.exitCode}): ${fmt.stderr.toString()}`,
+      );
+      return 2;
+    }
     console.log(
       `check:private-identifiers: wrote ${path.relative(REPO_ROOT, baselinePath)} ` +
         `(removed-value files=${Object.keys(next.removedValues).length}, ` +

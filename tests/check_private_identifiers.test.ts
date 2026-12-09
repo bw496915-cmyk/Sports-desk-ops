@@ -150,10 +150,12 @@ describe("PrivateIdentifierScan units", () => {
 
   test("hashesFromClusters categorizes each value once and stores only digests", () => {
     const hashes = PrivateIdentifierScan.hashesFromClusters({
+      version: 1,
       clusters: [
         {
           officeAgentId: "zzoffice1",
           masterAgentId: "ZZMASTER1",
+          matchClassification: "PER_OFFICE_IP_MATCH",
           sharedIpOrSubnet: `${FAKE_IP} (192.0.2.0/24 & 10.0.0.0/8)`,
           matchedLoginsInOffice: [FAKE_LOGIN, "ZZOFFICE1"],
           crossOfficeLogins: [
@@ -162,6 +164,10 @@ describe("PrivateIdentifierScan units", () => {
           bridgedPolymarketWallets: [
             FAKE_WALLET.toUpperCase().replace("0X", "0x"),
           ],
+          modeASessionDwellSeconds: 1,
+          mfcsCompositeScore: 50,
+          activeRotations: [],
+          recommendedDeskAction: "",
         },
       ],
     });
@@ -175,6 +181,9 @@ describe("PrivateIdentifierScan units", () => {
     expect(hashes.categories.ipv4).toEqual([h(FAKE_IP)]);
     expect(hashes.categories.wallet).toEqual([h(FAKE_WALLET)]);
     expect(JSON.stringify(hashes)).not.toContain(FAKE_LOGIN);
+    expect(() =>
+      PrivateIdentifierScan.hashesFromClusters({ version: 1, clusters: [{}] }),
+    ).toThrow(/ERR_OFFICE_CLUSTERS_INVALID/);
   });
 });
 
