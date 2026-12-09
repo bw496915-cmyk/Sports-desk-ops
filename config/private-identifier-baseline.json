@@ -1,0 +1,966 @@
+{
+  "version": 1,
+  "genericAllowlist": [
+    "config/private/"
+  ],
+  "removedValues": {
+    ".cursor/skills/customer-poly-bridge/SKILL.md": {
+      "login": 2
+    },
+    ".cursor/skills/f402-point-buy-taxonomy/SKILL.md": {
+      "login": 3,
+      "office": 5
+    },
+    ".cursor/skills/polymarket-profile/SKILL.md": {
+      "wallet": 1
+    },
+    ".env.example": {
+      "master": 1
+    },
+    "AGENTS.md": {
+      "master": 1
+    },
+    "cli/sportsdesk_cli.ts": {
+      "login": 6,
+      "office": 6,
+      "master": 2
+    },
+    "cli/sportsdesk_layoff_risk_cli.ts": {
+      "login": 30,
+      "office": 38,
+      "master": 5,
+      "wallet": 12
+    },
+    "dashboard.md": {
+      "login": 6,
+      "office": 4
+    },
+    "data/agent-index.json": {
+      "office": 28
+    },
+    "data/agent-tree.json": {
+      "office": 14
+    },
+    "data/analysis-cp-baseball-2026-11-01.json": {
+      "office": 1,
+      "master": 1
+    },
+    "data/scoreboard.json": {
+      "office": 2
+    },
+    "data/unified_team_registry.json": {
+      "office": 7
+    },
+    "design/domain-branded-types.ts": {
+      "login": 1,
+      "office": 3,
+      "master": 1
+    },
+    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": {
+      "login": 10,
+      "office": 7,
+      "master": 1,
+      "ipv4": 1,
+      "wallet": 2
+    },
+    "docs/REAL_INGESTION.md": {
+      "wallet": 2
+    },
+    "docs/REMAINING_TASKS.md": {
+      "login": 2
+    },
+    "docs/analysis/defense-measurement-2026-11-03/02-authz-matrix.md": {
+      "master": 5
+    },
+    "docs/api-reference.md": {
+      "master": 1
+    },
+    "docs/assets/pipeline-10-mode-architecture.png": {
+      "master": 1
+    },
+    "docs/assets/pipeline-10-mode-architecture.svg": {
+      "login": 1,
+      "master": 1,
+      "ipv4": 1
+    },
+    "docs/assets/pipeline-6-layer-data-cleaning.png": {
+      "master": 1
+    },
+    "docs/assets/pipeline-6-layer-data-cleaning.svg": {
+      "login": 6,
+      "office": 1,
+      "master": 1
+    },
+    "docs/assets/pipeline-artifacts-metadata.json": {
+      "office": 4
+    },
+    "docs/assets/pipeline-dual-surface-gslive-model.png": {
+      "master": 1
+    },
+    "docs/assets/pipeline-per-office-ip-and-reconciliation.png": {
+      "office": 4,
+      "master": 1
+    },
+    "docs/assets/pipeline-per-office-ip-and-reconciliation.svg": {
+      "login": 23,
+      "office": 34,
+      "master": 3,
+      "ipv4": 4,
+      "wallet": 1
+    },
+    "docs/backtest-4wk-cfb-nba.json": {
+      "login": 48,
+      "office": 31,
+      "master": 49,
+      "ipv4": 22,
+      "wallet": 72
+    },
+    "docs/cross-domain-bridge.json": {
+      "login": 7,
+      "office": 7,
+      "wallet": 7
+    },
+    "docs/cross-market-parlay-matching.md": {
+      "login": 1
+    },
+    "docs/customer-poly-bridge.md": {
+      "login": 9
+    },
+    "docs/evidence/agent-graph-operator.md": {
+      "master": 1
+    },
+    "docs/evidence/capture-requests.md": {
+      "login": 1,
+      "master": 7
+    },
+    "docs/evidence/captures/applied-2026-10-31.json": {
+      "login": 1
+    },
+    "docs/evidence/captures/har/manager-boot-pipeline-proven.redacted.har.json": {
+      "master": 58
+    },
+    "docs/evidence/ledger.json": {
+      "login": 3,
+      "master": 1
+    },
+    "docs/evidence/manager-ui-2026-11-03/01-manage-players-agent-profiles.webp": {
+      "office": 1
+    },
+    "docs/evidence/surfaces.md": {
+      "office": 5,
+      "master": 4
+    },
+    "docs/graph-live-feed.json": {
+      "login": 317,
+      "office": 191,
+      "master": 75,
+      "ipv4": 94,
+      "wallet": 250
+    },
+    "docs/graph.html": {
+      "login": 666,
+      "office": 276,
+      "master": 15,
+      "ipv4": 64,
+      "wallet": 186
+    },
+    "docs/openapi.json": {
+      "master": 1
+    },
+    "docs/polymarket-combos.md": {
+      "wallet": 1
+    },
+    "docs/runbooks/bun_server_runtime_shapes_runbook.md": {
+      "office": 1
+    },
+    "docs/runbooks/f402_player_performance.md": {
+      "master": 5
+    },
+    "docs/runbooks/operational_guardrails_runbook.md": {
+      "login": 5,
+      "master": 3
+    },
+    "dsh-plugin-watchlist-autobet/client.js": {
+      "office": 2
+    },
+    "dsh-plugin/index.js": {
+      "login": 1,
+      "office": 1
+    },
+    "dsh-plugin/verify-load.mjs": {
+      "office": 3,
+      "master": 1
+    },
+    "dsh-plugin/verify-runtime.mjs": {
+      "master": 1
+    },
+    "lib/agent_account.test.ts": {
+      "master": 15
+    },
+    "lib/agent_tree.test.ts": {
+      "master": 1
+    },
+    "lib/analysis_filters.test.ts": {
+      "office": 2
+    },
+    "lib/analysis_report.test.ts": {
+      "office": 1,
+      "master": 3
+    },
+    "lib/bet_flags.ts": {
+      "office": 1
+    },
+    "lib/bet_market_parse.ts": {
+      "office": 1
+    },
+    "lib/bet_ticker_ip_tracker_bridge.ts": {
+      "master": 2
+    },
+    "lib/customer_poly_bridge.ts": {
+      "login": 25,
+      "office": 20,
+      "master": 1,
+      "wallet": 8
+    },
+    "lib/downline_trunks.ts": {
+      "office": 2
+    },
+    "lib/f402_agent_graph.test.ts": {
+      "master": 2
+    },
+    "lib/f402_ccc88412_decision_instrument.ts": {
+      "login": 2,
+      "office": 2
+    },
+    "lib/f402_customer_admin_list.test.ts": {
+      "login": 1,
+      "office": 1
+    },
+    "lib/f402_field_widths.test.ts": {
+      "master": 2
+    },
+    "lib/f402_field_widths.ts": {
+      "master": 1
+    },
+    "lib/f402_get_info_player.test.ts": {
+      "login": 7,
+      "office": 5,
+      "master": 5,
+      "wallet": 2
+    },
+    "lib/f402_hierarchy_replay.test.ts": {
+      "master": 3
+    },
+    "lib/f402_manager.ts": {
+      "office": 2,
+      "master": 3
+    },
+    "lib/f402_population.ts": {
+      "master": 2
+    },
+    "lib/f402_probe.ts": {
+      "office": 1,
+      "master": 2
+    },
+    "lib/f402_report_player_analysis.test.ts": {
+      "login": 1,
+      "office": 1
+    },
+    "lib/f402_report_player_analysis.ts": {
+      "login": 1,
+      "master": 2
+    },
+    "lib/f402_weekly_figure_lite.test.ts": {
+      "master": 8
+    },
+    "lib/fantasy402_manager_wire.ts": {
+      "master": 4
+    },
+    "lib/forensic_diagnostic_modes.ts": {
+      "login": 27,
+      "office": 16,
+      "master": 1,
+      "ipv4": 9,
+      "wallet": 6
+    },
+    "lib/gen_tokens/domain_branded_preamble.ts": {
+      "login": 1,
+      "office": 3,
+      "master": 1
+    },
+    "lib/gslive_manager_deeplink_sidecar.ts": {
+      "login": 3
+    },
+    "lib/identifier_scan.ts": {
+      "office": 3,
+      "master": 2
+    },
+    "lib/leg_taxonomy.ts": {
+      "office": 1
+    },
+    "lib/live_bets.test.ts": {
+      "office": 8
+    },
+    "lib/live_capture.test.ts": {
+      "master": 3
+    },
+    "lib/live_profile_harvester.test.ts": {
+      "office": 3
+    },
+    "lib/live_wagers.test.ts": {
+      "office": 2
+    },
+    "lib/market_taxonomy_catalog.ts": {
+      "office": 4
+    },
+    "lib/parlay_combo_backtest_engine.ts": {
+      "login": 68,
+      "office": 20,
+      "master": 24,
+      "ipv4": 18,
+      "wallet": 31
+    },
+    "lib/polymarket_quote.ts": {
+      "office": 1
+    },
+    "lib/rbac_governance.ts": {
+      "office": 70,
+      "master": 1,
+      "ipv4": 2
+    },
+    "lib/shadow_pricing_engine.ts": {
+      "login": 1,
+      "office": 4
+    },
+    "lib/terminal_emulator.ts": {
+      "login": 1,
+      "office": 3
+    },
+    "lib/unified_team_registry_scoreboard.ts": {
+      "office": 1
+    },
+    "lib/wager_tick_producer.ts": {
+      "office": 1
+    },
+    "lib/weight_tier_signal_enrichment.ts": {
+      "login": 2
+    },
+    "lib/weight_tier_stream_signals.ts": {
+      "login": 21,
+      "office": 8
+    },
+    "packages/nsh-desk/App.test.tsx": {
+      "login": 4,
+      "office": 10,
+      "master": 7
+    },
+    "packages/nsh-desk/components/BoardWorkspace.tsx": {
+      "office": 1
+    },
+    "packages/nsh-desk/components/ForensicsWorkspace.tsx": {
+      "master": 1
+    },
+    "packages/nsh-desk/desk_model.ts": {
+      "login": 1,
+      "office": 2,
+      "master": 4
+    },
+    "packages/nsh-desk/store.ts": {
+      "office": 3,
+      "master": 1
+    },
+    "packages/nsh-desk/ui/UiKitGallery.tsx": {
+      "master": 1
+    },
+    "packages/sportsdesk-ops/bin/sportsdesk-layoff-risk.ts": {
+      "login": 30,
+      "office": 38,
+      "master": 5,
+      "wallet": 12
+    },
+    "packages/sportsdesk-ops/bin/sportsdesk.ts": {
+      "login": 6,
+      "office": 6,
+      "master": 2
+    },
+    "packages/ui/src/App.tsx": {
+      "master": 1
+    },
+    "packages/ui/src/data/rankings-summary.json": {
+      "master": 1
+    },
+    "packages/ui/src/hydration.ts": {
+      "master": 4
+    },
+    "packages/ui/src/panels/CustomersTabPanel.tsx": {
+      "master": 7
+    },
+    "scripts/author_openapi_spec.mjs": {
+      "login": 5,
+      "office": 3,
+      "master": 2
+    },
+    "scripts/build_customer_profiles.ts": {
+      "master": 1
+    },
+    "scripts/capture/capture_all_live.ts": {
+      "master": 3
+    },
+    "scripts/capture/capture_bet_ticker.ts": {
+      "master": 1
+    },
+    "scripts/capture/provenance_helpers.test.ts": {
+      "office": 1,
+      "master": 2
+    },
+    "scripts/customer_bridge_cli.ts": {
+      "login": 2
+    },
+    "scripts/customer_lookup.ts": {
+      "login": 2,
+      "office": 1
+    },
+    "scripts/deploy/deploy_to_vps.sh": {
+      "master": 1
+    },
+    "scripts/f402_bet_ticker_bridge3a.ts": {
+      "master": 1
+    },
+    "scripts/f402_player_performance.ts": {
+      "master": 7
+    },
+    "scripts/generate_customer_decision_rankings.ts": {
+      "master": 2
+    },
+    "scripts/generate_openapi.ts": {
+      "login": 1,
+      "master": 1
+    },
+    "scripts/generate_pipeline_reference_images.ts": {
+      "login": 30,
+      "office": 31,
+      "master": 6,
+      "ipv4": 5,
+      "wallet": 1
+    },
+    "scripts/graph_feed_poller_daemon.ts": {
+      "login": 67,
+      "office": 47,
+      "master": 6,
+      "ipv4": 7,
+      "wallet": 76
+    },
+    "scripts/polymarket_profile_cli.ts": {
+      "login": 1
+    },
+    "scripts/verify-gslive-tickets.ts": {
+      "master": 2
+    },
+    "services/agent_onepass_plugin.ts": {
+      "master": 2
+    },
+    "services/reporting_scheduler_service.ts": {
+      "login": 6,
+      "master": 4
+    },
+    "services/sportsdesk_telegram_bot.ts": {
+      "login": 54,
+      "office": 56,
+      "master": 12,
+      "ipv4": 7,
+      "wallet": 23
+    },
+    "services/sportsdesk_webview_server.ts": {
+      "login": 1,
+      "office": 1,
+      "master": 4
+    },
+    "tests/account_info.test.ts": {
+      "master": 7
+    },
+    "tests/agent_tree_sidebar_markup.test.ts": {
+      "master": 6
+    },
+    "tests/analysis_endpoints.test.ts": {
+      "office": 3,
+      "master": 3
+    },
+    "tests/bet_context.test.ts": {
+      "office": 3
+    },
+    "tests/bet_flags.test.ts": {
+      "office": 15
+    },
+    "tests/bet_market_parse.test.ts": {
+      "office": 13
+    },
+    "tests/bet_venue_breakdown.test.ts": {
+      "office": 2
+    },
+    "tests/canonical_osc8_links.test.ts": {
+      "login": 3,
+      "office": 3
+    },
+    "tests/capture_redact.test.ts": {
+      "login": 4,
+      "master": 2
+    },
+    "tests/clv_honesty.test.ts": {
+      "login": 2
+    },
+    "tests/combo_backtest.test.ts": {
+      "wallet": 1
+    },
+    "tests/console_live_adversarial.test.ts": {
+      "office": 1
+    },
+    "tests/console_live_runtimes.test.ts": {
+      "office": 1
+    },
+    "tests/customer_api_endpoints.test.ts": {
+      "login": 3
+    },
+    "tests/customer_index.test.ts": {
+      "login": 7,
+      "office": 4
+    },
+    "tests/customer_pairwise_cross_ref.test.ts": {
+      "master": 1
+    },
+    "tests/customer_poly_bridge.test.ts": {
+      "login": 8
+    },
+    "tests/customer_profile.test.ts": {
+      "login": 1,
+      "office": 3
+    },
+    "tests/customer_rankings.test.ts": {
+      "office": 1
+    },
+    "tests/customer_rating.test.ts": {
+      "master": 1
+    },
+    "tests/customer_source_rows.test.ts": {
+      "login": 1,
+      "office": 2
+    },
+    "tests/dashboard_backend_workspace.test.ts": {
+      "login": 6,
+      "office": 2,
+      "master": 1
+    },
+    "tests/dashboard_bet_ticker_r2.test.ts": {
+      "office": 1
+    },
+    "tests/dashboard_flags.test.ts": {
+      "office": 1
+    },
+    "tests/dashboard_ui_hydration.test.tsx": {
+      "login": 2,
+      "office": 1,
+      "master": 3
+    },
+    "tests/dashboard_ui_panels.test.tsx": {
+      "login": 2,
+      "office": 1,
+      "master": 1,
+      "ipv4": 1
+    },
+    "tests/data_domain_alignment.test.ts": {
+      "login": 2,
+      "office": 2
+    },
+    "tests/delay_dodbin_store.test.ts": {
+      "office": 4
+    },
+    "tests/desk_risk_bridge.test.ts": {
+      "office": 2
+    },
+    "tests/dev_dashboard_endpoints.test.ts": {
+      "login": 5
+    },
+    "tests/doc_template_hydrator.test.ts": {
+      "office": 3
+    },
+    "tests/dod6_binary_spine.test.ts": {
+      "login": 2
+    },
+    "tests/enhanced_dashboard_builder.test.ts": {
+      "login": 4
+    },
+    "tests/enrich_bets_from_figure_date.test.ts": {
+      "login": 8
+    },
+    "tests/execution_planner.test.ts": {
+      "office": 1
+    },
+    "tests/explicit_state_machines_regression.test.ts": {
+      "master": 2
+    },
+    "tests/f402_analyze.test.ts": {
+      "office": 1
+    },
+    "tests/f402_browser_token_manager.test.ts": {
+      "master": 1
+    },
+    "tests/f402_carryover_cache.test.ts": {
+      "master": 10
+    },
+    "tests/f402_customer_view.test.ts": {
+      "office": 2
+    },
+    "tests/f402_figure_date_enricher.test.ts": {
+      "login": 21,
+      "office": 14,
+      "master": 10
+    },
+    "tests/f402_figure_date_response.test.ts": {
+      "master": 5
+    },
+    "tests/f402_incoming_bets.test.ts": {
+      "office": 16
+    },
+    "tests/f402_live_ticker.test.ts": {
+      "office": 12
+    },
+    "tests/f402_manager.test.ts": {
+      "office": 3,
+      "master": 2
+    },
+    "tests/f402_observed_requests.test.ts": {
+      "master": 4
+    },
+    "tests/f402_player_performance.test.ts": {
+      "master": 4
+    },
+    "tests/f402_player_performance_cli.test.ts": {
+      "master": 33
+    },
+    "tests/f402_probe.test.ts": {
+      "office": 2,
+      "master": 43
+    },
+    "tests/f402_session.test.ts": {
+      "login": 2,
+      "master": 5
+    },
+    "tests/f402_session_doctor.test.ts": {
+      "master": 1
+    },
+    "tests/f402_session_renew.test.ts": {
+      "master": 9
+    },
+    "tests/f402_weblog_fetch.test.ts": {
+      "master": 3
+    },
+    "tests/fantasy402_manager_wire.test.ts": {
+      "login": 6,
+      "office": 5,
+      "master": 3
+    },
+    "tests/fixtures/backtest/README.md": {
+      "login": 2
+    },
+    "tests/fixtures/backtest/enriched_customers_full.json": {
+      "login": 2
+    },
+    "tests/fixtures/backtest/expected-fixture-report.golden.json": {
+      "login": 2,
+      "master": 3,
+      "wallet": 3
+    },
+    "tests/fixtures/dashboard_ui_fixtures.ts": {
+      "login": 6,
+      "office": 20,
+      "master": 3
+    },
+    "tests/fixtures/dod6-lifetime-sample.csv": {
+      "login": 1
+    },
+    "sha256:d1e11253c7cbf9753821118339b7adfd2985a5676d33a80655250f6235aa4f4b": {
+      "master": 4
+    },
+    "tests/fixtures/f402-customer-admin-list-snippet.json": {
+      "login": 1,
+      "office": 2
+    },
+    "tests/fixtures/f402-general-oracle-production.json": {
+      "office": 303
+    },
+    "tests/fixtures/f402-get-info-player-minimal.json": {
+      "master": 2
+    },
+    "tests/fixtures/gslive-weblogs/build-input.json": {
+      "login": 16,
+      "office": 3
+    },
+    "tests/fixtures/portal-agent-tree-sidebar-2026-11-01.html": {
+      "master": 14
+    },
+    "tests/fixtures/ppm/all-events.crop.json": {
+      "office": 14
+    },
+    "tests/fixtures/verify-load/dist/backtest-4wk-cfb-nba.json": {
+      "login": 48,
+      "office": 31,
+      "master": 49,
+      "ipv4": 22,
+      "wallet": 72
+    },
+    "tests/fixtures/verify-load/dist/openapi.json": {
+      "master": 1
+    },
+    "tests/fixtures/verify-load/enriched_customers_full.json": {
+      "login": 2
+    },
+    "tests/fixtures/verify-load/sportsdesk_downline_data.json": {
+      "office": 1
+    },
+    "tests/flags.test.ts": {
+      "office": 15
+    },
+    "tests/flags_cli.test.ts": {
+      "office": 2
+    },
+    "tests/forensic_diagnostic_modes.test.ts": {
+      "login": 19,
+      "office": 10,
+      "ipv4": 9,
+      "wallet": 2
+    },
+    "tests/fraud_logs.test.ts": {
+      "login": 2
+    },
+    "tests/graph_live_ops.test.ts": {
+      "login": 10,
+      "office": 5,
+      "wallet": 1
+    },
+    "tests/gslive_manager_deeplink_sidecar.test.ts": {
+      "login": 8
+    },
+    "tests/gslive_portal_links.test.ts": {
+      "login": 23
+    },
+    "tests/gslive_weblog_activity.test.ts": {
+      "login": 9,
+      "office": 1
+    },
+    "tests/kalshi_signal_join.test.ts": {
+      "login": 1,
+      "office": 1
+    },
+    "tests/layoff_risk_engine.test.ts": {
+      "login": 7,
+      "office": 8
+    },
+    "tests/leg_taxonomy.test.ts": {
+      "office": 1
+    },
+    "tests/live_bets_endpoint.test.ts": {
+      "office": 1
+    },
+    "tests/live_refresh_loop.test.ts": {
+      "office": 1
+    },
+    "tests/live_wagers_endpoint.test.ts": {
+      "office": 1
+    },
+    "tests/live_wagers_projection_invariants.test.ts": {
+      "login": 2,
+      "office": 3
+    },
+    "tests/market_edge_engine.test.ts": {
+      "office": 3
+    },
+    "tests/market_taxonomy_catalog.test.ts": {
+      "office": 1
+    },
+    "tests/nsh_desk_contract.test.ts": {
+      "login": 1,
+      "office": 6,
+      "master": 6
+    },
+    "tests/parlay_combo_backtest_engine.test.ts": {
+      "login": 6,
+      "office": 1,
+      "master": 1,
+      "wallet": 5
+    },
+    "tests/polymarket_combo.test.ts": {
+      "wallet": 1
+    },
+    "tests/polymarket_ingest.test.ts": {
+      "wallet": 2
+    },
+    "tests/polymarket_profile.test.ts": {
+      "wallet": 1
+    },
+    "tests/polymarket_quote.test.ts": {
+      "office": 4
+    },
+    "tests/portal_period_taxonomy.test.ts": {
+      "office": 6
+    },
+    "tests/profile_rows.test.ts": {
+      "login": 6,
+      "office": 3,
+      "master": 2,
+      "ipv4": 1
+    },
+    "tests/profile_rows_matrix.test.ts": {
+      "login": 4,
+      "office": 2
+    },
+    "tests/public_route_identifiers.test.ts": {
+      "login": 1,
+      "office": 1,
+      "master": 2
+    },
+    "tests/scope_anchor_fixture.test.ts": {
+      "master": 6
+    },
+    "tests/scope_checks.test.ts": {
+      "master": 7
+    },
+    "tests/sportsdesk_bet_flags_cli.test.ts": {
+      "office": 2
+    },
+    "tests/sportsdesk_live_stream_cli_delay.test.ts": {
+      "login": 4,
+      "office": 3
+    },
+    "tests/sportsdesk_mcp_server.test.ts": {
+      "login": 3,
+      "office": 2
+    },
+    "tests/syndicate_burst_guard.test.ts": {
+      "office": 3
+    },
+    "tests/unified_team_registry_scoreboard.test.ts": {
+      "office": 4
+    },
+    "tests/verify_gslive_tickets.test.ts": {
+      "master": 3
+    },
+    "tests/wager_composition.test.ts": {
+      "office": 8
+    },
+    "tests/wager_tick_producer.test.ts": {
+      "office": 1
+    },
+    "tests/weight_tier_depth.test.ts": {
+      "login": 7,
+      "office": 2
+    },
+    "tests/weight_tier_kalshi_join.test.ts": {
+      "login": 2,
+      "office": 2
+    },
+    "tests/weight_tier_signal_enrichment.test.ts": {
+      "login": 6,
+      "office": 2
+    },
+    "tests/weight_tier_stream_signals.test.ts": {
+      "login": 11,
+      "office": 4
+    }
+  },
+  "genericIpv4": {
+    "config/fraud-model.json": 2,
+    "config/fraud-research.json": 1,
+    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": 1,
+    "docs/assets/bun-logo.svg": 1,
+    "docs/assets/pipeline-10-mode-architecture.svg": 1,
+    "docs/assets/pipeline-per-office-ip-and-reconciliation.svg": 4,
+    "docs/backtest-4wk-cfb-nba.json": 47,
+    "docs/evidence/captures/har/manager-boot-pipeline-proven.redacted.har.json": 35,
+    "docs/graph-live-feed.json": 111,
+    "docs/graph.html": 85,
+    "docs/security-plugin-contract.md": 2,
+    "lib/bun_dns.ts": 5,
+    "lib/f402_ccc88412_decision_instrument.ts": 18,
+    "lib/f402_weblog.ts": 5,
+    "lib/f402_weblog_pattern_tracker.test.ts": 109,
+    "lib/f402_weblog_pattern_tracker.ts": 6,
+    "lib/forensic_diagnostic_modes.ts": 9,
+    "lib/fraud_logs.ts": 3,
+    "lib/fraud_patterns.ts": 4,
+    "lib/gslive_manager_endpoints.ts": 2,
+    "lib/manager_fetch.ts": 1,
+    "lib/parlay_combo_backtest_engine.ts": 21,
+    "lib/rbac_governance.ts": 2,
+    "lib/reverse_dns_forensics.ts": 6,
+    "lib/terminal_emulator.ts": 13,
+    "lib/weight_tier_stream_signals.ts": 1,
+    "packages/api/src/router.ts": 1,
+    "packages/contracts/src/weblog_detectors.test.ts": 5,
+    "packages/contracts/src/weblog_detectors.ts": 6,
+    "packages/ui/src/App.tsx": 1,
+    "packages/ui/src/panels/SurveillanceTabPanel.tsx": 1,
+    "packages/ui/src/panels/TerminalTabPanel.tsx": 2,
+    "scripts/fetch-bet-tally.ts": 1,
+    "scripts/generate_ccc88412_decision_instrument.ts": 103,
+    "scripts/generate_pipeline_reference_images.ts": 5,
+    "scripts/graph_feed_poller_daemon.ts": 5,
+    "scripts/gslive_all_states_suspect_cron.ts": 2,
+    "scripts/gslive_tally_bridge3c.ts": 1,
+    "services/sportsdesk_telegram_bot.ts": 5,
+    "tests/bun_dns.test.ts": 2,
+    "tests/capture_proxy.test.ts": 1,
+    "tests/customer_profiling_enhanced.test.ts": 1,
+    "tests/dashboard_api_inmemory.test.ts": 2,
+    "tests/dashboard_ui_panels.test.tsx": 10,
+    "tests/dns_boundary.test.ts": 13,
+    "tests/f402_analyze.test.ts": 13,
+    "tests/f402_weblog.test.ts": 21,
+    "tests/fixtures/dashboard_ui_fixtures.ts": 14,
+    "tests/fixtures/f402-analyze/synthetic_pull.ts": 4,
+    "tests/fixtures/fraud/betreport-small.json": 11,
+    "tests/fixtures/fraud/groups-valid-corpus.json": 6,
+    "tests/fixtures/verify-load/dist/backtest-4wk-cfb-nba.json": 47,
+    "tests/forensic_diagnostic_modes.test.ts": 9,
+    "tests/fraud_cli.test.ts": 1,
+    "tests/fraud_logs.test.ts": 12,
+    "tests/fraud_model.test.ts": 1,
+    "tests/fraud_patterns.test.ts": 1,
+    "tests/http_auth.test.ts": 1,
+    "tests/loopback.test.ts": 3,
+    "tests/profile_rows.test.ts": 1,
+    "tests/reverse_dns_forensics.test.ts": 4,
+    "tests/session.test.ts": 3,
+    "tests/stale_line_cohort.test.ts": 5,
+    "tests/terminal_emulator.test.ts": 2,
+    "workers/ppm-live-ticks/worker-configuration.d.ts": 4
+  },
+  "genericWallet": {
+    ".cursor/skills/polymarket-profile/SKILL.md": 1,
+    "cli/sportsdesk_layoff_risk_cli.ts": 12,
+    "docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md": 2,
+    "docs/REAL_INGESTION.md": 1,
+    "docs/assets/pipeline-per-office-ip-and-reconciliation.svg": 1,
+    "docs/backtest-4wk-cfb-nba.json": 63,
+    "docs/cross-domain-bridge.json": 8,
+    "docs/graph-live-feed.json": 222,
+    "docs/graph.html": 190,
+    "docs/polymarket-combos.md": 1,
+    "lib/customer_poly_bridge.ts": 8,
+    "lib/f402_get_info_player.test.ts": 2,
+    "lib/forensic_diagnostic_modes.ts": 6,
+    "lib/parlay_combo_backtest_engine.ts": 26,
+    "packages/sportsdesk-ops/bin/sportsdesk-layoff-risk.ts": 12,
+    "scripts/generate_pipeline_reference_images.ts": 1,
+    "scripts/graph_feed_poller_daemon.ts": 62,
+    "services/sportsdesk_telegram_bot.ts": 10,
+    "tests/cfb_events.test.ts": 2,
+    "tests/combo_backtest.test.ts": 1,
+    "tests/fixtures/backtest/expected-fixture-report.golden.json": 3,
+    "tests/fixtures/verify-load/dist/backtest-4wk-cfb-nba.json": 63,
+    "tests/forensic_diagnostic_modes.test.ts": 2,
+    "tests/graph_live_ops.test.ts": 1,
+    "tests/parlay_combo_backtest_engine.test.ts": 5,
+    "tests/polymarket_combo.test.ts": 1,
+    "tests/polymarket_ingest.test.ts": 1,
+    "tests/polymarket_profile.test.ts": 1
+  }
+}

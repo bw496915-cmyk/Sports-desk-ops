@@ -259,6 +259,7 @@ jobs:
           bun run artifacts:lock
           bun run check:route-surface
           bun run check:secrets
+          bun run check:private-identifiers
           bun run audit:secrets
           bun run audit:ops
           bun bin/check-fetch-init.ts
@@ -528,6 +529,9 @@ jobs:
       - name: "No credentials in tracked files"
         timeout-minutes: 2
         run: bun run check:secrets
+      - name: "No removed private identifiers or new routable IPv4 / wallet literals in tracked files"
+        timeout-minutes: 2
+        run: bun run check:private-identifiers
       - name: "Every secret-like env var is in lib/secret_manifest.ts"
         timeout-minutes: 2
         run: bun run audit:secrets
