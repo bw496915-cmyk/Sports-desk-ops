@@ -18,6 +18,7 @@
  */
 
 import { classifyMarketLabel } from "./market_type_registry.ts";
+import { MarketVocabulary } from "./market_vocabulary.ts";
 import type { MarketKind } from "./leg_taxonomy.ts";
 import type { ClobVenueId } from "./domain_venue_registry.ts";
 
@@ -62,7 +63,11 @@ export function kindFromTypeName(raw: string | null | undefined): MarketKind {
 /** `classifyMarketLabel` returns registry ids; keep only ids that are canonical kinds. */
 function kindOfLabel(raw: string | null | undefined): MarketKind {
   const id = classifyMarketLabel(raw);
-  return id !== null && id in KIND_BY_NAME ? (id as MarketKind) : "unknown";
+  if (id === null) return "unknown";
+  const canonical = MarketVocabulary.fromRegistryMarketId(id);
+  return canonical !== null && canonical !== "combo" && canonical !== "other"
+    ? canonical
+    : "unknown";
 }
 
 /**
@@ -152,18 +157,16 @@ export function kindFromKalshiSeries(ticker: string): MarketKind {
 export function kindFromF402WagerType(
   code: string | null | undefined,
 ): MarketKind {
-  switch ((code ?? "").trim().toUpperCase()) {
-    case "M":
-      return "moneyline";
-    case "L":
-      return "total";
-    case "E":
-      return "team_total";
-    case "T":
-      return "teaser";
-    default:
-      return "unknown";
+  const normalized = (code ?? "").trim().toUpperCase();
+  if (
+    normalized === "M" ||
+    normalized === "L" ||
+    normalized === "E" ||
+    normalized === "T"
+  ) {
+    return MarketVocabulary.fromF402WagerTypeCode(normalized) as MarketKind;
   }
+  return "unknown";
 }
 
 export function kindFromF402Row(row: {
