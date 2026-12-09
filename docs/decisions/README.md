@@ -11,17 +11,18 @@ turns a stalled issue into a page that can be answered in one sitting.
 
 ## Open
 
-| decision | the question                                                                              | doc                                                |
-| -------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| #242     | may the rankings artifact be published at all, and to whom?                               | [242-rankings-publish.md](242-rankings-publish.md) |
-| #254     | what escaping semantics apply to the 12 `escapeHTML` sites that handle DOT/SVG?           | —                                                  |
-| #240     | do watchlist/weblog pipelines carry customer identity, or stay login-level?               | —                                                  |
-| #239     | DOD6 overlay keys by normalized customer id and collapses duplicates — which record wins? | —                                                  |
-| #275     | should empty-wagers copy differ by provenance kind?                                       | [275-provenance-copy.md](275-provenance-copy.md)   |
-| #220     | which statistical/coverage evidence must a ranking claim carry before it is stated?       | —                                                  |
-| —        | is the live XML feed's `@line` a decimal line, an American price, or both?                | [xml-line-unit.md](xml-line-unit.md)               |
+| decision | the question                                                                                          | doc                                                    |
+| -------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| #242     | may the rankings artifact be published at all, and to whom?                                           | [242-rankings-publish.md](242-rankings-publish.md)     |
+| #254     | what escaping semantics apply to the 12 `escapeHTML` sites that handle DOT/SVG?                       | —                                                      |
+| #240     | do watchlist/weblog pipelines carry customer identity, or stay login-level?                           | —                                                      |
+| #239     | DOD6 overlay keys by normalized customer id and collapses duplicates — which record wins?             | —                                                      |
+| #275     | should empty-wagers copy differ by provenance kind?                                                   | [275-provenance-copy.md](275-provenance-copy.md)       |
+| #220     | which statistical/coverage evidence must a ranking claim carry before it is stated?                   | —                                                      |
+| —        | is the live XML feed's `@line` a decimal line, an American price, or both?                            | [xml-line-unit.md](xml-line-unit.md)                   |
+| —        | nine open policy choices across account linking, markets/sub-markets, steam/co-bet, tiers, and styles | [linking-markets-styles.md](linking-markets-styles.md) |
 
-Three documents now: #242, #275 and the unnumbered XML-line note. The rest are tracked in issues; each needs the same treatment
+Four documents now: #242, #275, the XML-line note, and the linking/markets/styles decision pack. The rest are tracked in issues; each needs the same treatment
 before it can be answered rather than re-litigated.
 
 ## Settled, for reference
