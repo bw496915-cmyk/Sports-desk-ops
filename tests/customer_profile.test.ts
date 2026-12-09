@@ -254,7 +254,7 @@ describe("parseBuyPointsFromDesc & enrichTicketWithBuyPoints", () => {
     const liveRow = enrichTicketWithBuyPoints({
       WagerNumber: 767900101,
       CustomerID: "GP301     ",
-      AgentID: "GPRO50RSK",
+      AgentID: "EXOFFICE6",
       AmountWagered: 3125,
       ToWinAmount: 2500,
       TicketWriter: "Internet",
@@ -601,7 +601,7 @@ describe("Customer Signature Pipeline (§9 Acceptance Checks)", () => {
   ): NormalizedObservationTicket => ({
     ticketNumber: "1",
     customerId: "GL205",
-    agentId: "GPRO50RSK",
+    agentId: "EXOFFICE6",
     placedAtYmd: "2026-10-15",
     sport: "Football",
     competitionFamily: "NFL",
@@ -772,7 +772,7 @@ describe("Customer Signature Pipeline (§9 Acceptance Checks)", () => {
     const normalized = normalizeObservationTicket({
       WagerNumber: 767900101,
       CustomerID: "GP301",
-      AgentID: "GPRO50RSK",
+      AgentID: "EXOFFICE6",
       SportType: "Football",
       SportSubType: "NFL",
       PeriodDescription: "2nd Half",
@@ -1105,7 +1105,7 @@ describe.skipIf(book === null || book.length !== 220)(
       // ticker page, which is two independent witnesses to the same missing node.
       expect(summary.notInTree).toHaveLength(12);
       expect(summary.notInTree).toContain("CUB22A");
-      expect(summary.sharpest[0]?.customerId).toBe("EJ8834");
+      expect(summary.sharpest[0]?.customerId).toBe("EXAMPLE2");
     });
   },
 );

@@ -264,13 +264,15 @@ describe("cross-layer data-domain alignment", () => {
           league: "NBA",
           riskUsd: 125.5,
           kalshi: { edgeBps: 215, verdict: "actionable" },
-          accounts: [{ login: "mj102", agentId: "mj2026", riskUsd: 125.5 }],
+          accounts: [
+            { login: "example1", agentId: "exoffice1", riskUsd: 125.5 },
+          ],
         },
       ],
     });
     expect(kalshi.signals[0]?.riskCents).toBe(12_550);
-    expect(kalshi.signals[0]?.accounts[0]?.login).toBe("MJ102");
-    expect(kalshi.signals[0]?.accounts[0]?.agentId).toBe("MJ2026");
+    expect(kalshi.signals[0]?.accounts[0]?.login).toBe("EXAMPLE1");
+    expect(kalshi.signals[0]?.accounts[0]?.agentId).toBe("EXOFFICE1");
     expect(kalshi.signals[0]?.accounts[0]?.riskCents).toBe(12_550);
   });
 

@@ -1,8 +1,8 @@
 {
   "LIST": [
     {
-      "CustomerID": "CB112_1   ",
-      "AgentID": "CUB22HR",
+      "CustomerID": "EXAMPLE8   ",
+      "AgentID": "EXOFFICE3",
       "Login": "CB112",
       "Name": "Blake Purvis ",
       "Password": "<fixture-not-real>",
@@ -14,7 +14,7 @@
     },
     {
       "CustomerID": "CB100_1   ",
-      "AgentID": "CUB22HR",
+      "AgentID": "EXOFFICE3",
       "Login": "CB100",
       "Name": "Travis Dickenson ",
       "Password": "<fixture-not-real>",

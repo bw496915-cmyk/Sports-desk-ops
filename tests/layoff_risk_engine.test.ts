@@ -45,7 +45,7 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
     expect(r1.isAltSpreadRotation).toBe(false);
 
     const r2 = extractF402RotationNumber({
-      Team1ID: "Lakers",
+      Team1ID: "EXOFFICE15",
       Team2ID: "Celtics",
       ChosenTeamID: "Celtics",
       Team1RotNum: 5501,
@@ -98,8 +98,8 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
       {
         TicketNumber: 894100,
         WagerNumber: 1,
-        CustomerID: "CB112_1",
-        AgentID: "CUB22HR",
+        CustomerID: "EXAMPLE8",
+        AgentID: "EXOFFICE3",
         AmountWagered: 500000,
         ToWinAmount: 1300000,
         WagerType: "P",
@@ -115,8 +115,8 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
       {
         TicketNumber: 894100,
         WagerNumber: 1,
-        CustomerID: "CB112_1",
-        AgentID: "CUB22HR",
+        CustomerID: "EXAMPLE8",
+        AgentID: "EXOFFICE3",
         AmountWagered: 500000,
         ToWinAmount: 1300000,
         WagerType: "L",
@@ -133,8 +133,8 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
       {
         TicketNumber: 894101,
         WagerNumber: 1,
-        CustomerID: "CB112_1",
-        AgentID: "CUB22HR",
+        CustomerID: "EXAMPLE8",
+        AgentID: "EXOFFICE3",
         AmountWagered: 10000,
         ToWinAmount: 10000,
         WagerType: "C", // Casino row - should be skipped!
@@ -232,8 +232,8 @@ describe("layoff_risk_engine", () => {
 
     store.insertAttribution({
       proxyWallet: "0x3af8392189d021cfa82",
-      customerId: "CB112_1",
-      agentOwner: "CUB22HR",
+      customerId: "EXAMPLE8",
+      agentOwner: "EXOFFICE3",
     });
 
     store.ingestPolymarketCombo("0xpm_order_1", "0x3af8392189d021cfa82", [
@@ -247,12 +247,12 @@ describe("layoff_risk_engine", () => {
       },
     ]);
 
-    store.ingestF402Ticket("9982", "1", "CB112_1", "CUB22HR", [
+    store.ingestF402Ticket("9982", "1", "EXAMPLE8", "EXOFFICE3", [
       {
         ticketNumber: "9982",
         wagerNumber: "1",
-        customerId: "CB112_1",
-        agentId: "CUB22HR",
+        customerId: "EXAMPLE8",
+        agentId: "EXOFFICE3",
         sportType: "NFL",
         ChosenTeamID: "PATRIOTS",
         Team1ID: "PATRIOTS",
@@ -280,6 +280,6 @@ describe("layoff_risk_engine", () => {
     expect(alerts[0]).not.toContain("undefined");
     expect(alerts[0]).toContain("beats pending TKT-9982:1");
     expect(alerts[0]).toContain("[KEY 7]");
-    expect(alerts[0]).toContain("CUB22HR/CB112_1");
+    expect(alerts[0]).toContain("EXOFFICE3/EXAMPLE8");
   });
 });

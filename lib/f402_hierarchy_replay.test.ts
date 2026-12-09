@@ -26,12 +26,12 @@ describe("f402 hierarchy replay scaffolding", () => {
 
   test("serializes the observed manager wire body", () => {
     const account = loadAccountInfoOwnerFixture({
-      agentID: "BILLY666",
+      agentID: "EXMASTER1",
       accountInfo: { AgentType: "M" },
     });
     const plan = buildListAgentsReplayPlan(account, {}, { rro: 1 });
     expect(plan.body.toString()).toBe(
-      "agentID=BILLY666&agentType=M&operation=getListAgenstByAgent&RRO=1&agentOwner=BILLY666",
+      "agentID=EXMASTER1&agentType=M&operation=getListAgenstByAgent&RRO=1&agentOwner=EXMASTER1",
     );
   });
 

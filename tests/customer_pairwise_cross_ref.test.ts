@@ -306,7 +306,7 @@ describe("src/lib/customer_pairwise_cross_ref primitives & contiguous SoA layout
 
     expect(
       src.appendLeg(
-        "BILLY666",
+        "EXMASTER1",
         101n,
         9451,
         key,

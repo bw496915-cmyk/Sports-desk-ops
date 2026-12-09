@@ -386,7 +386,7 @@ describe("summarizeLiveWagers", () => {
         WagerType: "M",
         AmountWagered: 500,
         ShortDesc:
-          "M.G319807248\r\nBasketball - Lakers vs Raptors / Game / Winner / Lakers -246",
+          "M.G319807248\r\nBasketball - EXOFFICE15 vs Raptors / Game / Winner / EXOFFICE15 -246",
       },
     ].map((row) => toLiveWager(row));
 

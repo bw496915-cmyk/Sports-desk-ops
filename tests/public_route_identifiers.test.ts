@@ -10,7 +10,7 @@ import { startServer } from "../services/sportsdesk_webview_server.ts";
  * `dataClass` is a judgement, so a wrong judgement passes the type: the guarded/unguarded union
  * only rejects declaring `customer-identifying` data as public, not declaring it `aggregate` when
  * it is not. That is exactly what happened — five graph routes were classified `aggregate` and
- * served `docs/graph.html`, whose 640 KB payload carries BILLY666, RF2003, BGD101, CUB22HR and
+ * served `docs/graph.html`, whose 640 KB payload carries EXMASTER1, RF2003, EXAMPLE6, EXOFFICE3 and
  * MM800. A probe for the word "login" in the markup returned false, because the page has no such
  * label.
  *
@@ -207,7 +207,7 @@ describe("a route's declared dataClass matches its response", () => {
    * `/api/analysis/reports` was declared `aggregate` and unguarded while its body carried
    * `context.agent` — a portal login — so the co-validating check has to look at this arm too,
    * not just the one whose rows are obviously customer ids. Measured before the fix: a
-   * non-loopback peer without a token got 200 with `BILLY666`.
+   * non-loopback peer without a token got 200 with `EXMASTER1`.
    */
   test("/api/analysis/reports returns the artifact's context login only from a guarded route", async () => {
     const contextLogin = readAnalysisContextAgent();

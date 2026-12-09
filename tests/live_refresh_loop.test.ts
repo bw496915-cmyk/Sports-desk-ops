@@ -57,7 +57,7 @@ const PENDING_ROWS: readonly Record<string, unknown>[] = [
     ToWinAmount: 900,
     SportType: "Basketball",
     SportSubType: "NBA",
-    Team1ID: "Lakers",
+    Team1ID: "EXOFFICE15",
     Team2ID: "Celtics",
     customerID: "H1716",
   },

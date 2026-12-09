@@ -191,9 +191,9 @@ describe("@sportsdesk-ops/backend workspace services", () => {
       JSON.stringify({
         customerLeaderboard: [
           {
-            customerId: "BGD101",
-            agentId: "BIGDAD",
-            masterAgent: "BILLY666",
+            customerId: "EXAMPLE6",
+            agentId: "EXOFFICE2",
+            masterAgent: "EXMASTER1",
             contextType: "EXECUTION_SNIPER",
             totalParlayTickets: 62,
             totalParlayHandleUsd: 310000,
@@ -217,7 +217,7 @@ describe("@sportsdesk-ops/backend workspace services", () => {
 
     expect((await findCustomerRow(" gp301 "))?.tier).toBe("T1");
     expect((await findCustomerRow("rf2003"))?.tier).toBe("REC");
-    const backtestRow = await findCustomerRow("BGD101");
+    const backtestRow = await findCustomerRow("EXAMPLE6");
     expect(backtestRow).not.toBeNull();
     expect(backtestRow?.provenance).toBe("backtest-leaderboard");
     expect(backtestRow?.clv_bps).toBe(295);
@@ -232,10 +232,10 @@ describe("@sportsdesk-ops/backend workspace services", () => {
       profilesPath: path.join(SCRATCH, "missing-profiles.json"),
       backtestPath: path.join(SCRATCH, "missing-backtest.json"),
       rankedLookup: (id) =>
-        id === "MM1023"
+        id === "EXAMPLE29"
           ? {
-              customerId: "MM1023",
-              agentId: "MOOSEM",
+              customerId: "EXAMPLE29",
+              agentId: "EXOFFICE10",
               masterAgent: "NOLAWOLF",
               totalWagers: 301,
               avgStakeUsd: 1618.6,
@@ -245,7 +245,7 @@ describe("@sportsdesk-ops/backend workspace services", () => {
             }
           : null,
       dodLookup: (id) =>
-        id === "MM1023" || id === "DOD_ONLY_1"
+        id === "EXAMPLE29" || id === "DOD_ONLY_1"
           ? {
               clvBps: 185,
               sharpScore: 7.3,
@@ -256,7 +256,7 @@ describe("@sportsdesk-ops/backend workspace services", () => {
           : null,
     });
 
-    const rankedDodRow = await findWithDodAndRank("MM1023");
+    const rankedDodRow = await findWithDodAndRank("EXAMPLE29");
     expect(rankedDodRow?.provenance).toBe("rankings-30d");
     expect(rankedDodRow?.clv_bps).toBe(185);
     expect(rankedDodRow?.clv_legs).toBe(15);

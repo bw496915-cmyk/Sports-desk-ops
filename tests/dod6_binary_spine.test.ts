@@ -203,7 +203,7 @@ const CURATED = [
   "....",
   "A",
   "ABC",
-  "GX195",
+  "EXAMPLE32",
   "AB12_3",
   "AB12_9",
   "AB_12",
@@ -621,7 +621,7 @@ describe("spine header", () => {
 /* -------------------------------------------------------------------------- */
 
 const CORPUS_LOGINS = [
-  "GX195",
+  "EXAMPLE32",
   ...(() => {
     const csv = readFileSync("tests/fixtures/dod6-lifetime-sample.csv", "utf8");
     return csv

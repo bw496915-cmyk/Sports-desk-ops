@@ -16,9 +16,9 @@ import {
  */
 
 const anchorInfo: AccountInfo = {
-  key: "BILLY666",
-  login: "BILLY666",
-  customerId: "BILLY666",
+  key: "EXMASTER1",
+  login: "EXMASTER1",
+  customerId: "EXMASTER1",
   agentId: null,
   agentType: "M",
   office: "NOLAROSE",
@@ -35,7 +35,7 @@ const agent = (over: Partial<AccountInfo> = {}): AccountInfo => ({
   key: "CAKEJAKE",
   login: "CAKEJAKE",
   customerId: "CAKEJAKE",
-  agentId: "BILLY666",
+  agentId: "EXMASTER1",
   agentType: "A",
   denyLiveBetting: "N",
   ...over,
@@ -46,7 +46,7 @@ describe("anchorFromAccountInfo", () => {
     expect(anchor).toEqual({
       office: "NOLAROSE",
       store: "PPHINSIDER",
-      rootId: "BILLY666",
+      rootId: "EXMASTER1",
     });
   });
 });
@@ -92,14 +92,14 @@ describe("scope", () => {
 describe("wagers", () => {
   test("a wager filed under the root account is flagged", () => {
     expect(
-      checkRootWager({ wagerNumber: 767174209, agentId: "BILLY666" }, anchor),
+      checkRootWager({ wagerNumber: 767174209, agentId: "EXMASTER1" }, anchor),
     ).toHaveLength(1);
     expect(
       checkRootWager({ wagerNumber: 1, agentId: "CAKEJAKE" }, anchor),
     ).toEqual([]);
     // Case and padding must not hide it.
     expect(
-      checkRootWager({ wagerNumber: 2, agentId: " billy666 " }, anchor),
+      checkRootWager({ wagerNumber: 2, agentId: " exmaster1 " }, anchor),
     ).toHaveLength(1);
   });
 

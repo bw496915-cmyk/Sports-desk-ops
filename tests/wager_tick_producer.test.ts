@@ -70,7 +70,7 @@ describe("parseTickLineHundredths", () => {
     ["O 44", 4_400],
     ["U 6", 600],
     // Real live-wagers.json grammars: the line sits immediately before the price.
-    ["S.Football #312 Texans -12½ -110 - For Game", -1_250],
+    ["S.Football #312 EXOFFICE13 -12½ -110 - For Game", -1_250],
     ["L:Basketball #503 Knicks/Timberwolves O 112 -110 - For 1st Half", 11_200],
     ["S.Basketball #761 Texas A&M PK -110 - For Game", 0],
     ["David Montgomery Over 39.5 -312", 3_950],

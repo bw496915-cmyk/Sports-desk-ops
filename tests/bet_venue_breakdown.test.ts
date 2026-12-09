@@ -110,7 +110,7 @@ describe("betToVenueSignal", () => {
 
   test("a multi-leg ticket is a combo, not a single venue market", () => {
     const parlay = record(
-      "P.Basketball #1 Cavaliers/Thunder -110 - For Game Basketball #2 Lakers -4.5 -110 - For Game",
+      "P.Basketball #1 Cavaliers/Thunder -110 - For Game Basketball #2 EXOFFICE15 -4.5 -110 - For Game",
       "P",
       11,
     );
@@ -161,7 +161,7 @@ describe("betToVenueSignal", () => {
     ).toBe(false);
     expect(looksLikeGameMarket("Cavaliers vs. Thunder")).toBe(true);
     expect(
-      looksLikeGameMarket("Will the Lakers win the 2027 NBA Championship?"),
+      looksLikeGameMarket("Will the EXOFFICE15 win the 2027 NBA Championship?"),
     ).toBe(false);
   });
 

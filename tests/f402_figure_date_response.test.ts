@@ -62,8 +62,8 @@ describe("getWagersByFigureDate response", () => {
     const figure = rows[0]!;
     const ticker: LiveTickerWager = {
       WagerNumber: 1078800001,
-      AgentID: "BILLY666",
-      AgentLogin: "BILLY666",
+      AgentID: "EXMASTER1",
+      AgentLogin: "EXMASTER1",
       CustomerID: "BRT106    ",
       Login: "BRT106",
       WagerType: "S",
@@ -86,15 +86,15 @@ describe("probe builder matches the observed request", () => {
   it("reproduces the 2026-11-13 body shape", () => {
     expect(
       buildManagerWagersByFigureDatePayload({
-        agentID: "BILLY666",
+        agentID: "EXMASTER1",
         customerID: "BRT106",
         date: "2026-11-13",
         figureDate: "2026-11-12",
       }),
     ).toEqual({
       RRO: 1,
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
       customerID: "BRT106",
       date: "2026-11-13",
       figureDate: "2026-11-12",

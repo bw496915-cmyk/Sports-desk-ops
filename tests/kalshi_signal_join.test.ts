@@ -29,8 +29,8 @@ function signal(overrides: Partial<WatchlistSignal> = {}): WatchlistSignal {
     overUnder: null,
     accounts: [
       {
-        login: "BGD101",
-        agentId: "BIGDAD",
+        login: "EXAMPLE6",
+        agentId: "EXOFFICE2",
         archetype: "whale",
         sourceCategory: "POLY_ONCHAIN_CTF_WHALE",
         riskUsd: 5_000,

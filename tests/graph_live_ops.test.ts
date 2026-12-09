@@ -32,10 +32,10 @@ import {
 
 const wallet = (overrides: Record<string, unknown> = {}) => ({
   rank: 1,
-  proxyWallet: "0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612",
+  proxyWallet: "0x0000000000000000000000000000000000000005",
   shortWallet: "0x26cf...c612",
-  f402CustomerId: "BGD101",
-  agentOwner: "BIGDAD",
+  f402CustomerId: "EXAMPLE6",
+  agentOwner: "EXOFFICE2",
   openLegsCount: 14,
   openVolumeUsd: 73300,
   positionsValueUsd: 70100,
@@ -55,7 +55,7 @@ describe("summarizePositions", () => {
       wallet({
         rank: 2,
         shortWallet: "0x07db...fa4f",
-        f402CustomerId: "MJ102",
+        f402CustomerId: "EXAMPLE1",
         dataSource: "STALE",
         openLegsCount: 71,
         openVolumeUsd: 8629,
@@ -90,8 +90,8 @@ describe("summarizePositions", () => {
 
     // Sorted by mark value, not by input order.
     expect(summary.rows.map((row) => row.customerId)).toEqual([
-      "BGD101",
-      "MJ102",
+      "EXAMPLE6",
+      "EXAMPLE1",
       "7xBAY",
     ]);
     expect(summary.rows[0]?.source).toBe("LIVE");
@@ -119,8 +119,8 @@ describe("summarizePendingBets", () => {
   const row = (overrides: Record<string, unknown> = {}) => ({
     ticketId: "PM-ORD-8801-1Q",
     sourceVenue: "POLYMARKET_SHADOW",
-    f402CustomerId: "MJ102",
-    agentOwner: "MJ2026",
+    f402CustomerId: "EXAMPLE1",
+    agentOwner: "EXOFFICE1",
     canonicalMarket: "NBA_LAL_BOS_1Q_TOTAL_OVER_55.5",
     sportAndPeriod: "NBA • 1Q Total",
     riskUsd: 16200,
@@ -173,8 +173,8 @@ describe("wager tape entries", () => {
     const row = normalizeTickerRow(
       {
         insertedAt: "2026-11-04T04:37:53.329Z",
-        login: "MJ102",
-        agentLogin: "MJ2026",
+        login: "EXAMPLE1",
+        agentLogin: "EXOFFICE1",
         ticketWriter: "1072983884",
         wagerNumber: "1",
         shortDesc: "LAL -3.0",
@@ -182,12 +182,12 @@ describe("wager tape entries", () => {
       7,
     );
     expect(row).toEqual({
-      id: "tick|2026-11-04T04:37:53.329Z|MJ102|1072983884|1|7",
+      id: "tick|2026-11-04T04:37:53.329Z|EXAMPLE1|1072983884|1|7",
       atIso: "2026-11-04T04:37:53.329Z",
       source: "f402-ticker",
       label: "F402 ticker",
-      login: "MJ102",
-      agent: "MJ2026",
+      login: "EXAMPLE1",
+      agent: "EXOFFICE1",
       ticket: "1072983884/1",
       summary: "LAL -3.0",
       kind: "tick",
@@ -372,14 +372,14 @@ describe("liveWagerToTickPreview", () => {
   test("maps identity fields without inventing money", () => {
     const preview = liveWagerToTickPreview({
       insertedAt: "2026-11-04T20:00:00.000Z",
-      login: "BGD101",
-      agentLogin: "BIGDAD",
+      login: "EXAMPLE6",
+      agentLogin: "EXOFFICE2",
       ticketWriter: "GSLIVE",
       wagerNumber: 12345,
       legs: [{ raw: "Football - Chiefs -3" }],
     });
     expect(preview).toMatchObject({
-      login: "BGD101",
+      login: "EXAMPLE6",
       ticketWriter: "GSLIVE",
       wagerNumber: "12345",
       shortDesc: "Football - Chiefs -3",

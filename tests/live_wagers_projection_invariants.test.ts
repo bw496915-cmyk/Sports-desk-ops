@@ -12,9 +12,9 @@ import { parseShortDesc } from "../lib/live_wagers.ts";
  */
 const RAW_PARLAY = {
   WagerNumber: 769414122,
-  AgentID: "ATEAM",
-  CustomerID: "AT10359   ",
-  Login: "AT10359",
+  AgentID: "EXOFFICE5",
+  CustomerID: "EXAMPLE16   ",
+  Login: "EXAMPLE16",
   WagerType: "S",
   AmountWagered: 50000,
   InsertDateTime: "2026-11-18 20:39:53.360",
@@ -22,9 +22,9 @@ const RAW_PARLAY = {
   TicketWriter: "Internet                                          ",
   VolumeAmount: 45455,
   ShortDesc:
-    "P.Basketball #572 Nuggets +1 -110 - For 1st Half Basketball #571 Celtics/Nuggets O 113½ -115 - For 1st Half Basketball #575 Suns -3½ -110 - For 1st Half Basketball #578 Lakers -7 -110 - For 1st Half ",
+    "P.Basketball #572 Nuggets +1 -110 - For 1st Half Basketball #571 Celtics/Nuggets O 113½ -115 - For 1st Half Basketball #575 Suns -3½ -110 - For 1st Half Basketball #578 EXOFFICE15 -7 -110 - For 1st Half ",
   VIP: "0         ",
-  AgentLogin: "ATEAM",
+  AgentLogin: "EXOFFICE5",
 } as const;
 
 const deps = {

@@ -39,7 +39,7 @@ describe("f402_browser_token_manager", () => {
       const fresh = fakeJwtExpiringAt(now + 20 * 60_000);
       const storage = memoryStorage({
         token: expired,
-        customerID: "BILLY666 ",
+        customerID: "EXMASTER1 ",
         credentials: JSON.stringify({ password: "secret" }),
       });
       const fetchImpl = async (input: string | URL, _init?: RequestInit) => {

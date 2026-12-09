@@ -19,10 +19,10 @@ describe("getCustomerAdmin LIST", () => {
     const env = parseCustomerAdminListEnvelope(
       JSON.parse(readFileSync(fixture, "utf8")),
     );
-    expect(trimPaddedField(env.LIST[0]?.CustomerID)).toBe("CB112_1");
+    expect(trimPaddedField(env.LIST[0]?.CustomerID)).toBe("EXAMPLE8");
     const summary = summarizeCustomerAdminList(env);
     expect(summary.rowCount).toBe(2);
-    expect(summary.agentIds).toEqual(["CUB22HR"]);
+    expect(summary.agentIds).toEqual(["EXOFFICE3"]);
     expect(summary.rowsWithPending).toBe(2);
     expect(summary.totalPendingWagerBalance).toBe(2721000 + 1690500);
   });

@@ -85,8 +85,8 @@ const STUB_KALSHI = {
       },
       accounts: [
         {
-          login: "MJ102",
-          agentId: "MJ2026",
+          login: "EXAMPLE1",
+          agentId: "EXOFFICE1",
           archetype: "On-Chain CTF Whale",
           riskUsd: 16200,
         },
@@ -162,7 +162,7 @@ test("renders workspace, provenance badges, 503 diagnostic honesty, and keyboard
   expect(texts).toContain(
     "/api/live-bets/summary HTTP 503 [unauthorized]: live Report/Pending unavailable — Report/Pending returned 401",
   );
-  expect(texts).toContain("MJ102 (MJ2026)");
+  expect(texts).toContain("EXAMPLE1 (EXOFFICE1)");
 
   await app.press("Refresh");
   await app.waitUntil(() => kpiCalls >= 2);
@@ -359,7 +359,7 @@ test("mounts SignalsPanel in isolation via DeskStoreContext.Provider without pro
   });
 
   await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("MJ102 (MJ2026)")),
+    app.texts().some((t) => t.includes("EXAMPLE1 (EXOFFICE1)")),
   );
   const texts = app.texts().join("\n");
   expect(texts).toContain("1 signals");
@@ -513,7 +513,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
               league: "NBA",
               status: "live",
               clock: "Q2 04:12",
-              teams: ["Lakers", "Celtics"],
+              teams: ["EXOFFICE15", "Celtics"],
               score: [54, 59],
               openers: { spread: "-3.5" },
               spread: ["-4.5 (-110)"],
@@ -529,7 +529,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
           source: "captured",
           games: [
             {
-              matchup: "Lakers @ Celtics",
+              matchup: "EXOFFICE15 @ Celtics",
               league: "NBA",
               total: { wagers: 42, wagered: 48200, toWin: 43800 },
               positions: {
@@ -544,7 +544,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
       "GET http://127.0.0.1:4020/api/logo/*": {
         status: 200,
         body: {
-          name: "lakers",
+          name: "exoffice15",
           source: "local",
           format: "png",
           width: 128,
@@ -607,7 +607,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
           wagers: [
             {
               ticketNumber: "8810",
-              customerId: "MJ102",
+              customerId: "EXAMPLE1",
               writer: "inet",
               wagerType: "Straight",
               riskCents: 950000,
@@ -666,7 +666,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
           perOfficeIpTrackerClusters: [
             {
               clusterId: "CL-9",
-              office: "BILLY666",
+              office: "EXMASTER1",
               accountCount: 3,
               ipPrefix: "198.51.100.0/24",
               severity: "elevated",
@@ -715,14 +715,14 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
         body: {
           query: "BI",
           count: 1,
-          agents: [{ key: "BILLY666", level: 1, agentType: "M" }],
+          agents: [{ key: "EXMASTER1", level: 1, agentType: "M" }],
         },
       },
       "GET http://127.0.0.1:4020/api/agent-tree*": {
         status: 200,
         body: {
           agentCount: 2276,
-          roots: [{ key: "BILLY666", children: ["A1", "A2"] }],
+          roots: [{ key: "EXMASTER1", children: ["A1", "A2"] }],
           collisions: [],
         },
       },
@@ -736,7 +736,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
       },
       "GET http://127.0.0.1:4020/api/analysis/reports": {
         status: 200,
-        body: { count: 1, reports: ["CP · BILLY666 · Baseball"] },
+        body: { count: 1, reports: ["CP · EXMASTER1 · Baseball"] },
       },
       "GET http://127.0.0.1:4020/api/analysis*": {
         status: 200,
@@ -747,7 +747,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
           rows: [
             {
               customerId: "DK121",
-              agentId: "BILLY666",
+              agentId: "EXMASTER1",
               wagers: 18,
               riskCents: 425000,
               netCents: 112500,
@@ -760,7 +760,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
         body: {
           profile: {
             customerId: "DK121",
-            agentId: "BILLY666",
+            agentId: "EXMASTER1",
             lifetime: { netUsd: 8920 },
             recent7d: { netUsd: 1410 },
             sampleTickets: [{ id: "T1" }, { id: "T2" }],
@@ -790,7 +790,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
               watchlist: [
                 {
                   customerId: "DK121",
-                  label: "DK121 (BILLY666)",
+                  label: "DK121 (EXMASTER1)",
                   reason: "CLV sharp",
                 },
               ],
@@ -894,7 +894,7 @@ test("navigates Board, Surveillance, Forensics, and System & Ops planes across a
   await app.waitFor("id:board-workspace");
   await app.waitUntil(
     () =>
-      app.texts().some((t) => t.includes("Lakers @ Celtics")) &&
+      app.texts().some((t) => t.includes("EXOFFICE15 @ Celtics")) &&
       app.texts().some((t) => t.includes("f402 GUARD · HTTP 410")),
   );
   expect(app.texts().join("\n")).toContain("NBA Championship Winner");
@@ -983,7 +983,7 @@ test("renders unified read-only Trading Desk plane across all 6 mockup panels, f
               league: "NBA",
               status: "live",
               clock: "Q2 04:12",
-              teams: ["Lakers", "Celtics"],
+              teams: ["EXOFFICE15", "Celtics"],
               score: [54, 59],
               openers: { spread: "-2.5" },
               spread: ["-3.5 (-110)"],
@@ -1015,7 +1015,7 @@ test("renders unified read-only Trading Desk plane across all 6 mockup panels, f
       },
       "GET http://127.0.0.1:4020/api/logo/*": {
         status: 200,
-        body: { name: "lakers", source: "local", format: "png" },
+        body: { name: "exoffice15", source: "local", format: "png" },
       },
       "GET http://127.0.0.1:4020/api/sports": {
         status: 200,
@@ -1178,7 +1178,7 @@ test("renders unified read-only Trading Desk plane across all 6 mockup panels, f
   expect(lightProvStyle.color.toLowerCase()).toBe("#15803dff");
   await app.setColorScheme("dark");
 
-  // Select second live match card ("Lakers vs Celtics") into Line-Trading Dashboard
+  // Select second live match card ("EXOFFICE15 vs Celtics") into Line-Trading Dashboard
   await app.press("id:live-match-card-board-602");
   await app.waitUntil(() => app.texts().some((t) => t.includes("KEY #3/#7")));
 

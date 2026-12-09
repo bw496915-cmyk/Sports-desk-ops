@@ -55,8 +55,8 @@ const CAPTURE = {
 // when nothing was measured, and sample wagers with a stake and a net but no win amount.
 const HARVESTED = {
   id: "ABC700_0",
-  canonicalId: "ABC700",
-  agentId: "BIGDAD",
+  canonicalId: "EXAMPLE24",
+  agentId: "EXOFFICE2",
   masterAgent: "MASTER1",
   score: 88.4,
   dodSharpScore: 91.2,
@@ -166,7 +166,7 @@ describe("customerRowFromHarvestedProfile", () => {
     if (row === null) return;
     expect(row.customer_id).toBe("ABC700_0");
     expect(row.provenance).toBe("harvested-live-profiles");
-    expect(row.agent_id).toBe("BIGDAD");
+    expect(row.agent_id).toBe("EXOFFICE2");
     expect(row.master_agent).toBe("MASTER1");
     expect(row.lifetime_net_usd).toBe(84738);
     expect(row.hold_pct).toBe(-3.2);

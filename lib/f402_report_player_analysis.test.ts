@@ -561,7 +561,7 @@ describe("f402_report_player_analysis", () => {
         {
           CustomerID: "CUST03    ",
           PlayerLogin: "CUST03",
-          AgentID: "DAN318    ",
+          AgentID: "EXOFFICE9    ",
           AgentLogin: "CUST03",
           SuspectedBot: "Y",
           SuspectedBotType: "3",
@@ -911,7 +911,7 @@ describe("f402_report_player_analysis", () => {
     expect(cohort.customers[1]?.primarySubSport).toBe("NHL");
   });
 
-  test("distinguishes reduced-juice VIP artifacts (CUST002/GX195) from true spread CLV movers (CUST04_1) and reconciles lineType 2+3 detail", async () => {
+  test("distinguishes reduced-juice VIP artifacts (CUST002/EXAMPLE32) from true spread CLV movers (CUST04_1) and reconciles lineType 2+3 detail", async () => {
     expect(ANALYSIS_REPORT_TYPES).toEqual({
       BOOK_SUMMARY: 1,
       PLAYER_DETAIL: 2,

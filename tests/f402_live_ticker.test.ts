@@ -67,7 +67,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 const TICKER_ROW = {
   WagerNumber: 767463594,
-  AgentID: "SPEN",
+  AgentID: "EXOFFICE14",
   CustomerID: "BCC1413",
   Login: "bcc1413",
   TicketWriter: "GSLIVE",
@@ -82,7 +82,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
   test("POSTs the captured getBetTicker body and returns the raw LIST rows", async () => {
     const calls: FetchCall[] = [];
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       now: FIXED_NOW,
       session: SESSION,
       env: EMPTY_ENV,
@@ -90,7 +90,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(result.agentId).toBe("SPEN");
+    expect(result.agentId).toBe("EXOFFICE14");
     expect(result.observedAt).toBe(OBSERVED_AT);
     expect(result.rows).toHaveLength(LIVE_ROWS.length);
     // Raw wire row: no widening, no field renaming.
@@ -111,8 +111,8 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
     );
     expect(call?.init.method).toBe("POST");
     const body = new URLSearchParams(String(call?.init.body));
-    expect(body.get("agentID")).toBe("SPEN");
-    expect(body.get("agentOwner")).toBe("SPEN");
+    expect(body.get("agentID")).toBe("EXOFFICE14");
+    expect(body.get("agentOwner")).toBe("EXOFFICE14");
     expect(body.get("wagerNumber")).toBe("0");
     expect(body.get("operation")).toBe("getBetTicker");
     expect(body.get("RRO")).toBe("1");
@@ -140,7 +140,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
       [...LIVE_ROWS],
     ]) {
       const result = await fetchLiveBetTicker({
-        agentId: "SPEN",
+        agentId: "EXOFFICE14",
         session: null,
         env: EMPTY_ENV,
         fetchImpl: recordingFetch(jsonResponse(payload), []),
@@ -168,7 +168,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
   test("reports 401/403 as unauthorized with the session:login hint", async () => {
     for (const status of [401, 403]) {
       const result = await fetchLiveBetTicker({
-        agentId: "SPEN",
+        agentId: "EXOFFICE14",
         session: SESSION,
         env: EMPTY_ENV,
         fetchImpl: recordingFetch(new Response("denied", { status }), []),
@@ -191,7 +191,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
 
   test("reports other statuses as http_error", async () => {
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       session: SESSION,
       env: EMPTY_ENV,
       fetchImpl: recordingFetch(new Response("boom", { status: 500 }), []),
@@ -205,7 +205,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
 
   test("reports a non-JSON body as parse_error (login page or error envelope)", async () => {
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       session: SESSION,
       env: EMPTY_ENV,
       fetchImpl: recordingFetch(
@@ -224,7 +224,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
 
   test("reports a JSON body without a LIST array as parse_error", async () => {
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       session: SESSION,
       env: EMPTY_ENV,
       fetchImpl: recordingFetch(jsonResponse({ ok: true }), []),
@@ -241,7 +241,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
   test("reports a timed-out request with the resolved timeout", async () => {
     const timeoutMs = 25;
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       timeoutMs,
       session: SESSION,
       env: EMPTY_ENV,
@@ -262,7 +262,7 @@ describe("fetchLiveBetTicker (injected fetch, offline)", () => {
 
   test("reports any other thrown error without leaking the session", async () => {
     const result = await fetchLiveBetTicker({
-      agentId: "SPEN",
+      agentId: "EXOFFICE14",
       session: SESSION,
       env: EMPTY_ENV,
       fetchImpl: async () => {

@@ -14,12 +14,12 @@ const response = (row: unknown) => ({
 describe("f402_weekly_figure_lite", () => {
   test("buildWeeklyFigureLiteFormBody matches manager boot HAR shape", () => {
     const body = buildWeeklyFigureLiteFormBody({
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
     });
     expect(body.get("operation")).toBe("getWeeklyFigureByAgentLite");
-    expect(body.get("agentID")).toBe("BILLY666");
-    expect(body.get("agentOwner")).toBe("BILLY666");
+    expect(body.get("agentID")).toBe("EXMASTER1");
+    expect(body.get("agentOwner")).toBe("EXMASTER1");
     expect(body.get("week")).toBe("0");
     expect(body.get("type")).toBe("A");
     expect(body.get("layout")).toBe("byDay");
@@ -28,11 +28,11 @@ describe("f402_weekly_figure_lite", () => {
 
   test("serializes the observed weekly-figure wire body", () => {
     const body = buildWeeklyFigureLiteFormBody({
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
     });
     expect(body.toString()).toBe(
-      "agentID=BILLY666&week=0&type=A&layout=byDay&operation=getWeeklyFigureByAgentLite&RRO=1&agentOwner=BILLY666",
+      "agentID=EXMASTER1&week=0&type=A&layout=byDay&operation=getWeeklyFigureByAgentLite&RRO=1&agentOwner=EXMASTER1",
     );
   });
 

@@ -17,8 +17,8 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
     const candidates: CandidateAccountTelemetry[] = [
       {
         rowIndex: 0,
-        customerLogin: "GX195", // Apex Spread Sniper
-        leafAgent: "GOLD22",
+        customerLogin: "EXAMPLE32", // Apex Spread Sniper
+        leafAgent: "EXOFFICE12",
         inPlayVelocityScore: 8,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -27,8 +27,8 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
       },
       {
         rowIndex: 1,
-        customerLogin: "AT811", // Syndicate Probe
-        leafAgent: "ATEAM",
+        customerLogin: "EXAMPLE18", // Syndicate Probe
+        leafAgent: "EXOFFICE5",
         inPlayVelocityScore: 2,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -122,8 +122,8 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
     const candidates: CandidateAccountTelemetry[] = [
       {
         rowIndex: 0,
-        customerLogin: "GX195",
-        leafAgent: "GOLD22",
+        customerLogin: "EXAMPLE32",
+        leafAgent: "EXOFFICE12",
         inPlayVelocityScore: 10,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -150,7 +150,7 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
     expect(clampResults[0]!.delayApplied).toBe("12");
     expect(clampResults[0]!.targetUrl).toContain("cloud.fantasy402.com");
     expect(dispatchedCalls.length).toBe(1);
-    expect(dispatchedCalls[0]!.body).toContain("GX195");
+    expect(dispatchedCalls[0]!.body).toContain("EXAMPLE32");
     expect(dispatchedCalls[0]!.body).toContain("12");
   });
 });

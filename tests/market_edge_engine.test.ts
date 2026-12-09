@@ -44,7 +44,7 @@ describe("Market Edge Engine > Market Classification", () => {
 
     expect(
       classifyMarketType({
-        ShortDesc: "Lakers ML -150",
+        ShortDesc: "EXOFFICE15 ML -150",
       }).marketType,
     ).toBe("moneyline");
 
@@ -171,7 +171,7 @@ describe("Market Edge Engine > Aggregation & Telemetry Slicing", () => {
       SportSubType: "NBA",
       PeriodDescription: "Game",
       PeriodNumber: 0,
-      ShortDesc: "Lakers -4.5 -110",
+      ShortDesc: "EXOFFICE15 -4.5 -110",
       AmountWagered: 100.0,
       AmountWon: 0.0,
       AmountLost: 100.0,
@@ -183,7 +183,7 @@ describe("Market Edge Engine > Aggregation & Telemetry Slicing", () => {
       SportSubType: "NBA",
       PeriodDescription: "Game",
       PeriodNumber: 0,
-      ShortDesc: "Lakers -4.5 -110",
+      ShortDesc: "EXOFFICE15 -4.5 -110",
       AmountWagered: 100.0,
       AmountWon: 0.0,
       AmountLost: 100.0,

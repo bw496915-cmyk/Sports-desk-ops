@@ -5,7 +5,7 @@ import type {
   ComboPositionLeg,
 } from "../lib/polymarket_combo.ts";
 
-const WALLET = "0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612";
+const WALLET = "0x0000000000000000000000000000000000000005";
 const NOW = Date.parse("2026-10-31T12:00:00Z");
 const DAY = 86_400;
 

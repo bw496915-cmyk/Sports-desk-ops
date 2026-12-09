@@ -76,7 +76,7 @@ describe("provenance_helpers", () => {
 
     const populatedGameHtml = `
       <div data-component="game">
-        <span data-field="team-1">Los Angeles Lakers</span>
+        <span data-field="team-1">Los Angeles EXOFFICE15</span>
         <span data-field="team-2">Boston Celtics</span>
       </div>
     `;
@@ -164,7 +164,7 @@ describe("provenance_helpers", () => {
       capturedAt: "2026-11-01T04:48:42.301Z",
       backend: "webkit",
       requestContentType: "application/x-www-form-urlencoded; charset=UTF-8",
-      body: "operation=getSportsCustomerAdmin&RRO=1&agentID=BILLY666&agentOwner=BILLY666",
+      body: "operation=getSportsCustomerAdmin&RRO=1&agentID=EXMASTER1&agentOwner=EXMASTER1",
       readOnlyConfirmed: true,
       headersObserved: true,
       result: {

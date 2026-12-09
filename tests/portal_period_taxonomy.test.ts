@@ -94,7 +94,7 @@ describe("Portal Period Classification & Orphan Periods", () => {
   it("maps 1st Half and 1h to 1", () => {
     const resNative = classifyPortalPeriod({
       WagerType: "E",
-      ShortDesc: "E.Basketball #501 Lakers O 55 - For 1st Half",
+      ShortDesc: "E.Basketball #501 EXOFFICE15 O 55 - For 1st Half",
     });
     expect(resNative.portalPeriod).toBe(1);
     expect(resNative.portalLabel).toBe("1st Half");
@@ -112,7 +112,7 @@ describe("Portal Period Classification & Orphan Periods", () => {
   it("maps 2nd Half and 2h to 2", () => {
     const res = classifyPortalPeriod({
       WagerType: "E",
-      ShortDesc: "E.Basketball #501 Lakers O 55 - For 2nd Half",
+      ShortDesc: "E.Basketball #501 EXOFFICE15 O 55 - For 2nd Half",
     });
     expect(res.portalPeriod).toBe(2);
     expect(res.portalLabel).toBe("2nd Half");
@@ -123,25 +123,25 @@ describe("Portal Period Classification & Orphan Periods", () => {
     expect(
       classifyPortalPeriod({
         WagerType: "E",
-        ShortDesc: "Lakers - For 1st Quarter",
+        ShortDesc: "EXOFFICE15 - For 1st Quarter",
       }).portalPeriod,
     ).toBe(3);
     expect(
       classifyPortalPeriod({
         WagerType: "E",
-        ShortDesc: "Lakers - For 2nd Quarter",
+        ShortDesc: "EXOFFICE15 - For 2nd Quarter",
       }).portalPeriod,
     ).toBe(4);
     expect(
       classifyPortalPeriod({
         WagerType: "E",
-        ShortDesc: "Lakers - For 3rd Quarter",
+        ShortDesc: "EXOFFICE15 - For 3rd Quarter",
       }).portalPeriod,
     ).toBe(5);
     expect(
       classifyPortalPeriod({
         WagerType: "E",
-        ShortDesc: "Lakers - For 4th Quarter",
+        ShortDesc: "EXOFFICE15 - For 4th Quarter",
       }).portalPeriod,
     ).toBe(6);
   });

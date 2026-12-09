@@ -25,7 +25,7 @@ function cached(
   for (const account of accounts) {
     file = withCarryOverEntry(
       file,
-      carryOverCacheKey("BILLY666", "BILLY666", account),
+      carryOverCacheKey("EXMASTER1", "EXMASTER1", account),
       {
         carryOverCents: 12_500,
         previousBalanceUsd: 125,
@@ -51,7 +51,7 @@ describe("carryover cache", () => {
     expect(
       freshCarryOverEntry(
         file,
-        carryOverCacheKey("BILLY666", "BILLY666", "BB1"),
+        carryOverCacheKey("EXMASTER1", "EXMASTER1", "BB1"),
         NOW,
         24 * HOUR,
       ),
@@ -59,7 +59,7 @@ describe("carryover cache", () => {
     expect(
       freshCarryOverEntry(
         file,
-        carryOverCacheKey("BILLY666", "BILLY666", "BB1"),
+        carryOverCacheKey("EXMASTER1", "EXMASTER1", "BB1"),
         NOW,
         1 * HOUR,
       ),
@@ -83,7 +83,7 @@ describe("carryover cache", () => {
       expect(
         freshCarryOverEntry(
           loaded,
-          carryOverCacheKey("BILLY666", "BILLY666", "BB1"),
+          carryOverCacheKey("EXMASTER1", "EXMASTER1", "BB1"),
           NOW,
           24 * HOUR,
         )?.carryOverCents,
@@ -99,7 +99,7 @@ describe("carryover cache", () => {
   test("plans hits and fetches, and flags a fetch count over the cap", () => {
     const file = cached(["BB1"], NOW);
     const keyOf = (account: string): string =>
-      carryOverCacheKey("BILLY666", "BILLY666", account);
+      carryOverCacheKey("EXMASTER1", "EXMASTER1", account);
 
     const planned = planCarryOverFetches(
       ["BB1", "BB2", "BB3"],

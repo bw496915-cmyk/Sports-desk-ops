@@ -172,7 +172,7 @@ describe("RSK-06 Delay Recommender & Capacity Derivation", () => {
       {
         rowIndex: 0,
         customerLogin: "SNIPER1",
-        leafAgent: "CUB22HR",
+        leafAgent: "EXOFFICE3",
         inPlayVelocityScore: 10,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -182,7 +182,7 @@ describe("RSK-06 Delay Recommender & Capacity Derivation", () => {
       {
         rowIndex: 1,
         customerLogin: "TWIN2",
-        leafAgent: "CUB22HR",
+        leafAgent: "EXOFFICE3",
         inPlayVelocityScore: 2,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -192,7 +192,7 @@ describe("RSK-06 Delay Recommender & Capacity Derivation", () => {
       {
         rowIndex: 2,
         customerLogin: "SHARP3",
-        leafAgent: "CUB22HR",
+        leafAgent: "EXOFFICE3",
         inPlayVelocityScore: 3,
         isVipShielded: false,
         currentDelaySeconds: 5,
@@ -202,7 +202,7 @@ describe("RSK-06 Delay Recommender & Capacity Derivation", () => {
       {
         rowIndex: 3,
         customerLogin: "VIP4",
-        leafAgent: "CUB22HR",
+        leafAgent: "EXOFFICE3",
         inPlayVelocityScore: 15,
         isVipShielded: true, // -> VIP Shielded
         currentDelaySeconds: 7,

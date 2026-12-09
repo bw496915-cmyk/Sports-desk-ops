@@ -32,10 +32,10 @@ import {
 describe("Figure Date Enrichment Engine", () => {
   const sampleTicker: LiveTickerWager = {
     WagerNumber: 767671201,
-    AgentID: "DAN318",
-    AgentLogin: "DAN318",
-    CustomerID: "DAN245    ",
-    Login: "DAN245",
+    AgentID: "EXOFFICE9",
+    AgentLogin: "EXOFFICE9",
+    CustomerID: "EXAMPLE26    ",
+    Login: "EXAMPLE26",
     WagerType: "S",
     AmountWagered: 230000,
     ToWinAmount: 200000,
@@ -58,7 +58,7 @@ describe("Figure Date Enrichment Engine", () => {
     WagerStatus: "L",
     Description: "Basketball #546 Grizzlies +1 -115 - For 1st Quarter",
     AcceptedDateTime: "2026-11-06 20:09:35.077",
-    CustomerID: "DAN245    ",
+    CustomerID: "EXAMPLE26    ",
     TicketWriter: "Internet",
     GameDateTime: "2026-11-06 20:10:00.000",
     SportType: "Basketball          ",
@@ -92,7 +92,7 @@ describe("Figure Date Enrichment Engine", () => {
       sampleFigure.Description,
     );
 
-    expect(tickerKey).toBe("DAN245|2026-11-06 20:09|230000|200000|546");
+    expect(tickerKey).toBe("EXAMPLE26|2026-11-06 20:09|230000|200000|546");
     expect(tickerKey).toBe(figureKey);
   });
 
@@ -127,7 +127,7 @@ describe("Figure Date Enrichment Engine", () => {
 
     expect(enriched.ticketNumber).toBe("1075710577");
     expect(enriched.liveWagerNumber).toBe(767671201);
-    expect<string>(enriched.customerId).toBe("DAN245");
+    expect<string>(enriched.customerId).toBe("EXAMPLE26");
     expect(enriched.totalPicks).toBe(1);
     expect(enriched.eventId).toBe(
       "NBA-20261106-OklahomaCityThunder@MemphisGrizzlies",
@@ -157,14 +157,14 @@ describe("Figure Date Enrichment Engine", () => {
   it("correctly resolves native ASI EZLive SportType LIVE into canonical sport and flags isLive", () => {
     const liveTicker: LiveTickerWager = {
       WagerNumber: 767691466,
-      CustomerID: "DAN245    ",
+      CustomerID: "EXAMPLE26    ",
       WagerType: "L",
       AmountWagered: 230000,
       ToWinAmount: 200000,
       InsertDateTime: "2026-11-06 22:47:47.357",
       TicketWriter: "Internet",
       ShortDesc:
-        "L.LIVE #9547 Blazers (Live)/Lakers (Live) O 220½ -115 - For Game",
+        "L.LIVE #9547 Blazers (Live)/EXOFFICE15 (Live) O 220½ -115 - For Game",
     };
 
     const liveFigure: FigureDateWager = {
@@ -177,9 +177,9 @@ describe("Figure Date Enrichment Engine", () => {
       AmountLost: 0,
       WagerStatus: "W",
       Description:
-        "LIVE #9547 Blazers (Live)/Lakers (Live) O 220½ -115 - For Game",
+        "LIVE #9547 Blazers (Live)/EXOFFICE15 (Live) O 220½ -115 - For Game",
       AcceptedDateTime: "2026-11-06 22:47:47.350",
-      CustomerID: "DAN245    ",
+      CustomerID: "EXAMPLE26    ",
       TicketWriter: "Internet",
       GameDateTime: "2026-11-06 23:59:00.000",
       SportType: "LIVE                ",
@@ -188,13 +188,13 @@ describe("Figure Date Enrichment Engine", () => {
       AdjTotalPoints: 220.5,
       TotalPointsOU: "O",
       FinalMoney: -115,
-      ChosenTeamID: "Blazers (Live)/Lakers (Live)",
+      ChosenTeamID: "Blazers (Live)/EXOFFICE15 (Live)",
       Outcome: "W",
       PeriodDescription: "Game                ",
       PeriodNumber: 0,
       Team1ID: "Blazers (Live)",
       Team1FinalScore: 118,
-      Team2ID: "Lakers (Live)",
+      Team2ID: "EXOFFICE15 (Live)",
       Team2FinalScore: 124,
     };
 
@@ -245,7 +245,7 @@ describe("Figure Date Enrichment Engine", () => {
 
     const boughtTicker: LiveTickerWager = {
       WagerNumber: 767699999,
-      CustomerID: "DAN245",
+      CustomerID: "EXAMPLE26",
       WagerType: "S",
       AmountWagered: 110000,
       ToWinAmount: 100000,
@@ -265,7 +265,7 @@ describe("Figure Date Enrichment Engine", () => {
       WagerStatus: "L",
       Description: "Football #112 Northwestern 3 -130 - buying ½ For Game",
       AcceptedDateTime: "2026-11-06 18:00:00.000",
-      CustomerID: "DAN245",
+      CustomerID: "EXAMPLE26",
       TicketWriter: "Internet",
       GameDateTime: "2026-11-06 19:00:00.000",
       SportType: "Football            ",
@@ -306,7 +306,7 @@ describe("Figure Date Enrichment Engine", () => {
 
     const parlayTicker: LiveTickerWager = {
       WagerNumber: 767700000,
-      CustomerID: "DAN245",
+      CustomerID: "EXAMPLE26",
       WagerType: "P",
       AmountWagered: 5000,
       ToWinAmount: 30000,
@@ -327,7 +327,7 @@ describe("Figure Date Enrichment Engine", () => {
       WagerStatus: "L",
       Description: "3 Team Parlay",
       AcceptedDateTime: "2026-11-06 18:00:00.000",
-      CustomerID: "DAN245",
+      CustomerID: "EXAMPLE26",
       TicketWriter: "Internet",
       GameDateTime: "2026-11-06 19:00:00.000",
       SportType: "Football            ",
@@ -339,16 +339,16 @@ describe("Figure Date Enrichment Engine", () => {
     expect(enriched.totalPicks).toBe(3);
   });
 
-  it("handles LIVE in-play Lakers spread with PeriodDescription Game and PeriodNumber 0", () => {
+  it("handles LIVE in-play EXOFFICE15 spread with PeriodDescription Game and PeriodNumber 0", () => {
     const ticker: LiveTickerWager = {
       WagerNumber: 767691433,
-      CustomerID: "DAN245    ",
+      CustomerID: "EXAMPLE26    ",
       WagerType: "S",
       AmountWagered: 220000,
       ToWinAmount: 200000,
       InsertDateTime: "2026-11-06 22:47:29.367",
       TicketWriter: "Internet",
-      ShortDesc: "S.LIVE #9548 Lakers (Live) +3½ -110 - For Game",
+      ShortDesc: "S.LIVE #9548 EXOFFICE15 (Live) +3½ -110 - For Game",
     };
 
     const figure: FigureDateWager = {
@@ -360,9 +360,9 @@ describe("Figure Date Enrichment Engine", () => {
       AmountWon: 200000,
       AmountLost: 0,
       WagerStatus: "W",
-      Description: "LIVE #9548 Lakers (Live) +3&#189; -110 - For Game",
+      Description: "LIVE #9548 EXOFFICE15 (Live) +3&#189; -110 - For Game",
       AcceptedDateTime: "2026-11-06 22:47:29.360",
-      CustomerID: "DAN245    ",
+      CustomerID: "EXAMPLE26    ",
       TicketWriter: "Internet",
       GameDateTime: "2026-11-06 23:59:00.000",
       DailyFigureDate: "2026-11-06 00:00:00.000",
@@ -370,19 +370,19 @@ describe("Figure Date Enrichment Engine", () => {
       SportSubType: "NBA Live            ",
       AdjSpread: 3.5,
       FinalMoney: -110,
-      ChosenTeamID: "Lakers (Live)",
+      ChosenTeamID: "EXOFFICE15 (Live)",
       PeriodDescription: "Game                ",
       PeriodNumber: 0,
       Team1ID: "Blazers (Live)",
       Team1RotNum: 9547,
-      Team2ID: "Lakers (Live)",
+      Team2ID: "EXOFFICE15 (Live)",
       Team2RotNum: 9548,
     };
 
     const enriched = enrichWagerRecord(ticker, figure);
     expect(enriched.ticketNumber).toBe("1075808451");
     expect(enriched.liveWagerNumber).toBe(767691433);
-    expect<string>(enriched.customerId).toBe("DAN245");
+    expect<string>(enriched.customerId).toBe("EXAMPLE26");
     expect(enriched.sport).toBe("Basketball");
     expect(enriched.subSport).toBe("NBA Live");
     expect(enriched.dailyFigureDate).toBe("2026-11-06");
@@ -390,7 +390,7 @@ describe("Figure Date Enrichment Engine", () => {
     expect(enriched.periodDescription).toBe("Game");
     expect(enriched.periodNumber).toBe(0);
     expect(enriched.portalPeriod).toBe(0);
-    expect(enriched.selection.chosenTeam).toBe("Lakers (Live)");
+    expect(enriched.selection.chosenTeam).toBe("EXOFFICE15 (Live)");
     expect(enriched.selection.line).toBe(3.5);
     expect<number | null>(enriched.selection.price).toBe(-110);
     expect(enriched.buyPoints).toBe(0);
@@ -502,7 +502,7 @@ describe("Figure Date Enrichment Engine", () => {
     // Ticket 1074473813 placed on 2026-11-03: Stars are Away (#9, odd)
     const novTicker: LiveTickerWager = {
       WagerNumber: 764473813,
-      CustomerID: "GX195",
+      CustomerID: "EXAMPLE32",
       WagerType: "M",
       AmountWagered: 802500,
       ToWinAmount: 750000,
@@ -522,7 +522,7 @@ describe("Figure Date Enrichment Engine", () => {
       WagerStatus: "W",
       Description: "Hockey #9 Stars -107 - For Game",
       AcceptedDateTime: "2026-11-03 14:34:47.900",
-      CustomerID: "GX195",
+      CustomerID: "EXAMPLE32",
       TicketWriter: "Internet",
       GameDateTime: "2026-11-03 19:07:00.000",
       DailyFigureDate: "2026-11-03 00:00:00.000",
@@ -597,8 +597,8 @@ describe("Figure Date Enrichment Engine", () => {
     expect(isLiveSubSport("LIVE", undefined, undefined)).toBe(true);
     expect(isLiveSubSport("Basketball", "NBA Live", undefined)).toBe(true);
     expect(isLiveSubSport("Football", "NFL Live", undefined)).toBe(true);
-    expect(isLiveSubSport("Basketball", "NBA", "Lakers (Live)")).toBe(true);
-    expect(isLiveSubSport("Basketball", "NBA", "Lakers")).toBe(false);
+    expect(isLiveSubSport("Basketball", "NBA", "EXOFFICE15 (Live)")).toBe(true);
+    expect(isLiveSubSport("Basketball", "NBA", "EXOFFICE15")).toBe(false);
     expect(isLiveSubSport("Hockey", "NHL", "Dallas Stars")).toBe(false);
     expect(isLiveSubSport(undefined, undefined, undefined)).toBe(false);
   });
@@ -608,7 +608,7 @@ describe("Figure Date Enrichment Engine", () => {
     const line = formatEnrichedWagerInspect(enriched, { colors: false });
 
     expect(line).toContain("#1075710577");
-    expect(line).toContain("[DAN245]");
+    expect(line).toContain("[EXAMPLE26]");
     expect(line).toContain("Basketball/NBA");
     expect(line).toContain("Risk:$2,300.00");
     expect(line).toContain("Outcome:L (-$2,300.00)");
@@ -650,7 +650,7 @@ describe("Figure Date Enrichment Engine", () => {
     expect(stream).toBeInstanceOf(ReadableStream);
 
     const text = await new Response(stream).text();
-    expect(text).toContain("DAN245");
+    expect(text).toContain("EXAMPLE26");
     expect(text.endsWith("\n")).toBe(true);
 
     const parsed = JSON.parse(text.trim());
@@ -672,7 +672,7 @@ describe("Figure Date Enrichment Engine", () => {
 
     const text = await new Response(gzipDecompressed).text();
     expect(text).toContain("1075710577");
-    expect(text).toContain("DAN245");
+    expect(text).toContain("EXAMPLE26");
   });
 
   it("guarantees FigureDateEnrichmentInspection is strictly pure and mutation-free during Bun.inspect", () => {
@@ -697,13 +697,13 @@ describe("Figure Date Enrichment Engine", () => {
   });
 
   it("hashCompositeMatchKey computes 64-bit wyhash bigint fingerprints deterministically", () => {
-    const key = "DAN245|2026-11-06 20:09|2300|2000|546";
+    const key = "EXAMPLE26|2026-11-06 20:09|2300|2000|546";
     const h1 = hashCompositeMatchKey(key);
     const h2 = hashCompositeMatchKey(key);
     expect(typeof h1).toBe("bigint");
     expect(h1).toBe(h2);
 
-    const diffKey = "DAN245|2026-11-06 20:09|2300|2000|547";
+    const diffKey = "EXAMPLE26|2026-11-06 20:09|2300|2000|547";
     const hDiff = hashCompositeMatchKey(diffKey);
     expect(h1).not.toBe(hDiff);
   });
@@ -735,8 +735,8 @@ describe("Figure Date Enrichment Engine", () => {
     // 1. Sharp originator BRT106 bets Duke 1H -3.5 (-110) before the board steams to -4.5
     const brt1hTicker: LiveTickerWager = {
       WagerNumber: 800001,
-      AgentID: "BILLY666",
-      AgentLogin: "BILLY666",
+      AgentID: "EXMASTER1",
+      AgentLogin: "EXMASTER1",
       CustomerID: "BRT106",
       WagerType: "S",
       AmountWagered: 110000,
@@ -776,8 +776,8 @@ describe("Figure Date Enrichment Engine", () => {
     // 2. Recreational chaser SQ202 bets Duke 1H at -4.0 (buying 0.5 off board -4.5) 5 minutes later and loses
     const sq1hTicker: LiveTickerWager = {
       WagerNumber: 800002,
-      AgentID: "BILLY666",
-      AgentLogin: "BILLY666",
+      AgentID: "EXMASTER1",
+      AgentLogin: "EXMASTER1",
       CustomerID: "SQ202",
       WagerType: "S",
       AmountWagered: 55000,
@@ -818,8 +818,8 @@ describe("Figure Date Enrichment Engine", () => {
     // 3. BRT106 also hits GSLive Live NCAAB (EZL - INTERNET) and wins
     const brtLiveTicker: LiveTickerWager = {
       WagerNumber: 800003,
-      AgentID: "BILLY666",
-      AgentLogin: "BILLY666",
+      AgentID: "EXMASTER1",
+      AgentLogin: "EXMASTER1",
       CustomerID: "BRT106",
       WagerType: "L",
       AmountWagered: 220000,
@@ -982,16 +982,16 @@ describe("Figure Date Enrichment Engine", () => {
     const drilldownPayloads = buildActiveFigureDateDrilldownPayloads(
       brt106WireRows,
       {
-        agentID: "BILLY666",
-        agentOwner: "BILLY666",
+        agentID: "EXMASTER1",
+        agentOwner: "EXMASTER1",
         customerID: "BRT106",
       },
     );
     expect(drilldownPayloads).toHaveLength(10);
     expect(drilldownPayloads[0]).toEqual({
       RRO: 1,
-      agentID: "BILLY666",
-      agentOwner: "BILLY666",
+      agentID: "EXMASTER1",
+      agentOwner: "EXMASTER1",
       customerID: "BRT106",
       date: "2026-11-13",
       figureDate: "2026-11-12",

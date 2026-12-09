@@ -205,7 +205,7 @@ function run(args: readonly string[], home: string): RunResult {
   const proc = Bun.spawnSync({
     cmd: [process.execPath, SCRIPT, ...args],
     cwd: ROOT,
-    env: { ...process.env, HOME: home, F402_AGENT_ID: "BILLY666" },
+    env: { ...process.env, HOME: home, F402_AGENT_ID: "EXMASTER1" },
     stdout: "pipe",
     stderr: "pipe",
   });

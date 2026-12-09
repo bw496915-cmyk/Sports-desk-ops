@@ -47,7 +47,9 @@ beforeAll(() => {
       if (request.headers.get("cookie")?.includes("expired")) {
         return new Response("unauthorized", { status: 401 });
       }
-      return Response.json({ LIST: [{ Login: "AF12" }, { Login: "MJ102" }] });
+      return Response.json({
+        LIST: [{ Login: "AF12" }, { Login: "EXAMPLE1" }],
+      });
     },
   });
   baseUrl = `http://127.0.0.1:${server.port}`;
@@ -197,15 +199,15 @@ describe("F402 getBetTicker probe", () => {
   test("posts the captured form shape and counts LIST rows", async () => {
     const probe = await probeF402BetTicker(SESSION, {
       baseUrl,
-      agentId: "BILLY666",
+      agentId: "EXMASTER1",
     });
     expect(probe.endpoint).toBe(`${baseUrl}/cloud/api/Manager/getBetTicker`);
     expect(probe.httpStatus).toBe(200);
     expect(probe.rows).toBe(2);
     expect(probe.error).toBeNull();
     expect(probe.fields).toContain("Login");
-    expect(probe.ticks.map((tick) => tick.login)).toEqual(["AF12", "MJ102"]);
-    expect(lastRequest?.body).toContain("agentID=BILLY666");
+    expect(probe.ticks.map((tick) => tick.login)).toEqual(["AF12", "EXAMPLE1"]);
+    expect(lastRequest?.body).toContain("agentID=EXMASTER1");
     expect(lastRequest?.body).toContain("operation=getBetTicker");
     expect(lastRequest?.cookie).toBe(SESSION.cookieHeader);
   });
@@ -213,7 +215,7 @@ describe("F402 getBetTicker probe", () => {
   test("forwards the bearer token when present", async () => {
     await probeF402BetTicker(
       { ...SESSION, authorizationHeader: "Bearer jwt-value" },
-      { baseUrl, agentId: "BILLY666" },
+      { baseUrl, agentId: "EXMASTER1" },
     );
     expect(lastRequest?.authorization).toBe("Bearer jwt-value");
   });
@@ -221,7 +223,7 @@ describe("F402 getBetTicker probe", () => {
   test("classifies 401 as unauthorized", async () => {
     const probe = await probeF402BetTicker(
       { ...SESSION, cookieHeader: "session=expired" },
-      { baseUrl, agentId: "BILLY666" },
+      { baseUrl, agentId: "EXMASTER1" },
     );
     expect(probe.httpStatus).toBe(401);
     expect(probe.error).toBe("unauthorized");
@@ -230,7 +232,7 @@ describe("F402 getBetTicker probe", () => {
   test("classifies timeouts", async () => {
     const probe = await probeF402BetTicker(SESSION, {
       baseUrl: `${baseUrl}/slow`,
-      agentId: "BILLY666",
+      agentId: "EXMASTER1",
       timeoutMs: 20,
     });
     expect(probe.error).toBe("timeout");

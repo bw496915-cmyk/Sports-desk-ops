@@ -3170,7 +3170,7 @@ describe("Trading Terminal read-only snapshot MCP tools", () => {
           {
             ticketKey: "T-1001",
             timestampIso: "2026-11-13T15:00:00.000Z",
-            customerHandle: "mj102",
+            customerHandle: "example1",
             league: "NBA",
             marketLabel: "Celtics -4.5",
             writer: "GSLIVE",
@@ -3182,7 +3182,7 @@ describe("Trading Terminal read-only snapshot MCP tools", () => {
           {
             ticketKey: "T-1002-ALERT",
             timestampIso: "2026-11-13T15:00:02.000Z",
-            customerHandle: "mj102",
+            customerHandle: "example1",
             league: "NBA",
             marketLabel: "Celtics -4.5 (ALERT mirror)",
             writer: "ALERT",
@@ -3218,7 +3218,7 @@ describe("Trading Terminal read-only snapshot MCP tools", () => {
             observedAtIso: "2026-11-13T15:02:00.000Z",
             customerHandle: "whale77",
             league: "NBA",
-            matchup: "Lakers @ Celtics",
+            matchup: "EXOFFICE15 @ Celtics",
             selectionLabel: "Celtics -4.5",
             requestedStakeCents: 2_500_000,
             requestedDecimalOdds: 1.95,
@@ -3258,7 +3258,7 @@ describe("Trading Terminal read-only snapshot MCP tools", () => {
           {
             ticketKey: "T-1001",
             timestampIso: "2026-11-13T15:00:00.000Z",
-            customerHandle: "mj102",
+            customerHandle: "example1",
             league: "NBA",
             marketLabel: "Celtics -4.5",
             writer: "GSLIVE",
@@ -3384,7 +3384,7 @@ describe("Trading Terminal read-only snapshot MCP tools", () => {
             },
             {
               marketId: "NBA-LAL-ML-HEDGED",
-              outcomeLabel: "Lakers ML",
+              outcomeLabel: "EXOFFICE15 ML",
               wageredCents: 500_000,
               grossLiabilityCents: 450_000,
               hedgedLiabilityCents: 450_000,

@@ -123,8 +123,8 @@ describe("profile matrix overlay", () => {
     const players: RankedPlayer30d[] = [
       {
         rank: 1,
-        id: "MM1023",
-        agentId: "MOOSEM",
+        id: "EXAMPLE29",
+        agentId: "EXOFFICE10",
         masterAgent: "NOLAWOLF",
         handleUsd: 487200,
         wagers: 301,
@@ -198,8 +198,8 @@ describe("profile matrix overlay", () => {
       {
         ticketId: "t2",
         timestamp: "2026-11-18T19:00:00Z",
-        customerId: "GX195",
-        agentId: "GOLD22",
+        customerId: "EXAMPLE32",
+        agentId: "EXOFFICE12",
         masterAgent: "NOLAWOLF",
         sport: "Basketball",
         betType: "SPREAD",
@@ -223,7 +223,7 @@ describe("profile matrix overlay", () => {
     expect(() => assertConserved(liveProf!)).not.toThrow();
 
     const overlaid = mergeOpenRiskOverlay(mapped, [
-      { ...wagers[0]!, customerId: "MM1023" },
+      { ...wagers[0]!, customerId: "EXAMPLE29" },
     ]);
     expect(overlaid[0]?.openRiskUsd).toBe(2500);
     expect(overlaid[0]?.source).toBe("rankings");
@@ -235,7 +235,7 @@ describe("profile matrix overlay", () => {
     ).toBe(true);
     expect(
       isSyntheticShowcaseCustomer({
-        id: "MM1023",
+        id: "EXAMPLE29",
         masterAgent: "NOLAWOLF",
       }),
     ).toBe(false);

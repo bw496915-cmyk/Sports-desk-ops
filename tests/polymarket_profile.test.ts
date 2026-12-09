@@ -8,7 +8,7 @@ import {
   summarizeActivity,
 } from "../lib/polymarket_profile.ts";
 
-const ADDRESS = "0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612";
+const ADDRESS = "0x0000000000000000000000000000000000000005";
 const EVENT_ADDRESS = `0x${"1".repeat(40)}`;
 
 function position(overrides: Record<string, unknown>): Record<string, unknown> {

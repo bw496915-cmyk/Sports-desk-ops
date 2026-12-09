@@ -39,7 +39,7 @@ function tickerRow(
 ): Record<string, unknown> {
   return {
     WagerNumber: 767463594,
-    AgentID: "SPEN",
+    AgentID: "EXOFFICE14",
     CustomerID: "BCC1413   ",
     Login: "BCC1413",
     WagerType: "P",
@@ -50,7 +50,7 @@ function tickerRow(
     VolumeAmount: 10700,
     ShortDesc: WIRE_SHORT_DESC,
     VIP: "0         ",
-    AgentLogin: "SPEN",
+    AgentLogin: "EXOFFICE14",
     ...overrides,
   };
 }
@@ -116,9 +116,9 @@ function bet(overrides: Partial<IncomingBetRecord> = {}): IncomingBetRecord {
     subSport: "Winner (2 way)",
     period: "Game",
     rotationNumber: null,
-    selection: "Lakers -110",
-    description: "Lakers -110",
-    shortDescription: "Lakers -110",
+    selection: "EXOFFICE15 -110",
+    description: "EXOFFICE15 -110",
+    shortDescription: "EXOFFICE15 -110",
     americanOdds: -110,
     impliedProb: 0.5238,
     line: null,
@@ -340,8 +340,8 @@ describe("widenTickerRow", () => {
     expect(record.ticketNumber).toBe("");
     expect(record.wagerNumber).toBe("767463594");
     expect(record.customerId).toBe("BCC1413");
-    expect(record.agentId).toBe("SPEN");
-    expect(record.agentLogin).toBe("SPEN");
+    expect(record.agentId).toBe("EXOFFICE14");
+    expect(record.agentLogin).toBe("EXOFFICE14");
     expect(record.agentLevel).toBeNull();
     expect(record.channel).toBe("GSLIVE");
     expect(record.wagerType).toBe("P");
@@ -456,7 +456,7 @@ describe("widenTickerRow", () => {
       tickerRow({
         WagerType: "M",
         ShortDesc:
-          "Basketball - Lakers vs Celtics / Game / Winner (2 way) / Lakers -110",
+          "Basketball - EXOFFICE15 vs Celtics / Game / Winner (2 way) / EXOFFICE15 -110",
       }),
       { observedAt: OBSERVED_AT },
     );
@@ -568,13 +568,13 @@ describe("widenPendingRow", () => {
   test("reads the agent level and multi-pick parlay", () => {
     const record = widenPendingRow(
       pendingRow({
-        agent: { key: "BIGDAD", id: "BIGDAD", level: 8, agentType: "A" },
+        agent: { key: "EXOFFICE2", id: "EXOFFICE2", level: 8, agentType: "A" },
         picks: 3,
       }),
       { observedAt: OBSERVED_AT },
     );
     if (record === null) throw new Error("expected the pending row to widen");
-    expect(record.agentId).toBe("BIGDAD");
+    expect(record.agentId).toBe("EXOFFICE2");
     expect(record.agentLevel).toBe(8);
     expect(record.wagerKind).toBe("parlay");
   });
@@ -1126,7 +1126,7 @@ describe("evaluateBetFlagRules record rules", () => {
       expected: true,
     },
     {
-      when: '{ field: description, op: contains, value: "LAKERS" }',
+      when: '{ field: description, op: contains, value: "EXOFFICE15" }',
       expected: true,
     },
     {
@@ -2147,7 +2147,7 @@ describe("v3 derived numeric fields", () => {
     const even = widenTickerRow(
       tickerRow({
         ShortDesc:
-          "Basketball - Lakers vs Celtics / Game / Winner (2 way) / Lakers +100",
+          "Basketball - EXOFFICE15 vs Celtics / Game / Winner (2 way) / EXOFFICE15 +100",
       }),
       { observedAt: OBSERVED_AT },
     );

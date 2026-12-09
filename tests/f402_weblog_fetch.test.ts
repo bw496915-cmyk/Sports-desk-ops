@@ -120,10 +120,10 @@ describe("f402 weblog fetch", () => {
       mode: "A",
       date: "2026-12-04",
       customerId: "WILDUR4810",
-      agentId: "BILLY666",
+      agentId: "EXMASTER1",
     });
-    expect(scoped.agentID).toBe("BILLY666");
-    expect(scoped.agentOwner).toBe("BILLY666");
+    expect(scoped.agentID).toBe("EXMASTER1");
+    expect(scoped.agentOwner).toBe("EXMASTER1");
 
     const explicit = buildWebLogFormFields({
       mode: "C",
