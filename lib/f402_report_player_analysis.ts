@@ -13,7 +13,7 @@
  *      `endDate` (`YYYY-MM-DD`, default `now`), `lineType` (default `1`),
  *      `operation: "getReportPlayerAnalysis"`, `RRO: 1`.
  *      `lineType` is not an "all line types" switch: `-1` returned 0 rows in both report types
- *      when probed 2026-11-28 (agent `BILLY666`, 2026-10-31..2026-11-14, two customers plus one
+ *      when probed 2026-11-28 (agent `EXMASTER1`, 2026-10-31..2026-11-14, two customers plus one
  *      book-wide summary call). In `reportType: 2`, `1` is the complete detail set: the exact
  *      union of `2` (`POINTS` rows) and `3` (`PRICE` rows). Treat that as a dated observation,
  *      not a contract — see ANALYSIS_LINE_TYPES below.
@@ -88,7 +88,7 @@ export const ANALYSIS_REPORT_TYPES = {
  * `customer-admin/analysis.html` `<select data-list="line-type">` (`2` = Points wagers, `3` = Price wagers).
  * For any customer in `[startDate, endDate]`, `pointsWagers.length + priceWagers.length === summary.TOTALBETS`.
  *
- * Observed 2026-11-28 (`reportType: 2`, agent `BILLY666`, 2026-10-31..2026-11-14): `lineType: 1`
+ * Observed 2026-11-28 (`reportType: 2`, agent `EXMASTER1`, 2026-10-31..2026-11-14): `lineType: 1`
  * returned the exact union of the `2` and `3` sets with an empty intersection (`TEX719` 13 = 12 + 1,
  * `J8005` 66 = 53 + 13), so `1` was the complete detail mode in that sample. Treat it as measured,
  * not contractual: reconcile `1` against `2 + 3` (or against `TOTALBETS`) where completeness matters.
@@ -306,7 +306,7 @@ export interface CustomerAnalysisRollup {
   /**
    * True when an account shows high `BETTERPRICELINES` with mild negative `PRICE` (`[-10, -1]`)
    * while `POINTS > 0` (losing to closing spreads) and `beatClosingPriceCount > beatClosingPointsCount * 2` —
-   * the signature of a reduced-juice VIP (`-105` / `-107` / `-108` vs standard `-110` closing line, e.g. `CUST002`, `GX195`),
+   * the signature of a reduced-juice VIP (`-105` / `-107` / `-108` vs standard `-110` closing line, e.g. `CUST002`, `EXAMPLE32`),
    * warned about in `app/ui/component/manager/module/analysis/modal-info.html`.
    */
   readonly likelyReducedJuiceArtifact: boolean;

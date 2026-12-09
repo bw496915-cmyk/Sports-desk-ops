@@ -6,8 +6,8 @@
  *
  * Usage:
  *   ./bin/dx bridge coverage [--book enriched_customers_full.json] [--json]
- *   ./bin/dx bridge value [--live] [--top 15] [--customer BGD101] [--json]
- *   ./bin/dx bridge match [--db scratch/cross-domain.sqlite] [--seed] [--customer BGD101] [--json]
+ *   ./bin/dx bridge value [--live] [--top 15] [--customer EXAMPLE6] [--json]
+ *   ./bin/dx bridge match [--db scratch/cross-domain.sqlite] [--seed] [--customer EXAMPLE6] [--json]
  *
  * Read-only. Live mode uses public Polymarket APIs only; no key and no customer PII leaves
  * the machine except the `0x` proxy wallet that is already public on-chain.

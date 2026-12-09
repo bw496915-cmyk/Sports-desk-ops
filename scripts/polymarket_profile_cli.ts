@@ -5,7 +5,7 @@
  *
  * Usage:
  *   ./bin/dx profile 0x26cf...c612
- *   ./bin/dx profile BGD101          # leaderboard username lookup
+ *   ./bin/dx profile EXAMPLE6          # leaderboard username lookup
  *   ./bin/dx profile 0x... --json
  */
 
