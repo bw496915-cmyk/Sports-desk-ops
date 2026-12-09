@@ -371,7 +371,7 @@ const feedProfiles = enrichedProfiles.map((profile) => {
     rosterAgent === undefined
       ? undefined
       : roster?.playerCountByAgent.get(normalizeRosterId(rosterAgent));
-  // The hierarchy capture is scoped to the weekly figure's agent (BILLY666),
+  // The hierarchy capture is scoped to the weekly figure's agent (EXMASTER1),
   // so every player in the projected roster is in that downline. GENERAL has no
   // parent/master field, so tree descent cannot be reconstructed here.
   const inWeeklyScope = rosterAgent !== undefined;

@@ -14,7 +14,7 @@
  *
  * Usage:
  *   bun run bridge3a:poll                       # one loop tick (agent from F402_AGENT_ID)
- *   bun run bridge3a:poll --agent BILLY666 --interval-ms 30000
+ *   bun run bridge3a:poll --agent EXMASTER1 --interval-ms 30000
  *   bun run bridge3a:poll --dry-run --from-body scratch/f402-captures/bet-ticker.json
  *   bun run bridge3a:poll --from-jsonl $HOME/4c-odds-intergration/probes/out13/f402-bets.jsonl --publish-baseline
  *

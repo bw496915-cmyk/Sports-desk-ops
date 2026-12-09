@@ -2079,7 +2079,7 @@ export function startServer(options?: ServerOptions) {
         pathname === "/graph.html" ||
         pathname === "/surveillance-graph"
       ) {
-        // docs/graph.html carries agent logins in its dataset (BILLY666, RF2003, BGD101 in the
+        // docs/graph.html carries agent logins in its dataset (EXMASTER1, RF2003, EXAMPLE6 in the
         // 640 KB payload), so it is customer-identifying, not a static page. Loopback keeps
         // working; any other peer needs the admin token, as /api/live-bets already does.
         const rejected = piiRejection(
@@ -2927,10 +2927,10 @@ export function startServer(options?: ServerOptions) {
       // guessing the selection it was run for.
       if (pathname === "/api/analysis/reports") {
         // `context` is the selection the report was run for, and its `agent` is a portal login
-        // (`BILLY666` in the stored artifact). That is the same identifier `/api/analysis` guards,
+        // (`EXMASTER1` in the stored artifact). That is the same identifier `/api/analysis` guards,
         // so this index is customer-identifying too: an unguarded read here disclosed the login
         // that the guarded arm protects. Measured before the fix: a non-loopback peer without a
-        // token got 200 with `BILLY666` while `/api/analysis` answered 503.
+        // token got 200 with `EXMASTER1` while `/api/analysis` answered 503.
         const rejected = piiRejection(
           req,
           server.requestIP(req)?.address,
@@ -3301,9 +3301,9 @@ export function startServer(options?: ServerOptions) {
       }
 
       if (pathname === "/api/analysis") {
-        // The stored report's rows are customer logins (EGGT3, GOLD22, … TDFIRE) and the
+        // The stored report's rows are customer logins (EGGT3, EXOFFICE12, … TDFIRE) and the
         // response carries them verbatim, so this is customer-identifying, not aggregate.
-        // Measured: GET /api/analysis?report=CP&agent=BILLY666&sport=Baseball&week=-1&activity=0
+        // Measured: GET /api/analysis?report=CP&agent=EXMASTER1&sport=Baseball&week=-1&activity=0
         // returned 8/8 known logins in 2,899 bytes with no credential. Same policy as /graph:
         // loopback keeps working, any other peer needs SPORTSDESK_ADMIN_TOKEN.
         const rejected = piiRejection(

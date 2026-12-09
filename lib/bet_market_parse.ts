@@ -4,7 +4,7 @@
  *
  * Both feeds describe a bet as a short string, but with different grammars:
  *  - ticker `ShortDesc`: a code line (`M.G320197818`) followed by a leg, or the compact
- *    `S.Basketball #525 Lakers -3½ -120 - For 1st Quarter` form (code, sport, `#rotation`, pick,
+ *    `S.Basketball #525 EXOFFICE15 -3½ -120 - For 1st Quarter` form (code, sport, `#rotation`, pick,
  *    `- For <period>`); `P.` rows may concatenate several legs with no separator.
  *  - pending `Report/Pending` rows carry a verbose `description`
  *    (`Football - A vs B / Game / Point spread / A -4.5 +146`) plus structured hints

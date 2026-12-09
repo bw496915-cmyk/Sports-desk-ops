@@ -74,7 +74,7 @@ const GSLIVE_CHURN_WINDOW = {
 } as const;
 
 export interface GsLiveUsersReportDeepLinkOptions {
-  readonly customerLogin: string; // e.g., "CHURN_003", "MJ102", "player_CHURN_003"
+  readonly customerLogin: string; // e.g., "CHURN_003", "EXAMPLE1", "player_CHURN_003"
   readonly bot?: boolean; // default: true (critical so bot/syndicate accounts are not hidden!)
   readonly eventId?: string; // default: ""
   readonly fromIsoUtc?: string; // default: start of a rolling 14-day desk window ending today
@@ -563,7 +563,7 @@ export interface GsLiveDualSurfaceDescriptor {
 }
 
 /**
- * Builds the complete Dual-Surface GSLive descriptor for any account (e.g., `CHURN_003`, `MJ102`, `BGD101`),
+ * Builds the complete Dual-Surface GSLive descriptor for any account (e.g., `CHURN_003`, `EXAMPLE1`, `EXAMPLE6`),
  * combining the 7-parameter `#/reports/users` deep links with the `#/events/bet-history` live sidecar URLs.
  * The 7-day / 14-day windows are rolling and end on `dateYmd` (desk timezone, today by default).
  * `windowDays` widens the per-player bet-history window (e.g. 7 for `from`=date-6 … `to`=date) and

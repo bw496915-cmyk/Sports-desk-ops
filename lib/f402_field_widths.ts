@@ -17,7 +17,7 @@
  *  - `CUSTOMER_ID_CANONICAL_WIDTH` = 11 — the spec's padded form for `updateByColumn`. Unconfirmed.
  *  - `LOG_WRITE_CUSTOMER_ID_WIDTH` = 10 — the runbook's note for `Log/write`. Contradicted on
  *    2026-11-01, when `Log/write`, `Log/writeDetail` and `vipListInsert` all sent the bare login
- *    (`customerID=BILLY666`). Kept at 10 because changing a probe's behaviour on the strength of a
+ *    (`customerID=EXMASTER1`). Kept at 10 because changing a probe's behaviour on the strength of a
  *    paste is not a refactor; the contradiction is recorded in `docs/evidence/capture-requests.md`.
  */
 

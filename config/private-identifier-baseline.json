@@ -208,9 +208,6 @@
     "lib/bet_flags.ts": {
       "office": 1
     },
-    "lib/bet_market_parse.ts": {
-      "office": 1
-    },
     "lib/bet_ticker_ip_tracker_bridge.ts": {
       "master": 2
     },
@@ -237,9 +234,6 @@
     "lib/f402_field_widths.test.ts": {
       "master": 2
     },
-    "lib/f402_field_widths.ts": {
-      "master": 1
-    },
     "lib/f402_get_info_player.test.ts": {
       "login": 7,
       "office": 5,
@@ -264,10 +258,6 @@
       "login": 1,
       "office": 1
     },
-    "lib/f402_report_player_analysis.ts": {
-      "login": 1,
-      "master": 2
-    },
     "lib/f402_weekly_figure_lite.test.ts": {
       "master": 8
     },
@@ -285,9 +275,6 @@
       "login": 1,
       "office": 3,
       "master": 1
-    },
-    "lib/gslive_manager_deeplink_sidecar.ts": {
-      "login": 3
     },
     "lib/identifier_scan.ts": {
       "office": 3,
@@ -335,9 +322,6 @@
       "office": 3
     },
     "lib/unified_team_registry_scoreboard.ts": {
-      "office": 1
-    },
-    "lib/wager_tick_producer.ts": {
       "office": 1
     },
     "lib/weight_tier_signal_enrichment.ts": {
@@ -398,30 +382,15 @@
       "office": 3,
       "master": 2
     },
-    "scripts/build_customer_profiles.ts": {
-      "master": 1
-    },
-    "scripts/capture/capture_all_live.ts": {
-      "master": 3
-    },
-    "scripts/capture/capture_bet_ticker.ts": {
-      "master": 1
-    },
     "scripts/capture/provenance_helpers.test.ts": {
       "office": 1,
       "master": 2
-    },
-    "scripts/customer_bridge_cli.ts": {
-      "login": 2
     },
     "scripts/customer_lookup.ts": {
       "login": 2,
       "office": 1
     },
     "scripts/deploy/deploy_to_vps.sh": {
-      "master": 1
-    },
-    "scripts/f402_bet_ticker_bridge3a.ts": {
       "master": 1
     },
     "scripts/f402_player_performance.ts": {
@@ -448,9 +417,6 @@
       "ipv4": 7,
       "wallet": 76
     },
-    "scripts/polymarket_profile_cli.ts": {
-      "login": 1
-    },
     "scripts/verify-gslive-tickets.ts": {
       "master": 2
     },
@@ -467,11 +433,6 @@
       "master": 12,
       "ipv4": 7,
       "wallet": 23
-    },
-    "services/sportsdesk_webview_server.ts": {
-      "login": 1,
-      "office": 1,
-      "master": 4
     },
     "tests/account_info.test.ts": {
       "master": 7

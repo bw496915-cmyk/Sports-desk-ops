@@ -182,7 +182,7 @@ function extractDescriptionLine(normalized: string): LineHundredths | null {
  *
  * Bare: `+3.5`, `-3.5`, `3.5`, `0`, `PK` (push), and totals written as
  * `Over 143.5` / `Under 143.5` (also `O`/`U`). Descriptions: the one line token
- * immediately before the price (`Texans -12.5 -110`, `O 112 -110`, `PK -110`,
+ * immediately before the price (`EXOFFICE13 -12.5 -110`, `O 112 -110`, `PK -110`,
  * `Over 0.5 -136`). CR/LF and HTML entities are normalised first. Returns `null` for a
  * moneyline/odds-only description, a parlay with two priced lines, a sub-hundredth
  * value, or an absent line.

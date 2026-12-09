@@ -13,7 +13,7 @@
  *
  * Usage:
  *   bun run capture:bet-ticker                       # agent from F402_AGENT_ID
- *   bun run capture:bet-ticker --agent BILLY666
+ *   bun run capture:bet-ticker --agent EXMASTER1
  *   bun run capture:bet-ticker --from-body scratch/f402-captures/bet-ticker-<ts>.json
  */
 

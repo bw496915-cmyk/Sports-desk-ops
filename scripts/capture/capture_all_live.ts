@@ -14,9 +14,9 @@
  * `scratch/f402-captures/` (gitignored); the health snapshot carries no body and no customer id.
  *
  * Usage:
- *   bun run capture:all --agent BILLY666 --customer H1716
- *   bun run capture:all --agent BILLY666 --customer H1716 --only Pending,getBetTicker
- *   bun run capture:all --agent BILLY666 --customer H1716 --dry-run
+ *   bun run capture:all --agent EXMASTER1 --customer H1716
+ *   bun run capture:all --agent EXMASTER1 --customer H1716 --only Pending,getBetTicker
+ *   bun run capture:all --agent EXMASTER1 --customer H1716 --dry-run
  */
 
 import { join, resolve } from "node:path";
