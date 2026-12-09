@@ -11,6 +11,7 @@ The table below is generated from the root `package.json` `bin`/`scripts` maps; 
 | :-- | :-- | :-- | :-- |
 | `bun x blob-formdata` | `bun run blob:formdata` | `bin/blob-formdata.ts` | Echo the fields of a multipart or urlencoded body. |
 | `bun x bun-surface` | `bun run bun:surface` | `bin/bun_surface.ts` | What this Bun build can actually do, and where its declarations disagree. |
+| `bun x desk-mcp` | `bun run desk-mcp:build` | `workers/desk-mcp/bin/desk-mcp.ts` | Manage the edge-native SportsDesk MCP Worker. |
 | `bun x desk-provenance` | `bun run desk:provenance` | `bin/desk-provenance.ts` | Self-contained desk provenance CLI: inspects the active Bun binary ('Bun.version', |
 | `bun x dx` | `bun run dx` | `bin/dx` | SportsDesk & Dotfiles Zero-Friction DX Runner (bin/dx) |
 | `bun x image-meta` | `bun run image:meta` | `bin/image-meta.ts` | Native 'Bun.file().image()' & 'Bun.Image' metadata, SHA-256, and LQIP inspector. |
@@ -34,7 +35,7 @@ The table below is generated from the root `package.json` `bin`/`scripts` maps; 
 | `bun x wrangler` | `bun run wrangler` | `bin/wrangler` | Official Wrangler CLI wrapper located in 'bin/wrangler' (linked into 'node_modules/.bin/wrangler' |
 | `bun x xml-parse` | `bun run xml:parse` | `bin/xml-parse.ts` | Parse an XML document and print the tree as JSON, or serialize it back to XML. |
 
-Run `bun run cli:bins` (or `./bin/dx scripts --bins [--json | --yaml]`) to inspect all 24 workspace CLI mappings and verify `node_modules/.bin/` symlink status.
+Run `bun run cli:bins` (or `./bin/dx scripts --bins [--json | --yaml]`) to inspect all 25 workspace CLI mappings and verify `node_modules/.bin/` symlink status.
 <!-- END GENERATED BUN X CATALOG -->
 
 Every bin above answers `-h` / `--help` with exit 0 (`tests/bun_x_cli_help.test.ts`
