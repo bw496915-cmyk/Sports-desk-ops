@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import ts from "typescript";
 import { AccountGraph } from "../lib/account_graph.ts";
 import type { PullProjection } from "../lib/f402_analyze_ingest.ts";
 import type { AccountCluster, AccountEdge } from "../lib/f402_analyze_link.ts";
 import { buildRings, type AccountRing } from "../lib/f402_analyze_rings.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -177,7 +179,7 @@ describe("buildRings direct clustering and summary contract", () => {
     ];
 
     const projection: PullProjection = {
-      inDir: "/tmp/example-projection",
+      inDir: join(tmpdir(), "example-projection"),
       accounts: [],
       ledger: [],
       weblog: [],
@@ -277,10 +279,11 @@ describe("buildRings direct clustering and summary contract", () => {
 
 describe("union-find single-source repo policy", () => {
   test("no tracked non-test file defines its own union-find outside lib/account_graph.ts", () => {
-    const proc = Bun.spawnSync(["git", "ls-files"], {
+    const proc = spawnSyncBounded(["git", "ls-files"], {
       cwd: REPO_ROOT,
       stdout: "pipe",
       stderr: "pipe",
+      timeout: 15_000,
     });
     expect(proc.exitCode).toBe(0);
     const tracked = new TextDecoder()
