@@ -160,10 +160,13 @@ export interface ManualAgentManifestV1 {
   writeId: string;
 }
 
+export type ManifestWriteStatus = "created" | "updated" | "unchanged";
+
 export interface PublishResult {
   chunkKey: string;
   chunkWriteStatus: "created" | "already-present";
   manifestKey: string;
+  manifestWriteStatus: ManifestWriteStatus;
   manifestETag: string;
   writeId: string;
   manifest: ManualAgentManifestV1;
@@ -673,6 +676,25 @@ async function withR2Retry<T>(
   );
 }
 
+function manifestMatchesArtifact(
+  value: unknown,
+  artifact: VerifiedPdfArtifact,
+): value is ManualAgentManifestV1 {
+  if (!isRecord(value)) return false;
+  return (
+    value.schemaVersion === 1 &&
+    value.kind === "f402-manual-agent" &&
+    value.sourceUrl === artifact.url &&
+    value.authMode === artifact.authMode &&
+    value.pdfVersion === artifact.pdfVersion &&
+    value.sha256 === artifact.sha256 &&
+    value.byteLength === artifact.byteLength &&
+    value.chunkKey === artifact.r2ChunkKey &&
+    typeof value.writeId === "string" &&
+    value.writeId.length > 0
+  );
+}
+
 export async function publishManualArtifactToR2(
   r2: ManualArtifactR2Client,
   artifact: VerifiedPdfArtifact,
@@ -732,6 +754,39 @@ export async function publishManualArtifactToR2(
     sleep,
   );
 
+  let strongCurrentETag: string | null = null;
+  let manifestWriteStatus: ManifestWriteStatus =
+    currentHead === null ? "created" : "updated";
+
+  if (currentHead !== null) {
+    strongCurrentETag = assertStrongETag(currentHead.etag, manifestKey);
+    const existingObject = await withR2Retry(
+      "R2 manifest read " + manifestKey,
+      () => r2.getObject(manifestKey),
+      sleep,
+    );
+    if (existingObject !== null) {
+      try {
+        const parsedExisting: unknown = JSON.parse(
+          new TextDecoder().decode(existingObject.body),
+        );
+        if (manifestMatchesArtifact(parsedExisting, artifact)) {
+          return {
+            chunkKey: artifact.r2ChunkKey,
+            chunkWriteStatus,
+            manifestKey,
+            manifestWriteStatus: "unchanged",
+            manifestETag: strongCurrentETag,
+            writeId: parsedExisting.writeId,
+            manifest: parsedExisting,
+          };
+        }
+      } catch {
+        // Invalid existing manifest is replaced through the strong-ETag CAS below.
+      }
+    }
+  }
+
   const manifest: ManualAgentManifestV1 = {
     schemaVersion: 1,
     kind: "f402-manual-agent",
@@ -755,13 +810,12 @@ export async function publishManualArtifactToR2(
     putResult = await withR2Retry(
       "R2 manifest CAS PUT " + manifestKey,
       () => {
-        if (currentHead !== null) {
-          const strong = assertStrongETag(currentHead.etag, manifestKey);
+        if (strongCurrentETag !== null) {
           return r2.putObject({
             key: manifestKey,
             body: manifestJson,
             contentType: "application/json",
-            ifMatch: strong,
+            ifMatch: strongCurrentETag,
             metadata: { sha256: artifact.sha256, "write-id": writeId },
           });
         }
@@ -822,6 +876,7 @@ export async function publishManualArtifactToR2(
     chunkKey: artifact.r2ChunkKey,
     chunkWriteStatus,
     manifestKey,
+    manifestWriteStatus,
     manifestETag: putResult.etag,
     writeId,
     manifest,
@@ -977,7 +1032,10 @@ export async function runManualPdfCli(
           manifest = parsed;
           manifestMatches =
             parsed.schemaVersion === 1 &&
+            parsed.kind === "f402-manual-agent" &&
+            parsed.pdfVersion === artifact.pdfVersion &&
             parsed.sha256 === artifact.sha256 &&
+            parsed.byteLength === artifact.byteLength &&
             parsed.chunkKey === artifact.r2ChunkKey;
         }
       } catch {

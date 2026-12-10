@@ -343,6 +343,7 @@ describe("fetch_manual_agent_pdf", () => {
       sleep: noopSleep,
     });
     expect(result.chunkWriteStatus).toBe("created");
+    expect(result.manifestWriteStatus).toBe("created");
     expect(result.manifestETag).toBe('"etag-2"');
     expect(result.manifest.upstreamETag).toBe('"cf-1"');
     expect(fake.writeTypes).toContain("application/pdf");
@@ -390,6 +391,12 @@ describe("fetch_manual_agent_pdf", () => {
     );
     fake.weakManifestETag = false;
 
+    // Force a real CAS attempt: the live manifest must no longer match the artifact.
+    await fake.writeWithMetadata(
+      MANIFEST_KEY,
+      JSON.stringify({ schemaVersion: 1, sha256: "stale", writeId: "stale" }),
+      { type: "application/json" },
+    );
     fake.casConflict = true;
     await expectCode(
       publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
@@ -409,6 +416,35 @@ describe("fetch_manual_agent_pdf", () => {
       sleep: noopSleep,
     });
     expect(retried.manifest.sha256).toBe(hash);
+  });
+
+  test("second publish is a verified manifest no-op", async () => {
+    const pdf = buildValidPdfBytes("idempotent");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    const first = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      sleep: noopSleep,
+    });
+    const second = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      sleep: noopSleep,
+    });
+
+    expect(first.manifestWriteStatus).toBe("created");
+    expect(second.chunkWriteStatus).toBe("already-present");
+    expect(second.manifestWriteStatus).toBe("unchanged");
+    expect(second.manifestETag).toBe(first.manifestETag);
+    expect(second.writeId).toBe(first.writeId);
+    expect(fake.objects.size).toBe(2);
   });
 
   test("CLI dry-run and --sync-r2 use injected fetch hash and fake R2", async () => {
