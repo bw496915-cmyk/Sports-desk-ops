@@ -279,7 +279,7 @@ export const CLI_HELP = [
   "  --expected-sha256 <hex>  Override the pinned SHA-256",
   "  --no-sha-pin             Disable the SHA-256 pin",
   "  --max-bytes <n>          PDF byte ceiling (default 10 MiB)",
-  "  --public                 With --verify: also read chunk/manifest via the public R2 URL",
+  "  --public                 With --verify: read via R2_PUBLIC_URL custom domain; r2.dev is intentionally disabled (SEC-2a)",
   "",
   "Credentials resolve from R2_* env vars first, then Bun.secrets Keychain.",
 ].join("\n");
@@ -1536,7 +1536,7 @@ export async function runManualPdfCli(
       if (publicResult?.access === "public_access_disabled") {
         throw new ManualPdfError(
           "PUBLIC_ACCESS_DISABLED",
-          "Public R2 access is disabled: all keys returned 401. Enable the bucket r2.dev public access or configure a public custom domain; Cloudflare Access headers do not fix this.",
+          "Public R2 access is disabled: all keys returned 401. This is expected for the private sportsdesk-ops-reports bucket (SEC-2a); r2.dev is intentionally off. Use authenticated S3 verification, or set R2_PUBLIC_URL to a public custom domain behind WAF/Access.",
           { publicBase: publicResult.publicBase, public: publicResult },
         );
       }

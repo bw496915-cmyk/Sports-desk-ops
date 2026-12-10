@@ -64,13 +64,15 @@ _Expected response:_
 
 ## 3. Cloudflare R2 Object Storage Integration
 
-### 3.1. Public R2 Direct Access Gateway (`r2.dev`)
+### 3.1. Public R2 Direct Access Gateway (`r2.dev`) — RETIRED
 
-Your bucket has public bucket access enabled via the `r2.dev` subdomain:
+> **2026-12-10:** this bucket's managed `r2.dev` domain is disabled (`publicUrlEnabled=false`). Every key returns a bucket-level `401`. The newer `sportsdesk-aot` repo records the private posture as `SEC-2a`; do not re-enable it without an explicit security decision. Use authenticated S3, presigned URLs, or a custom domain behind WAF/Access.
+
+The historical public gateway was:
 
 - **Base Public URL:** `https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev`
 
-Any file uploaded to the bucket is instantly accessible via direct HTTPS:
+The URLs below are historical and currently return `401`:
 
 - **Report Bundle Manifest:** `https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev/reports/<TIMESTAMP>/MANIFEST.md`
 - **Intra-Day Snipers (24h):** `https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev/reports/<TIMESTAMP>/01_winners_24h.txt`
