@@ -586,6 +586,52 @@ describe("fetch_manual_agent_pdf", () => {
     expect(await signer.verify?.(goodPayload, "bad")).toBe(false);
   });
 
+  test("signing key rotation creates a new generation without overwriting the old one", async () => {
+    const pdf = buildValidPdfBytes("rotation");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const signerA = createHmacManifestSigner(
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "key-a",
+    );
+    const signerB = createHmacManifestSigner(
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "key-b",
+    );
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    const first = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "11111111111111111111111111111111",
+      signer: signerA,
+      sleep: noopSleep,
+    });
+    const second = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "22222222222222222222222222222222",
+      signer: signerB,
+      sleep: noopSleep,
+    });
+    const third = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "33333333333333333333333333333333",
+      signer: signerB,
+      sleep: noopSleep,
+    });
+
+    expect(first.generationKey).toContain(".key-a.json");
+    expect(second.generationKey).toContain(".key-b.json");
+    expect(second.manifestWriteStatus).toBe("updated");
+    expect(second.manifest.signature?.keyId).toBe("key-b");
+    expect(third.manifestWriteStatus).toBe("unchanged");
+    expect(fake.objects.has(first.generationKey)).toBe(true);
+    expect(fake.objects.has(second.generationKey)).toBe(true);
+    expect(fake.objects.size).toBe(4);
+  });
+
   test("--verify --public reads chunk, generation, and manifest from public base", async () => {
     const pdf = buildValidPdfBytes("public");
     const hash = sha256Hex(pdf);

@@ -13,8 +13,15 @@ export const ALLOWED_ORIGIN = "https://fantasy402.com";
 export const MANIFEST_KEY = "manifests/f402-manual-agent/latest";
 export const MANIFEST_GENERATIONS_PREFIX = "generations/f402-manual-agent/";
 
-export function manifestGenerationKey(sha256: string): string {
-  return MANIFEST_GENERATIONS_PREFIX + sha256 + ".json";
+export function manifestGenerationKey(
+  sha256: string,
+  signingKeyId?: string,
+): string {
+  const suffix =
+    signingKeyId === undefined
+      ? ""
+      : "." + signingKeyId.replace(/[^A-Za-z0-9._-]/g, "-");
+  return MANIFEST_GENERATIONS_PREFIX + sha256 + suffix + ".json";
 }
 export const DEFAULT_MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const PINNED_MANUAL_SHA256 =
@@ -891,7 +898,7 @@ export async function publishManualArtifactToR2(
   const writeId = options.writeId ?? randomWriteId();
   const sleep = options.sleep ?? defaultSleep;
   const signer = options.signer;
-  const generationKey = manifestGenerationKey(artifact.sha256);
+  const generationKey = manifestGenerationKey(artifact.sha256, signer?.keyId);
   let chunkWriteStatus: "created" | "already-present" = "created";
 
   try {
@@ -1366,10 +1373,9 @@ export async function runManualPdfCli(
   const r2 = adaptR2S3Client(rawR2Client);
 
   if (cli.mode === "verify") {
-    const generationKey = manifestGenerationKey(artifact.sha256);
+    let generationKey = manifestGenerationKey(artifact.sha256, signer?.keyId);
     const chunk = await r2.getObject(artifact.r2ChunkKey);
     const manifestObject = await r2.getObject(MANIFEST_KEY);
-    const generationObject = await r2.getObject(generationKey);
     const chunkMatches =
       chunk !== null &&
       chunk.body.byteLength === artifact.byteLength &&
@@ -1381,6 +1387,13 @@ export async function runManualPdfCli(
         const parsed: unknown = JSON.parse(
           new TextDecoder().decode(manifestObject.body),
         );
+        if (
+          isRecord(parsed) &&
+          typeof parsed.generationKey === "string" &&
+          parsed.generationKey.startsWith(MANIFEST_GENERATIONS_PREFIX)
+        ) {
+          generationKey = parsed.generationKey;
+        }
         if (manifestIdentityMatches(parsed, artifact, generationKey)) {
           manifest = parsed;
           manifestMatches = await manifestSignatureValid(parsed, signer);
@@ -1389,6 +1402,7 @@ export async function runManualPdfCli(
         manifest = null;
       }
     }
+    const generationObject = await r2.getObject(generationKey);
     let generationMatches = false;
     if (generationObject !== null) {
       try {
