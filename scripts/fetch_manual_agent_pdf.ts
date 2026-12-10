@@ -11,6 +11,11 @@ import { R2S3Client, R2PreconditionFailedError } from "../lib/r2_s3_client";
 export const MANUAL_URL = "https://fantasy402.com/doc/manual-agent.pdf";
 export const ALLOWED_ORIGIN = "https://fantasy402.com";
 export const MANIFEST_KEY = "manifests/f402-manual-agent/latest";
+export const MANIFEST_GENERATIONS_PREFIX = "generations/f402-manual-agent/";
+
+export function manifestGenerationKey(sha256: string): string {
+  return MANIFEST_GENERATIONS_PREFIX + sha256 + ".json";
+}
 export const DEFAULT_MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const PINNED_MANUAL_SHA256 =
   "ea5b759243704250271803219d420f3c8a06409e60ea01112027f8bb0c019ed6";
@@ -114,6 +119,7 @@ export interface R2S3FileLike {
 
 export interface R2S3ClientLike {
   readonly bucket?: string;
+  readonly publicBase?: string;
   headEtag(key: string): Promise<string | null>;
   writeWithMetadata(
     key: string,
@@ -143,6 +149,18 @@ export interface VerifiedPdfArtifact {
   bytes: Uint8Array;
 }
 
+export interface ManifestSignature {
+  algorithm: "hmac-sha256";
+  keyId: string;
+  value: string;
+}
+
+export interface ManifestSigner {
+  keyId: string;
+  sign(payload: Uint8Array): Promise<string> | string;
+  verify?(payload: Uint8Array, signature: string): Promise<boolean> | boolean;
+}
+
 export interface ManualAgentManifestV1 {
   schemaVersion: 1;
   kind: "f402-manual-agent";
@@ -153,11 +171,29 @@ export interface ManualAgentManifestV1 {
   sha256: string;
   byteLength: number;
   chunkKey: string;
+  generationKey: string;
   upstreamETag: string | null;
   upstreamCacheControl: string | null;
   bunVersion: string;
   bunRevision: string;
   writeId: string;
+  signature?: ManifestSignature;
+}
+
+export interface GenerationResult {
+  generationKey: string;
+  generationWriteStatus: "created" | "already-present";
+}
+
+export interface PublicVerifyResult {
+  publicBase: string;
+  chunkStatus: number | null;
+  manifestStatus: number | null;
+  generationStatus: number | null;
+  chunkMatches: boolean;
+  manifestMatches: boolean;
+  generationMatches: boolean;
+  ok: boolean;
 }
 
 export type ManifestWriteStatus = "created" | "updated" | "unchanged";
@@ -169,6 +205,8 @@ export interface PublishResult {
   manifestWriteStatus: ManifestWriteStatus;
   manifestETag: string;
   writeId: string;
+  generationKey: string;
+  generationWriteStatus: GenerationResult["generationWriteStatus"];
   manifest: ManualAgentManifestV1;
 }
 
@@ -186,13 +224,22 @@ export interface PublishManualOptions {
   now?: () => Date;
   writeId?: string;
   sleep?: (ms: number) => Promise<void>;
+  signer?: ManifestSigner;
 }
 
 export interface CliRunDeps {
   fetchOptions?: FetchManualOptions;
   publishOptions?: PublishManualOptions;
   createR2Client?: () => R2S3ClientLike | Promise<R2S3ClientLike>;
+  publicBase?: string;
+  fetchPublic?: typeof fetch;
   writeStdout?: (text: string) => void;
+}
+
+export interface PublicVerifyOptions {
+  publicBase: string;
+  fetchPublic?: typeof fetch;
+  signer?: ManifestSigner;
 }
 
 export type CliMode = "dry-run" | "sync-r2" | "preflight" | "verify" | "help";
@@ -203,14 +250,15 @@ export const CLI_HELP = [
   "Modes:",
   "  --dry-run       Fetch and validate the PDF; print its fingerprint (default)",
   "  --preflight     Resolve R2 credentials and reported bucket; read manifest ETag; no PDF fetch, no writes",
-  "  --verify        Fetch the PDF, then compare the remote chunk and manifest; no writes",
-  "  --sync-r2       Fetch, verify, and publish chunk + manifest via CAS",
+  "  --verify        Fetch the PDF, then compare the remote chunk, generation, and manifest; no writes",
+  "  --sync-r2       Fetch, verify, and publish chunk + generation + manifest via CAS",
   "  --help, -h      Print this help",
   "",
   "Flags:",
   "  --expected-sha256 <hex>  Override the pinned SHA-256",
   "  --no-sha-pin             Disable the SHA-256 pin",
   "  --max-bytes <n>          PDF byte ceiling (default 10 MiB)",
+  "  --public                 With --verify: also read chunk/manifest via the public R2 URL",
   "",
   "Credentials resolve from R2_* env vars first, then Bun.secrets Keychain.",
 ].join("\n");
@@ -676,9 +724,10 @@ async function withR2Retry<T>(
   );
 }
 
-function manifestMatchesArtifact(
+function manifestIdentityMatches(
   value: unknown,
   artifact: VerifiedPdfArtifact,
+  generationKey: string,
 ): value is ManualAgentManifestV1 {
   if (!isRecord(value)) return false;
   return (
@@ -690,9 +739,110 @@ function manifestMatchesArtifact(
     value.sha256 === artifact.sha256 &&
     value.byteLength === artifact.byteLength &&
     value.chunkKey === artifact.r2ChunkKey &&
+    value.generationKey === generationKey &&
     typeof value.writeId === "string" &&
     value.writeId.length > 0
   );
+}
+
+function manifestPayloadWithoutSignature(
+  manifest: ManualAgentManifestV1,
+): Uint8Array {
+  const { signature: _signature, ...unsigned } = manifest;
+  return new TextEncoder().encode(JSON.stringify(unsigned));
+}
+
+async function signManifest(
+  manifest: ManualAgentManifestV1,
+  signer: ManifestSigner | undefined,
+): Promise<ManualAgentManifestV1> {
+  if (signer === undefined) return manifest;
+  const value = await signer.sign(manifestPayloadWithoutSignature(manifest));
+  return {
+    ...manifest,
+    signature: { algorithm: "hmac-sha256", keyId: signer.keyId, value },
+  };
+}
+
+async function manifestSignatureValid(
+  manifest: ManualAgentManifestV1,
+  signer: ManifestSigner | undefined,
+): Promise<boolean> {
+  if (signer === undefined) return true;
+  if (manifest.signature === undefined) return false;
+  if (signer.verify === undefined) return false;
+  if (
+    manifest.signature.algorithm !== "hmac-sha256" ||
+    manifest.signature.keyId !== signer.keyId
+  ) {
+    return false;
+  }
+  return await signer.verify(
+    manifestPayloadWithoutSignature(manifest),
+    manifest.signature.value,
+  );
+}
+
+async function ensureGenerationObject(
+  r2: ManualArtifactR2Client,
+  artifact: VerifiedPdfArtifact,
+  manifest: ManualAgentManifestV1,
+  generationKey: string,
+  signer: ManifestSigner | undefined,
+  sleep: (ms: number) => Promise<void>,
+): Promise<GenerationResult["generationWriteStatus"]> {
+  let status: GenerationResult["generationWriteStatus"] = "created";
+  try {
+    await withR2Retry(
+      "R2 generation PUT " + generationKey,
+      () =>
+        r2.putObject({
+          key: generationKey,
+          body: JSON.stringify(manifest, null, 2),
+          contentType: "application/json",
+          ifNoneMatch: "*",
+          metadata: { sha256: artifact.sha256, "write-id": manifest.writeId },
+        }),
+      sleep,
+    );
+  } catch (err) {
+    if (err instanceof R2PreconditionFailedError) status = "already-present";
+    else throw err;
+  }
+
+  const readback = await withR2Retry(
+    "R2 generation readback " + generationKey,
+    () => r2.getObject(generationKey),
+    sleep,
+  );
+  if (readback === null) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_MISSING",
+      "Generation readback returned null for " + generationKey,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(readback.body));
+  } catch {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Generation readback invalid JSON at " + generationKey,
+    );
+  }
+  if (!manifestIdentityMatches(parsed, artifact, generationKey)) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Generation readback verification failed at " + generationKey,
+    );
+  }
+  if (!(await manifestSignatureValid(parsed, signer))) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Generation signature verification failed at " + generationKey,
+    );
+  }
+  return status;
 }
 
 export async function publishManualArtifactToR2(
@@ -704,6 +854,8 @@ export async function publishManualArtifactToR2(
   const now = options.now ?? (() => new Date());
   const writeId = options.writeId ?? randomWriteId();
   const sleep = options.sleep ?? defaultSleep;
+  const signer = options.signer;
+  const generationKey = manifestGenerationKey(artifact.sha256);
   let chunkWriteStatus: "created" | "already-present" = "created";
 
   try {
@@ -748,6 +900,33 @@ export async function publishManualArtifactToR2(
     );
   }
 
+  const unsignedManifest: ManualAgentManifestV1 = {
+    schemaVersion: 1,
+    kind: "f402-manual-agent",
+    generatedAt: now().toISOString(),
+    sourceUrl: artifact.url,
+    authMode: artifact.authMode,
+    pdfVersion: artifact.pdfVersion,
+    sha256: artifact.sha256,
+    byteLength: artifact.byteLength,
+    chunkKey: artifact.r2ChunkKey,
+    generationKey,
+    upstreamETag: artifact.upstreamETag,
+    upstreamCacheControl: artifact.upstreamCacheControl,
+    bunVersion: Bun.version,
+    bunRevision: Bun.revision,
+    writeId,
+  };
+  const manifest = await signManifest(unsignedManifest, signer);
+  const generationWriteStatus = await ensureGenerationObject(
+    r2,
+    artifact,
+    manifest,
+    generationKey,
+    signer,
+    sleep,
+  );
+
   const currentHead = await withR2Retry(
     "R2 manifest HEAD " + manifestKey,
     () => r2.headObject(manifestKey),
@@ -770,7 +949,10 @@ export async function publishManualArtifactToR2(
         const parsedExisting: unknown = JSON.parse(
           new TextDecoder().decode(existingObject.body),
         );
-        if (manifestMatchesArtifact(parsedExisting, artifact)) {
+        if (
+          manifestIdentityMatches(parsedExisting, artifact, generationKey) &&
+          (await manifestSignatureValid(parsedExisting, signer))
+        ) {
           return {
             chunkKey: artifact.r2ChunkKey,
             chunkWriteStatus,
@@ -778,6 +960,8 @@ export async function publishManualArtifactToR2(
             manifestWriteStatus: "unchanged",
             manifestETag: strongCurrentETag,
             writeId: parsedExisting.writeId,
+            generationKey,
+            generationWriteStatus,
             manifest: parsedExisting,
           };
         }
@@ -787,24 +971,7 @@ export async function publishManualArtifactToR2(
     }
   }
 
-  const manifest: ManualAgentManifestV1 = {
-    schemaVersion: 1,
-    kind: "f402-manual-agent",
-    generatedAt: now().toISOString(),
-    sourceUrl: artifact.url,
-    authMode: artifact.authMode,
-    pdfVersion: artifact.pdfVersion,
-    sha256: artifact.sha256,
-    byteLength: artifact.byteLength,
-    chunkKey: artifact.r2ChunkKey,
-    upstreamETag: artifact.upstreamETag,
-    upstreamCacheControl: artifact.upstreamCacheControl,
-    bunVersion: Bun.version,
-    bunRevision: Bun.revision,
-    writeId,
-  };
   const manifestJson = JSON.stringify(manifest, null, 2);
-
   let putResult: ManualR2PutResult;
   try {
     putResult = await withR2Retry(
@@ -860,15 +1027,16 @@ export async function publishManualArtifactToR2(
       "Manifest readback invalid JSON",
     );
   }
-  if (
-    !isRecord(parsed) ||
-    parsed.schemaVersion !== 1 ||
-    parsed.sha256 !== artifact.sha256 ||
-    parsed.writeId !== writeId
-  ) {
+  if (!manifestIdentityMatches(parsed, artifact, generationKey)) {
     throw new ManualPdfError(
       "MANIFEST_READBACK_INVALID",
       "Manifest readback verification failed",
+    );
+  }
+  if (!(await manifestSignatureValid(parsed, signer))) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Manifest signature verification failed",
     );
   }
 
@@ -879,7 +1047,118 @@ export async function publishManualArtifactToR2(
     manifestWriteStatus,
     manifestETag: putResult.etag,
     writeId,
-    manifest,
+    generationKey,
+    generationWriteStatus,
+    manifest: parsed,
+  };
+}
+
+export async function verifyPublicArtifacts(
+  artifact: VerifiedPdfArtifact,
+  options: PublicVerifyOptions,
+): Promise<PublicVerifyResult> {
+  const publicBase = options.publicBase.replace(/\/+$/, "");
+  const fetchPublic = options.fetchPublic ?? fetch;
+  const signer = options.signer;
+  const readKey = async (
+    key: string,
+  ): Promise<{ bytes: Uint8Array | null; status: number | null }> => {
+    try {
+      const res = await fetchPublic(publicBase + "/" + key, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok) return { bytes: null, status: res.status };
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return {
+        bytes: bytes.byteLength <= DEFAULT_MAX_PDF_BYTES ? bytes : null,
+        status: res.status,
+      };
+    } catch {
+      return { bytes: null, status: null };
+    }
+  };
+
+  const chunkRead = await readKey(artifact.r2ChunkKey);
+  const chunkBytes = chunkRead.bytes;
+  const chunkMatches =
+    chunkBytes !== null &&
+    chunkBytes.byteLength === artifact.byteLength &&
+    sha256Hex(chunkBytes) === artifact.sha256;
+
+  const manifestRead = await readKey(MANIFEST_KEY);
+  const manifestBytes = manifestRead.bytes;
+  let generationKey = manifestGenerationKey(artifact.sha256);
+  let manifestMatches = false;
+  if (manifestBytes !== null) {
+    try {
+      const parsed: unknown = JSON.parse(
+        new TextDecoder().decode(manifestBytes),
+      );
+      if (isRecord(parsed) && typeof parsed.generationKey === "string") {
+        generationKey = parsed.generationKey;
+      }
+      manifestMatches =
+        manifestIdentityMatches(parsed, artifact, generationKey) &&
+        (await manifestSignatureValid(parsed, signer));
+    } catch {
+      manifestMatches = false;
+    }
+  }
+
+  const generationRead = await readKey(generationKey);
+  const generationBytes = generationRead.bytes;
+  let generationMatches = false;
+  if (generationBytes !== null) {
+    try {
+      const parsed: unknown = JSON.parse(
+        new TextDecoder().decode(generationBytes),
+      );
+      generationMatches =
+        manifestIdentityMatches(parsed, artifact, generationKey) &&
+        (await manifestSignatureValid(parsed, signer));
+    } catch {
+      generationMatches = false;
+    }
+  }
+
+  return {
+    publicBase,
+    chunkStatus: chunkRead.status,
+    manifestStatus: manifestRead.status,
+    generationStatus: generationRead.status,
+    chunkMatches,
+    manifestMatches,
+    generationMatches,
+    ok: chunkMatches && manifestMatches && generationMatches,
+  };
+}
+
+export function createHmacManifestSigner(
+  secret: string,
+  keyId = "env-hmac",
+): ManifestSigner {
+  if (secret.length < 16) {
+    throw new ManualPdfError(
+      "CLI_USAGE_ERROR",
+      "Manifest signing key must be at least 16 characters",
+    );
+  }
+  const compute = (payload: Uint8Array): string =>
+    new Bun.CryptoHasher("sha256", secret).update(payload).digest("base64");
+  return {
+    keyId,
+    sign: (payload) => compute(payload),
+    verify: (payload, signature) => {
+      const expected = compute(payload);
+      if (expected.length !== signature.length) return false;
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) {
+        diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
+      }
+      return diff === 0;
+    },
   };
 }
 
@@ -887,11 +1166,13 @@ export function parseCliArgs(argv: readonly string[]): {
   mode: CliMode;
   expectedSha256: string | null | undefined;
   maxBytes: number | undefined;
+  publicVerify: boolean;
 } {
   let mode: CliMode = "dry-run";
   let explicitMode: Exclude<CliMode, "dry-run"> | null = null;
   let expectedSha256: string | null | undefined;
   let maxBytes: number | undefined;
+  let publicVerify = false;
   const selectMode = (next: Exclude<CliMode, "dry-run">): void => {
     if (explicitMode !== null && explicitMode !== next) {
       throw new ManualPdfError(
@@ -927,6 +1208,8 @@ export function parseCliArgs(argv: readonly string[]): {
         );
       }
       expectedSha256 = next.toLowerCase();
+    } else if (arg === "--public") {
+      publicVerify = true;
     } else if (arg === "--max-bytes") {
       const next = Number(argv[++i]);
       if (!Number.isInteger(next) || next <= 0) {
@@ -940,7 +1223,12 @@ export function parseCliArgs(argv: readonly string[]): {
       throw new ManualPdfError("CLI_USAGE_ERROR", "Unknown flag: " + arg);
     }
   }
-  return { mode, expectedSha256, maxBytes };
+  const resolvedMode: CliMode =
+    (explicitMode as Exclude<CliMode, "dry-run"> | null) ?? "dry-run";
+  if (publicVerify && resolvedMode !== "verify") {
+    throw new ManualPdfError("CLI_USAGE_ERROR", "--public requires --verify");
+  }
+  return { mode: resolvedMode, expectedSha256, maxBytes, publicVerify };
 }
 
 async function resolveR2Client(
@@ -1015,34 +1303,67 @@ export async function runManualPdfCli(
   const r2 = adaptR2S3Client(rawR2Client);
 
   if (cli.mode === "verify") {
+    const signer = deps.publishOptions?.signer;
+    const generationKey = manifestGenerationKey(artifact.sha256);
     const chunk = await r2.getObject(artifact.r2ChunkKey);
     const manifestObject = await r2.getObject(MANIFEST_KEY);
+    const generationObject = await r2.getObject(generationKey);
     const chunkMatches =
       chunk !== null &&
       chunk.body.byteLength === artifact.byteLength &&
       sha256Hex(chunk.body) === artifact.sha256;
-    let manifest: Record<string, unknown> | null = null;
+    let manifest: ManualAgentManifestV1 | null = null;
     let manifestMatches = false;
     if (manifestObject !== null) {
       try {
         const parsed: unknown = JSON.parse(
           new TextDecoder().decode(manifestObject.body),
         );
-        if (isRecord(parsed)) {
+        if (manifestIdentityMatches(parsed, artifact, generationKey)) {
           manifest = parsed;
-          manifestMatches =
-            parsed.schemaVersion === 1 &&
-            parsed.kind === "f402-manual-agent" &&
-            parsed.pdfVersion === artifact.pdfVersion &&
-            parsed.sha256 === artifact.sha256 &&
-            parsed.byteLength === artifact.byteLength &&
-            parsed.chunkKey === artifact.r2ChunkKey;
+          manifestMatches = await manifestSignatureValid(parsed, signer);
         }
       } catch {
         manifest = null;
       }
     }
-    const ok = chunkMatches && manifestMatches;
+    let generationMatches = false;
+    if (generationObject !== null) {
+      try {
+        const parsed: unknown = JSON.parse(
+          new TextDecoder().decode(generationObject.body),
+        );
+        generationMatches =
+          manifestIdentityMatches(parsed, artifact, generationKey) &&
+          (await manifestSignatureValid(parsed, signer));
+      } catch {
+        generationMatches = false;
+      }
+    }
+
+    let publicResult: PublicVerifyResult | null = null;
+    if (cli.publicVerify) {
+      const publicBase = deps.publicBase ?? rawR2Client.publicBase;
+      if (publicBase === undefined || publicBase.length === 0) {
+        throw new ManualPdfError(
+          "CLI_USAGE_ERROR",
+          "--public requires R2_PUBLIC_URL or a client publicBase",
+        );
+      }
+      publicResult = await verifyPublicArtifacts(artifact, {
+        publicBase,
+        ...(deps.fetchPublic === undefined
+          ? {}
+          : { fetchPublic: deps.fetchPublic }),
+        ...(signer === undefined ? {} : { signer }),
+      });
+    }
+
+    const ok =
+      chunkMatches &&
+      manifestMatches &&
+      generationMatches &&
+      (publicResult === null || publicResult.ok);
     writeStdout(
       JSON.stringify(
         {
@@ -1055,9 +1376,11 @@ export async function runManualPdfCli(
             chunkMatches,
             manifestKey: MANIFEST_KEY,
             manifestMatches,
-            manifestSha256:
-              manifest !== null ? (manifest.sha256 ?? null) : null,
+            manifestSha256: manifest !== null ? manifest.sha256 : null,
+            generationKey,
+            generationMatches,
           },
+          ...(publicResult === null ? {} : { public: publicResult }),
           writes: 0,
         },
         null,

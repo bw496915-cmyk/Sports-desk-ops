@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { R2PreconditionFailedError } from "../lib/r2_s3_client.ts";
 import {
   adaptR2S3Client,
+  createHmacManifestSigner,
   fetchVerifiedManualPdf,
   MANUAL_URL,
   MANIFEST_KEY,
@@ -93,6 +94,8 @@ interface StoredObject {
 
 class FakeR2 implements R2S3ClientLike {
   readonly objects = new Map<string, StoredObject>();
+  readonly bucket = "sportsdesk-ops-reports";
+  readonly publicBase = "https://pub.test";
   private seq = 1;
   weakManifestETag = false;
   casConflict = false;
@@ -344,7 +347,9 @@ describe("fetch_manual_agent_pdf", () => {
     });
     expect(result.chunkWriteStatus).toBe("created");
     expect(result.manifestWriteStatus).toBe("created");
-    expect(result.manifestETag).toBe('"etag-2"');
+    expect(result.manifestETag).toBe('"etag-3"');
+    expect(result.manifest.generationKey).toContain(hash);
+    expect(result.generationWriteStatus).toBe("created");
     expect(result.manifest.upstreamETag).toBe('"cf-1"');
     expect(fake.writeTypes).toContain("application/pdf");
     expect(fake.objects.get("chunks/" + hash + ".bin")?.type).toBe(
@@ -444,7 +449,8 @@ describe("fetch_manual_agent_pdf", () => {
     expect(second.manifestWriteStatus).toBe("unchanged");
     expect(second.manifestETag).toBe(first.manifestETag);
     expect(second.writeId).toBe(first.writeId);
-    expect(fake.objects.size).toBe(2);
+    expect(second.generationWriteStatus).toBe("already-present");
+    expect(fake.objects.size).toBe(3);
   });
 
   test("CLI dry-run and --sync-r2 use injected fetch hash and fake R2", async () => {
@@ -535,10 +541,99 @@ describe("fetch_manual_agent_pdf", () => {
     expect(fetches).toBe(2);
   });
 
+  test("signs generation and latest manifests and verifies the signature", async () => {
+    const pdf = buildValidPdfBytes("signed");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const signer = createHmacManifestSigner(
+      "0123456789abcdef0123456789abcdef",
+      "test-key",
+    );
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    const first = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "cccccccccccccccccccccccccccccccc",
+      signer,
+      sleep: noopSleep,
+    });
+    expect(first.manifest.signature?.keyId).toBe("test-key");
+    expect(first.manifest.signature?.algorithm).toBe("hmac-sha256");
+    expect(first.manifest.signature?.value.length).toBeGreaterThan(20);
+    const generation = fake.objects.get(first.generationKey);
+    expect(generation).toBeDefined();
+    expect(
+      JSON.parse(new TextDecoder().decode(generation?.body)).signature.keyId,
+    ).toBe("test-key");
+
+    const second = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "dddddddddddddddddddddddddddddddd",
+      signer,
+      sleep: noopSleep,
+    });
+    expect(second.manifestWriteStatus).toBe("unchanged");
+
+    const goodPayload = new TextEncoder().encode("payload");
+    const sig = await signer.sign(goodPayload);
+    expect(await signer.verify?.(goodPayload, sig)).toBe(true);
+    expect(await signer.verify?.(goodPayload, "bad")).toBe(false);
+  });
+
+  test("--verify --public reads chunk, generation, and manifest from public base", async () => {
+    const pdf = buildValidPdfBytes("public");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const lines: string[] = [];
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const fetchPublic = (async (input: string | URL | Request) => {
+      const url = String(input);
+      const key = url.replace("https://pub.test/", "");
+      const object = fake.objects.get(key);
+      if (!object) return new Response("not found", { status: 404 });
+      return new Response(object.body, { status: 200 });
+    }) as typeof fetch;
+
+    await runManualPdfCli(["--sync-r2"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      publishOptions: {
+        writeId: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        sleep: noopSleep,
+      },
+      writeStdout: (line) => lines.push(line),
+    });
+    await runManualPdfCli(["--verify", "--public"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      fetchPublic,
+      writeStdout: (line) => lines.push(line),
+    });
+
+    const parsed = JSON.parse(lines[1] ?? "{}");
+    expect(parsed.mode).toBe("verify");
+    expect(parsed.public.ok).toBe(true);
+    expect(parsed.public.chunkMatches).toBe(true);
+    expect(parsed.public.generationMatches).toBe(true);
+    expect(parsed.public.manifestMatches).toBe(true);
+    expect(parsed.writes).toBe(0);
+  });
+
   test("parseCliArgs rejects conflicting modes and accepts explicit dry-run", async () => {
     expect(parseCliArgs(["--dry-run"]).mode).toBe("dry-run");
     expect(parseCliArgs(["--preflight"]).mode).toBe("preflight");
     expect(parseCliArgs(["--verify"]).mode).toBe("verify");
+    expect(parseCliArgs(["--verify", "--public"]).publicVerify).toBe(true);
+    expect(() => parseCliArgs(["--public"])).toThrow(ManualPdfError);
     expect(() => parseCliArgs(["--sync-r2", "--verify"])).toThrow(
       ManualPdfError,
     );
