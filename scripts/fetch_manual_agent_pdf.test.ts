@@ -728,6 +728,33 @@ describe("fetch_manual_agent_pdf", () => {
     expect(err.details?.directCode).toBe("MAX_BYTES_EXCEEDED");
   });
 
+  test("classifies bucket-level public 401 as PUBLIC_ACCESS_DISABLED", async () => {
+    const pdf = buildValidPdfBytes("public-401");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const fetchPublic = (async () =>
+      new Response("This bucket cannot be viewed", {
+        status: 401,
+      })) as unknown as typeof fetch;
+
+    const err = await expectCode(
+      runManualPdfCli(["--verify", "--public"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        fetchPublic,
+        writeStdout: () => {},
+      }),
+      "PUBLIC_ACCESS_DISABLED",
+    );
+    expect(err.details?.publicBase).toBe("https://pub.test");
+  });
+
   test("parseCliArgs rejects conflicting modes and accepts explicit dry-run", async () => {
     expect(parseCliArgs(["--dry-run"]).mode).toBe("dry-run");
     expect(parseCliArgs(["--preflight"]).mode).toBe("preflight");

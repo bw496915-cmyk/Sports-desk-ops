@@ -53,6 +53,7 @@ export type ManualPdfErrorCode =
   | "MANIFEST_CAS_CONFLICT"
   | "MANIFEST_READBACK_MISSING"
   | "MANIFEST_READBACK_INVALID"
+  | "PUBLIC_ACCESS_DISABLED"
   | "R2_WRITE_FAILED"
   | "CLI_USAGE_ERROR";
 
@@ -194,11 +195,19 @@ export interface GenerationResult {
   generationWriteStatus: "created" | "already-present";
 }
 
+export type PublicAccessState =
+  | "ok"
+  | "public_access_disabled"
+  | "object_missing"
+  | "http_error"
+  | "network_error";
+
 export interface PublicVerifyResult {
   publicBase: string;
   chunkStatus: number | null;
   manifestStatus: number | null;
   generationStatus: number | null;
+  access: PublicAccessState;
   chunkMatches: boolean;
   manifestMatches: boolean;
   generationMatches: boolean;
@@ -1199,15 +1208,32 @@ export async function verifyPublicArtifacts(
     }
   }
 
+  const statuses = [
+    chunkRead.status,
+    manifestRead.status,
+    generationRead.status,
+  ];
+  const ok = chunkMatches && manifestMatches && generationMatches;
+  const access: PublicAccessState = ok
+    ? "ok"
+    : statuses.every((status) => status === 401)
+      ? "public_access_disabled"
+      : statuses.some((status) => status === 404)
+        ? "object_missing"
+        : statuses.every((status) => status === null)
+          ? "network_error"
+          : "http_error";
+
   return {
     publicBase,
     chunkStatus: chunkRead.status,
     manifestStatus: manifestRead.status,
     generationStatus: generationRead.status,
+    access,
     chunkMatches,
     manifestMatches,
     generationMatches,
-    ok: chunkMatches && manifestMatches && generationMatches,
+    ok,
   };
 }
 
@@ -1507,6 +1533,13 @@ export async function runManualPdfCli(
       ),
     );
     if (!ok) {
+      if (publicResult?.access === "public_access_disabled") {
+        throw new ManualPdfError(
+          "PUBLIC_ACCESS_DISABLED",
+          "Public R2 access is disabled: all keys returned 401. Enable the bucket r2.dev public access or configure a public custom domain; Cloudflare Access headers do not fix this.",
+          { publicBase: publicResult.publicBase, public: publicResult },
+        );
+      }
       throw new ManualPdfError(
         chunkMatches ? "MANIFEST_READBACK_INVALID" : "CHUNK_READBACK_MISMATCH",
         "Remote R2 state does not match the fetched artifact",
