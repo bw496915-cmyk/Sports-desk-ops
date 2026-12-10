@@ -15,13 +15,17 @@ export const FUTURE_MTIME_TOLERANCE_MS = 60_000;
 
 /** Elapsed milliseconds, clamped at 0 so a future timestamp never reads as an age. */
 export function ageMs(nowMs: number, thenMs: number): number {
+  // A non-finite value has no age; 0 keeps arithmetic out of NaN.
+  if (!Number.isFinite(nowMs) || !Number.isFinite(thenMs)) return 0;
   return Math.max(0, nowMs - thenMs);
 }
 
 /**
  * True when `thenMs` is far enough in the future that "age 0" would be a lie.
- * Callers report skew (stale / alert) instead of freshness.
+ * Callers report skew (stale / alert) instead of freshness. A non-finite value
+ * cannot be shown to be in the past, so it counts as skew and fails closed.
  */
 export function isFutureTimestamp(nowMs: number, thenMs: number): boolean {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(thenMs)) return true;
   return thenMs - nowMs > FUTURE_MTIME_TOLERANCE_MS;
 }

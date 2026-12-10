@@ -22,6 +22,13 @@ describe("mtime freshness math", () => {
     expect(isFutureTimestamp(now, now - 1)).toBe(false);
   });
 
+  test("a non-finite timestamp is never fresh", () => {
+    // An unparseable or missing value must fail closed, not compare false.
+    expect(isFutureTimestamp(now, Number.NaN)).toBe(true);
+    expect(isFutureTimestamp(Number.NaN, now)).toBe(true);
+    expect(ageMs(now, Number.NaN)).toBe(0);
+  });
+
   // `bun test` runs in UTC unless TZ overrides it, and Bun can reassign TZ at runtime.
   // Epoch math must not care either way.
   test("results do not depend on the process time zone", () => {
