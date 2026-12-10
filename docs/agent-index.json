@@ -4,8 +4,8 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 24,
-    "script": 416,
-    "skill": 11
+    "script": 417,
+    "skill": 12
   },
   "entries": [
     {
@@ -13807,6 +13807,29 @@
       "summary": "PRETEST_SKIP=1 bun test --parallel --shard=1/8 --timings=.bun-test-timings.json --timings=config/test-timings.json"
     },
     {
+      "id": "script:test:tear",
+      "keywords": [
+        "--runs",
+        "200",
+        "bun",
+        "ledger",
+        "rebet",
+        "rebet_ledger",
+        "run",
+        "runs",
+        "script",
+        "tear",
+        "test",
+        "test:tear",
+        "tests",
+        "ts"
+      ],
+      "kind": "script",
+      "name": "test:tear",
+      "path": "package.json",
+      "summary": "tear test tests/rebet_ledger.tear.ts --runs 200"
+    },
+    {
       "id": "script:test:ws",
       "keywords": [
         "--parallel",
@@ -15083,6 +15106,40 @@
       "surface": "skill"
     },
     {
+      "id": "skill:tear",
+      "keywords": [
+        "add",
+        "agents",
+        "anomaly",
+        "based",
+        "bun",
+        "check",
+        "drive",
+        "every",
+        "failures",
+        "generated",
+        "input",
+        "jest",
+        "model",
+        "node",
+        "node:test",
+        "pbt",
+        "project",
+        "property",
+        "property-based",
+        "read",
+        "rule",
+        "rust",
+        "skill",
+        "skills"
+      ],
+      "kind": "skill",
+      "name": "tear",
+      "path": ".agents/skills/tear/SKILL.md",
+      "summary": "Add tear tests to a project and read their failures. Property-based tests (@anomaly/tear/pbt in bun test/Vitest/Jest/node:test, tear-pbt in Rust, TearPBT in Swift) check a rule for every generated input. Model tests (tear test) drive a r...",
+      "surface": "vendored-skill"
+    },
+    {
       "id": "skill:verify-gen-tokens-zero-drift",
       "keywords": [
         "changing",
@@ -15152,5 +15209,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 666
+  "totalEntries": 668
 }

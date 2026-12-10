@@ -66,6 +66,7 @@
     "test:repo-policies": "PRETEST_SKIP=1 bun test --parallel tests/root_layout_policy.test.ts tests/shared_primitives_policy.test.ts tests/silent_catch_policy.test.ts tests/lint_suppressions.test.ts tests/bun_semver_policy.test.ts tests/workflow_yaml_contract.test.ts tests/bun_config_policy.test.ts tests/unresolved_imports_policy.test.ts tests/mcp_handler_policy.test.ts tests/agent_search_index_policy.test.ts tests/mcp_command_macros_policy.test.ts tests/code_mode_sandbox_policy.test.ts",
     "test:changed": "PRETEST_SKIP=1 bun test --parallel --changed",
     "test:shard": "PRETEST_SKIP=1 bun test --parallel --shard=1/8 --timings=.bun-test-timings.json --timings=config/test-timings.json",
+    "test:tear": "tear test tests/rebet_ledger.tear.ts --runs 200",
     "verify:fast": "bun run scripts/verify_fast.ts",
     "pretest": "bun run scripts/pretest-oracle-guard.ts",
     "build:live-bets": "bun run scripts/build_live_bets.ts",
@@ -474,6 +475,7 @@
   "author": "bw496915-cmyk",
   "license": "MIT",
   "devDependencies": {
+    "@anomaly/tear": "0.3.0",
     "@deepseek-ai/dsh-plugin-market-index": "0.2.2-rc.5",
     "@hughescr/stryker-bun-runner": "1.8.2",
     "@sportsdesk-ops/api": "workspace:*",
