@@ -231,14 +231,17 @@ export interface CliRunDeps {
   fetchOptions?: FetchManualOptions;
   publishOptions?: PublishManualOptions;
   createR2Client?: () => R2S3ClientLike | Promise<R2S3ClientLike>;
+  env?: Record<string, string | undefined>;
   publicBase?: string;
   fetchPublic?: typeof fetch;
+  publicHeaders?: Record<string, string>;
   writeStdout?: (text: string) => void;
 }
 
 export interface PublicVerifyOptions {
   publicBase: string;
   fetchPublic?: typeof fetch;
+  headers?: Record<string, string>;
   signer?: ManifestSigner;
 }
 
@@ -414,15 +417,48 @@ async function readBoundedBytes(
     }
   }
 
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (bytes.byteLength > maxBytes) {
-    throw new ManualPdfError(
-      "MAX_BYTES_EXCEEDED",
-      "Response body " + bytes.byteLength + " exceeds ceiling " + maxBytes,
-      { byteLength: bytes.byteLength, maxBytes },
-    );
+  if (res.body === null) {
+    const fallback = new Uint8Array(await res.arrayBuffer());
+    if (fallback.byteLength > maxBytes) {
+      throw new ManualPdfError(
+        "MAX_BYTES_EXCEEDED",
+        "Response body " + fallback.byteLength + " exceeds ceiling " + maxBytes,
+        { byteLength: fallback.byteLength, maxBytes },
+      );
+    }
+    return fallback;
   }
-  return bytes;
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel("Response exceeded maxBytes ceiling");
+        throw new ManualPdfError(
+          "MAX_BYTES_EXCEEDED",
+          "Response stream exceeded ceiling " + maxBytes + " bytes",
+          { observedBytes: total, maxBytes },
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 export function validatePdfStructure(bytes: Uint8Array): {
@@ -1068,6 +1104,7 @@ export async function verifyPublicArtifacts(
         method: "GET",
         redirect: "error",
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        ...(options.headers === undefined ? {} : { headers: options.headers }),
       });
       if (!res.ok) return { bytes: null, status: res.status };
       const bytes = new Uint8Array(await res.arrayBuffer());
@@ -1162,6 +1199,30 @@ export function createHmacManifestSigner(
   };
 }
 
+export function manifestSignerFromEnv(
+  env: Record<string, string | undefined> = Bun.env,
+): ManifestSigner | undefined {
+  const secret = env.F402_MANUAL_MANIFEST_HMAC_KEY?.trim();
+  if (secret === undefined || secret.length === 0) return undefined;
+  const keyId = env.F402_MANUAL_MANIFEST_KEY_ID?.trim() || "env-hmac";
+  return createHmacManifestSigner(secret, keyId);
+}
+
+export function publicAccessHeadersFromEnv(
+  env: Record<string, string | undefined> = Bun.env,
+): Record<string, string> | undefined {
+  const id =
+    env.F402_PUBLIC_ACCESS_CLIENT_ID?.trim() ?? env.CF_ACCESS_CLIENT_ID?.trim();
+  const secret =
+    env.F402_PUBLIC_ACCESS_CLIENT_SECRET?.trim() ??
+    env.CF_ACCESS_CLIENT_SECRET?.trim();
+  if (!id || !secret) return undefined;
+  return {
+    "CF-Access-Client-Id": id,
+    "CF-Access-Client-Secret": secret,
+  };
+}
+
 export function parseCliArgs(argv: readonly string[]): {
   mode: CliMode;
   expectedSha256: string | null | undefined;
@@ -1244,6 +1305,8 @@ export async function runManualPdfCli(
 ): Promise<void> {
   const cli = parseCliArgs(argv);
   const writeStdout = deps.writeStdout ?? ((text: string) => console.log(text));
+  const env = deps.env ?? Bun.env;
+  const signer = deps.publishOptions?.signer ?? manifestSignerFromEnv(env);
 
   if (cli.mode === "help") {
     writeStdout(CLI_HELP);
@@ -1303,7 +1366,6 @@ export async function runManualPdfCli(
   const r2 = adaptR2S3Client(rawR2Client);
 
   if (cli.mode === "verify") {
-    const signer = deps.publishOptions?.signer;
     const generationKey = manifestGenerationKey(artifact.sha256);
     const chunk = await r2.getObject(artifact.r2ChunkKey);
     const manifestObject = await r2.getObject(MANIFEST_KEY);
@@ -1350,11 +1412,14 @@ export async function runManualPdfCli(
           "--public requires R2_PUBLIC_URL or a client publicBase",
         );
       }
+      const publicHeaders =
+        deps.publicHeaders ?? publicAccessHeadersFromEnv(env);
       publicResult = await verifyPublicArtifacts(artifact, {
         publicBase,
         ...(deps.fetchPublic === undefined
           ? {}
           : { fetchPublic: deps.fetchPublic }),
+        ...(publicHeaders === undefined ? {} : { headers: publicHeaders }),
         ...(signer === undefined ? {} : { signer }),
       });
     }
@@ -1396,11 +1461,10 @@ export async function runManualPdfCli(
     return;
   }
 
-  const publish = await publishManualArtifactToR2(
-    r2,
-    artifact,
-    deps.publishOptions,
-  );
+  const publish = await publishManualArtifactToR2(r2, artifact, {
+    ...deps.publishOptions,
+    ...(signer === undefined ? {} : { signer }),
+  });
   writeStdout(
     JSON.stringify({ mode: "published", artifact: summary, publish }, null, 2),
   );

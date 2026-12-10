@@ -4,10 +4,12 @@ import {
   adaptR2S3Client,
   createHmacManifestSigner,
   fetchVerifiedManualPdf,
+  manifestSignerFromEnv,
   MANUAL_URL,
   MANIFEST_KEY,
   ManualPdfError,
   parseCliArgs,
+  publicAccessHeadersFromEnv,
   publishManualArtifactToR2,
   runManualPdfCli,
   validatePdfStructure,
@@ -626,6 +628,54 @@ describe("fetch_manual_agent_pdf", () => {
     expect(parsed.public.generationMatches).toBe(true);
     expect(parsed.public.manifestMatches).toBe(true);
     expect(parsed.writes).toBe(0);
+  });
+
+  test("env-driven signer and public access headers are opt-in", async () => {
+    expect(manifestSignerFromEnv({})).toBeUndefined();
+    const signer = manifestSignerFromEnv({
+      F402_MANUAL_MANIFEST_HMAC_KEY: "0123456789abcdef0123456789abcdef",
+      F402_MANUAL_MANIFEST_KEY_ID: "ops-key",
+    });
+    expect(signer?.keyId).toBe("ops-key");
+    if (signer === undefined) throw new Error("expected signer");
+    const payload = new TextEncoder().encode("payload");
+    expect(await signer.verify?.(payload, await signer.sign(payload))).toBe(
+      true,
+    );
+
+    expect(publicAccessHeadersFromEnv({})).toBeUndefined();
+    expect(
+      publicAccessHeadersFromEnv({
+        F402_PUBLIC_ACCESS_CLIENT_ID: "id",
+        F402_PUBLIC_ACCESS_CLIENT_SECRET: "secret",
+      }),
+    ).toEqual({
+      "CF-Access-Client-Id": "id",
+      "CF-Access-Client-Secret": "secret",
+    });
+  });
+
+  test("streaming cap rejects oversized chunked bodies without Content-Length", async () => {
+    const oversized = new Uint8Array(4096);
+    const err = await expectCode(
+      fetchVerifiedManualPdf({
+        maxBytes: 32,
+        expectedSha256: null,
+        sleep: noopSleep,
+        directFetch: async () => {
+          const base = makeResponse({ body: oversized });
+          return {
+            ...base,
+            headers: new Headers({ "content-type": "application/pdf" }),
+          };
+        },
+        createReplayTransport: async () => ({
+          fetch: async () => makeResponse({ status: 403 }),
+        }),
+      }),
+      "FETCH_EXHAUSTED",
+    );
+    expect(err.details?.directCode).toBe("MAX_BYTES_EXCEEDED");
   });
 
   test("parseCliArgs rejects conflicting modes and accepts explicit dry-run", async () => {
