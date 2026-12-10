@@ -113,6 +113,7 @@ export interface R2S3FileLike {
 }
 
 export interface R2S3ClientLike {
+  readonly bucket?: string;
   headEtag(key: string): Promise<string | null>;
   writeWithMetadata(
     key: string,
@@ -187,9 +188,29 @@ export interface PublishManualOptions {
 export interface CliRunDeps {
   fetchOptions?: FetchManualOptions;
   publishOptions?: PublishManualOptions;
-  createR2Client?: () => R2S3ClientLike;
+  createR2Client?: () => R2S3ClientLike | Promise<R2S3ClientLike>;
   writeStdout?: (text: string) => void;
 }
+
+export type CliMode = "dry-run" | "sync-r2" | "preflight" | "verify" | "help";
+
+export const CLI_HELP = [
+  "Usage: bun run scripts/fetch_manual_agent_pdf.ts [mode] [flags]",
+  "",
+  "Modes:",
+  "  --dry-run       Fetch and validate the PDF; print its fingerprint (default)",
+  "  --preflight     Resolve R2 credentials and reported bucket; read manifest ETag; no PDF fetch, no writes",
+  "  --verify        Fetch the PDF, then compare the remote chunk and manifest; no writes",
+  "  --sync-r2       Fetch, verify, and publish chunk + manifest via CAS",
+  "  --help, -h      Print this help",
+  "",
+  "Flags:",
+  "  --expected-sha256 <hex>  Override the pinned SHA-256",
+  "  --no-sha-pin             Disable the SHA-256 pin",
+  "  --max-bytes <n>          PDF byte ceiling (default 10 MiB)",
+  "",
+  "Credentials resolve from R2_* env vars first, then Bun.secrets Keychain.",
+].join("\n");
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -808,17 +829,38 @@ export async function publishManualArtifactToR2(
 }
 
 export function parseCliArgs(argv: readonly string[]): {
-  syncR2: boolean;
+  mode: CliMode;
   expectedSha256: string | null | undefined;
   maxBytes: number | undefined;
 } {
-  let syncR2 = false;
+  let mode: CliMode = "dry-run";
+  let explicitMode: Exclude<CliMode, "dry-run"> | null = null;
   let expectedSha256: string | null | undefined;
   let maxBytes: number | undefined;
+  const selectMode = (next: Exclude<CliMode, "dry-run">): void => {
+    if (explicitMode !== null && explicitMode !== next) {
+      throw new ManualPdfError(
+        "CLI_USAGE_ERROR",
+        "Modes are mutually exclusive (already selected --" +
+          explicitMode +
+          ")",
+      );
+    }
+    explicitMode = next;
+    mode = next;
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--sync-r2") {
-      syncR2 = true;
+      selectMode("sync-r2");
+    } else if (arg === "--preflight") {
+      selectMode("preflight");
+    } else if (arg === "--verify") {
+      selectMode("verify");
+    } else if (arg === "--help" || arg === "-h") {
+      selectMode("help");
+    } else if (arg === "--dry-run") {
+      // default; accepted explicitly for agent-friendly symmetry
     } else if (arg === "--no-sha-pin") {
       expectedSha256 = null;
     } else if (arg === "--expected-sha256") {
@@ -843,7 +885,14 @@ export function parseCliArgs(argv: readonly string[]): {
       throw new ManualPdfError("CLI_USAGE_ERROR", "Unknown flag: " + arg);
     }
   }
-  return { syncR2, expectedSha256, maxBytes };
+  return { mode, expectedSha256, maxBytes };
+}
+
+async function resolveR2Client(
+  deps: CliRunDeps,
+): Promise<R2S3ClientLike | null> {
+  if (deps.createR2Client !== undefined) return await deps.createR2Client();
+  return await R2S3Client.fromEnvOrSecrets();
 }
 
 export async function runManualPdfCli(
@@ -852,6 +901,37 @@ export async function runManualPdfCli(
 ): Promise<void> {
   const cli = parseCliArgs(argv);
   const writeStdout = deps.writeStdout ?? ((text: string) => console.log(text));
+
+  if (cli.mode === "help") {
+    writeStdout(CLI_HELP);
+    return;
+  }
+
+  if (cli.mode === "preflight") {
+    const client = await resolveR2Client(deps);
+    if (client === null) {
+      throw new ManualPdfError(
+        "R2_WRITE_FAILED",
+        "R2 credentials unavailable (R2_* env vars and Bun.secrets both empty)",
+      );
+    }
+    const manifestETag = await client.headEtag(MANIFEST_KEY);
+    writeStdout(
+      JSON.stringify(
+        {
+          mode: "preflight",
+          ok: true,
+          bucket: client.bucket ?? null,
+          manifestKey: MANIFEST_KEY,
+          manifestETag,
+          writes: 0,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
 
   const artifact = await fetchVerifiedManualPdf({
     ...deps.fetchOptions,
@@ -862,22 +942,81 @@ export async function runManualPdfCli(
   });
 
   const { bytes: _omitRawBytes, ...summary } = artifact;
-  if (!cli.syncR2) {
+  if (cli.mode === "dry-run") {
     writeStdout(
       JSON.stringify({ mode: "dry-run", artifact: summary }, null, 2),
     );
     return;
   }
 
-  const rawR2Client = deps.createR2Client?.() ?? R2S3Client.fromEnv();
+  const rawR2Client = await resolveR2Client(deps);
   if (rawR2Client === null) {
     throw new ManualPdfError(
       "R2_WRITE_FAILED",
-      "R2 credentials unavailable (set R2_* environment variables)",
+      "R2 credentials unavailable (R2_* env vars and Bun.secrets both empty)",
     );
   }
+
+  const r2 = adaptR2S3Client(rawR2Client);
+
+  if (cli.mode === "verify") {
+    const chunk = await r2.getObject(artifact.r2ChunkKey);
+    const manifestObject = await r2.getObject(MANIFEST_KEY);
+    const chunkMatches =
+      chunk !== null &&
+      chunk.body.byteLength === artifact.byteLength &&
+      sha256Hex(chunk.body) === artifact.sha256;
+    let manifest: Record<string, unknown> | null = null;
+    let manifestMatches = false;
+    if (manifestObject !== null) {
+      try {
+        const parsed: unknown = JSON.parse(
+          new TextDecoder().decode(manifestObject.body),
+        );
+        if (isRecord(parsed)) {
+          manifest = parsed;
+          manifestMatches =
+            parsed.schemaVersion === 1 &&
+            parsed.sha256 === artifact.sha256 &&
+            parsed.chunkKey === artifact.r2ChunkKey;
+        }
+      } catch {
+        manifest = null;
+      }
+    }
+    const ok = chunkMatches && manifestMatches;
+    writeStdout(
+      JSON.stringify(
+        {
+          mode: "verify",
+          ok,
+          bucket: rawR2Client.bucket ?? null,
+          artifact: summary,
+          remote: {
+            chunkKey: artifact.r2ChunkKey,
+            chunkMatches,
+            manifestKey: MANIFEST_KEY,
+            manifestMatches,
+            manifestSha256:
+              manifest !== null ? (manifest.sha256 ?? null) : null,
+          },
+          writes: 0,
+        },
+        null,
+        2,
+      ),
+    );
+    if (!ok) {
+      throw new ManualPdfError(
+        chunkMatches ? "MANIFEST_READBACK_INVALID" : "CHUNK_READBACK_MISMATCH",
+        "Remote R2 state does not match the fetched artifact",
+      );
+    }
+    return;
+  }
+
   const publish = await publishManualArtifactToR2(
-    adaptR2S3Client(rawR2Client),
+    r2,
     artifact,
     deps.publishOptions,
   );

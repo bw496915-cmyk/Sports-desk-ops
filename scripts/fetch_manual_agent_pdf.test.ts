@@ -6,6 +6,7 @@ import {
   MANUAL_URL,
   MANIFEST_KEY,
   ManualPdfError,
+  parseCliArgs,
   publishManualArtifactToR2,
   runManualPdfCli,
   validatePdfStructure,
@@ -440,6 +441,71 @@ describe("fetch_manual_agent_pdf", () => {
     });
     expect(JSON.parse(lines[1] ?? "{}").mode).toBe("published");
     expect(fake.objects.has(MANIFEST_KEY)).toBe(true);
+  });
+
+  test("help, preflight, and verify are read-only modes", async () => {
+    const pdf = buildValidPdfBytes("modes");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const lines: string[] = [];
+    let fetches = 0;
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () => {
+        fetches += 1;
+        return makeResponse({ headers: directHeaders(pdf), body: pdf });
+      },
+    };
+
+    await runManualPdfCli(["--help"], {
+      fetchOptions,
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(lines[0]).toContain("--preflight");
+    expect(fetches).toBe(0);
+
+    await runManualPdfCli(["--preflight"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(fetches).toBe(0);
+    const preflight = JSON.parse(lines[1] ?? "{}");
+    expect(preflight.mode).toBe("preflight");
+    expect(preflight.writes).toBe(0);
+    expect(preflight.manifestETag).toBeNull();
+
+    await runManualPdfCli(["--sync-r2"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      publishOptions: {
+        writeId: "00112233445566778899aabbccddeeff",
+        sleep: noopSleep,
+      },
+      writeStdout: (line) => lines.push(line),
+    });
+
+    await runManualPdfCli(["--verify"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      writeStdout: (line) => lines.push(line),
+    });
+    const verify = JSON.parse(lines[3] ?? "{}");
+    expect(verify.mode).toBe("verify");
+    expect(verify.ok).toBe(true);
+    expect(verify.remote.chunkMatches).toBe(true);
+    expect(verify.remote.manifestMatches).toBe(true);
+    expect(fetches).toBe(2);
+  });
+
+  test("parseCliArgs rejects conflicting modes and accepts explicit dry-run", async () => {
+    expect(parseCliArgs(["--dry-run"]).mode).toBe("dry-run");
+    expect(parseCliArgs(["--preflight"]).mode).toBe("preflight");
+    expect(parseCliArgs(["--verify"]).mode).toBe("verify");
+    expect(() => parseCliArgs(["--sync-r2", "--verify"])).toThrow(
+      ManualPdfError,
+    );
   });
 });
 
