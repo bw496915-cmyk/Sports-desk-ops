@@ -623,7 +623,11 @@ describe("fetch_manual_agent_pdf", () => {
     });
 
     expect(first.generationKey).toContain(".key-a.json");
+    expect(first.manifest.previousGenerationKey).toBeNull();
+    expect(first.manifest.previousSha256).toBeNull();
     expect(second.generationKey).toContain(".key-b.json");
+    expect(second.manifest.previousGenerationKey).toBe(first.generationKey);
+    expect(second.manifest.previousSha256).toBe(hash);
     expect(second.manifestWriteStatus).toBe("updated");
     expect(second.manifest.signature?.keyId).toBe("key-b");
     expect(third.manifestWriteStatus).toBe("unchanged");

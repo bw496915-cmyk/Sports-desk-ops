@@ -179,6 +179,8 @@ export interface ManualAgentManifestV1 {
   byteLength: number;
   chunkKey: string;
   generationKey: string;
+  previousGenerationKey: string | null;
+  previousSha256: string | null;
   upstreamETag: string | null;
   upstreamCacheControl: string | null;
   bunVersion: string;
@@ -943,6 +945,45 @@ export async function publishManualArtifactToR2(
     );
   }
 
+  const currentHead = await withR2Retry(
+    "R2 manifest HEAD " + manifestKey,
+    () => r2.headObject(manifestKey),
+    sleep,
+  );
+
+  let strongCurrentETag: string | null = null;
+  let parsedExisting: unknown = null;
+  if (currentHead !== null) {
+    strongCurrentETag = assertStrongETag(currentHead.etag, manifestKey);
+    const existingObject = await withR2Retry(
+      "R2 manifest read " + manifestKey,
+      () => r2.getObject(manifestKey),
+      sleep,
+    );
+    if (existingObject !== null) {
+      try {
+        parsedExisting = JSON.parse(
+          new TextDecoder().decode(existingObject.body),
+        );
+      } catch {
+        parsedExisting = null;
+      }
+    }
+  }
+
+  const previousGenerationKey =
+    isRecord(parsedExisting) &&
+    typeof parsedExisting.generationKey === "string" &&
+    parsedExisting.generationKey !== generationKey
+      ? parsedExisting.generationKey
+      : null;
+  const previousSha256 =
+    isRecord(parsedExisting) &&
+    typeof parsedExisting.sha256 === "string" &&
+    previousGenerationKey !== null
+      ? parsedExisting.sha256
+      : null;
+
   const unsignedManifest: ManualAgentManifestV1 = {
     schemaVersion: 1,
     kind: "f402-manual-agent",
@@ -954,6 +995,8 @@ export async function publishManualArtifactToR2(
     byteLength: artifact.byteLength,
     chunkKey: artifact.r2ChunkKey,
     generationKey,
+    previousGenerationKey,
+    previousSha256,
     upstreamETag: artifact.upstreamETag,
     upstreamCacheControl: artifact.upstreamCacheControl,
     bunVersion: Bun.version,
@@ -970,48 +1013,31 @@ export async function publishManualArtifactToR2(
     sleep,
   );
 
-  const currentHead = await withR2Retry(
-    "R2 manifest HEAD " + manifestKey,
-    () => r2.headObject(manifestKey),
-    sleep,
-  );
-
-  let strongCurrentETag: string | null = null;
-  let manifestWriteStatus: ManifestWriteStatus =
+  const manifestWriteStatus: ManifestWriteStatus =
     currentHead === null ? "created" : "updated";
 
-  if (currentHead !== null) {
-    strongCurrentETag = assertStrongETag(currentHead.etag, manifestKey);
-    const existingObject = await withR2Retry(
-      "R2 manifest read " + manifestKey,
-      () => r2.getObject(manifestKey),
-      sleep,
-    );
-    if (existingObject !== null) {
-      try {
-        const parsedExisting: unknown = JSON.parse(
-          new TextDecoder().decode(existingObject.body),
-        );
-        if (
-          manifestIdentityMatches(parsedExisting, artifact, generationKey) &&
-          (await manifestSignatureValid(parsedExisting, signer))
-        ) {
-          return {
-            chunkKey: artifact.r2ChunkKey,
-            chunkWriteStatus,
-            manifestKey,
-            manifestWriteStatus: "unchanged",
-            manifestETag: strongCurrentETag,
-            writeId: parsedExisting.writeId,
-            generationKey,
-            generationWriteStatus,
-            manifest: parsedExisting,
-          };
-        }
-      } catch {
-        // Invalid existing manifest is replaced through the strong-ETag CAS below.
-      }
-    }
+  if (
+    isRecord(parsedExisting) &&
+    manifestIdentityMatches(parsedExisting, artifact, generationKey) &&
+    "previousGenerationKey" in parsedExisting &&
+    "previousSha256" in parsedExisting &&
+    (parsedExisting.previousGenerationKey === null ||
+      typeof parsedExisting.previousGenerationKey === "string") &&
+    (parsedExisting.previousSha256 === null ||
+      typeof parsedExisting.previousSha256 === "string") &&
+    (await manifestSignatureValid(parsedExisting, signer))
+  ) {
+    return {
+      chunkKey: artifact.r2ChunkKey,
+      chunkWriteStatus,
+      manifestKey,
+      manifestWriteStatus: "unchanged",
+      manifestETag: strongCurrentETag ?? "",
+      writeId: parsedExisting.writeId,
+      generationKey,
+      generationWriteStatus,
+      manifest: parsedExisting,
+    };
   }
 
   const manifestJson = JSON.stringify(manifest, null, 2);
@@ -1145,6 +1171,12 @@ export async function verifyPublicArtifacts(
       }
       manifestMatches =
         manifestIdentityMatches(parsed, artifact, generationKey) &&
+        "previousGenerationKey" in parsed &&
+        "previousSha256" in parsed &&
+        (parsed.previousGenerationKey === null ||
+          typeof parsed.previousGenerationKey === "string") &&
+        (parsed.previousSha256 === null ||
+          typeof parsed.previousSha256 === "string") &&
         (await manifestSignatureValid(parsed, signer));
     } catch {
       manifestMatches = false;
@@ -1394,7 +1426,15 @@ export async function runManualPdfCli(
         ) {
           generationKey = parsed.generationKey;
         }
-        if (manifestIdentityMatches(parsed, artifact, generationKey)) {
+        if (
+          manifestIdentityMatches(parsed, artifact, generationKey) &&
+          "previousGenerationKey" in parsed &&
+          "previousSha256" in parsed &&
+          (parsed.previousGenerationKey === null ||
+            typeof parsed.previousGenerationKey === "string") &&
+          (parsed.previousSha256 === null ||
+            typeof parsed.previousSha256 === "string")
+        ) {
           manifest = parsed;
           manifestMatches = await manifestSignatureValid(parsed, signer);
         }
