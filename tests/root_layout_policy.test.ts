@@ -23,7 +23,7 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   ".1password":
     "1Password environments.toml wired by code-project sync-environments for local .env pipe.",
   ".agents":
-    "Workspace agent skills (bun-cron, f402-decision-instrument, nsh, nsh-design-guides) read by coding agents.",
+    "Workspace agent skills (bun-cron, f402-decision-instrument, nsh, nsh-design-guides, tear) read by coding agents.",
   ".bun-version":
     "Pinned Bun runtime version (1.4.5) read implicitly by Bun tooling and CI setup-bun.",
   ".cursor":

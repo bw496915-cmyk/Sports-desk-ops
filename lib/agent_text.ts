@@ -51,6 +51,7 @@ export interface AgentTextRepo {
 export const DEFAULT_VENDORED_SKILLS: readonly string[] = [
   "nsh",
   "nsh-design-guides",
+  "tear",
 ];
 
 const SKILL_FILE =

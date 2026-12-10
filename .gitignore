@@ -1,4 +1,5 @@
 node_modules/
+.tear-failures/
 dist/
 /wrangler
 .env
