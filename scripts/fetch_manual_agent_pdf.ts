@@ -1,0 +1,891 @@
+#!/usr/bin/env bun
+/**
+ * Verified F402 manual-agent PDF fetch + R2 publication.
+ *
+ * @file Scripts/fetch_manual_agent_pdf.ts
+ */
+
+import { createF402ReplayTransport } from "../lib/f402_replay_transport";
+import { R2S3Client, R2PreconditionFailedError } from "../lib/r2_s3_client";
+
+export const MANUAL_URL = "https://fantasy402.com/doc/manual-agent.pdf";
+export const ALLOWED_ORIGIN = "https://fantasy402.com";
+export const MANIFEST_KEY = "manifests/f402-manual-agent/latest";
+export const DEFAULT_MAX_PDF_BYTES = 10 * 1024 * 1024;
+export const PINNED_MANUAL_SHA256 =
+  "ea5b759243704250271803219d420f3c8a06409e60ea01112027f8bb0c019ed6";
+
+const PDF_MAGIC = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
+const MAX_REDIRECTS = 3;
+const FETCH_TIMEOUT_MS = 10_000;
+const TRANSIENT_BACKOFF_MS = [250, 750] as const;
+
+export type ManualPdfErrorCode =
+  | "INVALID_URL"
+  | "ORIGIN_VIOLATION"
+  | "REDIRECT_MISSING_LOCATION"
+  | "REDIRECT_LIMIT_EXCEEDED"
+  | "HTTP_ERROR"
+  | "INVALID_CONTENT_LENGTH"
+  | "MAX_BYTES_EXCEEDED"
+  | "INVALID_CONTENT_TYPE"
+  | "INVALID_PDF_HEADER"
+  | "MISSING_PDF_EOF"
+  | "MISSING_PDF_STARTXREF"
+  | "INVALID_PDF_STARTXREF"
+  | "SHA256_MISMATCH"
+  | "FETCH_EXHAUSTED"
+  | "INVALID_ETAG"
+  | "CHUNK_READBACK_MISSING"
+  | "CHUNK_READBACK_MISMATCH"
+  | "MANIFEST_CAS_CONFLICT"
+  | "MANIFEST_READBACK_MISSING"
+  | "MANIFEST_READBACK_INVALID"
+  | "R2_WRITE_FAILED"
+  | "CLI_USAGE_ERROR";
+
+export class ManualPdfError extends Error {
+  readonly code: ManualPdfErrorCode;
+  readonly details: Record<string, unknown> | undefined;
+
+  constructor(
+    code: ManualPdfErrorCode,
+    message: string,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "ManualPdfError";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface FetchLikeResponse {
+  ok: boolean;
+  status: number;
+  url: string;
+  headers: Headers;
+  body: ReadableStream<Uint8Array> | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export type FetchLike = (
+  url: string,
+  init?: RequestInit,
+) => Promise<FetchLikeResponse>;
+
+export interface ReplayTransportLike {
+  fetch: FetchLike;
+  close?: () => Promise<void> | void;
+}
+
+export interface ManualR2HeadResult {
+  etag: string;
+}
+
+export interface ManualR2GetResult {
+  body: Uint8Array;
+  etag?: string;
+}
+
+export interface ManualR2PutInput {
+  key: string;
+  body: Uint8Array | string;
+  contentType: string;
+  ifMatch?: string;
+  ifNoneMatch?: string;
+  metadata?: Record<string, string>;
+}
+
+export interface ManualR2PutResult {
+  etag: string;
+}
+
+export interface ManualArtifactR2Client {
+  headObject(key: string): Promise<ManualR2HeadResult | null>;
+  getObject(key: string): Promise<ManualR2GetResult | null>;
+  putObject(input: ManualR2PutInput): Promise<ManualR2PutResult>;
+}
+
+export interface R2S3FileLike {
+  bytes(): Promise<Uint8Array>;
+  readonly type: string | undefined;
+}
+
+export interface R2S3ClientLike {
+  headEtag(key: string): Promise<string | null>;
+  writeWithMetadata(
+    key: string,
+    body: Uint8Array | string,
+    options: {
+      type?: string;
+      ifMatch?: string;
+      ifNoneMatch?: string;
+      metadata?: Record<string, string>;
+    },
+  ): Promise<unknown>;
+  file(key: string): R2S3FileLike;
+  stat?(key: string): Promise<{ etag?: string; size?: number } | null>;
+}
+
+export interface VerifiedPdfArtifact {
+  url: string;
+  authMode: "unauthenticated" | "replay-session";
+  status: number;
+  contentType: string;
+  pdfVersion: string;
+  byteLength: number;
+  sha256: string;
+  r2ChunkKey: string;
+  upstreamETag: string | null;
+  upstreamCacheControl: string | null;
+  bytes: Uint8Array;
+}
+
+export interface ManualAgentManifestV1 {
+  schemaVersion: 1;
+  kind: "f402-manual-agent";
+  generatedAt: string;
+  sourceUrl: string;
+  authMode: "unauthenticated" | "replay-session";
+  pdfVersion: string;
+  sha256: string;
+  byteLength: number;
+  chunkKey: string;
+  upstreamETag: string | null;
+  upstreamCacheControl: string | null;
+  bunVersion: string;
+  bunRevision: string;
+  writeId: string;
+}
+
+export interface PublishResult {
+  chunkKey: string;
+  chunkWriteStatus: "created" | "already-present";
+  manifestKey: string;
+  manifestETag: string;
+  writeId: string;
+  manifest: ManualAgentManifestV1;
+}
+
+export interface FetchManualOptions {
+  url?: string;
+  maxBytes?: number;
+  expectedSha256?: string | null;
+  directFetch?: FetchLike;
+  createReplayTransport?: () => Promise<ReplayTransportLike>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface PublishManualOptions {
+  manifestKey?: string;
+  now?: () => Date;
+  writeId?: string;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface CliRunDeps {
+  fetchOptions?: FetchManualOptions;
+  publishOptions?: PublishManualOptions;
+  createR2Client?: () => R2S3ClientLike;
+  writeStdout?: (text: string) => void;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+}
+
+function randomWriteId(): string {
+  const buf = new Uint8Array(16);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function formatError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function extractErrorCode(err: unknown): ManualPdfErrorCode | "UNKNOWN_ERROR" {
+  return err instanceof ManualPdfError ? err.code : "UNKNOWN_ERROR";
+}
+
+export function adaptR2S3Client(
+  client: R2S3ClientLike,
+): ManualArtifactR2Client {
+  return {
+    async headObject(key: string): Promise<ManualR2HeadResult | null> {
+      const etag = await client.headEtag(key);
+      return etag === null ? null : { etag };
+    },
+
+    async getObject(key: string): Promise<ManualR2GetResult | null> {
+      const etag = await client.headEtag(key);
+      if (etag === null) return null;
+      const body = await client.file(key).bytes();
+      return { body, etag };
+    },
+
+    async putObject(input: ManualR2PutInput): Promise<ManualR2PutResult> {
+      const options: {
+        type: string;
+        ifMatch?: string;
+        ifNoneMatch?: string;
+        metadata?: Record<string, string>;
+      } = { type: input.contentType };
+      if (input.ifMatch !== undefined) options.ifMatch = input.ifMatch;
+      if (input.ifNoneMatch !== undefined)
+        options.ifNoneMatch = input.ifNoneMatch;
+      if (input.metadata !== undefined) options.metadata = input.metadata;
+      const writeResult = await client.writeWithMetadata(
+        input.key,
+        input.body,
+        options,
+      );
+      if (
+        isRecord(writeResult) &&
+        typeof writeResult.etag === "string" &&
+        writeResult.etag.length > 0
+      ) {
+        return { etag: writeResult.etag };
+      }
+      const postHeadEtag = await client.headEtag(input.key);
+      if (postHeadEtag === null || postHeadEtag.trim().length === 0) {
+        throw new ManualPdfError(
+          "R2_WRITE_FAILED",
+          "PUT succeeded for " + input.key + " but ETag could not be resolved",
+        );
+      }
+      return { etag: postHeadEtag };
+    },
+  };
+}
+
+export function assertAllowedOrigin(
+  rawUrl: string,
+  allowedOrigin = ALLOWED_ORIGIN,
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ManualPdfError("INVALID_URL", "Invalid URL: " + rawUrl, {
+      rawUrl,
+    });
+  }
+  if (parsed.origin !== allowedOrigin) {
+    throw new ManualPdfError(
+      "ORIGIN_VIOLATION",
+      "Origin violation: expected " +
+        allowedOrigin +
+        ", received " +
+        parsed.origin,
+      {
+        expectedOrigin: allowedOrigin,
+        actualOrigin: parsed.origin,
+        href: parsed.href,
+      },
+    );
+  }
+  return parsed;
+}
+
+function assertStrongETag(etag: string, key: string): string {
+  const trimmed = etag.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.startsWith("W/") ||
+    trimmed.startsWith("w/")
+  ) {
+    throw new ManualPdfError(
+      "INVALID_ETAG",
+      "Refusing weak or empty ETag for " + key,
+      {
+        key,
+        etag,
+      },
+    );
+  }
+  return trimmed;
+}
+
+function isTransientStatus(status: number): boolean {
+  return status === 408 || status === 409 || status === 429 || status >= 500;
+}
+
+async function readBoundedBytes(
+  res: FetchLikeResponse,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const header = res.headers.get("content-length");
+  if (header !== null) {
+    const declared = Number(header);
+    if (!Number.isFinite(declared) || declared < 0) {
+      throw new ManualPdfError(
+        "INVALID_CONTENT_LENGTH",
+        "Invalid Content-Length: " + header,
+      );
+    }
+    if (declared > maxBytes) {
+      throw new ManualPdfError(
+        "MAX_BYTES_EXCEEDED",
+        "Response Content-Length " + declared + " exceeds ceiling " + maxBytes,
+        { declared, maxBytes },
+      );
+    }
+  }
+
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength > maxBytes) {
+    throw new ManualPdfError(
+      "MAX_BYTES_EXCEEDED",
+      "Response body " + bytes.byteLength + " exceeds ceiling " + maxBytes,
+      { byteLength: bytes.byteLength, maxBytes },
+    );
+  }
+  return bytes;
+}
+
+export function validatePdfStructure(bytes: Uint8Array): {
+  pdfVersion: string;
+} {
+  if (bytes.byteLength < 16) {
+    throw new ManualPdfError("INVALID_PDF_HEADER", "PDF payload too small", {
+      byteLength: bytes.byteLength,
+    });
+  }
+  for (let i = 0; i < PDF_MAGIC.byteLength; i++) {
+    if (bytes[i] !== PDF_MAGIC[i]) {
+      throw new ManualPdfError(
+        "INVALID_PDF_HEADER",
+        "Missing %PDF- header signature",
+      );
+    }
+  }
+  const header = new TextDecoder("latin1").decode(bytes.subarray(0, 16));
+  const version = header.match(/^%PDF-(\d+\.\d+)/);
+  if (!version || !version[1]) {
+    throw new ManualPdfError(
+      "INVALID_PDF_HEADER",
+      "Invalid PDF version header",
+    );
+  }
+
+  const tail = new TextDecoder("latin1").decode(
+    bytes.subarray(Math.max(0, bytes.byteLength - 4096)),
+  );
+  if (!tail.includes("%%EOF")) {
+    throw new ManualPdfError("MISSING_PDF_EOF", "Truncated PDF: missing %%EOF");
+  }
+  const startxref = tail.match(/startxref\s+(\d+)\s+%%EOF/);
+  if (!startxref || !startxref[1]) {
+    throw new ManualPdfError(
+      "MISSING_PDF_STARTXREF",
+      "Missing startxref before %%EOF",
+    );
+  }
+  const offset = Number(startxref[1]);
+  if (!Number.isInteger(offset) || offset <= 0 || offset >= bytes.byteLength) {
+    throw new ManualPdfError(
+      "INVALID_PDF_STARTXREF",
+      "startxref offset out of range: " + offset,
+    );
+  }
+  const window = new TextDecoder("latin1").decode(
+    bytes.subarray(offset, Math.min(bytes.byteLength, offset + 512)),
+  );
+  const classic = window.startsWith("xref");
+  const xrefStream =
+    /^\d+\s+\d+\s+obj\b/.test(window) && /\/Type\s*\/XRef\b/.test(window);
+  if (!classic && !xrefStream) {
+    throw new ManualPdfError(
+      "INVALID_PDF_STARTXREF",
+      "startxref offset does not point to xref table or /Type /XRef object",
+      { offset },
+    );
+  }
+  return { pdfVersion: version[1] };
+}
+
+async function fetchSameOriginWithRetry(
+  doFetch: FetchLike,
+  initialUrl: string,
+  sleep: (ms: number) => Promise<void>,
+): Promise<FetchLikeResponse> {
+  assertAllowedOrigin(initialUrl);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= TRANSIENT_BACKOFF_MS.length; attempt++) {
+    let currentUrl = initialUrl;
+    try {
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        assertAllowedOrigin(currentUrl);
+        const res = await doFetch(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        if (res.url) assertAllowedOrigin(res.url);
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get("location");
+          if (!location) {
+            throw new ManualPdfError(
+              "REDIRECT_MISSING_LOCATION",
+              "HTTP " + res.status + " redirect missing Location",
+            );
+          }
+          if (hop === MAX_REDIRECTS) {
+            throw new ManualPdfError(
+              "REDIRECT_LIMIT_EXCEEDED",
+              "Too many redirects",
+            );
+          }
+          const next = new URL(location, currentUrl);
+          assertAllowedOrigin(next.href);
+          currentUrl = next.href;
+          continue;
+        }
+        if (
+          isTransientStatus(res.status) &&
+          attempt < TRANSIENT_BACKOFF_MS.length
+        ) {
+          lastError = new ManualPdfError(
+            "HTTP_ERROR",
+            "Transient HTTP " + res.status,
+            { status: res.status },
+          );
+          break;
+        }
+        return res;
+      }
+    } catch (err) {
+      lastError = err;
+      if (
+        err instanceof ManualPdfError &&
+        (err.code === "ORIGIN_VIOLATION" ||
+          err.code === "INVALID_URL" ||
+          err.code === "REDIRECT_MISSING_LOCATION" ||
+          err.code === "REDIRECT_LIMIT_EXCEEDED")
+      ) {
+        throw err;
+      }
+      if (attempt >= TRANSIENT_BACKOFF_MS.length) throw err;
+    }
+    await sleep(TRANSIENT_BACKOFF_MS[attempt] ?? 250);
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new ManualPdfError("FETCH_EXHAUSTED", formatError(lastError));
+}
+
+function parseVerifiedArtifact(
+  res: FetchLikeResponse,
+  bytes: Uint8Array,
+  url: string,
+  authMode: "unauthenticated" | "replay-session",
+  expectedSha256: string | null,
+): VerifiedPdfArtifact {
+  if (!res.ok) {
+    throw new ManualPdfError(
+      "HTTP_ERROR",
+      "HTTP " + res.status + " fetching " + url,
+    );
+  }
+  const contentType = res.headers.get("content-type")?.trim() ?? "";
+  if (!contentType.toLowerCase().includes("application/pdf")) {
+    throw new ManualPdfError(
+      "INVALID_CONTENT_TYPE",
+      "Expected application/pdf, received " + (contentType || "missing"),
+    );
+  }
+  const { pdfVersion } = validatePdfStructure(bytes);
+  const digest = sha256Hex(bytes);
+  if (expectedSha256 !== null && digest !== expectedSha256.toLowerCase()) {
+    throw new ManualPdfError(
+      "SHA256_MISMATCH",
+      "SHA-256 mismatch: expected " +
+        expectedSha256.toLowerCase() +
+        ", received " +
+        digest,
+      { expectedSha256, actualSha256: digest },
+    );
+  }
+  return {
+    url,
+    authMode,
+    status: res.status,
+    contentType,
+    pdfVersion,
+    byteLength: bytes.byteLength,
+    sha256: digest,
+    r2ChunkKey: "chunks/" + digest + ".bin",
+    upstreamETag: res.headers.get("etag"),
+    upstreamCacheControl: res.headers.get("cache-control"),
+    bytes,
+  };
+}
+
+export async function fetchVerifiedManualPdf(
+  options: FetchManualOptions = {},
+): Promise<VerifiedPdfArtifact> {
+  const targetUrl = assertAllowedOrigin(options.url ?? MANUAL_URL).href;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_PDF_BYTES;
+  const expectedSha256 =
+    options.expectedSha256 === undefined
+      ? PINNED_MANUAL_SHA256
+      : options.expectedSha256;
+  const defaultDirectFetch: FetchLike = async (url, init) => {
+    const res = await fetch(url, init ?? {});
+    return {
+      ok: res.ok,
+      status: res.status,
+      url: res.url,
+      headers: res.headers,
+      body: res.body as ReadableStream<Uint8Array> | null,
+      arrayBuffer: () => res.arrayBuffer(),
+    };
+  };
+  const directFetch = options.directFetch ?? defaultDirectFetch;
+  const createTransport =
+    options.createReplayTransport ?? (() => createF402ReplayTransport());
+  const sleep = options.sleep ?? defaultSleep;
+
+  let directError: unknown = null;
+  try {
+    const directRes = await fetchSameOriginWithRetry(
+      directFetch,
+      targetUrl,
+      sleep,
+    );
+    const directBytes = await readBoundedBytes(directRes, maxBytes);
+    return parseVerifiedArtifact(
+      directRes,
+      directBytes,
+      targetUrl,
+      "unauthenticated",
+      expectedSha256,
+    );
+  } catch (err) {
+    directError = err;
+    if (
+      err instanceof ManualPdfError &&
+      (err.code === "ORIGIN_VIOLATION" || err.code === "INVALID_URL")
+    ) {
+      throw err;
+    }
+  }
+
+  const transport = await createTransport();
+  try {
+    const replayFetch: FetchLike = (url, init) => {
+      assertAllowedOrigin(url);
+      return transport.fetch(url, init ?? {});
+    };
+    const replayRes = await fetchSameOriginWithRetry(
+      replayFetch,
+      targetUrl,
+      sleep,
+    );
+    const replayBytes = await readBoundedBytes(replayRes, maxBytes);
+    return parseVerifiedArtifact(
+      replayRes,
+      replayBytes,
+      targetUrl,
+      "replay-session",
+      expectedSha256,
+    );
+  } catch (err) {
+    const directCode = extractErrorCode(directError);
+    const replayCode = extractErrorCode(err);
+    throw new ManualPdfError(
+      "FETCH_EXHAUSTED",
+      "Manual PDF fetch failed (direct [" +
+        directCode +
+        "]: " +
+        formatError(directError) +
+        "; replay [" +
+        replayCode +
+        "]: " +
+        formatError(err) +
+        ")",
+      {
+        directCode,
+        directMessage: formatError(directError),
+        replayCode,
+        replayMessage: formatError(err),
+      },
+    );
+  } finally {
+    await transport.close?.();
+  }
+}
+
+async function withR2Retry<T>(
+  opName: string,
+  fn: () => Promise<T>,
+  sleep: (ms: number) => Promise<void>,
+): Promise<T> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= TRANSIENT_BACKOFF_MS.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (
+        err instanceof R2PreconditionFailedError ||
+        err instanceof ManualPdfError
+      )
+        throw err;
+      lastError = err;
+      if (attempt >= TRANSIENT_BACKOFF_MS.length) break;
+      await sleep(TRANSIENT_BACKOFF_MS[attempt] ?? 250);
+    }
+  }
+  throw new ManualPdfError(
+    "R2_WRITE_FAILED",
+    opName + " failed after retries: " + formatError(lastError),
+  );
+}
+
+export async function publishManualArtifactToR2(
+  r2: ManualArtifactR2Client,
+  artifact: VerifiedPdfArtifact,
+  options: PublishManualOptions = {},
+): Promise<PublishResult> {
+  const manifestKey = options.manifestKey ?? MANIFEST_KEY;
+  const now = options.now ?? (() => new Date());
+  const writeId = options.writeId ?? randomWriteId();
+  const sleep = options.sleep ?? defaultSleep;
+  let chunkWriteStatus: "created" | "already-present" = "created";
+
+  try {
+    await withR2Retry(
+      "R2 chunk PUT " + artifact.r2ChunkKey,
+      () =>
+        r2.putObject({
+          key: artifact.r2ChunkKey,
+          body: artifact.bytes,
+          contentType: "application/pdf",
+          ifNoneMatch: "*",
+          metadata: { sha256: artifact.sha256, "write-id": writeId },
+        }),
+      sleep,
+    );
+  } catch (err) {
+    if (err instanceof R2PreconditionFailedError)
+      chunkWriteStatus = "already-present";
+    else throw err;
+  }
+
+  const readback = await withR2Retry(
+    "R2 chunk readback " + artifact.r2ChunkKey,
+    () => r2.getObject(artifact.r2ChunkKey),
+    sleep,
+  );
+  if (readback === null) {
+    throw new ManualPdfError(
+      "CHUNK_READBACK_MISSING",
+      "Chunk readback returned null for " + artifact.r2ChunkKey,
+    );
+  }
+  const readbackDigest = sha256Hex(readback.body);
+  if (
+    readback.body.byteLength !== artifact.byteLength ||
+    readbackDigest !== artifact.sha256
+  ) {
+    throw new ManualPdfError(
+      "CHUNK_READBACK_MISMATCH",
+      "Chunk readback integrity mismatch for " + artifact.r2ChunkKey,
+      { expectedSha256: artifact.sha256, actualSha256: readbackDigest },
+    );
+  }
+
+  const currentHead = await withR2Retry(
+    "R2 manifest HEAD " + manifestKey,
+    () => r2.headObject(manifestKey),
+    sleep,
+  );
+
+  const manifest: ManualAgentManifestV1 = {
+    schemaVersion: 1,
+    kind: "f402-manual-agent",
+    generatedAt: now().toISOString(),
+    sourceUrl: artifact.url,
+    authMode: artifact.authMode,
+    pdfVersion: artifact.pdfVersion,
+    sha256: artifact.sha256,
+    byteLength: artifact.byteLength,
+    chunkKey: artifact.r2ChunkKey,
+    upstreamETag: artifact.upstreamETag,
+    upstreamCacheControl: artifact.upstreamCacheControl,
+    bunVersion: Bun.version,
+    bunRevision: Bun.revision,
+    writeId,
+  };
+  const manifestJson = JSON.stringify(manifest, null, 2);
+
+  let putResult: ManualR2PutResult;
+  try {
+    putResult = await withR2Retry(
+      "R2 manifest CAS PUT " + manifestKey,
+      () => {
+        if (currentHead !== null) {
+          const strong = assertStrongETag(currentHead.etag, manifestKey);
+          return r2.putObject({
+            key: manifestKey,
+            body: manifestJson,
+            contentType: "application/json",
+            ifMatch: strong,
+            metadata: { sha256: artifact.sha256, "write-id": writeId },
+          });
+        }
+        return r2.putObject({
+          key: manifestKey,
+          body: manifestJson,
+          contentType: "application/json",
+          ifNoneMatch: "*",
+          metadata: { sha256: artifact.sha256, "write-id": writeId },
+        });
+      },
+      sleep,
+    );
+  } catch (err) {
+    if (err instanceof R2PreconditionFailedError) {
+      throw new ManualPdfError(
+        "MANIFEST_CAS_CONFLICT",
+        "CAS conflict promoting " + manifestKey + "; aborting with 0 rebases",
+        { manifestKey },
+      );
+    }
+    throw err;
+  }
+
+  const manifestReadback = await withR2Retry(
+    "R2 manifest readback " + manifestKey,
+    () => r2.getObject(manifestKey),
+    sleep,
+  );
+  if (manifestReadback === null) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_MISSING",
+      "Manifest readback missing",
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(manifestReadback.body));
+  } catch {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Manifest readback invalid JSON",
+    );
+  }
+  if (
+    !isRecord(parsed) ||
+    parsed.schemaVersion !== 1 ||
+    parsed.sha256 !== artifact.sha256 ||
+    parsed.writeId !== writeId
+  ) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Manifest readback verification failed",
+    );
+  }
+
+  return {
+    chunkKey: artifact.r2ChunkKey,
+    chunkWriteStatus,
+    manifestKey,
+    manifestETag: putResult.etag,
+    writeId,
+    manifest,
+  };
+}
+
+export function parseCliArgs(argv: readonly string[]): {
+  syncR2: boolean;
+  expectedSha256: string | null | undefined;
+  maxBytes: number | undefined;
+} {
+  let syncR2 = false;
+  let expectedSha256: string | null | undefined;
+  let maxBytes: number | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--sync-r2") {
+      syncR2 = true;
+    } else if (arg === "--no-sha-pin") {
+      expectedSha256 = null;
+    } else if (arg === "--expected-sha256") {
+      const next = argv[++i];
+      if (!next || !/^[a-f0-9]{64}$/i.test(next)) {
+        throw new ManualPdfError(
+          "CLI_USAGE_ERROR",
+          "--expected-sha256 requires 64 hex chars",
+        );
+      }
+      expectedSha256 = next.toLowerCase();
+    } else if (arg === "--max-bytes") {
+      const next = Number(argv[++i]);
+      if (!Number.isInteger(next) || next <= 0) {
+        throw new ManualPdfError(
+          "CLI_USAGE_ERROR",
+          "--max-bytes requires a positive integer",
+        );
+      }
+      maxBytes = next;
+    } else {
+      throw new ManualPdfError("CLI_USAGE_ERROR", "Unknown flag: " + arg);
+    }
+  }
+  return { syncR2, expectedSha256, maxBytes };
+}
+
+export async function runManualPdfCli(
+  argv: readonly string[],
+  deps: CliRunDeps = {},
+): Promise<void> {
+  const cli = parseCliArgs(argv);
+  const writeStdout = deps.writeStdout ?? ((text: string) => console.log(text));
+
+  const artifact = await fetchVerifiedManualPdf({
+    ...deps.fetchOptions,
+    ...(cli.expectedSha256 === undefined
+      ? {}
+      : { expectedSha256: cli.expectedSha256 }),
+    ...(cli.maxBytes === undefined ? {} : { maxBytes: cli.maxBytes }),
+  });
+
+  const { bytes: _omitRawBytes, ...summary } = artifact;
+  if (!cli.syncR2) {
+    writeStdout(
+      JSON.stringify({ mode: "dry-run", artifact: summary }, null, 2),
+    );
+    return;
+  }
+
+  const rawR2Client = deps.createR2Client?.() ?? R2S3Client.fromEnv();
+  if (rawR2Client === null) {
+    throw new ManualPdfError(
+      "R2_WRITE_FAILED",
+      "R2 credentials unavailable (set R2_* environment variables)",
+    );
+  }
+  const publish = await publishManualArtifactToR2(
+    adaptR2S3Client(rawR2Client),
+    artifact,
+    deps.publishOptions,
+  );
+  writeStdout(
+    JSON.stringify({ mode: "published", artifact: summary, publish }, null, 2),
+  );
+}
+
+if (import.meta.main) {
+  await runManualPdfCli(Bun.argv.slice(2));
+}

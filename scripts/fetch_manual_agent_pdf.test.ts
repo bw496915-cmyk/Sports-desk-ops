@@ -1,0 +1,448 @@
+import { describe, expect, test } from "bun:test";
+import { R2PreconditionFailedError } from "../lib/r2_s3_client.ts";
+import {
+  adaptR2S3Client,
+  fetchVerifiedManualPdf,
+  MANUAL_URL,
+  MANIFEST_KEY,
+  ManualPdfError,
+  publishManualArtifactToR2,
+  runManualPdfCli,
+  validatePdfStructure,
+  type FetchLikeResponse,
+  type ManualPdfErrorCode,
+  type R2S3ClientLike,
+  type ReplayTransportLike,
+} from "./fetch_manual_agent_pdf.ts";
+
+function buildValidPdfBytes(tag: string): Uint8Array {
+  const enc = new TextEncoder();
+  const header = "%PDF-1.7\n";
+  const obj1 = "1 0 obj\n<< /Type /Catalog /Tag (" + tag + ") >>\nendobj\n";
+  const obj2 = "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n";
+  const prefix = header + obj1 + obj2;
+  const xrefOffset = enc.encode(prefix).byteLength;
+  const obj1Offset = enc.encode(header).byteLength;
+  const obj2Offset = enc.encode(header + obj1).byteLength;
+  const xref =
+    "xref\n0 3\n" +
+    "0000000000 65535 f \n" +
+    String(obj1Offset).padStart(10, "0") +
+    " 00000 n \n" +
+    String(obj2Offset).padStart(10, "0") +
+    " 00000 n \n";
+  const trailer =
+    "trailer\n<< /Size 3 /Root 1 0 R >>\n" +
+    "startxref\n" +
+    xrefOffset +
+    "\n%%EOF\n";
+  return enc.encode(prefix + xref + trailer);
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+}
+
+function makeResponse(init: {
+  status?: number;
+  url?: string;
+  headers?: Record<string, string>;
+  body?: Uint8Array;
+}): FetchLikeResponse {
+  const status = init.status ?? 200;
+  const bytes = init.body ?? new Uint8Array(0);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    url: init.url ?? MANUAL_URL,
+    headers: new Headers(init.headers),
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (bytes.byteLength > 0) controller.enqueue(bytes);
+        controller.close();
+      },
+    }),
+    async arrayBuffer() {
+      return bytes.slice().buffer as ArrayBuffer;
+    },
+  };
+}
+
+async function expectCode(
+  promise: Promise<unknown>,
+  code: ManualPdfErrorCode,
+): Promise<ManualPdfError> {
+  try {
+    await promise;
+    throw new Error("Expected ManualPdfError " + code);
+  } catch (err) {
+    expect(err).toBeInstanceOf(ManualPdfError);
+    if (!(err instanceof ManualPdfError)) throw err;
+    expect(err.code).toBe(code);
+    return err;
+  }
+}
+
+interface StoredObject {
+  body: Uint8Array;
+  etag: string;
+  type: string;
+  metadata: Record<string, string> | undefined;
+}
+
+class FakeR2 implements R2S3ClientLike {
+  readonly objects = new Map<string, StoredObject>();
+  private seq = 1;
+  weakManifestETag = false;
+  casConflict = false;
+  corruptChunk = false;
+  corruptManifestJson = false;
+  transientFailures = 0;
+  readonly writeTypes: string[] = [];
+
+  async headEtag(key: string): Promise<string | null> {
+    const obj = this.objects.get(key);
+    if (!obj) return null;
+    if (this.weakManifestETag && key === MANIFEST_KEY) return "W/" + obj.etag;
+    return obj.etag;
+  }
+
+  async writeWithMetadata(
+    key: string,
+    body: Uint8Array | string,
+    options: {
+      type?: string;
+      ifMatch?: string;
+      ifNoneMatch?: string;
+      metadata?: Record<string, string>;
+    },
+  ): Promise<{ etag: string }> {
+    this.writeTypes.push(options.type ?? "missing");
+    if (this.transientFailures > 0) {
+      this.transientFailures -= 1;
+      throw new Error("transient 503");
+    }
+    const existing = this.objects.get(key);
+    if (options.ifNoneMatch === "*" && existing)
+      throw new R2PreconditionFailedError(key);
+    if (options.ifMatch !== undefined) {
+      if (
+        this.casConflict ||
+        existing === undefined ||
+        existing.etag !== options.ifMatch
+      ) {
+        throw new R2PreconditionFailedError(key);
+      }
+    }
+    const bytes =
+      typeof body === "string"
+        ? new TextEncoder().encode(body)
+        : new Uint8Array(body);
+    const etag = '"etag-' + this.seq++ + '"';
+    this.objects.set(key, {
+      body: bytes,
+      etag,
+      type: options.type ?? "application/octet-stream",
+      metadata: options.metadata,
+    } satisfies StoredObject);
+    return { etag };
+  }
+
+  file(key: string) {
+    const self = this;
+    return {
+      get type() {
+        return self.objects.get(key)?.type;
+      },
+      async bytes() {
+        const obj = self.objects.get(key);
+        if (!obj) throw new Error("NoSuchKey");
+        if (self.corruptChunk && key.startsWith("chunks/"))
+          return new Uint8Array([1, 2, 3]);
+        if (self.corruptManifestJson && key === MANIFEST_KEY) {
+          return new TextEncoder().encode("{bad-json");
+        }
+        return obj.body;
+      },
+    };
+  }
+
+  async stat(key: string) {
+    const obj = this.objects.get(key);
+    if (!obj) return null;
+    return { etag: obj.etag, size: obj.body.byteLength };
+  }
+}
+
+const noopSleep = async (): Promise<void> => {};
+
+const directHeaders = (bytes: Uint8Array) => ({
+  "content-type": "application/pdf",
+  "content-length": String(bytes.byteLength),
+  etag: '"cf-1"',
+  "cache-control": "public, max-age=14400",
+});
+
+describe("fetch_manual_agent_pdf", () => {
+  test("fetches and validates a pinned PDF from the direct path", async () => {
+    const pdf = buildValidPdfBytes("direct");
+    const hash = sha256Hex(pdf);
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+    expect(artifact.sha256).toBe(hash);
+    expect(artifact.authMode).toBe("unauthenticated");
+    expect(artifact.pdfVersion).toBe("1.7");
+    expect(artifact.upstreamETag).toBe('"cf-1"');
+    expect(swapValidate(pdf)).toBe("1.7");
+  });
+
+  test("falls back to replay, retries, and closes the transport", async () => {
+    const pdf = buildValidPdfBytes("replay");
+    const hash = sha256Hex(pdf);
+    let closed = false;
+    let attempts = 0;
+    const transport: ReplayTransportLike = {
+      async fetch() {
+        attempts += 1;
+        if (attempts === 1) return makeResponse({ status: 503 });
+        return makeResponse({
+          headers: { "content-type": "application/pdf" },
+          body: pdf,
+        });
+      },
+      close() {
+        closed = true;
+      },
+    };
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () => {
+        throw new Error("ECONNRESET");
+      },
+      createReplayTransport: async () => transport,
+    });
+    expect(artifact.authMode).toBe("replay-session");
+    expect(attempts).toBe(2);
+    expect(closed).toBe(true);
+  });
+
+  test("rejects cross-origin redirects before creating a replay transport", async () => {
+    let created = false;
+    await expectCode(
+      fetchVerifiedManualPdf({
+        sleep: noopSleep,
+        directFetch: async () =>
+          makeResponse({
+            status: 302,
+            headers: { location: "https://evil.example/x" },
+          }),
+        createReplayTransport: async () => {
+          created = true;
+          return { fetch: async () => makeResponse({}) };
+        },
+      }),
+      "ORIGIN_VIOLATION",
+    );
+    expect(created).toBe(false);
+  });
+
+  test("returns structured validation codes", async () => {
+    const valid = buildValidPdfBytes("structured");
+    const badHash = await expectCode(
+      fetchVerifiedManualPdf({
+        expectedSha256: "f".repeat(64),
+        sleep: noopSleep,
+        directFetch: async () =>
+          makeResponse({ headers: directHeaders(valid), body: valid }),
+        createReplayTransport: async () => ({
+          fetch: async () => makeResponse({ status: 403 }),
+        }),
+      }),
+      "FETCH_EXHAUSTED",
+    );
+    expect(badHash.details?.directCode).toBe("SHA256_MISMATCH");
+
+    const badType = await expectCode(
+      fetchVerifiedManualPdf({
+        expectedSha256: null,
+        sleep: noopSleep,
+        directFetch: async () =>
+          makeResponse({
+            headers: { "content-type": "text/html" },
+            body: valid,
+          }),
+        createReplayTransport: async () => ({
+          fetch: async () => makeResponse({ status: 403 }),
+        }),
+      }),
+      "FETCH_EXHAUSTED",
+    );
+    expect(badType.details?.directCode).toBe("INVALID_CONTENT_TYPE");
+
+    const noEof = new TextEncoder().encode(
+      "%PDF-1.7\n1 0 obj\n<<>>\nendobj\nstartxref\n9\n",
+    );
+    const eof = await expectCode(
+      fetchVerifiedManualPdf({
+        expectedSha256: null,
+        sleep: noopSleep,
+        directFetch: async () =>
+          makeResponse({
+            headers: { "content-type": "application/pdf" },
+            body: noEof,
+          }),
+        createReplayTransport: async () => ({
+          fetch: async () => makeResponse({ status: 403 }),
+        }),
+      }),
+      "FETCH_EXHAUSTED",
+    );
+    expect(eof.details?.directCode).toBe("MISSING_PDF_EOF");
+
+    const badXref = new TextEncoder().encode(
+      "%PDF-1.7\n1 0 obj\n<<>>\nendobj\nstartxref\n9\n%%EOF\n",
+    );
+    const xref = await expectCode(
+      fetchVerifiedManualPdf({
+        expectedSha256: null,
+        sleep: noopSleep,
+        directFetch: async () =>
+          makeResponse({
+            headers: { "content-type": "application/pdf" },
+            body: badXref,
+          }),
+        createReplayTransport: async () => ({
+          fetch: async () => makeResponse({ status: 403 }),
+        }),
+      }),
+      "FETCH_EXHAUSTED",
+    );
+    expect(xref.details?.directCode).toBe("INVALID_PDF_STARTXREF");
+  });
+
+  test("adapts the real R2 type option and publishes with CAS/readback", async () => {
+    const pdf = buildValidPdfBytes("publish");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    const result = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "00112233445566778899aabbccddeeff",
+      sleep: noopSleep,
+    });
+    expect(result.chunkWriteStatus).toBe("created");
+    expect(result.manifestETag).toBe('"etag-2"');
+    expect(result.manifest.upstreamETag).toBe('"cf-1"');
+    expect(fake.writeTypes).toContain("application/pdf");
+    expect(fake.objects.get("chunks/" + hash + ".bin")?.type).toBe(
+      "application/pdf",
+    );
+  });
+
+  test("412 chunk is verified, weak ETags and CAS conflicts fail closed", async () => {
+    const pdf = buildValidPdfBytes("cas");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    await fake.writeWithMetadata("chunks/" + hash + ".bin", pdf, {
+      type: "application/pdf",
+      metadata: { sha256: hash },
+    });
+    await fake.writeWithMetadata(MANIFEST_KEY, "{}", {
+      type: "application/json",
+    });
+
+    const existing = await publishManualArtifactToR2(r2, artifact, {
+      sleep: noopSleep,
+    });
+    expect(existing.chunkWriteStatus).toBe("already-present");
+
+    fake.corruptChunk = true;
+    await expectCode(
+      publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
+      "CHUNK_READBACK_MISMATCH",
+    );
+    fake.corruptChunk = false;
+
+    fake.weakManifestETag = true;
+    await expectCode(
+      publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
+      "INVALID_ETAG",
+    );
+    fake.weakManifestETag = false;
+
+    fake.casConflict = true;
+    await expectCode(
+      publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
+      "MANIFEST_CAS_CONFLICT",
+    );
+    fake.casConflict = false;
+
+    fake.corruptManifestJson = true;
+    await expectCode(
+      publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
+      "MANIFEST_READBACK_INVALID",
+    );
+    fake.corruptManifestJson = false;
+
+    fake.transientFailures = 1;
+    const retried = await publishManualArtifactToR2(r2, artifact, {
+      sleep: noopSleep,
+    });
+    expect(retried.manifest.sha256).toBe(hash);
+  });
+
+  test("CLI dry-run and --sync-r2 use injected fetch hash and fake R2", async () => {
+    const pdf = buildValidPdfBytes("cli");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const lines: string[] = [];
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+
+    await runManualPdfCli([], {
+      fetchOptions,
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(JSON.parse(lines[0] ?? "{}").mode).toBe("dry-run");
+    expect(fake.objects.size).toBe(0);
+
+    await runManualPdfCli(["--sync-r2"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      publishOptions: {
+        writeId: "ffeeddccbbaa99887766554433221100",
+        sleep: noopSleep,
+      },
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(JSON.parse(lines[1] ?? "{}").mode).toBe("published");
+    expect(fake.objects.has(MANIFEST_KEY)).toBe(true);
+  });
+});
+
+function swapValidate(pdf: Uint8Array): string {
+  return validatePdfStructure(pdf).pdfVersion;
+}
