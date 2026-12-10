@@ -73,7 +73,7 @@ async function runCdpProbe(): Promise<CapabilityDiagnostics["cdp"]> {
         () => undefined,
       );
     }
-    server?.stop(true);
+    await server?.stop(true);
   }
 }
 
