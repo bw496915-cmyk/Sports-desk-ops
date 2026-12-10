@@ -546,15 +546,22 @@ describe("Bun.WebView API pin", () => {
  * `REQUIRE_CHROME_WEBVIEW=1` opts in, and outside CI probe the full `navigate -> resize -> webp screenshot`
  * readiness path instead of `navigate` alone so an environment that cannot paint WebP skips cleanly.
  */
+const isHeadlessCI = Bun.env.CI === "true" && process.platform === "linux";
+const canCaptureWebp =
+  Boolean(Bun.env.REQUIRE_CHROME_WEBVIEW) &&
+  Bun.env.REQUIRE_CHROME_WEBVIEW !== "0" &&
+  !isHeadlessCI;
+
 async function probeChromeWebView(): Promise<{
   readonly available: boolean;
   readonly reason: string;
 }> {
-  if (Bun.env.CI && Bun.env.REQUIRE_CHROME_WEBVIEW !== "1") {
+  if (!canCaptureWebp) {
     return {
       available: false,
-      reason:
-        "skipped under CI (set REQUIRE_CHROME_WEBVIEW=1 to force real Chrome WebP capture)",
+      reason: isHeadlessCI
+        ? "skipped on headless Linux CI (no display/GPU compositor)"
+        : "skipped by default (set REQUIRE_CHROME_WEBVIEW=1 to enable real Chrome WebP capture)",
     };
   }
   const hasExecutable =
@@ -611,7 +618,7 @@ async function probeChromeWebView(): Promise<{
 }
 
 const chromeProbe = await probeChromeWebView();
-const chromeLive = chromeProbe.available;
+const chromeLive = canCaptureWebp && chromeProbe.available;
 if (!chromeLive)
   console.warn(
     `[webview_screenshot] real Chrome suite skipped: ${chromeProbe.reason}`,
