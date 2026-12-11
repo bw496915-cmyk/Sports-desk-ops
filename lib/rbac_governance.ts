@@ -3226,8 +3226,8 @@ export const GITHUB_ISSUE_AND_PR_TRIAGE_LEDGER: readonly GitHubIssueAndPrTriageE
       linkedPrsOrIssues: ["PR #119"],
       resolutionStatus: "FIXED_AND_MERGED",
       reviewAndMergeNote:
-        "Reviewed & merged in PR #119 (3c87c7d): bin/check-signal-honesty.ts + tests/check_signal_honesty_meta.test.ts enforce structured signal-honesty throws in CI.",
-      verificationCommand: "bun test tests/check_signal_honesty_meta.test.ts",
+        "Reviewed & merged in PR #119 (3c87c7d): structured signal-honesty throws are enforced in CI by tests/silent_catch_policy.test.ts.",
+      verificationCommand: "bun test tests/silent_catch_policy.test.ts",
     },
     {
       itemRef: "ISSUE-93",

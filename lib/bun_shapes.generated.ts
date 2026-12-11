@@ -146,7 +146,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/bun_cron.test.ts",
       "test:lib/wagers_capture_config.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
-      "test:tests/bun_pr_cli.test.ts",
+      "test:tests/bun_url_native_utils.test.ts",
     ],
   },
   {
@@ -1050,8 +1050,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:lib/live_provenance.test.ts",
       "test:scripts/r2_manifest_cas_promote.test.ts",
+      "test:tests/board_projection_sqlite.test.ts",
       "test:tests/bun_runtime_contracts.test.ts",
-      "test:tests/bun_terminal_write_buffer_source.test.ts",
     ],
   },
   {
@@ -1075,7 +1075,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "surface:CSRF",
       "test:tests/bun_csrf_contract.test.ts",
       "test:tests/bun_v144_hardened_surfaces.test.ts",
-      "test:tests/http_auth.test.ts",
+      "test:tests/csrf_verify_options.test.ts",
     ],
   },
   {
@@ -1729,9 +1729,9 @@ export const BUN_SUBMODULE_SHAPES: readonly BunSubmoduleSymbol[] = [
     kind: "value",
     evidence: [
       "surface:bun:sqlite.Database",
+      "test:tests/board_projection_sqlite.test.ts",
       "test:tests/bun_loaders_and_import_attributes.test.ts",
       "test:tests/bun_sqlite_hooks.test.ts",
-      "test:tests/candidate_cli.test.ts",
     ],
   },
 ];

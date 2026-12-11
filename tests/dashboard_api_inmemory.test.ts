@@ -557,7 +557,7 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
     ).toBe(200);
 
     const subs = new Set<string>();
-    const sent: string[] = [];
+    const sent: Array<string | Uint8Array> = [];
     const fakeWs: WsLike = {
       get subscriptions() {
         return [...subs];
@@ -568,7 +568,7 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
       unsubscribe(topic) {
         subs.delete(topic);
       },
-      send(data) {
+      send(data: string | Uint8Array) {
         sent.push(data);
       },
     };
@@ -613,7 +613,10 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
       }),
     );
     expect(sent.length).toBe(5);
-    expect(parseDashboardWsSignal(sent[2]!)).toEqual({
+    const alertsFrame = sent[2];
+    expect(typeof alertsFrame).toBe("string");
+    if (typeof alertsFrame !== "string") return;
+    expect(parseDashboardWsSignal(alertsFrame)).toEqual({
       kind: "alerts-updated",
     });
 

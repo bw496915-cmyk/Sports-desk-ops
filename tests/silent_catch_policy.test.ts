@@ -10,6 +10,9 @@
  *      ignored, OR
  *   2. Log through stderr (`console.warn` / `console.error`) or propagate/rethrow, OR
  *   3. Be explicitly listed in `SILENT_CATCH_ALLOWLIST` with a mandatory non-empty `reason`.
+ *
+ * Generic throws (`throw new Error("failed" | "error" | "fail" | "unknown" | …)`) are the same
+ * policy: the message must name a subsystem, path, URL, or cause.
  */
 import { describe, expect, test } from "bun:test";
 import { lstatSync, readFileSync } from "node:fs";
@@ -35,6 +38,28 @@ export interface SilentCatchViolation {
   readonly kind: SilentCatchKind;
   readonly excerpt: string;
 }
+
+export interface GenericThrowViolation {
+  readonly file: string;
+  readonly line: number;
+  readonly message: string;
+  readonly excerpt: string;
+}
+
+/** Messages that name no subsystem, path, URL, or cause. */
+const GENERIC_THROW_MESSAGES = new Set([
+  "failed",
+  "error",
+  "fail",
+  "unknown",
+  "unexpected error",
+  "something went wrong",
+  "request failed",
+]);
+
+const GENERIC_THROW_CTORS = new Set(["Error", "TypeError", "RangeError"]);
+
+const SIGNAL_HONESTY_INTENTIONAL_RE = /\/\/\s*signal-honesty:\s*intentional-\S/;
 
 export interface SilentCatchAllowlistEntry {
   readonly file: string;
@@ -334,6 +359,108 @@ export function findSilentCatches(
   return violations;
 }
 
+function scriptKindFor(filePath: string): ts.ScriptKind {
+  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (
+    filePath.endsWith(".js") ||
+    filePath.endsWith(".mjs") ||
+    filePath.endsWith(".cjs")
+  ) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
+function stringLiteralText(expr: ts.Expression): string | null {
+  let current = expr;
+  while (
+    ts.isAsExpression(current) ||
+    ts.isParenthesizedExpression(current) ||
+    ts.isSatisfiesExpression(current)
+  ) {
+    current = current.expression;
+  }
+  if (
+    ts.isStringLiteral(current) ||
+    ts.isNoSubstitutionTemplateLiteral(current)
+  ) {
+    return current.text;
+  }
+  return null;
+}
+
+function throwIsAnnotated(sf: ts.SourceFile, node: ts.ThrowStatement): boolean {
+  const start = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+  const end = sf.getLineAndCharacterOfPosition(node.getEnd()).line;
+  const text = sf.text
+    .split("\n")
+    .slice(start, end + 1)
+    .join("\n");
+  return (
+    IGNORE_REASON_RE.test(text) || SIGNAL_HONESTY_INTENTIONAL_RE.test(text)
+  );
+}
+
+/**
+ * `throw new Error("failed")` (and the same shape for TypeError / RangeError)
+ * names no subsystem. A descriptive message, or an `// ignore:` /
+ * `// signal-honesty: intentional-` annotation on the throw, is allowed.
+ * Silent catches are covered by {@link findSilentCatches}.
+ */
+export function findGenericThrows(
+  source: string,
+  filePath: string,
+): GenericThrowViolation[] {
+  if (!source.includes("throw")) return [];
+  const sf = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindFor(filePath),
+  );
+  const violations: GenericThrowViolation[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isThrowStatement(node) && node.expression !== undefined) {
+      let thrown: ts.Expression = node.expression;
+      while (
+        ts.isAsExpression(thrown) ||
+        ts.isParenthesizedExpression(thrown) ||
+        ts.isSatisfiesExpression(thrown)
+      ) {
+        thrown = thrown.expression;
+      }
+      if (
+        ts.isNewExpression(thrown) &&
+        ts.isIdentifier(thrown.expression) &&
+        GENERIC_THROW_CTORS.has(thrown.expression.text) &&
+        thrown.arguments !== undefined &&
+        thrown.arguments.length >= 1
+      ) {
+        const first = thrown.arguments[0];
+        const message = first === undefined ? null : stringLiteralText(first);
+        const normalized = message?.trim().toLowerCase() ?? "";
+        if (
+          GENERIC_THROW_MESSAGES.has(normalized) &&
+          !throwIsAnnotated(sf, node)
+        ) {
+          const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          violations.push({
+            file: filePath,
+            line: pos.line + 1,
+            message: normalized,
+            excerpt: node.getText(sf).replace(/\s+/g, " ").slice(0, 160),
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return violations;
+}
+
 function listTrackedProductionFiles(): string[] {
   const proc = spawnSyncBounded(["git", "ls-files"], {
     cwd: ROOT,
@@ -463,5 +590,55 @@ describe("silent catch repository policy", () => {
     expect(
       staleAllowEntries.map((e) => `${e.file}:${e.line} (${e.reason})`),
     ).toEqual([]);
+  }, 30_000);
+});
+
+describe("generic throw AST detector", () => {
+  test("flags generic Error, TypeError, and RangeError messages", () => {
+    const sample = `
+      throw new Error("failed");
+      throw new Error("error");
+      throw new TypeError("unknown");
+      throw new RangeError("request failed");
+      throw new Error(\`something went wrong\`);
+      throw new Error("  Fail  ");
+      throw new Error("unexpected error");
+    `;
+    expect(
+      findGenericThrows(sample, "bad.ts").map((hit) => hit.message),
+    ).toEqual([
+      "failed",
+      "error",
+      "unknown",
+      "request failed",
+      "something went wrong",
+      "fail",
+      "unexpected error",
+    ]);
+  });
+
+  test("accepts a message that names the cause, and an annotated generic throw", () => {
+    const sample = `
+      throw new Error("getBetTicker failed: HTTP 401 Unauthorized from /cloud/api/Manager");
+      throw new Error("failed"); // ignore: fixture asserts the generic-throw shape
+      throw new Error("error"); // signal-honesty: intentional-probe-shape
+      throw new Error("failed to open " + path);
+    `;
+    expect(findGenericThrows(sample, "ok.ts")).toEqual([]);
+  });
+});
+
+describe("generic throw repository policy", () => {
+  test("no production source throws a generic Error, TypeError, or RangeError message", () => {
+    const files = listTrackedProductionFiles();
+    expect(files.length).toBeGreaterThan(100);
+    const unexpected: string[] = [];
+    for (const rel of files) {
+      const source = readFileSync(path.join(ROOT, rel), "utf8");
+      for (const hit of findGenericThrows(source, rel)) {
+        unexpected.push(`${hit.file}:${hit.line} ${hit.excerpt}`);
+      }
+    }
+    expect(unexpected).toEqual([]);
   }, 30_000);
 });
