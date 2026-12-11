@@ -9,7 +9,11 @@ import {
   parsePpmEventPrices,
   referencePrices,
 } from "../lib/ppm_bootstrap.ts";
-import { parsePpmWagerTypeCatalog } from "../lib/ppm_market_shape.ts";
+import {
+  PPM_MARKET_SHAPE_METRIC_NAMES,
+  parsePpmWagerTypeCatalog,
+  type PpmMarketShapeLogEvent,
+} from "../lib/ppm_market_shape.ts";
 
 const METADATA_CROP = new URL(
   "./fixtures/ppm/metadata.crop.json",
@@ -19,10 +23,12 @@ const METADATA_RAW = (await Bun.file(METADATA_CROP).json()) as {
   readonly wagertypes: Record<string, unknown>;
 };
 const METADATA_WAGER_TYPES = parsePpmWagerTypeCatalog(METADATA_RAW.wagertypes);
+const SILENT_LOG = () => {};
 
 const CROP = new URL("./fixtures/ppm/bootstrap.crop.json", import.meta.url);
 const BOOTSTRAP = parsePpmBootstrap(await Bun.file(CROP).json(), {
   wagerTypes: METADATA_WAGER_TYPES,
+  onShapeLog: SILENT_LOG,
 });
 
 const ONE_SIDED_CROP = new URL(
@@ -31,6 +37,7 @@ const ONE_SIDED_CROP = new URL(
 );
 const ONE_SIDED = parsePpmBootstrap(await Bun.file(ONE_SIDED_CROP).json(), {
   wagerTypes: METADATA_WAGER_TYPES,
+  onShapeLog: SILENT_LOG,
 });
 
 const PROBE_210767261_URL = new URL(
@@ -130,13 +137,22 @@ describe("parsePpmBootstrap", () => {
 
   test("refuses a payload that is not the bootstrap shape", () => {
     expect(() =>
-      parsePpmBootstrap(null, { wagerTypes: METADATA_WAGER_TYPES }),
+      parsePpmBootstrap(null, {
+        wagerTypes: METADATA_WAGER_TYPES,
+        onShapeLog: SILENT_LOG,
+      }),
     ).toThrow();
     expect(() =>
-      parsePpmBootstrap([], { wagerTypes: METADATA_WAGER_TYPES }),
+      parsePpmBootstrap([], {
+        wagerTypes: METADATA_WAGER_TYPES,
+        onShapeLog: SILENT_LOG,
+      }),
     ).toThrow();
     expect(() =>
-      parsePpmBootstrap([{ c: null }], { wagerTypes: METADATA_WAGER_TYPES }),
+      parsePpmBootstrap([{ c: null }], {
+        wagerTypes: METADATA_WAGER_TYPES,
+        onShapeLog: SILENT_LOG,
+      }),
     ).toThrow();
   });
 });
@@ -214,14 +230,14 @@ describe("one-sided quotes", () => {
   });
 });
 
-describe("tp-driven line-keyed decoding (event 210767261 probe)", () => {
+describe("tp-driven line-keyed decoding (event 210767261 probe & Phase 3 invariants)", () => {
   const PROBE_WAGER_TYPES = parsePpmWagerTypeCatalog(
     PROBE_210767261.wagerTypes,
   );
   const parsedProbe = parsePpmEventPrices(
     PROBE_210767261.eventCoefficients.id,
     PROBE_210767261.eventCoefficients,
-    { wagerTypes: PROBE_WAGER_TYPES },
+    { wagerTypes: PROBE_WAGER_TYPES, onShapeLog: SILENT_LOG },
   );
 
   test("decodes 2373 Total Tackles (tp 5) and 2377/2378 Team Total Tackles (tp 7/8) as line-keyed Over/Under", () => {
@@ -291,7 +307,7 @@ describe("tp-driven line-keyed decoding (event 210767261 probe)", () => {
     ]);
   });
 
-  test("negative: tp 30 Outright, tp 74/99/194/196 props, and uncataloged marketId 5 do not decode as line-keyed", () => {
+  test("negative: tp 30/74/99/194/196, overridden marketId 5 (tp 30), and uncataloged marketId 5 do not decode as line-keyed", () => {
     const soloTackles = parsedProbe.markets.find((m) => m.marketId === 1865);
     expect(soloTackles!.keyKind).toBe("outcome");
     expect(
@@ -306,6 +322,7 @@ describe("tp-driven line-keyed decoding (event 210767261 probe)", () => {
 
     const syntheticCatalog = parsePpmWagerTypeCatalog({
       ...PROBE_210767261.wagerTypes,
+      "5": { n: "Overridden Total", tp: 30, mcId: 5 },
       "500": { n: "Coach Of Year", tp: 194, mcId: 5 },
     });
     const syntheticEvent = parsePpmEventPrices(
@@ -313,13 +330,14 @@ describe("tp-driven line-keyed decoding (event 210767261 probe)", () => {
       {
         c: {
           m: {
+            "5": { o: { "2.5": [1.85, 1.95] }, r: 2.5 },
             "32": { o: { "12.5": [1.85, 1.95] }, r: 12.5 },
             "412": { o: { "132": [1.666667, 1.00001] } },
             "500": { o: { "777": [3.5, 1.00001] } },
           },
         },
       },
-      { wagerTypes: syntheticCatalog },
+      { wagerTypes: syntheticCatalog, onShapeLog: SILENT_LOG },
     );
     for (const m of syntheticEvent.markets) {
       expect(m.keyKind).toBe("outcome");
@@ -332,12 +350,95 @@ describe("tp-driven line-keyed decoding (event 210767261 probe)", () => {
     const uncataloged = parsePpmEventPrices(
       "210767261",
       PROBE_210767261.eventCoefficients,
-      { wagerTypes: new Map() },
+      { wagerTypes: new Map(), onShapeLog: SILENT_LOG },
     );
     const raw5 = uncataloged.markets.find((m) => m.marketId === 5);
     expect(raw5!.keyKind).toBe("outcome");
     expect(raw5!.points.every((p) => p.line === null && p.role === null)).toBe(
       true,
     );
+  });
+
+  test("Phase 3 edge invariants: absent node, missing r, both-sides 1.00001 placeholders, and once-per-snapshot tp-missing logs + metrics", () => {
+    const logs: PpmMarketShapeLogEvent[] = [];
+    const boot = parsePpmBootstrap(
+      [
+        {
+          t: 1_795_000_000_000,
+          c: {
+            "evt-1": {
+              c: {
+                m: {
+                  // Absent/empty node for tp 5 stays keyKind "line" with empty points
+                  "2373": null,
+                  // Populated o without r stays keyKind "line" with market.line: null
+                  "2377": { o: { "18.5": [1.877193, 1.847458] } },
+                  // Both sides 1.00001 placeholder stays keyKind "line" with points: []
+                  "2378": { o: { "13.5": [1.00001, 1.00001] }, r: 13.5 },
+                  // Missing tp logs once across whole bootstrap
+                  "9901": { o: { "1": 1.9 } },
+                },
+              },
+            },
+            "evt-2": {
+              c: {
+                m: {
+                  "9902": { o: { "1": 2.1 } },
+                },
+              },
+            },
+          },
+        },
+      ],
+      {
+        wagerTypes: PROBE_WAGER_TYPES,
+        onShapeLog: (ev) => logs.push(ev),
+      },
+    );
+
+    const evt1 = boot.events.find((e) => e.eventId === "evt-1")!;
+    const m2373 = evt1.markets.find((m) => m.marketId === 2373);
+    expect(m2373).toEqual({
+      marketId: 2373,
+      period: "full",
+      line: null,
+      keyKind: "line",
+      twoSided: false,
+      points: [],
+    });
+
+    const m2377 = evt1.markets.find((m) => m.marketId === 2377);
+    expect(m2377!.keyKind).toBe("line");
+    expect(m2377!.line).toBeNull();
+    expect(referencePrices(m2377!)).toEqual([]);
+    expect(m2377!.points.map((p) => p.line)).toEqual([18.5, 18.5]);
+
+    const m2378 = evt1.markets.find((m) => m.marketId === 2378);
+    expect(m2378).toEqual({
+      marketId: 2378,
+      period: "full",
+      line: 13.5,
+      keyKind: "line",
+      twoSided: false,
+      points: [],
+    });
+
+    // Logged exactly once per snapshot across multiple events
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      event: "ppm_market_tp_missing",
+      count: 2,
+      marketIds: [9901, 9902],
+    });
+    expect(evt1.shapeCounters).toEqual({
+      [PPM_MARKET_SHAPE_METRIC_NAMES.lineKeyed]: 3,
+      [PPM_MARKET_SHAPE_METRIC_NAMES.other]: 1,
+      [PPM_MARKET_SHAPE_METRIC_NAMES.tpMissing]: 1,
+    });
+    expect(boot.shapeCounters).toEqual({
+      [PPM_MARKET_SHAPE_METRIC_NAMES.lineKeyed]: 3,
+      [PPM_MARKET_SHAPE_METRIC_NAMES.other]: 2,
+      [PPM_MARKET_SHAPE_METRIC_NAMES.tpMissing]: 2,
+    });
   });
 });

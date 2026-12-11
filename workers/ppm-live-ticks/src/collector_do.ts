@@ -47,10 +47,12 @@ import {
   extractScoreSnapshot,
   liveCoefficientsTopic,
   PPM_DEFAULT_LINE_SET,
+  PpmTopicWagerTypeStore,
   parseBinaryAttachmentTopic,
   parsePpmWagerTypeCatalog,
   type PpmFeedFlavor,
-  type PpmWagerTypeEntry,
+  type PpmMarketShapeCounters,
+  type PpmMarketShapeLogEvent,
 } from "./spandora_wire.ts";
 
 export type PpmLeagueRow = {
@@ -135,7 +137,8 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
   private pendingBinaryTopic: string | null = null;
   private eventDataDoc: Record<string, unknown> = {};
   private coeffDocs = new Map<number, Record<string, unknown>>();
-  private wagerTypes = new Map<number, PpmWagerTypeEntry>();
+  private readonly wagerTypeStore = new PpmTopicWagerTypeStore();
+  private lastShapeCounters: PpmMarketShapeCounters | null = null;
   private lastLineSignature = new Map<string, string>();
   private subscribedIds = new Set<number>();
   private eventState = new Map<number, ScoreState>();
@@ -579,6 +582,10 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     }
   }
 
+  private logShapeEvent(entry: PpmMarketShapeLogEvent): void {
+    this.logStructured("info", entry.message, { ...entry });
+  }
+
   private processWagerTypesFrame(
     decoded: Awaited<ReturnType<typeof decodeSpandoraFrame>>,
     topic: string,
@@ -587,20 +594,17 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     const catalog = parsePpmWagerTypeCatalog(decoded.payload);
     if (catalog.size === 0) return;
 
-    const preferredTopic = `${this.flavor}.wagerTypes`;
-    const overwrite = topic === preferredTopic;
-    for (const [marketId, entry] of catalog) {
-      if (overwrite || !this.wagerTypes.has(marketId)) {
-        this.wagerTypes.set(marketId, entry);
-      }
-    }
+    const flavor = topic === "live.wagerTypes" ? "live" : "prematch";
+    this.wagerTypeStore.updateTopic(flavor, catalog, (entry) =>
+      this.logShapeEvent(entry),
+    );
 
     // Unsubscribe once hydrated so we don't re-stream 2.8k+ static wagerType objects
     this.sendText(`42["unsubscribe",${JSON.stringify([topic])}]`);
     this.logStructured("info", "hydrated ppm wagerTypes catalog", {
       topic,
       entries: catalog.size,
-      total: this.wagerTypes.size,
+      totalForFlavor: this.wagerTypeStore.sizeFor(flavor),
     });
   }
 
@@ -880,7 +884,13 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     rawSha256: string,
     isClosing: boolean,
   ): void {
-    const lines = extractMarketLinesFromCoefficients(doc, this.wagerTypes);
+    const wagerTypes = this.wagerTypeStore.catalogForTopic(topic);
+    const lines = extractMarketLinesFromCoefficients(doc, wagerTypes, {
+      onLog: (entry) => this.logShapeEvent(entry),
+      onMetrics: (counters) => {
+        this.lastShapeCounters = counters;
+      },
+    });
     if (lines.length === 0) return;
     const lineSet = this.getLineSet();
     for (const m of lines) {
@@ -1225,6 +1235,11 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       feedStallAtPlacement,
       flags,
     };
+  }
+
+  /** Latest market-shape classification counters emitted by extractMarketLinesFromCoefficients. */
+  getLastShapeCounters(): PpmMarketShapeCounters | null {
+    return this.lastShapeCounters;
   }
 
   /** Read-only operational snapshot (safe for `/health`, zero PII/secrets). */

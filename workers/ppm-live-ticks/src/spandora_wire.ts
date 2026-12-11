@@ -9,16 +9,33 @@
  */
 
 import {
-  isLineKeyedMarket,
+  classifyPpmMarket,
+  PPM_MARKET_SHAPE_METRIC_NAMES,
+  PpmMarketShapeTracker,
+  PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  type PpmMarketShape,
+  type PpmMarketShapeCounters,
+  type PpmMarketShapeLogEvent,
+  type PpmMarketShapeLogger,
   type PpmWagerTypeCatalog,
   type PpmWagerTypeEntry,
+  type PpmWagerTypeRef,
 } from "../../../lib/ppm_market_shape.ts";
 
 export {
+  classifyPpmMarket,
+  PPM_MARKET_SHAPE_METRIC_NAMES,
+  PpmMarketShapeTracker,
+  PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  type PpmMarketShape,
+  type PpmMarketShapeCounters,
+  type PpmMarketShapeLogEvent,
+  type PpmMarketShapeLogger,
   type PpmWagerTypeCatalog,
   type PpmWagerTypeEntry,
+  type PpmWagerTypeRef,
 };
 
 export type PpmFeedFlavor = "live" | "prematch";
@@ -442,24 +459,28 @@ function pairPricesLikeBook(a: number | null, b: number | null): boolean {
 }
 
 /**
- * Map a Pandora wagerType template parent (`tp` 5=TOTAL, 6=SPREAD, 7/8=TEAM_TOTAL,
- * 1/2/3=MONEYLINE; with `marketId` fallback only for uncataloged 1/2/3 moneylines)
- * to canonical market kind. Never falls back to a `marketId` allowlist for
- * line-keyed markets.
+ * Map a Pandora wagerType template parent (`tp` 5=TOTAL, 6=SPREAD, 7/8=TEAM_TOTAL)
+ * to canonical market kind while preserving `MONEYLINE` strictly for root
+ * `marketId ∈ {1, 2, 3}` (never widening to derivative `tp ∈ {1, 2, 3}` markets).
+ * Never falls back to a `marketId` allowlist for line-keyed markets.
  */
 export function mapPpmMarketKind(
   marketId: number,
-  wagerType?: PpmWagerTypeEntry | null,
+  wagerType?: PpmWagerTypeRef | null,
 ): PpmMarketKind {
-  const tp = wagerType?.tp;
+  const tp =
+    wagerType !== null &&
+    wagerType !== undefined &&
+    typeof wagerType.tp === "number" &&
+    Number.isFinite(wagerType.tp)
+      ? wagerType.tp
+      : undefined;
   if (tp === 6) return "SPREAD";
   if (tp === 5) return "TOTAL";
   if (tp === 7 || tp === 8) return "TEAM_TOTAL";
   if (
-    tp === 1 ||
-    tp === 2 ||
-    tp === 3 ||
-    (tp === undefined && (marketId === 1 || marketId === 2 || marketId === 3))
+    (marketId === 1 || marketId === 2 || marketId === 3) &&
+    (tp === undefined || tp === marketId)
   ) {
     return "MONEYLINE";
   }
@@ -483,18 +504,29 @@ export function mapPpmPeriodKind(periodKey: string): string {
   return k.toUpperCase() || "FG";
 }
 
+export interface ExtractMarketLinesOptions {
+  readonly onLog?: PpmMarketShapeLogger | undefined;
+  readonly onMetrics?: ((counters: PpmMarketShapeCounters) => void) | undefined;
+}
+
 /**
  * Extract primary reference market lines & decimal odds from an `eventCoefficients.<eID>` document
  * (`doc.c[periodKey][marketId] = { o: { [lineOrSel]: number | [a, b] }, r?: refLine }`).
- * Classifies line-keyed markets strictly via `wagerTypes.get(marketId)?.tp` (`isLineKeyedMarket`).
- * Filters placeholder values (`<= 1.001`) and selects the reference line `r` (or tightest two-sided book).
+ * Classifies line-keyed markets strictly via `PpmMarketShapeTracker` (`classifyPpmMarket`).
+ * Handles absent/empty line-keyed nodes and all-placeholder pairs without falling back to `OTHER`.
  */
 export function extractMarketLinesFromCoefficients(
   doc: Record<string, unknown>,
   wagerTypes: PpmWagerTypeCatalog,
+  options: ExtractMarketLinesOptions = {},
 ): PpmExtractedMarketLine[] {
   const coeffRoot = doc.c;
-  if (!isRecord(coeffRoot)) return [];
+  const tracker = new PpmMarketShapeTracker(options.onLog);
+  if (!isRecord(coeffRoot)) {
+    tracker.flushLogs();
+    options.onMetrics?.(tracker.snapshot());
+    return [];
+  }
 
   const out: PpmExtractedMarketLine[] = [];
   for (const [periodKey, periodMarkets] of Object.entries(coeffRoot)) {
@@ -502,17 +534,32 @@ export function extractMarketLinesFromCoefficients(
     const periodKind = mapPpmPeriodKind(periodKey);
     for (const [marketKey, node] of Object.entries(periodMarkets)) {
       const marketId = Number(marketKey);
-      if (!Number.isInteger(marketId) || marketId <= 0 || !isRecord(node)) {
+      if (!Number.isInteger(marketId) || marketId <= 0) {
         continue;
       }
-      if (!isRecord(node.o)) continue;
       const wagerType = wagerTypes.get(marketId);
-      const lineKeyed = isLineKeyedMarket(wagerType);
+      const shape = tracker.classify(marketId, wagerType);
+      const lineKeyed = shape.kind === "line-keyed";
       const marketKind = mapPpmMarketKind(marketId, wagerType);
       const refLine =
-        typeof node.r === "number" && Number.isFinite(node.r) ? node.r : null;
+        isRecord(node) && typeof node.r === "number" && Number.isFinite(node.r)
+          ? node.r
+          : null;
 
       if (lineKeyed) {
+        if (!isRecord(node) || !isRecord(node.o)) {
+          out.push({
+            marketId,
+            marketKind,
+            periodKey,
+            periodKind,
+            line: refLine,
+            oddsA: null,
+            oddsB: null,
+            twoSided: false,
+          });
+          continue;
+        }
         let bestLine: number | null = null;
         let bestOddsA: number | null = null;
         let bestOddsB: number | null = null;
@@ -557,8 +604,23 @@ export function extractMarketLinesFromCoefficients(
             oddsB: bestOddsB,
             twoSided: bestTwoSided,
           });
+        } else {
+          out.push({
+            marketId,
+            marketKind,
+            periodKey,
+            periodKind,
+            line: refLine,
+            oddsA: null,
+            oddsB: null,
+            twoSided: false,
+          });
         }
-      } else if (marketKind === "MONEYLINE") {
+      } else if (
+        marketKind === "MONEYLINE" &&
+        isRecord(node) &&
+        isRecord(node.o)
+      ) {
         const entries = Object.entries(node.o);
         let oddsA: number | null = null;
         let oddsB: number | null = null;
@@ -590,5 +652,7 @@ export function extractMarketLinesFromCoefficients(
       }
     }
   }
+  tracker.flushLogs();
+  options.onMetrics?.(tracker.snapshot());
   return out;
 }
