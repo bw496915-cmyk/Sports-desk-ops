@@ -16,6 +16,7 @@
  */
 
 export type SecretGroup =
+  | "ledger"
   | "r2"
   | "pages"
   | "blob"
@@ -29,7 +30,7 @@ export type SecretGroup =
 export interface SecretDefinition {
   /** The variable; a typo here fails `tsc` because it must be a key of `types/env.d.ts`. */
   readonly envName: keyof Bun.Env;
-  /** Keychain entry name, or `null` when the value is environment-only (never stored). */
+  /** Entry in the shared keychain service, or `null` if this registry must not query it. */
   readonly keychainName: string | null;
   /** `dx exec --with <group>` groups; a name may belong to more than one. */
   readonly groups: readonly SecretGroup[];
@@ -81,6 +82,14 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
     inject: true,
     description:
       "Pages-scoped token for `wrangler pages deploy` (wrangler fixes the name)",
+  },
+  {
+    envName: "LEDGER_WRITE_TOKEN",
+    keychainName: null,
+    groups: ["ledger"],
+    inject: false,
+    description:
+      "Ledger publishers read the environment or their own bookdeskops-mcp keychain service",
   },
   {
     envName: "BLOB_API_TOKEN",
