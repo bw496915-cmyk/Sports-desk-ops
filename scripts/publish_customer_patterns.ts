@@ -848,6 +848,134 @@ export async function fetchGraphSourcesFromR2(): Promise<{
   return { profiles, treeNodes };
 }
 
+export interface TimingRingPair {
+  readonly customerA: string;
+  readonly customerB: string;
+  readonly coHits?: number;
+  readonly avgDeltaSec?: number | null;
+  readonly totalStakeUsd?: number | null;
+  readonly sampleRotNums?: readonly number[];
+}
+
+/** Deduplicated timing_ring edges from DO pairs (canonical custA<custB). */
+export function buildTimingRingEdges(
+  pairs: readonly TimingRingPair[],
+): CustomerPatternEdge[] {
+  const seen = new Set<string>();
+  const edges: CustomerPatternEdge[] = [];
+  for (const p of pairs) {
+    const a = String(p.customerA ?? "").trim();
+    const b = String(p.customerB ?? "").trim();
+    if (a === "" || b === "" || a === b) continue;
+    const [src, dst] = a < b ? [a, b] : [b, a];
+    const key = `${src}\u0000${dst}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ src: `cust:${src}`, rel: "timing_ring", dst: `cust:${dst}` });
+  }
+  return edges.sort(cmpEdge);
+}
+
+/** Dedicated stable artifact(s) for timing edges: timing-rings.json, <=200 edges each. */
+export function buildTimingRingsChunks(
+  pairs: readonly TimingRingPair[],
+  generatedAt: string,
+): GraphSyncChunk[] {
+  const edges = buildTimingRingEdges(pairs);
+  const chunks: GraphSyncChunk[] = [];
+  for (let i = 0; i < edges.length; i += SEARCH_GRAPH_MAX_EDGES) {
+    const slice = edges.slice(i, i + SEARCH_GRAPH_MAX_EDGES);
+    const suffix = chunks.length === 0 ? "" : `-${chunks.length + 1}`;
+    const body = JSON.stringify({
+      schemaVersion: 1,
+      generatedAt,
+      kind: "timing-rings",
+      edges: slice,
+    });
+    if (
+      new TextEncoder().encode(body).byteLength > SEARCH_GRAPH_MAX_BODY_BYTES
+    ) {
+      throw new Error(
+        "ERR_GRAPH_SYNC_BODY_TOO_LARGE: timing-rings chunk exceeds 512KiB",
+      );
+    }
+    chunks.push({
+      id: `customer-patterns/timing-rings${suffix}`,
+      r2Key: `${SEARCH_GRAPH_KEY_PREFIX}timing-rings${suffix}.json`,
+      kind: "customer-patterns-timing",
+      title: `Customer timing-ring pairs${suffix}`,
+      body,
+      tags: ["customer-patterns", "timing-rings"],
+      edges: slice,
+    });
+  }
+  return chunks;
+}
+
+export async function resolveLedgerToken(): Promise<string | null> {
+  const fromEnv = process.env["LEDGER_WRITE_TOKEN"]?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const fromKeychain = await getSecretBounded(
+      Bun.secrets,
+      { service: "bookdeskops-mcp", name: "LEDGER_WRITE_TOKEN" },
+      5_000,
+    );
+    const trimmed = fromKeychain?.trim() ?? "";
+    return trimmed === "" ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch timing-ring pairs from BookLedgerDO via its bearer-gated internal
+ * endpoint. Throws on any non-ok/unparseable response (callers fail-soft).
+ */
+export async function fetchTimingRingPairs(opts: {
+  readonly token: string;
+  readonly endpoint?: string;
+  readonly fetchImpl?: typeof fetch;
+}): Promise<TimingRingPair[]> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  const res = await doFetch(
+    opts.endpoint ??
+      "https://mcp.bookdeskops.com/_internal/ledger/timing-rings",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${opts.token}`,
+      },
+      body: JSON.stringify({
+        windowSec: 15,
+        minCoOccurrences: 3,
+        sinceDays: 7,
+        limit: 50,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(
+      `timing-rings fetch failed HTTP ${res.status}: ${text.slice(0, 200)}`,
+    );
+  }
+  let json: { ok?: unknown; pairs?: TimingRingPair[] } | null = null;
+  try {
+    json = JSON.parse(text) as { ok?: unknown; pairs?: TimingRingPair[] };
+  } catch {
+    json = null;
+  }
+  if (json === null || json.ok !== true || !Array.isArray(json.pairs)) {
+    throw new Error(
+      `timing-rings not acknowledged (HTTP ${res.status}, possible Access HTML intercept): ${text.slice(0, 200)}`,
+    );
+  }
+  return json.pairs;
+}
+
 export async function syncCustomerPatternsToGraph(
   snapshot: CustomerPatternsSnapshot,
   opts: {
@@ -857,6 +985,8 @@ export async function syncCustomerPatternsToGraph(
     /** Full-roster R2 profiles; when present, edges union with snapshot edges. */
     readonly profiles?: readonly GraphProfileLike[];
     readonly treeNodes?: GraphTreeNodes | null;
+    /** Extra pre-built chunks appended after the main graph chunks. */
+    readonly extraChunks?: readonly GraphSyncChunk[];
   },
 ): Promise<{
   readonly edges: number;
@@ -875,7 +1005,10 @@ export async function syncCustomerPatternsToGraph(
           opts.treeNodes ?? null,
         )
       : buildCustomerPatternEdges(snapshot);
-  const chunks = buildGraphSyncChunks(snapshot, edges);
+  const chunks = [
+    ...buildGraphSyncChunks(snapshot, edges),
+    ...(opts.extraChunks ?? []),
+  ];
   const doFetch = opts.fetchImpl ?? fetch;
   const endpoint = opts.endpoint ?? SEARCH_GRAPH_MCP_URL;
   const failures: { batch: number; error: string }[] = [];
@@ -951,7 +1084,9 @@ export async function syncCustomerPatternsToGraph(
     }
   }
   return {
-    edges: edges.length,
+    edges:
+      edges.length +
+      (opts.extraChunks ?? []).reduce((a, c) => a + c.edges.length, 0),
     chunks: chunks.length,
     chunkKeys: chunks.map((c) => c.r2Key),
     failures,
@@ -1161,6 +1296,42 @@ async function main(): Promise<void> {
               "SEARCH_MCP_TOKEN unresolved (env SEARCH_MCP_TOKEN unset and Bun.secrets bookdeskops-search-graph/SEARCH_MCP_TOKEN unavailable)",
             );
           }
+          // Timing-ring feed (fail-soft): pairs from BookLedgerDO become a
+          // dedicated stable artifact; failure never blocks the main sync.
+          let timingChunks: GraphSyncChunk[] = [];
+          let timingInfo: Record<string, unknown> = { pairs: 0, edges: 0 };
+          try {
+            const ledgerToken = await resolveLedgerToken();
+            if (ledgerToken === null)
+              throw new Error("LEDGER_WRITE_TOKEN unresolved");
+            const pairs = await fetchTimingRingPairs({ token: ledgerToken });
+            timingChunks = buildTimingRingsChunks(
+              pairs,
+              result.snapshot.generatedAt,
+            );
+            timingInfo = {
+              pairs: pairs.length,
+              edges: timingChunks.reduce((a, c) => a + c.edges.length, 0),
+            };
+          } catch (err) {
+            timingInfo = {
+              pairs: 0,
+              edges: 0,
+              error: (err instanceof Error ? err.message : String(err)).slice(
+                0,
+                300,
+              ),
+            };
+            console.error(
+              JSON.stringify({
+                event: "customer_patterns_timing_rings_warning",
+                error: (err instanceof Error ? err.message : String(err)).slice(
+                  0,
+                  300,
+                ),
+              }),
+            );
+          }
           const synced = await syncCustomerPatternsToGraph(result.snapshot, {
             token,
             ...(graphSources !== null
@@ -1169,9 +1340,10 @@ async function main(): Promise<void> {
                   treeNodes: graphSources.treeNodes,
                 }
               : {}),
+            ...(timingChunks.length > 0 ? { extraChunks: timingChunks } : {}),
           });
           const { chunkKeys, ...syncedCounts } = synced;
-          graphSync = syncedCounts;
+          graphSync = { ...syncedCounts, timingRings: timingInfo };
           if (synced.failures.length === 0) {
             // Prune stale artifacts only after a fully successful sync.
             try {
@@ -1181,7 +1353,11 @@ async function main(): Promise<void> {
                   pruneClient,
                   new Set(chunkKeys),
                 );
-                graphSync = { ...syncedCounts, prune: pruneResult };
+                graphSync = {
+                  ...syncedCounts,
+                  timingRings: timingInfo,
+                  prune: pruneResult,
+                };
                 if (pruneResult.failures.length > 0) {
                   console.error(
                     JSON.stringify({

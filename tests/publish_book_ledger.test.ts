@@ -396,11 +396,30 @@ describe("graded outcome join + enrichment fields", () => {
       { TicketNumber: "T4", WagerStatus: "L", AmountWon: 0, AmountLost: 400 },
       { WagerStatus: "W", AmountWon: 999 },
     ]);
-    expect(outcomes.get("T1")).toEqual({ status: "WIN", netUsd: 25 });
-    expect(outcomes.get("T2")).toEqual({ status: "LOSS", netUsd: -15 });
-    expect(outcomes.get("T3")).toEqual({ status: "CANCELLED", netUsd: 0 });
+    expect(outcomes.get("T1")).toEqual({ status: "WON", netUsd: 25 });
+    expect(outcomes.get("T2")).toEqual({ status: "LOST", netUsd: -15 });
+    expect(outcomes.get("T3")).toEqual({ status: "VOID", netUsd: 0 });
     expect(outcomes.get("T4")).toEqual({ status: "MIXED", netUsd: 6 });
     expect(outcomes.size).toBe(4);
+
+    // graded-today shape: float-string cent amounts + PUSH status code.
+    const todayShape = parseGradedOutcomes([
+      {
+        TicketNumber: "T9",
+        WagerStatus: "P",
+        AmountWon: "0.0",
+        AmountLost: "0.0",
+        AmountRefunded: "5000.0",
+      },
+      {
+        TicketNumber: "T10",
+        WagerStatus: "W",
+        AmountWon: "585000.0",
+        AmountLost: "0.0",
+      },
+    ]);
+    expect(todayShape.get("T9")).toEqual({ status: "PUSH", netUsd: 0 });
+    expect(todayShape.get("T10")).toEqual({ status: "WON", netUsd: 5850 });
   });
 
   test("applyGradedOutcomes leaves unmatched wagers PENDING/null-honest", () => {
@@ -415,10 +434,10 @@ describe("graded outcome join + enrichment fields", () => {
       TicketWriter: "Internet",
       ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
     })!;
-    const outcomes = new Map([["9300", { status: "WIN", netUsd: 12.5 }]]);
+    const outcomes = new Map([["9300", { status: "WON", netUsd: 12.5 }]]);
     const { wagers, matched } = applyGradedOutcomes([w], outcomes);
     expect(matched).toBe(1);
-    expect(wagers[0]?.status).toBe("WIN");
+    expect(wagers[0]?.status).toBe("WON");
     expect(wagers[0]?.netUsd).toBe(12.5);
     expect(wagers[0]?.gradedAt).toBeNull();
 

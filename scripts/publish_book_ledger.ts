@@ -441,8 +441,13 @@ export function parseGradedOutcomes(
       lost: 0,
       statuses: new Set<string>(),
     };
-    entry.won += num(rec["AmountWon"]) ?? 0;
-    entry.lost += num(rec["AmountLost"]) ?? 0;
+    // Amounts are wire cents; graded-today carries them as float strings.
+    const amount = (v: unknown): number => {
+      const n = typeof v === "string" ? Number(v) : num(v);
+      return n !== null && Number.isFinite(n) ? n : 0;
+    };
+    entry.won += amount(rec["AmountWon"]);
+    entry.lost += amount(rec["AmountLost"]);
     const st = (str(rec["WagerStatus"]) ?? "").toUpperCase();
     if (st !== "") entry.statuses.add(st);
     agg.set(ticket, entry);
@@ -455,12 +460,14 @@ export function parseGradedOutcomes(
       hasWin && hasLoss
         ? "MIXED"
         : hasWin
-          ? "WIN"
+          ? "WON"
           : hasLoss
-            ? "LOSS"
+            ? "LOST"
             : e.statuses.has("X")
-              ? "CANCELLED"
-              : "PENDING";
+              ? "VOID"
+              : e.statuses.has("P")
+                ? "PUSH"
+                : "PENDING";
     out.set(ticket, {
       status,
       netUsd: Math.round(e.won - e.lost) / 100,
@@ -472,11 +479,23 @@ export function parseGradedOutcomes(
 export async function loadGradedOutcomes(
   root: string = REPO_ROOT,
 ): Promise<Map<string, GradedOutcome>> {
-  const raw = await readJsonIfExists(
-    resolve(root, "Scratch/graded/graded-scheduled.json"),
-  );
-  if (!Array.isArray(raw)) return new Map();
-  return parseGradedOutcomes(raw);
+  // graded-today.json carries the same named fields alongside positional
+  // cells; graded-scheduled.json is the later capture and wins per ticket.
+  // NOTE: both sources key by Report TicketNumber (1079M space), which has
+  // ZERO overlap with the stream's WagerNumber space (762M-772M monotonic)
+  // — verified across the full 1.7M-line stream. The join is wired by
+  // ticket number for correctness; matches remain 0 until a source in
+  // stream ID space appears. Outcomes are never fuzzy-matched.
+  const merged = new Map<string, GradedOutcome>();
+  for (const rel of [
+    "Scratch/graded/graded-today.json",
+    "Scratch/graded/graded-scheduled.json",
+  ]) {
+    const raw = await readJsonIfExists(resolve(root, rel));
+    if (!Array.isArray(raw)) continue;
+    for (const [k, v] of parseGradedOutcomes(raw)) merged.set(k, v);
+  }
+  return merged;
 }
 
 /** Apply graded outcomes by wager id; unmatched wagers stay PENDING/null. */
