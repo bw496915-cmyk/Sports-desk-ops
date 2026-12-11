@@ -37,6 +37,13 @@
 import { resolve } from "node:path";
 
 import {
+  ledgerCustomerId,
+  ledgerWagerId,
+  type LedgerCustomerId,
+  type LedgerWagerId,
+} from "../lib/ledger_ids.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
+import {
   readGradedPair,
   archiveGradedPair,
   type GradedPair,
@@ -63,7 +70,7 @@ const LEDGER_URL =
 const BATCH_SIZE = 2000;
 
 export interface LedgerCustomerRow {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly agentId: string | null;
   readonly masterAgentId: string | null;
   readonly venues: readonly string[];
@@ -85,7 +92,7 @@ export interface LedgerCustomerRow {
 }
 
 export interface LedgerWagerRow {
-  readonly wagerId: string;
+  readonly wagerId: LedgerWagerId;
   readonly customerId: string | null;
   readonly agentId: string | null;
   readonly source: "live" | "pending";
@@ -118,7 +125,7 @@ export interface LedgerWagerRow {
 }
 
 export interface LedgerCustomerSubnet {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly subnet: string;
 }
 
@@ -354,7 +361,7 @@ export function mapStreamWager(
   const stakeUsd = cents(row["AmountWagered"] ?? row["amountWagered"]);
   const toWinUsd = cents(row["ToWinAmount"] ?? row["toWinAmount"]);
   return {
-    wagerId,
+    wagerId: ledgerWagerId(wagerId),
     customerId: str(row["CustomerID"] ?? row["customerId"]),
     agentId: str(row["AgentID"] ?? row["agentId"]),
     source: "live",
@@ -423,7 +430,7 @@ export function mapPendingWagerRow(
   const toWinUsd =
     usd(row["toWinUsd"]) ?? cents(row["toWin"] ?? row["ToWinAmount"]);
   return {
-    wagerId,
+    wagerId: ledgerWagerId(wagerId),
     customerId: str(
       row["customerID"] ?? row["customerId"] ?? row["CustomerID"],
     ),
@@ -709,7 +716,7 @@ export function dedupeLedgerWagers(
 }
 
 export interface RosterEntry {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly agentId: string | null;
 }
 
@@ -729,7 +736,7 @@ export function buildLedgerCustomers(opts: {
   const seen = new Set<string>();
 
   for (const entry of opts.roster) {
-    const id = entry.customerId.trim();
+    const id = entry.customerId;
     if (id === "" || id.toUpperCase().startsWith("SYNTH")) continue;
     const key = id.toUpperCase();
     if (seen.has(key)) continue;
@@ -816,36 +823,37 @@ async function readJsonIfExists(path: string): Promise<unknown> {
   return file.json();
 }
 
+function rosterEntries(
+  records: readonly unknown[],
+  agentField: "agent" | "agentId",
+): RosterEntry[] {
+  const entries: RosterEntry[] = [];
+  for (const record of records) {
+    if (!isRecord(record)) continue;
+    const id = str(record["customerId"]);
+    if (id !== null)
+      entries.push({
+        customerId: ledgerCustomerId(id),
+        agentId: str(record[agentField]),
+      });
+  }
+  return entries;
+}
+
 async function loadRoster(): Promise<RosterEntry[]> {
   const projected = await readJsonIfExists(
     resolve(REPO_ROOT, "Scratch/agent-feed/roster.projected.json"),
   );
   const players = (projected as { players?: unknown })?.players;
   if (Array.isArray(players) && players.length > 0) {
-    return players
-      .map((p) => {
-        const rec = p as Record<string, unknown>;
-        return {
-          customerId: str(rec["customerId"]) ?? "",
-          agentId: str(rec["agent"]),
-        };
-      })
-      .filter((r) => r.customerId !== "");
+    return rosterEntries(players, "agent");
   }
   const roster = await readJsonIfExists(
     resolve(REPO_ROOT, "Scratch/agent-feed/customer-roster.json"),
   );
   const customers = (roster as { customers?: unknown })?.customers;
   if (Array.isArray(customers)) {
-    return customers
-      .map((p) => {
-        const rec = p as Record<string, unknown>;
-        return {
-          customerId: str(rec["customerId"]) ?? "",
-          agentId: str(rec["agentId"]),
-        };
-      })
-      .filter((r) => r.customerId !== "");
+    return rosterEntries(customers, "agentId");
   }
   throw new Error(
     "[ROSTER_MISSING] no Scratch/agent-feed roster projection found; recapture the agent-feed roster first",
@@ -1087,7 +1095,7 @@ export function buildStubCustomers(
     const existing = byId.get(key);
     if (existing) continue;
     byId.set(key, {
-      customerId: rawId,
+      customerId: ledgerCustomerId(rawId),
       agentId: w.agentId,
       masterAgentId: null,
       venues: [],

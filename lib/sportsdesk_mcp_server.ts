@@ -743,7 +743,7 @@ export function runGetChannelProvenanceTool(
       originDomains: Object.values(ORIGIN_DOMAIN_REGISTRY).map(
         serializeOriginDomainEntry,
       ),
-    };
+    } satisfies z.infer<z.ZodObject<typeof GET_CHANNEL_PROVENANCE_OUTPUT>>;
 
     return {
       structuredContent: payload,
@@ -1711,7 +1711,7 @@ export function runDecodeNshFrameTool(
           { offset: spec.offset, size: spec.size },
         ]),
       ),
-    };
+    } satisfies z.infer<z.ZodObject<typeof DECODE_NSH_FRAME_OUTPUT>>;
 
     return {
       structuredContent: payload,
@@ -2170,7 +2170,9 @@ export function runGetTradingDeskKpisAndSportTreeTool(
       },
       sportTree: sportBuckets,
       supportedCategories: [...SPORT_CATEGORIES],
-    };
+    } satisfies z.infer<
+      z.ZodObject<typeof GET_TRADING_DESK_KPIS_AND_SPORT_TREE_OUTPUT>
+    >;
 
     return {
       structuredContent: payload,
@@ -2688,7 +2690,7 @@ export function runGetLiveLineTradingBoardTool(
       },
       selectedMatch,
       liveCards: evaluatedCards,
-    };
+    } satisfies z.infer<z.ZodObject<typeof GET_LIVE_LINE_TRADING_BOARD_OUTPUT>>;
 
     return {
       structuredContent: payload,
@@ -3152,7 +3154,7 @@ export function runGetActiveBetBlotterTool(
       },
       rows: returnedRows,
       otcSnapshots,
-    };
+    } satisfies z.infer<z.ZodObject<typeof GET_ACTIVE_BET_BLOTTER_OUTPUT>>;
 
     return {
       structuredContent: payload,
@@ -3499,7 +3501,9 @@ export function runGetLiabilityAndPolymarketLiquidityTool(
         overallCoveragePct,
       },
       rows,
-    };
+    } satisfies z.infer<
+      z.ZodObject<typeof GET_LIABILITY_AND_POLYMARKET_LIQUIDITY_OUTPUT>
+    >;
 
     return {
       structuredContent: payload,
