@@ -3,8 +3,12 @@ import { describe, expect, test } from "bun:test";
 import type { CustomerRow } from "../lib/customer_profile.ts";
 import {
   assertNoRawPii,
+  buildCustomerPatternEdges,
   buildCustomerPatternsSnapshot,
+  buildGraphSyncChunks,
   clampIpSubnet,
+  syncCustomerPatternsToGraph,
+  type CustomerPatternsSnapshot,
 } from "../scripts/publish_customer_patterns.ts";
 
 const GENERATED_AT = "2026-12-11T17:00:00.000Z";
@@ -238,5 +242,176 @@ describe("buildCustomerPatternsSnapshot", () => {
     expect(byId.get("SUB_02")).toBe("ring-MASTER9");
     expect(byId.get("SUB_03")).toBe("ring-MASTER9");
     expect(byId.get("SOLO1")).toBeNull();
+  });
+});
+
+describe("graph edge export (--sync-graph)", () => {
+  function snapshotWithRows(
+    rows: CustomerPatternsSnapshot["rows"],
+  ): CustomerPatternsSnapshot {
+    return {
+      schemaVersion: 1,
+      generatedAt: GENERATED_AT,
+      windowDays: 30,
+      rowCount: rows.length,
+      rows,
+    };
+  }
+
+  const baseRow = {
+    agentId: "AG1",
+    masterAgentId: "M1",
+    venues: ["FANTASY_402"] as const,
+    styles: ["sharp", "square"],
+    sharpAxisScore: null,
+    volumeAxisScore: null,
+    clvBps: null,
+    betCount: 1,
+    handleUsd: null,
+    netUsd: null,
+    holdPct: null,
+    liveSharePct: null,
+    topSports: [],
+    topSubSports: [],
+    topMarkets: [],
+    ipSubnets: ["104.28.14.0/24"],
+    ringClusterId: "ring-M1",
+    delaySec: null,
+    lastBetAt: null,
+  };
+
+  test("emits deduplicated managed_by/reports_to/in_ring/uses_subnet/has_style edges (square excluded)", () => {
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: "C1" },
+      { ...baseRow, customerId: "C2" },
+      {
+        ...baseRow,
+        customerId: "C3",
+        agentId: "AG2",
+        ringClusterId: null,
+        ipSubnets: [],
+      },
+    ]);
+    const edges = buildCustomerPatternEdges(snapshot);
+    const keys = edges.map((e) => `${e.src}|${e.rel}|${e.dst}`);
+    // reports_to AG1->M1 shared by C1/C2 must appear exactly once.
+    expect(
+      keys.filter((k) => k === "agent:AG1|reports_to|master:M1"),
+    ).toHaveLength(1);
+    expect(keys).toContain("cust:C1|managed_by|agent:AG1");
+    expect(keys).toContain("cust:C1|in_ring|ring:ring-M1");
+    expect(keys).toContain("cust:C1|uses_subnet|subnet:104.28.14.0/24");
+    expect(keys).toContain("cust:C1|has_style|style:sharp");
+    expect(keys.some((k) => k.includes("style:square"))).toBe(false);
+    expect(keys).toContain("agent:AG2|reports_to|master:M1");
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test("uses_subnet re-clamps defensively: a raw IP can never become an edge dst", () => {
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: "C9", ipSubnets: ["104.28.14.77"] },
+    ]);
+    const edges = buildCustomerPatternEdges(snapshot);
+    expect(edges.filter((e) => e.rel === "uses_subnet")).toEqual([
+      { src: "cust:C9", rel: "uses_subnet", dst: "subnet:104.28.14.0/24" },
+    ]);
+  });
+
+  test("chunks respect <=200 edges, <=32 tags, <=512KiB body, and search-graph/ key prefix", () => {
+    const manyRows = Array.from({ length: 150 }, (_, i) => ({
+      ...baseRow,
+      customerId: `CUST${i}`,
+      ringClusterId: `ring-R${i % 3}`,
+      styles: ["sharp", "steam"],
+    }));
+    const snapshot = snapshotWithRows(manyRows);
+    const edges = buildCustomerPatternEdges(snapshot);
+    expect(edges.length).toBeGreaterThan(200);
+    const chunks = buildGraphSyncChunks(snapshot, edges);
+    expect(chunks.length).toBeGreaterThan(1);
+    let total = 0;
+    for (const chunk of chunks) {
+      expect(chunk.edges.length).toBeLessThanOrEqual(200);
+      expect(chunk.tags.length).toBeLessThanOrEqual(32);
+      expect(
+        new TextEncoder().encode(chunk.body).byteLength,
+      ).toBeLessThanOrEqual(524_288);
+      expect(chunk.r2Key.startsWith("search-graph/customer-patterns/")).toBe(
+        true,
+      );
+      const bodyJson = JSON.parse(chunk.body) as {
+        edges: Array<{ src: string; rel: string; dst: string }>;
+      };
+      expect(bodyJson.edges).toHaveLength(chunk.edges.length);
+      total += chunk.edges.length;
+      // Zero raw PII in bodies: no bare IPv4 literals (clamped /24s allowed).
+      expect(/\b(?:\d{1,3}\.){3}\d{1,3}(?![\d/:])/.test(chunk.body)).toBe(
+        false,
+      );
+      expect(chunk.body.includes("@")).toBe(false);
+    }
+    expect(total).toBe(edges.length);
+    // Stable ids/keys per group so re-runs upsert instead of accumulating.
+    expect(new Set(chunks.map((c) => c.r2Key)).size).toBe(chunks.length);
+    expect(new Set(chunks.map((c) => c.id)).size).toBe(chunks.length);
+    const rebuilt = buildGraphSyncChunks(snapshot, edges);
+    expect(rebuilt.map((c) => c.r2Key)).toEqual(chunks.map((c) => c.r2Key));
+  });
+
+  test("sync is fail-soft: per-chunk failures are collected, never thrown", async () => {
+    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CX1" }]);
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("boom", { status: 503 });
+    }) as unknown as typeof fetch;
+    const result = await syncCustomerPatternsToGraph(snapshot, {
+      token: "test-token-not-real",
+      fetchImpl,
+    });
+    expect(calls).toBeGreaterThan(0);
+    expect(result.edges).toBeGreaterThan(0);
+    expect(result.failures.length).toBe(result.chunks);
+    expect(result.failures[0]?.error).toContain("HTTP 503");
+  });
+
+  test("sync sends artifact_ingest calls with bearer auth and schema-shaped arguments", async () => {
+    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CX2" }]);
+    const seen: Array<{ auth: string | null; body: string }> = [];
+    const fetchImpl = (async (
+      _url: unknown,
+      init?: { headers?: Record<string, string>; body?: string },
+    ) => {
+      seen.push({
+        auth: init?.headers?.authorization ?? null,
+        body: init?.body ?? "",
+      });
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: "Indexed x (5 edges)" }] },
+      });
+    }) as unknown as typeof fetch;
+    const result = await syncCustomerPatternsToGraph(snapshot, {
+      token: "test-token-not-real",
+      fetchImpl,
+    });
+    expect(result.failures).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const call of seen) {
+      expect(call.auth).toBe("Bearer test-token-not-real");
+      const rpc = JSON.parse(call.body) as {
+        method: string;
+        params: { name: string; arguments: Record<string, unknown> };
+      };
+      expect(rpc.method).toBe("tools/call");
+      expect(rpc.params.name).toBe("artifact_ingest");
+      const args = rpc.params.arguments;
+      expect(
+        String(args.r2Key).startsWith("search-graph/customer-patterns/"),
+      ).toBe(true);
+      expect(Array.isArray(args.edges)).toBe(true);
+      expect((args.edges as unknown[]).length).toBeLessThanOrEqual(200);
+    }
   });
 });
