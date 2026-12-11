@@ -238,7 +238,7 @@ Do not delete these as redundant without reading the ADR:
 `syndicate_adjacency_rollup.ts`, `customer_pairwise_cross_ref.ts`) · `cli/` (`sportsdesk_cli.ts`,
 `sportsdesk_fraud_cli.ts`) · `bin/` (dx, linters) · `market/` (format-1 index for Discover) ·
 `tests/` (`*.test.ts` suites plus fixtures) · **colocated `*.test.ts` suites in `lib/`,
-`scripts/`, and `workers/`** (CI runs `test:colocated` on PRs and `main`) ·
+`scripts/`, `workers/`, and `design/`** (CI runs `test:colocated` on PRs and `main`) ·
 `packages/` · `design/` · `schema/` · `infra/` · `docs/` (including `docs/runbooks/` for runtime
 shapes, guardrails, token architecture, R2/API, and VPS domain).
 
