@@ -603,7 +603,9 @@ export async function postLedgerBatch(
     readonly endpoint?: string;
     readonly fetchImpl?: typeof fetch;
   } = {},
-): Promise<{ readonly ok: true; readonly stats?: unknown }> {
+): Promise<
+  { readonly ok: true; readonly stats?: unknown } & Record<string, unknown>
+> {
   const doFetch = opts.fetchImpl ?? fetch;
   const res = await doFetch(opts.endpoint ?? LEDGER_URL, {
     method: "POST",
@@ -631,10 +633,25 @@ export async function postLedgerBatch(
       `ledger upsert not acknowledged (HTTP ${res.status}, possible Access HTML intercept): ${text.slice(0, 300)}`,
     );
   }
-  return {
-    ok: true,
-    ...(json.stats !== undefined ? { stats: json.stats } : {}),
-  };
+  return json as { ok: true; stats?: unknown } & Record<string, unknown>;
+}
+
+const LEDGER_PRUNE_URL =
+  process.env["BOOK_LEDGER_PRUNE_URL"]?.trim() ||
+  LEDGER_URL.replace(/\/upsert$/, "/prune");
+
+/** `--flag=N` and `--flag N` forms; NaN when invalid (caller validates). */
+export function parseIntFlag(
+  args: readonly string[],
+  flag: string,
+  fallback: number,
+): number {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg.startsWith(`${flag}=`)) return Number(arg.slice(flag.length + 1));
+    if (arg === flag) return Number(args[i + 1]);
+  }
+  return fallback;
 }
 
 async function main(): Promise<void> {
@@ -647,7 +664,66 @@ async function main(): Promise<void> {
     console.error("error: --window-days must be a positive integer");
     process.exit(2);
   }
+  const pruneOnly = args.includes("--prune-only");
+  const wagerRetentionDays = parseIntFlag(args, "--wager-retention-days", 30);
+  const stubRetentionDays = parseIntFlag(args, "--stub-retention-days", 90);
+  if (
+    !Number.isInteger(wagerRetentionDays) ||
+    wagerRetentionDays < 7 ||
+    wagerRetentionDays > 365 ||
+    !Number.isInteger(stubRetentionDays) ||
+    stubRetentionDays < 30 ||
+    stubRetentionDays > 720
+  ) {
+    console.error(
+      "error: retention out of range (wagers 7..365d, stubs 30..720d)",
+    );
+    process.exit(2);
+  }
   try {
+    if (pruneOnly) {
+      if (dryRun) {
+        console.log(
+          JSON.stringify(
+            {
+              mode: "dry-run",
+              pruneOnly: true,
+              wagerRetentionDays,
+              stubRetentionDays,
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      const pruneToken = await resolveLedgerToken();
+      if (pruneToken === null) {
+        throw new Error(
+          "LEDGER_WRITE_TOKEN unresolved (env LEDGER_WRITE_TOKEN unset and Bun.secrets bookdeskops-mcp/LEDGER_WRITE_TOKEN unavailable)",
+        );
+      }
+      const pruneResult = await postLedgerBatch(
+        pruneToken,
+        { wagerRetentionDays, stubRetentionDays },
+        { endpoint: LEDGER_PRUNE_URL },
+      );
+      console.log(
+        JSON.stringify(
+          {
+            mode: "prune-only",
+            wagerRetentionDays,
+            stubRetentionDays,
+            wagersDeleted: pruneResult["wagersDeleted"] ?? null,
+            stubCustomersDeleted: pruneResult["stubCustomersDeleted"] ?? null,
+            stats: pruneResult["stats"] ?? null,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     const payload = await buildLedgerPayload({
       windowDays,
       wagersOnly: wagersOnly && !full,
@@ -702,9 +778,41 @@ async function main(): Promise<void> {
       });
       wagerBatches += 1;
     }
+    // Retention pruning rides along on full runs only (the 15-minute
+    // wagers-only tick never prunes). Fail-soft: upserts already landed.
+    let prune: Record<string, unknown> | null = null;
+    if (!wagersOnly || full) {
+      try {
+        const pruneResult = await postLedgerBatch(
+          token,
+          { wagerRetentionDays, stubRetentionDays },
+          { endpoint: LEDGER_PRUNE_URL },
+        );
+        prune = {
+          wagersDeleted: pruneResult["wagersDeleted"] ?? null,
+          stubCustomersDeleted: pruneResult["stubCustomersDeleted"] ?? null,
+        };
+      } catch (err) {
+        prune = {
+          error: (err instanceof Error ? err.message : String(err)).slice(
+            0,
+            300,
+          ),
+        };
+        console.error(
+          JSON.stringify({
+            event: "book_ledger_prune_warning",
+            error: String(err instanceof Error ? err.message : err).slice(
+              0,
+              300,
+            ),
+          }),
+        );
+      }
+    }
     console.log(
       JSON.stringify(
-        { ...summary, batchId, customerBatches, wagerBatches },
+        { ...summary, batchId, customerBatches, wagerBatches, prune },
         null,
         2,
       ),
