@@ -135,6 +135,9 @@ describe("buildStubCustomers (wagers-only tick)", () => {
     placedAt: null,
     writer: null,
     rotation: null,
+    period: null,
+    line: null,
+    price: null,
     ...over,
   });
 
