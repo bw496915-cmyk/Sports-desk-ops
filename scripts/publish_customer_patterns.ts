@@ -916,7 +916,19 @@ export async function syncCustomerPatternsToGraph(
         result?: { isError?: boolean; content?: Array<{ text?: string }> };
         error?: { message?: string };
       } | null;
-      if (json?.error) {
+      if (json === null) {
+        // HTTP 200 with an unparseable body (e.g. an Access sign-in page
+        // intercepting the path) must never count as a synced chunk.
+        failures.push({
+          batch: index,
+          error: `unparseable response (HTTP ${res.status}, possible Access HTML intercept): ${text.slice(0, 200)}`,
+        });
+      } else if (!json.result && !json.error) {
+        failures.push({
+          batch: index,
+          error: `missing JSON-RPC result (HTTP ${res.status})`,
+        });
+      } else if (json?.error) {
         failures.push({
           batch: index,
           error: String(json.error.message ?? "JSON-RPC error").slice(0, 300),

@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 
 import {
   buildLedgerCustomers,
+  buildStubCustomers,
   dedupeLedgerWagers,
   mapPendingWagerRow,
   mapStreamWager,
   parseLedgerWindowDays,
+  postLedgerBatch,
   type LedgerWagerRow,
 } from "../scripts/publish_book_ledger.ts";
 import type { CustomerPatternsSnapshot } from "../scripts/publish_customer_patterns.ts";
@@ -113,6 +115,79 @@ describe("ledger wager mapping", () => {
     expect(deduped).toHaveLength(1);
     expect(deduped[0]?.source).toBe("live");
     expect(deduped[0]?.stakeUsd).toBe(999);
+  });
+});
+
+describe("buildStubCustomers (wagers-only tick)", () => {
+  const wager = (over: Partial<LedgerWagerRow>): LedgerWagerRow => ({
+    wagerId: "W1",
+    customerId: "NEW1",
+    agentId: "AGNEW",
+    source: "live",
+    sport: null,
+    subSport: null,
+    market: null,
+    description: null,
+    stakeUsd: 10,
+    toWinUsd: 9,
+    placedAt: null,
+    writer: null,
+    rotation: null,
+    ...over,
+  });
+
+  test("dedupes by customer, keeps first agent, skips SYNTH/blank, stays null-honest", () => {
+    const stubs = buildStubCustomers([
+      wager({ wagerId: "W1", customerId: "NEW1", agentId: "AGNEW" }),
+      wager({ wagerId: "W2", customerId: "new1", agentId: "OTHER" }),
+      wager({ wagerId: "W3", customerId: "SYNTH_X", agentId: "AG" }),
+      wager({ wagerId: "W4", customerId: "  ", agentId: "AG" }),
+      wager({ wagerId: "W5", customerId: null }),
+    ]);
+    expect(stubs).toHaveLength(1);
+    expect(stubs[0]?.customerId).toBe("NEW1");
+    expect(stubs[0]?.agentId).toBe("AGNEW");
+    expect(stubs[0]?.clvBps).toBeNull();
+    expect(stubs[0]?.netUsd).toBeNull();
+    expect(stubs[0]?.handleUsd).toBeNull();
+    expect(stubs[0]?.styles).toEqual([]);
+  });
+});
+
+describe("postLedgerBatch acknowledgement validation", () => {
+  test("HTTP 200 HTML (Access intercept) is a loud failure, not a silent success", async () => {
+    const htmlFetch = (async () =>
+      new Response("<!DOCTYPE html><title>Sign in</title>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      })) as unknown as typeof fetch;
+    await expect(
+      postLedgerBatch("tok", { customers: [] }, { fetchImpl: htmlFetch }),
+    ).rejects.toThrow(/not acknowledged/);
+  });
+
+  test("HTTP 200 JSON without ok:true is a failure; ok:true resolves with stats", async () => {
+    const noOkFetch = (async () =>
+      Response.json({ error: "nope" })) as unknown as typeof fetch;
+    await expect(
+      postLedgerBatch("tok", {}, { fetchImpl: noOkFetch }),
+    ).rejects.toThrow(/not acknowledged/);
+
+    const okFetch = (async () =>
+      Response.json({
+        ok: true,
+        stats: { customers: 58020, wagers: 127047 },
+      })) as unknown as typeof fetch;
+    const res = await postLedgerBatch("tok", {}, { fetchImpl: okFetch });
+    expect(res.ok).toBe(true);
+  });
+
+  test("non-2xx still fails with status", async () => {
+    const unauthorized = (async () =>
+      new Response("Unauthorized", { status: 401 })) as unknown as typeof fetch;
+    await expect(
+      postLedgerBatch("tok", {}, { fetchImpl: unauthorized }),
+    ).rejects.toThrow(/HTTP 401/);
   });
 });
 
