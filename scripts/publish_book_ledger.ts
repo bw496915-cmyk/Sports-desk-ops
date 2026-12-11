@@ -103,6 +103,11 @@ export interface LedgerWagerRow {
   readonly rotNum: number | null;
   /** Normalized selection identity for copy-pair detection (lowercased tail). */
   readonly selectionKey: string | null;
+  /** Fine market breakdown beyond the wire type letter and raw segment. */
+  readonly marketType: string | null;
+  readonly subjectKind: string | null;
+  readonly statLabel: string | null;
+  readonly sideKind: string | null;
   readonly venue: string | null;
   /** Graded outcome when a verified grading source joins by wager id. */
   readonly status: string;
@@ -318,6 +323,185 @@ export function selectionKeyFromDescription(
   return (m ? m[1]! : clean).slice(0, 240);
 }
 
+export interface WagerMarketBreakdown {
+  /** moneyline|spread|total|team_total|player_prop|prop|multi, or null when unclassified. */
+  readonly marketType: string | null;
+  /** player|team|event, or null when unclassified/multi. */
+  readonly subjectKind: string | null;
+  /** Normalized stat phrase ("tackles", "throw-ins", "points"); null for game totals/spreads/ML. */
+  readonly statLabel: string | null;
+  /** over|under|pick, or null when unclassified/multi. */
+  readonly sideKind: string | null;
+}
+
+const EMPTY_BREAKDOWN: WagerMarketBreakdown = {
+  marketType: null,
+  subjectKind: null,
+  statLabel: null,
+  sideKind: null,
+};
+
+function subjectKindForMarketType(marketType: string): string | null {
+  switch (marketType) {
+    case "player_prop":
+      return "player";
+    case "team_total":
+    case "spread":
+    case "moneyline":
+      return "team";
+    case "total":
+    case "prop":
+      return "event";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Break a wager past the wire type letter (S/M/L/P) and the raw market
+ * segment into marketType × subjectKind × statLabel × sideKind.
+ *
+ * The shared parser mislabels structured GSBUILDER stat props: a team stat
+ * total ("Slovan Bratislava total tackles / Over 16.5") reads as a plain
+ * "total", and a player stat prop ("Total Points / Collin Sexton Over 13.5")
+ * reads as "team_total". For structured rows this classifier re-derives the
+ * subject from the market/selection segments: a market segment prefixed by
+ * one of the event teams is a team total, a named non-team subject on an
+ * O/U stat market is a player prop, and a bare stat market is an event
+ * total. Unclassified rows stay all-null (never guessed).
+ */
+export function classifyWagerMarket(
+  descriptionRaw: string | null,
+  wagerTypeRaw: string | null,
+  legCount: number | null = null,
+): WagerMarketBreakdown {
+  if (descriptionRaw === null || descriptionRaw.trim() === "") {
+    return EMPTY_BREAKDOWN;
+  }
+  if (
+    (wagerTypeRaw ?? "").trim().toUpperCase() === "P" ||
+    (legCount !== null && legCount > 1)
+  ) {
+    return { ...EMPTY_BREAKDOWN, marketType: "multi" };
+  }
+  let parsed: ReturnType<typeof parseBetMarket>;
+  try {
+    parsed = parseBetMarket(descriptionRaw);
+  } catch {
+    return EMPTY_BREAKDOWN;
+  }
+  if (parsed.marketType === "other") return EMPTY_BREAKDOWN;
+
+  const sideKind =
+    parsed.side === "over" || parsed.side === "under"
+      ? parsed.side
+      : parsed.side !== null
+        ? "pick"
+        : null;
+
+  const clean = cleanDescription(descriptionRaw) ?? "";
+  // Structured segments are joined with " / "; a bare "/" also appears inside
+  // team names ("Bodo/Glimt"), so split on the spaced separator only.
+  const segments = clean
+    .split(" / ")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  const structured = segments.length >= 3;
+
+  let statLabel: string | null = null;
+  if (structured) {
+    const marketSeg = segments[2]!;
+    const selectionSeg = segments.slice(3).join(" / ");
+    const marketLower = marketSeg.toLowerCase();
+    const genericMarket =
+      /spread|handicap|winner|money\s*line|run\s*line|puck\s*line/.test(
+        marketLower,
+      );
+    const teamPrefix = (parsed.teams ?? []).find((t) =>
+      marketLower.startsWith(`${t.toLowerCase()} `),
+    );
+    let statRaw = marketSeg;
+    if (teamPrefix !== undefined) {
+      statRaw = marketSeg.slice(teamPrefix.length).trim();
+    }
+    statRaw = statRaw
+      .replace(/^total(?:\s+|$)/i, "")
+      .replace(/^player(?:\s+|$)/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const teamWord = /^team\s+/i.test(statRaw);
+    if (teamWord) statRaw = statRaw.replace(/^team\s+/i, "");
+    statRaw = statRaw.replace(/\s+/g, " ").trim().toLowerCase();
+    statLabel =
+      statRaw === "" || statRaw === "total" || genericMarket ? null : statRaw;
+
+    const selSubject = selectionSeg
+      .replace(/^(?:over|under)\s+.*$/i, "")
+      .replace(/\s+(?:over|under)\s+.*$/i, "")
+      .replace(/[-+]\d+(?:\.\d+)?\s*$/, "")
+      .trim();
+    const selIsNonTeamSubject =
+      selSubject !== "" &&
+      !(parsed.teams ?? []).some(
+        (t) => t.toLowerCase() === selSubject.toLowerCase(),
+      ) &&
+      /(?:over|under)\s+[-+]?[\d.]/i.test(selectionSeg);
+
+    let marketType = parsed.marketType;
+    let subjectKind = subjectKindForMarketType(parsed.marketType);
+    if (/\bplayer\b/i.test(marketSeg) || parsed.playerName !== null) {
+      marketType = "player_prop";
+      subjectKind = "player";
+    } else if (
+      (teamPrefix !== undefined || teamWord) &&
+      (sideKind === "over" || sideKind === "under")
+    ) {
+      marketType = "team_total";
+      subjectKind = "team";
+    } else if (selIsNonTeamSubject && statLabel !== null && !genericMarket) {
+      marketType = "player_prop";
+      subjectKind = "player";
+    } else if (
+      statLabel !== null &&
+      (sideKind === "over" || sideKind === "under")
+    ) {
+      marketType = "total";
+      subjectKind = "event";
+    }
+    if (marketType === "spread" || marketType === "moneyline") {
+      statLabel = null;
+    }
+    return { marketType, subjectKind, statLabel, sideKind };
+  }
+
+  // Compact rows: only player props carry a stat, as "Player/Stat O|U <line>".
+  // Anchored on the parser's player name so game-total slash picks
+  // ("Bulls/Magic O 108") and spread slashes never leak in as fake stats.
+  if (parsed.marketType === "player_prop" && parsed.playerName !== null) {
+    const idx = clean
+      .toLowerCase()
+      .indexOf(`${parsed.playerName.toLowerCase()}/`);
+    if (idx >= 0) {
+      const rest = clean.slice(idx + parsed.playerName.length + 1);
+      const m = rest.match(/^([^/]*?)\s+(?:O|U|Over|Under)\b/i);
+      if (m) {
+        const s = m[1]!
+          .replace(/^total(?:\s+|$)/i, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+        statLabel = s === "" || s === "total" ? null : s;
+      }
+    }
+  }
+  return {
+    marketType: parsed.marketType,
+    subjectKind: subjectKindForMarketType(parsed.marketType),
+    statLabel,
+    sideKind,
+  };
+}
+
 /** Map one raw f402-bets.jsonl / LIST row. Login fields are never copied. */
 export function mapStreamWager(
   row: Record<string, unknown>,
@@ -333,6 +517,11 @@ export function mapStreamWager(
     str(row["ShortDesc"] ?? row["shortDesc"]),
     str(row["WagerType"] ?? row["wagerType"]),
     { writer: str(row["TicketWriter"] ?? row["ticketWriter"]) },
+  );
+  const breakdown = classifyWagerMarket(
+    str(row["ShortDesc"] ?? row["shortDesc"]),
+    str(row["WagerType"] ?? row["wagerType"]),
+    ticketFields.legCount,
   );
   const segments = (description ?? "")
     .split("/")
@@ -379,6 +568,10 @@ export function mapStreamWager(
     selectionKey: selectionKeyFromDescription(
       str(row["ShortDesc"] ?? row["shortDesc"]),
     ),
+    marketType: breakdown.marketType,
+    subjectKind: breakdown.subjectKind,
+    statLabel: breakdown.statLabel,
+    sideKind: breakdown.sideKind,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -410,6 +603,11 @@ export function mapPendingWagerRow(
       writer: str(row["writer"] ?? row["TicketWriter"]),
     },
   );
+  const breakdown = classifyWagerMarket(
+    str(row["description"] ?? row["ShortDesc"]),
+    str(row["wagerType"] ?? row["WagerType"]),
+    ticketFields.legCount,
+  );
   const stakeUsd =
     usd(row["riskUsd"]) ?? cents(row["wagered"] ?? row["AmountWagered"]);
   const toWinUsd =
@@ -440,6 +638,10 @@ export function mapPendingWagerRow(
     selectionKey: selectionKeyFromDescription(
       str(row["description"] ?? row["ShortDesc"]),
     ),
+    marketType: breakdown.marketType,
+    subjectKind: breakdown.subjectKind,
+    statLabel: breakdown.statLabel,
+    sideKind: breakdown.sideKind,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -517,6 +719,10 @@ export interface LedgerGradedRow {
   readonly sport: string | null;
   readonly subSport: string | null;
   readonly market: string | null;
+  readonly marketType: string | null;
+  readonly subjectKind: string | null;
+  readonly statLabel: string | null;
+  readonly sideKind: string | null;
   readonly period: string | null;
   readonly wagerType: string | null;
   readonly status: string;
@@ -612,6 +818,7 @@ export function buildGradedWagers(
       ?.split("/")
       .map((s) => s.trim())
       .filter((s) => s !== "");
+    const breakdown = classifyWagerMarket(descRaw, wagerType, legs.length);
     const outcome = outcomes.get(ticket);
     const stakeCents = legs.reduce(
       (acc, l) => acc + gradedAmount(l["AmountWagered"]),
@@ -635,6 +842,10 @@ export function buildGradedWagers(
           ? segments[1]!
           : null,
       market: wagerType,
+      marketType: breakdown.marketType,
+      subjectKind: breakdown.subjectKind,
+      statLabel: breakdown.statLabel,
+      sideKind: breakdown.sideKind,
       period: fields.period,
       wagerType,
       status: outcome?.status ?? "PENDING",
