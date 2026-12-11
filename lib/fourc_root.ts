@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-/** Probe corpus root: `FOURC_ROOT` → first existing `~/4c-odds-intergration` or `$CODE_ROOT/...`. */
+/** Probe corpus root: `FOURC_ROOT` → first existing `4c-odds-integration` or legacy `4c-odds-intergration` under `$HOME` / `$CODE_ROOT`. */
 export function resolveFourcRoot(
   environment: NodeJS.ProcessEnv = Bun.env,
 ): string {
@@ -11,6 +11,8 @@ export function resolveFourcRoot(
   const codeRoot = environment.CODE_ROOT?.trim() || join(home, "code");
   const candidates = [
     join(home, "4c-odds-intergration"),
+    join(codeRoot, "4c-odds-integration"),
+    join(home, "4c-odds-integration"),
     join(codeRoot, "4c-odds-intergration"),
   ];
   for (const candidate of candidates) {
