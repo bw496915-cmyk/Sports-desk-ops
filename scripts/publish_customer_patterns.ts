@@ -23,7 +23,9 @@
  * (`If-None-Match: *` on gen 1, `If-Match: <etag>` afterwards, zero rebases).
  *
  * Usage:
- *   bun scripts/publish_customer_patterns.ts [--window-days=30] [--dry-run]
+ *   bun scripts/publish_customer_patterns.ts [--window-days=30] [--dry-run] [--sync-graph]
+ * `--sync-graph` additionally exports deduplicated customer/agent/ring/subnet/
+ * style edges to bookdeskops-search-graph (fail-soft, after the R2 publish).
  * Credentials come from the environment / Bun.secrets via
  * `R2S3Client.fromEnvOrSecrets()` (e.g. `./bin/dx exec --with r2 -- bun ...`).
  */
@@ -38,6 +40,7 @@ import {
   customerRowsFromLiveCaptures,
 } from "../lib/customer_source_rows.ts";
 import { R2PreconditionFailedError, R2S3Client } from "../lib/r2_s3_client.ts";
+import { getSecretBounded } from "../lib/secrets.ts";
 
 export const CUSTOMER_PATTERNS_KEY = "customer-patterns/latest.json";
 export const CUSTOMER_PATTERNS_SCHEMA_VERSION = 1;
@@ -542,6 +545,282 @@ export async function loadCustomerPatternSources(
   return { liveRows, harvestedRows, harvestedRawById, bookRows };
 }
 
+// ---------------------------------------------------------------------------
+// Optional search-graph edge sync (--sync-graph)
+//
+// Edges are exported to bookdeskops-search-graph via its MCP `artifact_ingest`
+// tool (https://search.bookdeskops.com/mcp, Bearer SEARCH_MCP_TOKEN). Every
+// call strictly obeys the live schema limits: r2Key under
+// `search-graph/customer-patterns/`, edges.length <= 200, tags.length <= 32,
+// body.length <= 524288 bytes. Sync is fail-soft: the R2 CAS publish happens
+// first and is never rolled back when the graph sync fails.
+// ---------------------------------------------------------------------------
+
+export const SEARCH_GRAPH_MCP_URL = "https://search.bookdeskops.com/mcp";
+export const SEARCH_GRAPH_KEY_PREFIX = "search-graph/customer-patterns/";
+const SEARCH_GRAPH_MAX_EDGES = 200;
+const SEARCH_GRAPH_MAX_TAGS = 32;
+const SEARCH_GRAPH_MAX_BODY_BYTES = 524_288;
+const SEARCH_GRAPH_KEYCHAIN_SERVICE = "bookdeskops-search-graph";
+
+export interface CustomerPatternEdge {
+  readonly src: string;
+  readonly rel: string;
+  readonly dst: string;
+}
+
+const cmpEdge = (a: CustomerPatternEdge, b: CustomerPatternEdge): number =>
+  a.src.localeCompare(b.src) ||
+  a.rel.localeCompare(b.rel) ||
+  a.dst.localeCompare(b.dst);
+
+/** Deduplicated (src, rel, dst) edges derived from a snapshot's rows. */
+export function buildCustomerPatternEdges(
+  snapshot: CustomerPatternsSnapshot,
+): CustomerPatternEdge[] {
+  const seen = new Set<string>();
+  const edges: CustomerPatternEdge[] = [];
+  const push = (src: string, rel: string, dst: string): void => {
+    if (src.length > 256 || dst.length > 256 || rel.length > 64) return;
+    const key = `${src}\u0000${rel}\u0000${dst}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ src, rel, dst });
+  };
+  for (const row of snapshot.rows) {
+    const cust = `cust:${row.customerId}`;
+    if (row.agentId !== null) {
+      push(cust, "managed_by", `agent:${row.agentId}`);
+      if (row.masterAgentId !== null) {
+        push(
+          `agent:${row.agentId}`,
+          "reports_to",
+          `master:${row.masterAgentId}`,
+        );
+      }
+    }
+    if (row.ringClusterId !== null) {
+      push(cust, "in_ring", `ring:${row.ringClusterId}`);
+    }
+    for (const subnet of row.ipSubnets) {
+      // Subnets are already clamped by construction; re-clamp defensively
+      // so a raw IP can never become an edge destination.
+      const clamped = clampIpSubnet(subnet);
+      if (clamped !== null) push(cust, "uses_subnet", `subnet:${clamped}`);
+    }
+    for (const style of row.styles) {
+      if (style.trim().toLowerCase() === "square") continue;
+      push(cust, "has_style", `style:${style}`);
+    }
+  }
+  return edges.sort(cmpEdge);
+}
+
+export interface GraphSyncChunk {
+  readonly id: string;
+  readonly r2Key: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly body: string;
+  readonly tags: readonly string[];
+  readonly edges: readonly CustomerPatternEdge[];
+}
+
+/**
+ * Group edges into per-ring/agent batches (a customer's ring when present,
+ * else its agent; reports_to edges batch under their master), then chunk
+ * each group to <= 200 edges. Every chunk obeys the artifact_ingest limits.
+ */
+export function buildGraphSyncChunks(
+  snapshot: CustomerPatternsSnapshot,
+  edges: readonly CustomerPatternEdge[],
+): GraphSyncChunk[] {
+  const rowByCust = new Map(snapshot.rows.map((r) => [r.customerId, r]));
+  const groupOf = (edge: CustomerPatternEdge): string => {
+    if (edge.src.startsWith("cust:")) {
+      const row = rowByCust.get(edge.src.slice("cust:".length));
+      if (row?.ringClusterId) return `ring:${row.ringClusterId}`;
+      if (row?.agentId) return `agent:${row.agentId}`;
+      return "unassigned";
+    }
+    return edge.dst; // reports_to edges batch under master:<id>
+  };
+  const groups = new Map<string, CustomerPatternEdge[]>();
+  for (const edge of edges) {
+    const key = groupOf(edge);
+    const group = groups.get(key) ?? [];
+    group.push(edge);
+    groups.set(key, group);
+  }
+
+  const chunks: GraphSyncChunk[] = [];
+  let batch = 0;
+  for (const groupKey of [...groups.keys()].sort()) {
+    const groupEdges = [...groups.get(groupKey)!].sort(cmpEdge);
+    // Stable per-group slug: re-runs upsert the same artifact ids/keys
+    // instead of accumulating a fresh set of graph objects every cycle.
+    const slug =
+      groupKey
+        .replace(/^[^A-Za-z0-9]+/, "")
+        .replace(/[^A-Za-z0-9._-]+/g, "-")
+        .slice(0, 80) || "group";
+    let chunkIndex = 0;
+    for (let i = 0; i < groupEdges.length; i += SEARCH_GRAPH_MAX_EDGES) {
+      const slice = groupEdges.slice(i, i + SEARCH_GRAPH_MAX_EDGES);
+      if (slice.length === 0) continue;
+      const body = JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: snapshot.generatedAt,
+        batch,
+        group: groupKey,
+        edges: slice,
+      });
+      if (
+        new TextEncoder().encode(body).byteLength > SEARCH_GRAPH_MAX_BODY_BYTES
+      ) {
+        throw new Error(
+          `ERR_GRAPH_SYNC_BODY_TOO_LARGE: batch ${batch} exceeds ${SEARCH_GRAPH_MAX_BODY_BYTES} bytes`,
+        );
+      }
+      chunks.push({
+        id: `customer-patterns/${slug}-${chunkIndex}`,
+        r2Key: `${SEARCH_GRAPH_KEY_PREFIX}${slug}-${chunkIndex}.json`,
+        kind: "customer-patterns",
+        title: `Customer pattern edges batch ${batch + 1} (${groupKey})`,
+        body,
+        tags: ["customer-patterns", "sportsdesk-ops"].slice(
+          0,
+          SEARCH_GRAPH_MAX_TAGS,
+        ),
+        edges: slice,
+      });
+      batch += 1;
+      chunkIndex += 1;
+    }
+  }
+  return chunks;
+}
+
+export async function resolveSearchMcpToken(
+  env: Readonly<Record<string, string | undefined>> = Bun.env,
+): Promise<string | null> {
+  const fromEnv = env["SEARCH_MCP_TOKEN"]?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const fromKeychain = await getSecretBounded(
+      Bun.secrets,
+      { service: SEARCH_GRAPH_KEYCHAIN_SERVICE, name: "SEARCH_MCP_TOKEN" },
+      5_000,
+    );
+    const trimmed = fromKeychain?.trim() ?? "";
+    return trimmed === "" ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function parseMcpJsonRpcText(text: string): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Streamable HTTP may answer text/event-stream; take the last data frame.
+    let last: unknown = null;
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        last = JSON.parse(line.slice("data:".length).trim());
+      } catch {
+        // keep scanning
+      }
+    }
+    parsed = last;
+  }
+  return parsed;
+}
+
+export async function syncCustomerPatternsToGraph(
+  snapshot: CustomerPatternsSnapshot,
+  opts: {
+    readonly token: string;
+    readonly endpoint?: string;
+    readonly fetchImpl?: typeof fetch;
+  },
+): Promise<{
+  readonly edges: number;
+  readonly chunks: number;
+  readonly failures: readonly {
+    readonly batch: number;
+    readonly error: string;
+  }[];
+}> {
+  const edges = buildCustomerPatternEdges(snapshot);
+  const chunks = buildGraphSyncChunks(snapshot, edges);
+  const doFetch = opts.fetchImpl ?? fetch;
+  const endpoint = opts.endpoint ?? SEARCH_GRAPH_MCP_URL;
+  const failures: { batch: number; error: string }[] = [];
+
+  for (const [index, chunk] of chunks.entries()) {
+    try {
+      const res = await doFetch(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${opts.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: index + 1,
+          method: "tools/call",
+          params: {
+            name: "artifact_ingest",
+            arguments: {
+              id: chunk.id,
+              r2Key: chunk.r2Key,
+              kind: chunk.kind,
+              title: chunk.title,
+              body: chunk.body,
+              tags: chunk.tags,
+              edges: chunk.edges,
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        failures.push({ batch: index, error: `HTTP ${res.status}` });
+        continue;
+      }
+      const json = parseMcpJsonRpcText(text) as {
+        result?: { isError?: boolean; content?: Array<{ text?: string }> };
+        error?: { message?: string };
+      } | null;
+      if (json?.error) {
+        failures.push({
+          batch: index,
+          error: String(json.error.message ?? "JSON-RPC error").slice(0, 300),
+        });
+      } else if (json?.result?.isError) {
+        failures.push({
+          batch: index,
+          error: String(json.result.content?.[0]?.text ?? "tool error").slice(
+            0,
+            300,
+          ),
+        });
+      }
+    } catch (err) {
+      failures.push({
+        batch: index,
+        error: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+      });
+    }
+  }
+  return { edges: edges.length, chunks: chunks.length, failures };
+}
+
 export async function publishCustomerPatterns(opts: {
   readonly windowDays: number;
   readonly dryRun: boolean;
@@ -595,6 +874,7 @@ export async function publishCustomerPatterns(opts: {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
+  const syncGraph = args.includes("--sync-graph");
   const windowArg = args.find((a) => a.startsWith("--window-days"));
   const windowDaysRaw = windowArg?.includes("=")
     ? windowArg.split("=")[1]
@@ -606,6 +886,58 @@ async function main(): Promise<void> {
   }
   try {
     const result = await publishCustomerPatterns({ windowDays, dryRun });
+
+    // Optional graph sync runs strictly after the R2 CAS publish and is
+    // fail-soft: a sync failure warns (structured) and never rolls back R2.
+    let graphSync: unknown = null;
+    if (syncGraph) {
+      if (dryRun) {
+        const edges = buildCustomerPatternEdges(result.snapshot);
+        const chunks = buildGraphSyncChunks(result.snapshot, edges);
+        graphSync = {
+          mode: "dry-run",
+          edges: edges.length,
+          chunks: chunks.length,
+          maxEdgesPerChunk: Math.max(0, ...chunks.map((c) => c.edges.length)),
+        };
+      } else {
+        try {
+          const token = await resolveSearchMcpToken();
+          if (token === null) {
+            throw new Error(
+              "SEARCH_MCP_TOKEN unresolved (env SEARCH_MCP_TOKEN unset and Bun.secrets bookdeskops-search-graph/SEARCH_MCP_TOKEN unavailable)",
+            );
+          }
+          const synced = await syncCustomerPatternsToGraph(result.snapshot, {
+            token,
+          });
+          graphSync = synced;
+          if (synced.failures.length > 0) {
+            console.error(
+              JSON.stringify({
+                event: "customer_patterns_graph_sync_warning",
+                failures: synced.failures.length,
+                first: synced.failures[0] ?? null,
+              }),
+            );
+          }
+        } catch (err) {
+          graphSync = {
+            error: err instanceof Error ? err.message : String(err),
+          };
+          console.error(
+            JSON.stringify({
+              event: "customer_patterns_graph_sync_warning",
+              error: String(err instanceof Error ? err.message : err).slice(
+                0,
+                300,
+              ),
+            }),
+          );
+        }
+      }
+    }
+
     const venueCounts: Record<string, number> = {};
     for (const row of result.snapshot.rows) {
       for (const v of row.venues) venueCounts[v] = (venueCounts[v] ?? 0) + 1;
@@ -622,6 +954,7 @@ async function main(): Promise<void> {
           venues: venueCounts,
           writeId: result.writeId,
           etagBefore: result.etagBefore,
+          graphSync,
         },
         null,
         2,
