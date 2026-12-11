@@ -17,10 +17,7 @@ import { writeSync } from "node:fs";
 import path from "node:path";
 import {
   ABSENT_DOM_GLOBALS,
-  BUN_SHAPES,
   BUN_SHAPE_PINS,
-  BUN_SUBMODULE_SHAPES,
-  BUN_WEB_GLOBAL_SHAPES,
   PROTOTYPE_SNAPSHOT_EXCLUDED,
   RUNTIME_ONLY_SHAPES,
   SHAPE_SECTIONS,
@@ -31,6 +28,13 @@ import {
   surfaceMembers,
   surfacePrototypeMembers,
 } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const {
+  shapes: BUN_SHAPES,
+  submoduleShapes: BUN_SUBMODULE_SHAPES,
+  webGlobalShapes: BUN_WEB_GLOBAL_SHAPES,
+} = await BunShapeCatalog.load();
 
 export const SHAPE_CATALOG_PATH =
   "docs/runbooks/bun_shape_contracts_runbook.md";
@@ -246,7 +250,7 @@ export async function renderBunShapeContractsCatalog(
   );
   out.push("");
   out.push(
-    `Adding a \`Bun.*\` call, \`import { ... } from "bun"\` binding, or \`bun:*\` submodule import without a row in \`lib/bun_shapes.generated.ts\` fails \`tests/bun_shapes_coverage.test.ts\`. The table is derived by \`bun scripts/bun_shapes_catalog.ts --write\`: membership comes from the tracked-source usage scan, \`kind\`/\`heading\` from \`bun-types\`, and subsystem/evidence from \`lib/bun_shapes_overlay.ts\`, which the generator reports as \`ERR_SHAPE_OVERLAY_MISSING\` when a new call has no row. The same test fails when the generated file is stale, or when an entry loses its heading, cites evidence that no longer exists, or drifts from \`bun scripts/bun_shape_contracts.ts --check\`.`,
+    `Adding a \`Bun.*\` call, \`import { ... } from "bun"\` binding, or \`bun:*\` submodule import without a row in the derived catalog fails \`tests/bun_shapes_coverage.test.ts\`. The table is derived on demand by \`BunShapeCatalog.load()\` (\`lib/bun_shape_catalog.ts\`, cached by input digest): membership comes from the tracked-source usage scan, \`kind\`/\`heading\` from \`bun-types\`, and subsystem/evidence from \`lib/bun_shapes_overlay.ts\`, which the generator reports as \`ERR_SHAPE_OVERLAY_MISSING\` when a new call has no row. The same test fails when an entry loses its heading, cites evidence that no longer exists, or drifts from \`bun scripts/bun_shape_contracts.ts --check\`.`,
   );
   out.push("");
   out.push(`## Upgrading`);

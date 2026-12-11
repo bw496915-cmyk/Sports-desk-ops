@@ -2,9 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { dirname, join, resolve } from "node:path";
 import {
   ABSENT_DOM_GLOBALS,
-  BUN_SHAPES,
-  BUN_SUBMODULE_SHAPES,
-  BUN_WEB_GLOBAL_SHAPES,
   PROTOTYPE_SNAPSHOT_EXCLUDED,
   VOLATILE_SHAPES,
   analyzeBunShapes,
@@ -17,7 +14,13 @@ import {
 } from "../lib/bun_shapes.ts";
 import { declarationDrift } from "../bin/bun_types.ts";
 import { renderBunShapeContractsCatalog } from "../scripts/bun_shape_contracts.ts";
-import { formattedCatalogSource } from "../scripts/bun_shapes_catalog.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const {
+  shapes: BUN_SHAPES,
+  submoduleShapes: BUN_SUBMODULE_SHAPES,
+  webGlobalShapes: BUN_WEB_GLOBAL_SHAPES,
+} = await BunShapeCatalog.load();
 
 const root = resolve(import.meta.dir, "..");
 
@@ -68,12 +71,13 @@ describe("Bun shape coverage", () => {
     // Keep volatile repo-wide file counts (e.g. `(+368)`) out of the rendered
     // runbook so unrelated console/global call sites do not churn it.
     expect(catalog).not.toMatch(/\(\+\d+\)/);
-    // The shape table is derived too: a new `Bun.*` call or a bun-types bump
-    // must show up as a regenerated file, not as a hand-typed row.
-    const derivedShapes = await formattedCatalogSource(root);
-    expect(
-      await Bun.file(join(root, "lib/bun_shapes.generated.ts")).text(),
-    ).toBe(derivedShapes);
+    // The cached catalog must equal a fresh derivation: a stale cache would hide
+    // a new `Bun.*` call or a bun-types bump.
+    expect(await BunShapeCatalog.derive(root)).toEqual({
+      shapes: BUN_SHAPES,
+      submoduleShapes: BUN_SUBMODULE_SHAPES,
+      webGlobalShapes: BUN_WEB_GLOBAL_SHAPES,
+    });
     const headings = catalogHeadings(catalog);
 
     const baseline = (await Bun.file(

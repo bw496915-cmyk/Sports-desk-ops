@@ -14,16 +14,18 @@ import {
   checkBunShapeDocsBaseline,
   type BunShapeDocsBaseline,
 } from "../scripts/bun_docs_mcp.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const BASELINE_PATH = join(ROOT, "tests/bun_docs_surface_baseline.json");
+const { shapes } = await BunShapeCatalog.load(ROOT);
 
 describe("Bun docs surface baseline", () => {
   test("covers every catalogue shape, with no stale entries", async () => {
     const baseline = (await Bun.file(
       BASELINE_PATH,
     ).json()) as BunShapeDocsBaseline;
-    expect(checkBunShapeDocsBaseline(baseline)).toEqual([]);
+    expect(checkBunShapeDocsBaseline(baseline, shapes)).toEqual([]);
   });
 
   test("records generatedAt and runtime provenance", async () => {

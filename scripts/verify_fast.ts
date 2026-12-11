@@ -804,8 +804,8 @@ const SHAPE_IGNORED_PREFIXES = [
 ];
 
 /**
- * Whether the staged additions can move `lib/bun_shapes.generated.ts` or the runbook that renders
- * it.
+ * Whether the staged additions can move the derived shape catalogue (`BunShapeCatalog.load()`) or
+ * the runbook that renders it, so the overlay gap surfaces here instead of in the coverage test.
  *
  * The generator scans `git ls-files`, so only a file that is **added to the index** changes what
  * it sees: an untracked file is invisible and a modified file was already counted. That is why
