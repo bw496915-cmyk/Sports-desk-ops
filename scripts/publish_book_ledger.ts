@@ -34,7 +34,10 @@
 
 import { resolve } from "node:path";
 
+import { parseBetMarket } from "../lib/bet_market_parse.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
+import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
+import { splitWireLegs } from "../lib/wager_composition.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
 import { getSecretBounded } from "../lib/secrets.ts";
 import {
@@ -88,6 +91,12 @@ export interface LedgerWagerRow {
   readonly placedAt: string | null;
   readonly writer: string | null;
   readonly rotation: string | null;
+  /** Canonical period token (GAME/1H/2H/1Q..4Q/1P..3P/F5/OT) or null. */
+  readonly period: string | null;
+  /** Signed line (spread) / total value; null for moneyline & multi-leg. */
+  readonly line: number | null;
+  /** American odds price; null when unparseable or multi-leg. */
+  readonly price: number | null;
 }
 
 export interface LedgerCustomerSubnet {
@@ -120,6 +129,70 @@ export function sportOfWagerDescription(desc: string | null): string | null {
   return m ? m[1]![0]!.toUpperCase() + m[1]!.slice(1).toLowerCase() : null;
 }
 
+/**
+ * Normalize a parser period label to the ledger's uppercase canonical
+ * tokens. Empty/indeterminate (incl. live/in-play without a known period
+ * and tennis sets, which have no token in this vocabulary) → null.
+ * Hockey periods and baseball F5 are handled before the shared
+ * `normalizeCanonicalPeriod` (which defaults unknown labels to "game").
+ */
+export function normalizeWagerPeriod(
+  label: string | null | undefined,
+): string | null {
+  if (label == null || label.trim() === "") return null;
+  const s = label.trim().toLowerCase();
+  if (/\bset\b/.test(s)) return null;
+  if (/\bf5\b|first 5|5th inning/.test(s)) return "F5";
+  if (/1st period|period 1/.test(s)) return "1P";
+  if (/2nd period|period 2/.test(s)) return "2P";
+  if (/3rd period|period 3/.test(s)) return "3P";
+  if (/overtime|\bot\b/.test(s)) return "OT";
+  const canonical = normalizeCanonicalPeriod(label);
+  if (canonical === "live") return null;
+  return canonical.toUpperCase();
+}
+
+/**
+ * Extract {period, line, price} from a ticket description via the shared
+ * entity-aware market parser. Multi-leg tickets (parlay type, >1 wire
+ * leg, or >1 rotation token) return all-null: a single line/price would
+ * misrepresent a combo ticket.
+ */
+export function parseTicketFields(
+  descriptionRaw: string | null,
+  wagerType: string | null,
+  hints: { readonly period?: string | null } = {},
+): {
+  readonly period: string | null;
+  readonly line: number | null;
+  readonly price: number | null;
+} {
+  const NONE = { period: null, line: null, price: null } as const;
+  if (descriptionRaw === null || descriptionRaw.trim() === "") return NONE;
+  const legs = splitWireLegs(descriptionRaw);
+  // Strip HTML entities first: "&#189;" would otherwise count as rotation #189.
+  const rotations =
+    descriptionRaw.replace(/&#x?[0-9a-f]+;/gi, " ").match(/#\d+/g) ?? [];
+  const isParlayType = (wagerType ?? "").trim().toUpperCase() === "P";
+  if (isParlayType || legs.length !== 1 || rotations.length > 1) return NONE;
+  let parsed: ReturnType<typeof parseBetMarket>;
+  try {
+    parsed = parseBetMarket(legs[0] ?? descriptionRaw, {
+      ...(hints.period ? { period: hints.period } : {}),
+    });
+  } catch {
+    return NONE;
+  }
+  return {
+    period: normalizeWagerPeriod(
+      parsed.periodLabel !== "" ? parsed.periodLabel : (hints.period ?? null),
+    ),
+    line: parsed.marketType === "moneyline" ? null : parsed.line,
+    price:
+      parsed.americanOdds === null ? null : Math.round(parsed.americanOdds),
+  };
+}
+
 function cleanDescription(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const cleaned = raw
@@ -141,6 +214,10 @@ export function mapStreamWager(
       : "";
   if (wagerId === "") return null;
   const description = cleanDescription(row["ShortDesc"] ?? row["shortDesc"]);
+  const ticketFields = parseTicketFields(
+    str(row["ShortDesc"] ?? row["shortDesc"]),
+    str(row["WagerType"] ?? row["wagerType"]),
+  );
   const segments = (description ?? "")
     .split("/")
     .map((s) => s.trim())
@@ -174,6 +251,9 @@ export function mapStreamWager(
     ),
     writer: str(row["TicketWriter"] ?? row["ticketWriter"]),
     rotation: description?.match(/#\d+/)?.[0] ?? null,
+    period: ticketFields.period,
+    line: ticketFields.line,
+    price: ticketFields.price,
   };
 }
 
@@ -193,6 +273,11 @@ export function mapPendingWagerRow(
     return n === null ? null : Math.round(n) / 100;
   };
   const usd = (v: unknown): number | null => num(v);
+  const ticketFields = parseTicketFields(
+    str(row["description"] ?? row["ShortDesc"]),
+    str(row["wagerType"] ?? row["WagerType"]),
+    { period: str(row["period"]) },
+  );
   return {
     wagerId,
     customerId: str(
@@ -210,6 +295,9 @@ export function mapPendingWagerRow(
     placedAt: normalizePlacedAt(str(row["acceptedAt"] ?? row["placed_at"])),
     writer: str(row["writer"] ?? row["TicketWriter"]),
     rotation: str(row["rotation"]),
+    period: ticketFields.period,
+    line: ticketFields.line,
+    price: ticketFields.price,
   };
 }
 
@@ -741,6 +829,23 @@ async function main(): Promise<void> {
       pendingWagersInLedger: payload.wagers.filter(
         (w) => w.source === "pending",
       ).length,
+      fillRates: {
+        period:
+          payload.wagers.length === 0
+            ? 0
+            : payload.wagers.filter((w) => w.period !== null).length /
+              payload.wagers.length,
+        line:
+          payload.wagers.length === 0
+            ? 0
+            : payload.wagers.filter((w) => w.line !== null).length /
+              payload.wagers.length,
+        price:
+          payload.wagers.length === 0
+            ? 0
+            : payload.wagers.filter((w) => w.price !== null).length /
+              payload.wagers.length,
+      },
     };
     if (dryRun) {
       console.log(JSON.stringify(summary, null, 2));
