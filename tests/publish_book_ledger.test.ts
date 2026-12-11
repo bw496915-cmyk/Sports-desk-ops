@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { ledgerCustomerId, ledgerWagerId } from "../lib/ledger_ids.ts";
 import {
   applyGradedOutcomes,
   buildGradedWagers,
@@ -26,7 +27,7 @@ function patternRow(
   overrides: Partial<CustomerPatternsSnapshot["rows"][number]> = {},
 ): CustomerPatternsSnapshot["rows"][number] {
   return {
-    customerId: "C1",
+    customerId: ledgerCustomerId("C1"),
     agentId: "AG1",
     masterAgentId: "M1",
     venues: ["FANTASY_402"],
@@ -81,7 +82,7 @@ describe("ledger wager mapping", () => {
         "M.G325\nBasketball - Rice W vs Houston W / 1st Half / Total / Under 53.5 -120",
     });
     expect(mapped).not.toBeNull();
-    expect(mapped!.wagerId).toBe("772349325");
+    expect<string>(mapped!.wagerId).toBe("772349325");
     expect(mapped!.customerId).toBe("LV20");
     expect(mapped!.agentId).toBe("LAKEVIEW");
     expect(mapped!.stakeUsd).toBe(114.71);
@@ -128,7 +129,7 @@ describe("ledger wager mapping", () => {
 
 describe("buildStubCustomers (wagers-only tick)", () => {
   const wager = (over: Partial<LedgerWagerRow>): LedgerWagerRow => ({
-    wagerId: "W1",
+    wagerId: ledgerWagerId("W1"),
     customerId: "NEW1",
     agentId: "AGNEW",
     source: "live",
@@ -158,14 +159,26 @@ describe("buildStubCustomers (wagers-only tick)", () => {
 
   test("dedupes by customer, keeps first agent, skips SYNTH/blank, stays null-honest", () => {
     const stubs = buildStubCustomers([
-      wager({ wagerId: "W1", customerId: "NEW1", agentId: "AGNEW" }),
-      wager({ wagerId: "W2", customerId: "new1", agentId: "OTHER" }),
-      wager({ wagerId: "W3", customerId: "SYNTH_X", agentId: "AG" }),
-      wager({ wagerId: "W4", customerId: "  ", agentId: "AG" }),
-      wager({ wagerId: "W5", customerId: null }),
+      wager({
+        wagerId: ledgerWagerId("W1"),
+        customerId: "NEW1",
+        agentId: "AGNEW",
+      }),
+      wager({
+        wagerId: ledgerWagerId("W2"),
+        customerId: "new1",
+        agentId: "OTHER",
+      }),
+      wager({
+        wagerId: ledgerWagerId("W3"),
+        customerId: "SYNTH_X",
+        agentId: "AG",
+      }),
+      wager({ wagerId: ledgerWagerId("W4"), customerId: "  ", agentId: "AG" }),
+      wager({ wagerId: ledgerWagerId("W5"), customerId: null }),
     ]);
     expect(stubs).toHaveLength(1);
-    expect(stubs[0]?.customerId).toBe("NEW1");
+    expect<string | undefined>(stubs[0]?.customerId).toBe("NEW1");
     expect(stubs[0]?.agentId).toBe("AGNEW");
     expect(stubs[0]?.clvBps).toBeNull();
     expect(stubs[0]?.netUsd).toBeNull();
@@ -490,7 +503,7 @@ describe("buildLedgerCustomers", () => {
       rows: [
         patternRow(),
         patternRow({
-          customerId: "PATONLY1",
+          customerId: ledgerCustomerId("PATONLY1"),
           agentId: "AGP",
           masterAgentId: null,
           ringClusterId: null,
@@ -500,9 +513,9 @@ describe("buildLedgerCustomers", () => {
     };
     const { customers, subnets } = buildLedgerCustomers({
       roster: [
-        { customerId: "C1", agentId: "AG1" },
-        { customerId: "ROSTERONLY", agentId: "AGX" },
-        { customerId: "SYNTH_1", agentId: "AGX" },
+        { customerId: ledgerCustomerId("C1"), agentId: "AG1" },
+        { customerId: ledgerCustomerId("ROSTERONLY"), agentId: "AGX" },
+        { customerId: ledgerCustomerId("SYNTH_1"), agentId: "AGX" },
       ],
       snapshot,
       treeNodes: {
@@ -514,25 +527,27 @@ describe("buildLedgerCustomers", () => {
       },
     });
     const byId = new Map(customers.map((c) => [c.customerId, c]));
-    expect(byId.has("SYNTH_1")).toBe(false);
+    expect(byId.has(ledgerCustomerId("SYNTH_1"))).toBe(false);
     expect(customers).toHaveLength(3);
 
-    const c1 = byId.get("C1")!;
+    const c1 = byId.get(ledgerCustomerId("C1"))!;
     expect(c1.masterAgentId).toBe("TOPMASTER");
     expect(c1.clvBps).toBe(120);
     expect(c1.ringClusterId).toBe("ring-M1");
     expect(c1.styles).toEqual(["sharp"]);
 
-    const rosterOnly = byId.get("ROSTERONLY")!;
+    const rosterOnly = byId.get(ledgerCustomerId("ROSTERONLY"))!;
     expect(rosterOnly.agentId).toBe("AGX");
     expect(rosterOnly.masterAgentId).toBe("TOPMASTER");
     expect(rosterOnly.clvBps).toBeNull();
     expect(rosterOnly.venues).toEqual(["FANTASY_402"]);
 
-    const patOnly = byId.get("PATONLY1")!;
+    const patOnly = byId.get(ledgerCustomerId("PATONLY1"))!;
     expect(patOnly.masterAgentId).toBe("TOPMASTER");
 
-    expect(subnets).toEqual([{ customerId: "C1", subnet: "104.28.14.0/24" }]);
+    expect(subnets).toEqual([
+      { customerId: ledgerCustomerId("C1"), subnet: "104.28.14.0/24" },
+    ]);
   });
 
   test("duplicate roster entries collapse by upper-cased id", () => {
@@ -545,8 +560,8 @@ describe("buildLedgerCustomers", () => {
     };
     const { customers } = buildLedgerCustomers({
       roster: [
-        { customerId: "dup1", agentId: "A1" },
-        { customerId: "DUP1", agentId: "A1" },
+        { customerId: ledgerCustomerId("dup1"), agentId: "A1" },
+        { customerId: ledgerCustomerId("DUP1"), agentId: "A1" },
       ],
       snapshot,
       treeNodes: null,
@@ -638,5 +653,22 @@ describe("graded table builder (merge + map)", () => {
     expect(win.status).toBe("WON");
     expect(win.netUsd).toBe(20);
     expect(win.sport).toBeNull();
+  });
+});
+
+describe("ledger IDs", () => {
+  test("keeps source case and leading zeros in JSON", () => {
+    expect(
+      JSON.stringify([
+        ledgerCustomerId(" 00aB "),
+        ledgerWagerId(" 007 "),
+        ledgerWagerId(42),
+      ]),
+    ).toBe('["00aB","007","42"]');
+  });
+
+  test("rejects blank identifiers at construction", () => {
+    expect(() => ledgerCustomerId("  ")).toThrow(TypeError);
+    expect(() => ledgerWagerId("")).toThrow(TypeError);
   });
 });

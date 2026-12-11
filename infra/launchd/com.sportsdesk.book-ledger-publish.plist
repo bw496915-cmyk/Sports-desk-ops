@@ -3,15 +3,21 @@
 <!--
   BookLedgerDO incremental refresh LaunchAgent (template).
 
-  Runs `scripts/publish_book_ledger.ts --wagers-only --window-days=1` every
+  Runs `scripts/publish_book_ledger.ts` in wagers-only mode every
   15 minutes: tail-reads the f402-bets.jsonl stream, upserts the last 24h
   of wagers plus pending-capture rows into BookLedgerDO (bookdeskops-mcp)
   via its Bearer-gated /_internal/ledger/upsert endpoint. The full roster
   is NOT re-posted on ticks (58k customers); it is seeded/refreshed by
-  manual `--full --window-days=7` runs of the same script.
+  manual full seven-day runs of the same script.
+
+  Each tick also requires both Scratch/graded JSON captures. Set
+  CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in the
+  runtime env with read and write access to the private f402-backups bucket.
+  The publisher verifies both originals and a batch manifest before sending
+  any ledger rows. See docs/runbooks/graded_archive.md.
 
   Credentials come from a materialized 0600 env file passed via Bun's
-  --env-file (the f402-session.env pattern): the runtime never invokes the
+  environment file option (the f402-session.env pattern): the runtime never invokes the
   interactive `op` CLI and never touches the Keychain. Regenerate that file
   interactively when LEDGER_WRITE_TOKEN or the R2 credentials rotate.
 

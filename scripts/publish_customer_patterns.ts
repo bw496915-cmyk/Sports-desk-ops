@@ -32,6 +32,7 @@
 
 import { resolve } from "node:path";
 
+import { ledgerCustomerId, type LedgerCustomerId } from "../lib/ledger_ids.ts";
 import type { CustomerRow } from "../lib/customer_profile.ts";
 import { summarizeTickets } from "../lib/customer_profile.ts";
 import { rateCustomerBookRow } from "../lib/customer_rating.ts";
@@ -48,7 +49,7 @@ export const CUSTOMER_PATTERNS_SCHEMA_VERSION = 1;
 export type CustomerPatternVenue = "FANTASY_402" | "PARTNER_118";
 
 export interface CustomerPatternRow {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly agentId: string | null;
   readonly masterAgentId: string | null;
   readonly venues: readonly CustomerPatternVenue[];
@@ -421,7 +422,7 @@ function buildRow(
   const subnet = clampIpSubnet(book?.ip_subnet ?? harvested?.ip_subnet ?? null);
 
   return {
-    customerId: id,
+    customerId: ledgerCustomerId(id),
     agentId: textVal(book?.agent_id ?? harvested?.agent_id ?? live?.agent_id),
     masterAgentId: textVal(book?.master_agent ?? harvested?.master_agent),
     venues: orderedVenues,
@@ -708,7 +709,9 @@ export function buildGraphSyncChunks(
   snapshot: CustomerPatternsSnapshot,
   edges: readonly CustomerPatternEdge[],
 ): GraphSyncChunk[] {
-  const rowByCust = new Map(snapshot.rows.map((r) => [r.customerId, r]));
+  const rowByCust = new Map<string, CustomerPatternRow>(
+    snapshot.rows.map((r) => [r.customerId, r]),
+  );
   const groupOf = (edge: CustomerPatternEdge): string => {
     if (edge.src.startsWith("cust:")) {
       const row = rowByCust.get(edge.src.slice("cust:".length));
@@ -792,6 +795,7 @@ export async function resolveSearchMcpToken(
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: callers treat null as unavailable and report a fixed error without credential details.
     return null;
   }
 }
@@ -808,7 +812,7 @@ function parseMcpJsonRpcText(text: string): unknown {
       try {
         last = JSON.parse(line.slice("data:".length).trim());
       } catch {
-        // keep scanning
+        // ignore: non-JSON SSE data frames do not replace the last valid JSON response.
       }
     }
     parsed = last;
@@ -924,6 +928,7 @@ export async function resolveLedgerToken(): Promise<string | null> {
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: callers treat null as unavailable and report a fixed error without credential details.
     return null;
   }
 }

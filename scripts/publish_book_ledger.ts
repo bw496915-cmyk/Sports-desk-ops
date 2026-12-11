@@ -15,7 +15,9 @@
  *    R2 JSON caps slice from) plus the pending capture
  *    (data/live-bets.json games). Deduped by wager id, live precedence.
  *
- * Zero raw PII: payloads are allowlist-built; amounts are wire cents in
+ * Every publish archives both raw graded captures in private R2 before
+ * the first ledger POST. Dry runs and prune-only never write the archive.
+ * Ledger payloads are allowlist-built; amounts are wire cents in
  * the stream and converted to USD here; IPs travel only as clamped
  * subnets (patterns) — wager rows carry no login/agent-login fields.
  *
@@ -34,17 +36,29 @@
 
 import { resolve } from "node:path";
 
+import {
+  ledgerCustomerId,
+  ledgerWagerId,
+  type LedgerCustomerId,
+  type LedgerWagerId,
+} from "../lib/ledger_ids.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
+import {
+  readGradedPair,
+  archiveGradedPair,
+  type GradedPair,
+} from "../lib/graded_archive.ts";
 import { parseBetMarket } from "../lib/bet_market_parse.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
 import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
 import { splitWireLegs } from "../lib/wager_composition.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
-import { getSecretBounded } from "../lib/secrets.ts";
 import {
   buildCustomerPatternsSnapshot,
   clampIpSubnet,
   loadCustomerPatternSources,
   resolveMasterAgentId,
+  resolveLedgerToken,
   type CustomerPatternsSnapshot,
   type GraphTreeNodes,
 } from "./publish_customer_patterns.ts";
@@ -56,7 +70,7 @@ const LEDGER_URL =
 const BATCH_SIZE = 2000;
 
 export interface LedgerCustomerRow {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly agentId: string | null;
   readonly masterAgentId: string | null;
   readonly venues: readonly string[];
@@ -78,7 +92,7 @@ export interface LedgerCustomerRow {
 }
 
 export interface LedgerWagerRow {
-  readonly wagerId: string;
+  readonly wagerId: LedgerWagerId;
   readonly customerId: string | null;
   readonly agentId: string | null;
   readonly source: "live" | "pending";
@@ -111,7 +125,7 @@ export interface LedgerWagerRow {
 }
 
 export interface LedgerCustomerSubnet {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly subnet: string;
 }
 
@@ -224,10 +238,12 @@ export function parseTicketFields(
   const firstRotation = rotations[0] ? Number(rotations[0].slice(1)) : null;
   let parsed: ReturnType<typeof parseBetMarket>;
   try {
-    parsed = parseBetMarket(legs[0] ?? descriptionRaw, {
-      ...(hints.period ? { period: hints.period } : {}),
-    });
+    parsed = parseBetMarket(
+      legs[0] ?? descriptionRaw,
+      hints.period ? { period: hints.period } : {},
+    );
   } catch {
+    // ignore: keep the wager with null line and price when market text cannot be parsed.
     return {
       period:
         normalizeWagerPeriod(hints.period ?? null) ??
@@ -346,7 +362,7 @@ export function mapStreamWager(
   const stakeUsd = cents(row["AmountWagered"] ?? row["amountWagered"]);
   const toWinUsd = cents(row["ToWinAmount"] ?? row["toWinAmount"]);
   return {
-    wagerId,
+    wagerId: ledgerWagerId(wagerId),
     customerId: str(row["CustomerID"] ?? row["customerId"]),
     agentId: str(row["AgentID"] ?? row["agentId"]),
     source: "live",
@@ -415,7 +431,7 @@ export function mapPendingWagerRow(
   const toWinUsd =
     usd(row["toWinUsd"]) ?? cents(row["toWin"] ?? row["ToWinAmount"]);
   return {
-    wagerId,
+    wagerId: ledgerWagerId(wagerId),
     customerId: str(
       row["customerID"] ?? row["customerId"] ?? row["CustomerID"],
     ),
@@ -650,41 +666,28 @@ export async function loadGradedOutcomes(
   root: string = REPO_ROOT,
   opts: { readonly todayOnly?: boolean } = {},
 ): Promise<Map<string, GradedOutcome>> {
-  // graded-today.json carries the same named fields alongside positional
-  // cells; graded-scheduled.json is the later capture and wins per ticket.
-  // NOTE: both sources key by Report TicketNumber (1079M space), which has
-  // ZERO overlap with the stream's WagerNumber space (762M-772M monotonic)
-  // — verified across the full 1.7M-line stream. The join is wired by
-  // ticket number for correctness; matches remain 0 until a source in
-  // stream ID space appears. Outcomes are never fuzzy-matched.
-  const merged = new Map<string, GradedOutcome>();
-  for (const rel of [
-    "Scratch/graded/graded-today.json",
-    ...(opts.todayOnly === true
-      ? []
-      : ["Scratch/graded/graded-scheduled.json"]),
-  ]) {
-    const raw = await readJsonIfExists(resolve(root, rel));
-    if (!Array.isArray(raw)) continue;
-    for (const [k, v] of parseGradedOutcomes(raw)) merged.set(k, v);
+  if (opts.todayOnly) {
+    const today = await readJsonIfExists(
+      resolve(root, "Scratch/graded/graded-today.json"),
+    );
+    return parseGradedOutcomes(Array.isArray(today) ? today : []);
   }
+  return pairOutcomes(await readGradedPair(root));
+}
+
+function pairOutcomes(pair: GradedPair) {
+  const merged = parseGradedOutcomes(pair.today.rows);
+  for (const [ticket, outcome] of parseGradedOutcomes(pair.scheduled.rows))
+    merged.set(ticket, outcome);
   return merged;
 }
 
-/** Raw merged graded rows (today + scheduled, scheduled wins per ticket). */
-export async function loadMergedGradedRows(
-  root: string = REPO_ROOT,
-): Promise<Array<Record<string, unknown>>> {
-  const todayRaw = await readJsonIfExists(
-    resolve(root, "Scratch/graded/graded-today.json"),
-  );
-  const scheduledRaw = await readJsonIfExists(
-    resolve(root, "Scratch/graded/graded-scheduled.json"),
-  );
-  return mergeGradedRows(
-    Array.isArray(todayRaw) ? todayRaw : [],
-    Array.isArray(scheduledRaw) ? scheduledRaw : [],
-  );
+function mergedRowsFor(pair: GradedPair) {
+  return mergeGradedRows(pair.today.rows, pair.scheduled.rows);
+}
+
+export async function loadMergedGradedRows(root: string = REPO_ROOT) {
+  return mergedRowsFor(await readGradedPair(root));
 }
 
 /** Apply graded outcomes by wager id; unmatched wagers stay PENDING/null. */
@@ -714,7 +717,7 @@ export function dedupeLedgerWagers(
 }
 
 export interface RosterEntry {
-  readonly customerId: string;
+  readonly customerId: LedgerCustomerId;
   readonly agentId: string | null;
 }
 
@@ -734,7 +737,7 @@ export function buildLedgerCustomers(opts: {
   const seen = new Set<string>();
 
   for (const entry of opts.roster) {
-    const id = entry.customerId.trim();
+    const id = entry.customerId;
     if (id === "" || id.toUpperCase().startsWith("SYNTH")) continue;
     const key = id.toUpperCase();
     if (seen.has(key)) continue;
@@ -821,36 +824,37 @@ async function readJsonIfExists(path: string): Promise<unknown> {
   return file.json();
 }
 
+function rosterEntries(
+  records: readonly unknown[],
+  agentField: "agent" | "agentId",
+): RosterEntry[] {
+  const entries: RosterEntry[] = [];
+  for (const record of records) {
+    if (!isRecord(record)) continue;
+    const id = str(record["customerId"]);
+    if (id !== null)
+      entries.push({
+        customerId: ledgerCustomerId(id),
+        agentId: str(record[agentField]),
+      });
+  }
+  return entries;
+}
+
 async function loadRoster(): Promise<RosterEntry[]> {
   const projected = await readJsonIfExists(
     resolve(REPO_ROOT, "Scratch/agent-feed/roster.projected.json"),
   );
   const players = (projected as { players?: unknown })?.players;
   if (Array.isArray(players) && players.length > 0) {
-    return players
-      .map((p) => {
-        const rec = p as Record<string, unknown>;
-        return {
-          customerId: str(rec["customerId"]) ?? "",
-          agentId: str(rec["agent"]),
-        };
-      })
-      .filter((r) => r.customerId !== "");
+    return rosterEntries(players, "agent");
   }
   const roster = await readJsonIfExists(
     resolve(REPO_ROOT, "Scratch/agent-feed/customer-roster.json"),
   );
   const customers = (roster as { customers?: unknown })?.customers;
   if (Array.isArray(customers)) {
-    return customers
-      .map((p) => {
-        const rec = p as Record<string, unknown>;
-        return {
-          customerId: str(rec["customerId"]) ?? "",
-          agentId: str(rec["agentId"]),
-        };
-      })
-      .filter((r) => r.customerId !== "");
+    return rosterEntries(customers, "agentId");
   }
   throw new Error(
     "[ROSTER_MISSING] no Scratch/agent-feed roster projection found; recapture the agent-feed roster first",
@@ -870,7 +874,7 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
       return doc.nodes ?? (doc as GraphTreeNodes);
     }
   } catch {
-    // fall through to the local mirror
+    // ignore: the local tree mirror below is the fallback when R2 is unavailable.
   }
   const local = await readJsonIfExists(
     resolve(REPO_ROOT, "data/agent-tree.json"),
@@ -902,7 +906,7 @@ function parseStreamText(text: string): {
         if (ms < minMs) minMs = ms;
       }
     } catch {
-      // skip malformed stream lines (incl. the partial first tail line)
+      // ignore: a byte-range tail may start mid-record. Continue with the next independent row.
     }
   }
   return { mapped, maxMs, minMs };
@@ -948,22 +952,6 @@ async function loadPendingWagers(): Promise<LedgerWagerRow[]> {
   return out;
 }
 
-async function resolveLedgerToken(): Promise<string | null> {
-  const fromEnv = process.env["LEDGER_WRITE_TOKEN"]?.trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const v = await getSecretBounded(
-      Bun.secrets,
-      { service: "bookdeskops-mcp", name: "LEDGER_WRITE_TOKEN" },
-      5_000,
-    );
-    const trimmed = v?.trim() ?? "";
-    return trimmed === "" ? null : trimmed;
-  } catch {
-    return null;
-  }
-}
-
 /** `--window-days=N` and `--window-days N` forms; default 7. NaN if invalid. */
 export function parseLedgerWindowDays(
   args: readonly string[],
@@ -986,8 +974,9 @@ export async function buildLedgerPayload(
     readonly windowDays?: number;
     /** Incremental tick: skip roster/snapshot loads and customer upserts. */
     readonly wagersOnly?: boolean;
-    /** Graded-table backfill only: skip roster/stream loads entirely. */
+    /** Graded-table backfill only: skip stream loads. */
     readonly gradedOnly?: boolean;
+    readonly captures?: GradedPair;
   } = {},
 ): Promise<{
   readonly customers: LedgerCustomerRow[];
@@ -998,11 +987,10 @@ export async function buildLedgerPayload(
   readonly pendingCount: number;
   readonly gradedMatched: number;
 }> {
+  const captures = opts.captures ?? (await readGradedPair(REPO_ROOT));
   if (opts.gradedOnly === true) {
-    const [mergedRows, roster] = await Promise.all([
-      loadMergedGradedRows(),
-      loadRoster(),
-    ]);
+    const mergedRows = mergedRowsFor(captures);
+    const roster = await loadRoster();
     const agentById = new Map(
       roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
     );
@@ -1017,15 +1005,15 @@ export async function buildLedgerPayload(
     };
   }
   if (opts.wagersOnly === true) {
-    const [streamWagers, pendingWagers, gradedOutcomes] = await Promise.all([
+    const [streamWagers, pendingWagers] = await Promise.all([
       loadStreamWagers(opts.windowDays ?? 1),
       loadPendingWagers(),
-      // Fast ticks join graded outcomes from graded-today.json only; the
-      // full scheduled file is joined on --full / --graded-only runs.
-      loadGradedOutcomes(REPO_ROOT, { todayOnly: true }),
     ]);
     const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
-    const { wagers, matched } = applyGradedOutcomes(deduped, gradedOutcomes);
+    const { wagers, matched } = applyGradedOutcomes(
+      deduped,
+      parseGradedOutcomes(captures.today.rows),
+    );
     return {
       // Stub rows so brand-new wager customers are searchable by id/agent
       // within one tick; enrichment arrives with the next full run.
@@ -1058,15 +1046,12 @@ export async function buildLedgerPayload(
   const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
   const { wagers, matched } = applyGradedOutcomes(
     deduped,
-    await loadGradedOutcomes(),
+    pairOutcomes(captures),
   );
   const agentById = new Map(
     roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
   );
-  const gradedWagers = buildGradedWagers(
-    await loadMergedGradedRows(),
-    agentById,
-  );
+  const gradedWagers = buildGradedWagers(mergedRowsFor(captures), agentById);
   return {
     customers,
     subnets,
@@ -1095,7 +1080,7 @@ export function buildStubCustomers(
     const existing = byId.get(key);
     if (existing) continue;
     byId.set(key, {
-      customerId: rawId,
+      customerId: ledgerCustomerId(rawId),
       agentId: w.agentId,
       masterAgentId: null,
       venues: [],
@@ -1272,7 +1257,9 @@ async function main(): Promise<void> {
       );
       return;
     }
+    const captures = await readGradedPair(REPO_ROOT);
     const payload = await buildLedgerPayload({
+      captures,
       windowDays,
       wagersOnly: wagersOnly && !full,
       gradedOnly,
@@ -1312,7 +1299,19 @@ async function main(): Promise<void> {
       },
     };
     if (dryRun) {
-      console.log(JSON.stringify(summary, null, 2));
+      console.log(
+        JSON.stringify(
+          {
+            ...summary,
+            archivePreview: [
+              captures.today.descriptor,
+              captures.scheduled.descriptor,
+            ],
+          },
+          null,
+          2,
+        ),
+      );
       return;
     }
     const token = await resolveLedgerToken();
@@ -1322,6 +1321,19 @@ async function main(): Promise<void> {
       );
     }
     const batchId = crypto.randomUUID();
+    const archive = await archiveGradedPair(
+      captures,
+      batchId,
+      gradedOnly ? "graded-only" : wagersOnly && !full ? "wagers-only" : "full",
+    );
+    console.error(
+      JSON.stringify({
+        event: "graded_archive_verified",
+        batchId,
+        key: archive.key,
+        sha256: archive.sha256,
+      }),
+    );
     let customerBatches = 0;
     for (let i = 0; i < payload.customers.length; i += BATCH_SIZE) {
       const slice = payload.customers.slice(i, i + BATCH_SIZE);
@@ -1396,6 +1408,7 @@ async function main(): Promise<void> {
         {
           ...summary,
           batchId,
+          archive,
           customerBatches,
           wagerBatches,
           gradedBatches,
