@@ -1,0 +1,638 @@
+#!/usr/bin/env bun
+/**
+ * Publish `customer-patterns/latest.json` to R2 (`sportsdesk-ops-reports`).
+ *
+ * Read-only pattern snapshot for the bookdeskops-mcp `customer_pattern_search`
+ * tool. Sources (all local artifacts, merged by upper-cased customer id):
+ *  - live captures (`data/live-wagers.json`, `data/live-bets.json`) via
+ *    `customerRowsFromLiveCaptures` — the real, book-independent customer set;
+ *  - harvested live profiles (`reports/harvested-live-profiles.json`) via
+ *    `customerRowFromHarvestedProfile` — measured lifetime net/hold/CLV/sharp;
+ *  - the customer book (`enriched_customers_full.json`) for enrichment fields
+ *    only, and only for non-synthetic rows: the local seed book is synthetic
+ *    demo data (`SYNTH_*`), which must never be published as real patterns.
+ *
+ * Null-honesty: unmeasured fields stay `null` (never 0). Zero raw PII: rows
+ * are built field-by-field from an allowlist — no logins/names, emails,
+ * phones, selections, or raw IPs; IPs are clamped to /24 (v4) / /64 (v6)
+ * subnets by `clampIpSubnet`.
+ *
+ * Write path: existing SigV4 CAS client (`R2S3Client.writeWithMetadata`)
+ * with `Cache-Control: no-store`, a fresh UUID `x-amz-meta-write-id`
+ * (metadata key `write-id`), and strong CAS on the key itself
+ * (`If-None-Match: *` on gen 1, `If-Match: <etag>` afterwards, zero rebases).
+ *
+ * Usage:
+ *   bun scripts/publish_customer_patterns.ts [--window-days=30] [--dry-run]
+ * Credentials come from the environment / Bun.secrets via
+ * `R2S3Client.fromEnvOrSecrets()` (e.g. `./bin/dx exec --with r2 -- bun ...`).
+ */
+
+import { resolve } from "node:path";
+
+import type { CustomerRow } from "../lib/customer_profile.ts";
+import { summarizeTickets } from "../lib/customer_profile.ts";
+import { rateCustomerBookRow } from "../lib/customer_rating.ts";
+import {
+  customerRowFromHarvestedProfile,
+  customerRowsFromLiveCaptures,
+} from "../lib/customer_source_rows.ts";
+import { R2PreconditionFailedError, R2S3Client } from "../lib/r2_s3_client.ts";
+
+export const CUSTOMER_PATTERNS_KEY = "customer-patterns/latest.json";
+export const CUSTOMER_PATTERNS_SCHEMA_VERSION = 1;
+
+export type CustomerPatternVenue = "FANTASY_402" | "PARTNER_118";
+
+export interface CustomerPatternRow {
+  readonly customerId: string;
+  readonly agentId: string | null;
+  readonly masterAgentId: string | null;
+  readonly venues: readonly CustomerPatternVenue[];
+  readonly styles: readonly string[];
+  readonly sharpAxisScore: number | null;
+  readonly volumeAxisScore: number | null;
+  readonly clvBps: number | null;
+  readonly betCount: number | null;
+  readonly handleUsd: number | null;
+  readonly netUsd: number | null;
+  readonly holdPct: number | null;
+  readonly liveSharePct: number | null;
+  readonly topSports: readonly string[];
+  readonly topSubSports: readonly string[];
+  readonly topMarkets: readonly string[];
+  readonly ipSubnets: readonly string[];
+  readonly ringClusterId: string | null;
+  readonly delaySec: number | null;
+  readonly lastBetAt: string | null;
+}
+
+export interface CustomerPatternsSnapshot {
+  readonly schemaVersion: typeof CUSTOMER_PATTERNS_SCHEMA_VERSION;
+  readonly generatedAt: string;
+  readonly windowDays: number;
+  readonly rowCount: number;
+  readonly rows: readonly CustomerPatternRow[];
+}
+
+const REPO_ROOT = resolve(import.meta.dir, "..");
+
+function finiteNum(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function textVal(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  return t === "" ? null : t;
+}
+
+/**
+ * Clamp an IP or CIDR to its network subnet: IPv4 → `a.b.c.0/24`,
+ * IPv6 → first four hextets + `::/64`. Anything unparseable → `null`.
+ * This is the only form in which an address may leave this process.
+ */
+export function clampIpSubnet(input: string | null | undefined): string | null {
+  if (input == null) return null;
+  const raw = input.trim().split("%")[0] ?? "";
+  if (raw === "") return null;
+  const addr = (raw.split("/")[0] ?? "").trim();
+
+  if (addr.includes(".")) {
+    const parts = addr.split(".");
+    if (parts.length !== 4) return null;
+    const octets: number[] = [];
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null;
+      const n = Number(part);
+      if (n > 255) return null;
+      octets.push(n);
+    }
+    return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+  }
+
+  if (addr.includes(":")) {
+    const [head, tail] = addr.split("::");
+    const headGroups = head === "" || head === undefined ? [] : head.split(":");
+    const tailGroups = tail === undefined || tail === "" ? [] : tail.split(":");
+    const missing = 8 - headGroups.length - tailGroups.length;
+    if (missing < 0) return null;
+    const groups = [
+      ...headGroups,
+      ...Array.from({ length: missing }, () => "0"),
+      ...tailGroups,
+    ];
+    if (groups.length !== 8) return null;
+    const kept: string[] = [];
+    for (const g of groups.slice(0, 4)) {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return null;
+      kept.push(g.toLowerCase());
+    }
+    return `${kept.join(":")}::/64`;
+  }
+
+  return null;
+}
+
+function isSyntheticId(id: string): boolean {
+  return id.toUpperCase().startsWith("SYNTH");
+}
+
+function normalizePlacedAt(value: string | null): string | null {
+  if (value === null) return null;
+  // Live captures use "2026-12-11 11:35:16.340"; ISO-8601 uses "T".
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)
+    ? `${value.slice(0, 10)}T${value.slice(11)}`
+    : value;
+}
+
+function topKeysByRisk(
+  buckets: Readonly<
+    Record<
+      string,
+      { readonly n: number; readonly riskUsd: number; readonly netUsd: number }
+    >
+  >,
+  limit: number,
+): string[] {
+  return Object.entries(buckets)
+    .filter(([name]) => name !== "" && name !== "UNKNOWN")
+    .sort((a, b) => b[1].riskUsd - a[1].riskUsd || b[1].n - a[1].n)
+    .slice(0, limit)
+    .map(([name]) => name);
+}
+
+export interface CustomerPatternSources {
+  readonly liveRows: readonly CustomerRow[];
+  readonly harvestedRows: readonly CustomerRow[];
+  /** Raw harvested profile objects by upper-cased id (syndicate fields live here). */
+  readonly harvestedRawById: ReadonlyMap<string, Record<string, unknown>>;
+  readonly bookRows: readonly CustomerRow[];
+}
+
+export function buildCustomerPatternsSnapshot(
+  sources: CustomerPatternSources,
+  opts: { readonly windowDays: number; readonly generatedAt: string },
+): CustomerPatternsSnapshot {
+  const byId = new Map<
+    string,
+    { live?: CustomerRow; harvested?: CustomerRow; book?: CustomerRow }
+  >();
+  const put = (kind: "live" | "harvested" | "book", row: CustomerRow): void => {
+    const id = (row.customer_id ?? "").trim().toUpperCase();
+    if (id === "" || isSyntheticId(id)) return;
+    if (
+      isSyntheticId(row.agent_id ?? "") ||
+      isSyntheticId(row.master_agent ?? "")
+    ) {
+      // Synthetic-seeded agents/masters taint the row identity; skip.
+      if (kind === "book") return;
+    }
+    const entry = byId.get(id) ?? {};
+    entry[kind] = row;
+    byId.set(id, entry);
+  };
+  for (const r of sources.liveRows) put("live", r);
+  for (const r of sources.harvestedRows) put("harvested", r);
+  for (const r of sources.bookRows) {
+    if (isSyntheticId(r.customer_id ?? "")) continue;
+    put("book", r);
+  }
+
+  // Ring derivation: harvested sub-accounts sharing a master agent form a
+  // cluster. Transparent derivation from masterAgentId — no invented ids.
+  const ringGroups = new Map<string, string[]>();
+  for (const [id, entry] of byId) {
+    const raw = sources.harvestedRawById.get(id);
+    const master =
+      entry.harvested?.master_agent ?? entry.book?.master_agent ?? null;
+    if (raw === undefined || master === null) continue;
+    const subIdx = finiteNum(raw["subAccountIndex"]);
+    const syndProb = finiteNum(raw["syndicateProb"]);
+    if (
+      (subIdx !== null && subIdx >= 1) ||
+      (syndProb !== null && syndProb >= 0.5)
+    ) {
+      const group = ringGroups.get(master) ?? [];
+      group.push(id);
+      ringGroups.set(master, group);
+    }
+  }
+  const ringById = new Map<string, string>();
+  for (const [master, members] of ringGroups) {
+    if (members.length >= 2) {
+      for (const id of members) ringById.set(id, `ring-${master}`);
+    }
+  }
+
+  const rows: CustomerPatternRow[] = [];
+  for (const [id, entry] of [...byId.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    rows.push(buildRow(id, entry, ringById.get(id) ?? null));
+  }
+
+  return {
+    schemaVersion: CUSTOMER_PATTERNS_SCHEMA_VERSION,
+    generatedAt: opts.generatedAt,
+    windowDays: opts.windowDays,
+    rowCount: rows.length,
+    rows,
+  };
+}
+
+function buildRow(
+  id: string,
+  entry: { live?: CustomerRow; harvested?: CustomerRow; book?: CustomerRow },
+  ringClusterId: string | null,
+): CustomerPatternRow {
+  const book = entry.book;
+  const harvested = entry.harvested;
+  const live = entry.live;
+
+  const tickets = [
+    ...(live?.recent_tickets ?? []),
+    ...(harvested?.recent_tickets ?? []),
+    ...(book?.recent_tickets ?? []),
+  ];
+  const positions = [
+    ...(live?.open_positions ?? []),
+    ...(harvested?.open_positions ?? []),
+    ...(book?.open_positions ?? []),
+  ];
+
+  const mergedAgentId = textVal(
+    book?.agent_id ?? harvested?.agent_id ?? live?.agent_id,
+  );
+  const mergedMasterAgentId = textVal(
+    book?.master_agent ?? harvested?.master_agent,
+  );
+  const merged: CustomerRow = {
+    customer_id: id,
+    ...(mergedAgentId === null ? {} : { agent_id: mergedAgentId }),
+    ...(mergedMasterAgentId === null
+      ? {}
+      : { master_agent: mergedMasterAgentId }),
+    ...(book?.delay_seconds !== undefined
+      ? { delay_seconds: book.delay_seconds }
+      : {}),
+    ...(book?.ip_subnet !== undefined ? { ip_subnet: book.ip_subnet } : {}),
+    ...(book?.clv_bps !== undefined
+      ? { clv_bps: book.clv_bps }
+      : harvested?.clv_bps !== undefined
+        ? { clv_bps: harvested.clv_bps }
+        : {}),
+    ...(book?.sharp_score !== undefined
+      ? { sharp_score: book.sharp_score }
+      : harvested?.sharp_score !== undefined
+        ? { sharp_score: harvested.sharp_score }
+        : {}),
+    ...(book?.hold_pct !== undefined
+      ? { hold_pct: book.hold_pct }
+      : harvested?.hold_pct !== undefined
+        ? { hold_pct: harvested.hold_pct }
+        : {}),
+    ...(book?.lifetime_volume_usd !== undefined
+      ? { lifetime_volume_usd: book.lifetime_volume_usd }
+      : {}),
+    ...(book?.lifetime_net_usd !== undefined
+      ? { lifetime_net_usd: book.lifetime_net_usd }
+      : harvested?.lifetime_net_usd !== undefined
+        ? { lifetime_net_usd: harvested.lifetime_net_usd }
+        : {}),
+    ...(book?.context_type !== undefined
+      ? { context_type: book.context_type }
+      : {}),
+    recent_tickets: tickets,
+    open_positions: positions,
+  };
+
+  let rating: ReturnType<typeof rateCustomerBookRow> | null = null;
+  try {
+    rating = rateCustomerBookRow(merged);
+  } catch {
+    rating = null;
+  }
+
+  const summary = summarizeTickets(tickets);
+  const sampleRisk = tickets.reduce(
+    (acc, t) => acc + (finiteNum(t.risk_usd) ?? 0),
+    0,
+  );
+  const sampleNetMeasured = tickets.some((t) => finiteNum(t.net_usd) !== null);
+  const sampleNet = tickets.reduce(
+    (acc, t) => acc + (finiteNum(t.net_usd) ?? 0),
+    0,
+  );
+
+  const lifetimeNet =
+    finiteNum(book?.lifetime_net_usd) ?? finiteNum(harvested?.lifetime_net_usd);
+  const netUsd =
+    lifetimeNet !== null
+      ? (rating?.netUsd ?? null)
+      : sampleNetMeasured
+        ? sampleNet
+        : null;
+
+  const handleUsd =
+    finiteNum(book?.lifetime_volume_usd) ??
+    (sampleRisk > 0
+      ? sampleRisk
+      : rating !== null && rating.totalRiskUsd > 0
+        ? rating.totalRiskUsd
+        : null);
+
+  // Book sharp_score is already a 0-100 axis. The harvested dodSharpScore
+  // is a different scale (-50..15) and must not feed this axis; the rating
+  // composite (documented 0-10, occasionally out of range) is the fallback.
+  const sharpBook = finiteNum(book?.sharp_score);
+  const clampAxis = (v: number): number =>
+    Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+  const sharpAxisScore =
+    sharpBook !== null
+      ? clampAxis(sharpBook)
+      : rating !== null
+        ? clampAxis(Math.min(10, Math.max(0, rating.score)) * 10)
+        : null;
+  const volumeAxisScore =
+    rating !== null && Number.isFinite(rating.confidence)
+      ? clampAxis(rating.confidence * 100)
+      : null;
+
+  const styles = [
+    ...new Set(
+      [
+        textVal(book?.context_type),
+        rating?.primaryArchetype ?? null,
+        ...(rating?.signatures ?? []),
+      ].filter((s): s is string => s !== null && s.trim() !== ""),
+    ),
+  ].slice(0, 4);
+
+  const venues = new Set<CustomerPatternVenue>();
+  if (live !== undefined || book !== undefined) venues.add("FANTASY_402");
+  for (const p of positions) {
+    const writer = (p.writer ?? "").toUpperCase();
+    if (
+      writer.includes("PARTNER") ||
+      writer.includes("118") ||
+      writer.includes("PPM")
+    ) {
+      venues.add("PARTNER_118");
+    }
+  }
+  const orderedVenues: CustomerPatternVenue[] = [
+    ...(venues.has("FANTASY_402") ? ["FANTASY_402" as const] : []),
+    ...(venues.has("PARTNER_118") ? ["PARTNER_118" as const] : []),
+  ];
+
+  let liveSharePct: number | null = null;
+  {
+    let liveN = 0;
+    let totalN = 0;
+    for (const t of tickets) {
+      const ch = (t.channel ?? "").trim().toUpperCase();
+      if (ch !== "") {
+        totalN += 1;
+        if (ch === "GSLIVE") liveN += 1;
+      }
+    }
+    for (const p of positions) {
+      const w = (p.writer ?? "").trim().toUpperCase();
+      if (w !== "") {
+        totalN += 1;
+        if (w === "GSLIVE") liveN += 1;
+      }
+    }
+    if (totalN > 0) liveSharePct = Math.round((liveN / totalN) * 1000) / 10;
+  }
+
+  const placedCandidates = [
+    ...tickets.map((t) => normalizePlacedAt(textVal(t.placed_at))),
+    ...positions.map((p) => normalizePlacedAt(textVal(p.placed_at))),
+    normalizePlacedAt(textVal(book?.last_active_at)),
+  ].filter((v): v is string => v !== null);
+  const lastBetAt =
+    placedCandidates.length > 0 ? placedCandidates.sort().at(-1)! : null;
+
+  const subnet = clampIpSubnet(book?.ip_subnet ?? harvested?.ip_subnet ?? null);
+
+  return {
+    customerId: id,
+    agentId: textVal(book?.agent_id ?? harvested?.agent_id ?? live?.agent_id),
+    masterAgentId: textVal(book?.master_agent ?? harvested?.master_agent),
+    venues: orderedVenues,
+    styles,
+    sharpAxisScore,
+    volumeAxisScore,
+    clvBps:
+      rating?.clvBps ??
+      finiteNum(book?.clv_bps) ??
+      finiteNum(harvested?.clv_bps),
+    betCount:
+      finiteNum(book?.total_wagers) ??
+      (rating !== null && rating.sampleSize > 0
+        ? rating.sampleSize
+        : tickets.length + positions.length > 0
+          ? tickets.length + positions.length
+          : null),
+    handleUsd,
+    netUsd,
+    holdPct:
+      finiteNum(book?.hold_pct) ??
+      finiteNum(harvested?.hold_pct) ??
+      summary.holdPct,
+    liveSharePct,
+    topSports: topKeysByRisk(summary.byLeague, 3),
+    topSubSports: [
+      ...new Map(
+        positions
+          .map((p) => textVal(p.sport))
+          .filter((s): s is string => s !== null)
+          .map((s) => [s.toLowerCase(), s] as const),
+      ).values(),
+    ].slice(0, 3),
+    topMarkets: topKeysByRisk(summary.byMarket, 3),
+    ipSubnets: subnet === null ? [] : [subnet],
+    ringClusterId,
+    delaySec: finiteNum(book?.delay_seconds),
+    lastBetAt,
+  };
+}
+
+const FORBIDDEN_ROW_KEYS =
+  /^(login|name|email|phone|selection|shortdesc|ipaddress|rawip)$/i;
+const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?![\d/:])/;
+
+export function assertNoRawPii(snapshot: CustomerPatternsSnapshot): void {
+  for (const row of snapshot.rows) {
+    for (const key of Object.keys(row)) {
+      if (FORBIDDEN_ROW_KEYS.test(key)) {
+        throw new Error(`ERR_CUSTOMER_PATTERNS_PII_KEY: ${key}`);
+      }
+    }
+  }
+  const json = JSON.stringify(snapshot);
+  if (RAW_IPV4_RE.test(json)) {
+    throw new Error(
+      "ERR_CUSTOMER_PATTERNS_RAW_IP: unclamped IPv4 literal in snapshot",
+    );
+  }
+  if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(json)) {
+    throw new Error(
+      "ERR_CUSTOMER_PATTERNS_EMAIL: email-shaped value in snapshot",
+    );
+  }
+}
+
+async function readJsonIfExists(path: string): Promise<unknown> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) return null;
+  return file.json();
+}
+
+function rowsArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (raw !== null && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    for (const key of ["customers", "rows", "profiles", "data"]) {
+      if (Array.isArray(rec[key])) return rec[key] as unknown[];
+    }
+  }
+  return [];
+}
+
+export async function loadCustomerPatternSources(
+  root: string = REPO_ROOT,
+): Promise<CustomerPatternSources> {
+  const bookRaw = await readJsonIfExists(
+    resolve(root, "enriched_customers_full.json"),
+  );
+  if (bookRaw === null) {
+    throw new Error(
+      "[CUSTOMER_BOOK_MISSING] enriched_customers_full.json does not exist; the book must be built before patterns can be derived (this is not an empty snapshot).",
+    );
+  }
+  const bookRows = rowsArray(bookRaw) as CustomerRow[];
+
+  const wagersRaw = await readJsonIfExists(
+    resolve(root, "data/live-wagers.json"),
+  );
+  const betsRaw = await readJsonIfExists(resolve(root, "data/live-bets.json"));
+  const liveRows = customerRowsFromLiveCaptures(wagersRaw, betsRaw);
+
+  const harvestedRaw = await readJsonIfExists(
+    resolve(root, "reports/harvested-live-profiles.json"),
+  );
+  const harvestedList = rowsArray(harvestedRaw);
+  const harvestedRows: CustomerRow[] = [];
+  const harvestedRawById = new Map<string, Record<string, unknown>>();
+  for (const entry of harvestedList) {
+    const row = customerRowFromHarvestedProfile(entry);
+    if (row === null) continue;
+    harvestedRows.push(row);
+    if (entry !== null && typeof entry === "object") {
+      harvestedRawById.set(
+        row.customer_id.toUpperCase(),
+        entry as Record<string, unknown>,
+      );
+    }
+  }
+
+  return { liveRows, harvestedRows, harvestedRawById, bookRows };
+}
+
+export async function publishCustomerPatterns(opts: {
+  readonly windowDays: number;
+  readonly dryRun: boolean;
+}): Promise<{
+  readonly snapshot: CustomerPatternsSnapshot;
+  readonly bytes: number;
+  readonly writeId: string | null;
+  readonly etagBefore: string | null;
+}> {
+  const sources = await loadCustomerPatternSources();
+  const snapshot = buildCustomerPatternsSnapshot(sources, {
+    windowDays: opts.windowDays,
+    generatedAt: new Date().toISOString(),
+  });
+  assertNoRawPii(snapshot);
+  const data = JSON.stringify(snapshot);
+  const bytes = new TextEncoder().encode(data).byteLength;
+
+  if (opts.dryRun) {
+    return { snapshot, bytes, writeId: null, etagBefore: null };
+  }
+
+  const client = await R2S3Client.fromEnvOrSecrets();
+  if (client === null) {
+    throw new Error(
+      "[R2_CREDENTIALS_MISSING] no R2 credentials resolved (env names: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID, R2_BUCKET_NAME); inject via ./bin/dx exec --with r2",
+    );
+  }
+  const etagBefore = await client.headEtag(CUSTOMER_PATTERNS_KEY);
+  const writeId = crypto.randomUUID();
+  try {
+    await client.writeWithMetadata(CUSTOMER_PATTERNS_KEY, data, {
+      type: "application/json",
+      cacheControl: "no-store",
+      metadata: { "write-id": writeId, "schema-version": "1", pii: "none" },
+      ...(etagBefore === null ? { ifNoneMatch: "*" } : { ifMatch: etagBefore }),
+      retry: 0,
+    });
+  } catch (err) {
+    if (err instanceof R2PreconditionFailedError) {
+      throw new Error(
+        `ERR_R2_MANIFEST_CAS_REJECTED: ${CUSTOMER_PATTERNS_KEY} changed concurrently (zero rebases); re-run the publisher`,
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+  return { snapshot, bytes, writeId, etagBefore };
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const windowArg = args.find((a) => a.startsWith("--window-days"));
+  const windowDaysRaw = windowArg?.includes("=")
+    ? windowArg.split("=")[1]
+    : undefined;
+  const windowDays = windowDaysRaw !== undefined ? Number(windowDaysRaw) : 30;
+  if (!Number.isInteger(windowDays) || windowDays <= 0) {
+    console.error("error: --window-days must be a positive integer");
+    process.exit(2);
+  }
+  try {
+    const result = await publishCustomerPatterns({ windowDays, dryRun });
+    const venueCounts: Record<string, number> = {};
+    for (const row of result.snapshot.rows) {
+      for (const v of row.venues) venueCounts[v] = (venueCounts[v] ?? 0) + 1;
+    }
+    console.log(
+      JSON.stringify(
+        {
+          mode: dryRun ? "dry-run" : "publish",
+          key: CUSTOMER_PATTERNS_KEY,
+          bytes: result.bytes,
+          rowCount: result.snapshot.rowCount,
+          windowDays: result.snapshot.windowDays,
+          generatedAt: result.snapshot.generatedAt,
+          venues: venueCounts,
+          writeId: result.writeId,
+          etagBefore: result.etagBefore,
+        },
+        null,
+        2,
+      ),
+    );
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+if (import.meta.main) {
+  await main();
+}
