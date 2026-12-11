@@ -201,7 +201,7 @@
     "agent:index": "bun run scripts/agent_search_index.ts",
     "agent:search": "bun run scripts/agent_search_index.ts search",
     "agent:text": "bun run scripts/agent_text.ts",
-    "check:signal-honesty": "bun run bin/check-signal-honesty.ts",
+    "check:signal-honesty": "bun test tests/silent_catch_policy.test.ts",
     "probe:bun": "bun scripts/probe_bun.ts --check tests/bun_baseline.json",
     "ci:local": "bun scripts/ci_local.ts",
     "agent:doctor": "bun run scripts/agent_env_doctor.ts",

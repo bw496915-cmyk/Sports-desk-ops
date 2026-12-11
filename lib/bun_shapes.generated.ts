@@ -146,7 +146,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/bun_cron.test.ts",
       "test:lib/wagers_capture_config.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
-      "test:tests/bun_pr_cli.test.ts",
+      "test:tests/bun_url_native_utils.test.ts",
     ],
   },
   {
@@ -1075,7 +1075,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "surface:CSRF",
       "test:tests/bun_csrf_contract.test.ts",
       "test:tests/bun_v144_hardened_surfaces.test.ts",
-      "test:tests/http_auth.test.ts",
+      "test:tests/csrf_verify_options.test.ts",
     ],
   },
   {

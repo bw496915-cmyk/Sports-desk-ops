@@ -9,83 +9,30 @@ separation, code style, and the gate script map) are in [docs/engineering-standa
 
 ## Verification loop
 
-### Inner loop — during development
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) is the only list of CI steps.
+`bun run ci:local --list` prints it (`--event pull_request` for the PR view). The gate
+script map is [docs/engineering-standards.md](docs/engineering-standards.md).
 
-Pull requests and `dev` pushes run **`market-index`**, **`verify-changed`**, **`lint-native`**
-(canary) and, on `main`-targeted PRs, **`code-mode`** — not the full `main`-branch test suite.
-`.github/workflows/ci.yml` is the only list of their steps; `bun run ci:local --list` prints it
-(`--event pull_request` for the PR view). Never run the whole suite (`bun test` /
-`bun test tests/`) on iterative edits; use **`bun run verify:fast`**:
+On iterative edits run `bun run verify:fast` (format, typecheck, scoped lint,
+path-triggered gates, and `test:changed`). Do not run the whole suite (`bun test` /
+`bun test tests/`) while editing.
 
-```sh
-bun run verify:fast          # auto-format (bun fmt) changed files + typecheck (.ts+.tsx) + scoped
-                             # native bun lint (--deep adds --type-aware) + path-triggered gates +
-                             # test:changed, in parallel (~1–2s); --check for read-only fmt check,
-                             # --no-lint to skip when no canary binary is available
-bun run test:changed         # parallel changed-only tests
-bun run test:shard           # parallel head shard (1/8) when root configs are dirty
-```
+**`bun test --changed` follows module imports, not data.** A data or config-only diff
+(`data/*.json`, `tests/fixtures/**`, `bunfig.toml`) selects zero tests. `verify:fast`
+recovers suites that reference changed paths under `data/`, `tests/fixtures/`,
+`design/`, `schema/`, `config/`, `bunfig.toml`, or `.bun-version`.
 
-**`bun test --changed` follows module imports, not data:** editing an imported module runs its
-importers, but a data/config-only diff (`data/*.json`, `tests/fixtures/**`, `bunfig.toml`) selects
-zero tests. `verify:fast` recovers suites referencing changed paths under `data/`, `tests/fixtures/`,
-`design/`, `schema/`, `config/`, `bunfig.toml` or `.bun-version` (`test:readers`, up to 25 suites)
-and prints the owner command for unreferenced or high-fanout paths (`.bun-version` →
-`tests/bun_runtime_pin.test.ts`, `bunfig.toml` → `tests/bun_config_policy.test.ts`, `schema/` →
-`bun run schema:gate`).
+Bet-path edits fail CI unless the PR has the `bet-path` label or a
+`Bet-Path-Audit: <reason>` line of at least 8 characters. The file list is
+[`scripts/check_bet_path_guard.ts`](scripts/check_bet_path_guard.ts).
 
-### PR & git guardrails
+Merge with `git merge origin/main`. Do not force-push. Before deleting a branch
+checked out in an auxiliary worktree, detach `HEAD` or prune the worktree.
 
-- **Bet-path guard (`bun run check:bet-path-guard`):** edits to bet-path/red-team files (authoritative
-  list in `scripts/check_bet_path_guard.ts`: `lib/live_bets.ts`, `src/live_bets/`,
-  `lib/watchlist_autobet.ts`, `lib/bet_flags.ts`, `lib/layoff_risk_engine.ts`, etc.) fail CI unless
-  approved via the `bet-path` PR label or a `Bet-Path-Audit: <reason>` line (`>= 8` chars) in the PR
-  body.
-- **Duplicate commits (`bun run check:pr-duplicate-commits`):** fails on duplicate
-  `git patch-id --stable` commits within a PR or already landed on base.
-- **`CODEOWNERS` & hotspots (`.github/CODEOWNERS`, `bun run check:hotspot-ssot`):** pins single-owner
-  review on design token SSOTs, bet-path files, and CI/agent contract roots.
-- **Changed-test coverage (`bun run check:changed-test-coverage`):** PRs adding `>= 200` prod lines
-  require a `>= 0.50` test-to-prod ratio; new prod modules (`>= 40` lines) must be covered by a test.
-- **Repo policies (`bun run test:repo-policies`):** layout, shared primitives, silent catches, lint
-  suppressions, `Bun.semver`, workflow YAML, `bunfig.toml`, repo-wide
-  unresolved imports (`bun run check:unresolved-imports`), MCP handler/schema/doc/test parity
-  (`tests/mcp_handler_policy.test.ts`), checked-in agent discovery index freshness/coverage
-  (`tests/agent_search_index_policy.test.ts`, `bun run check:agent-index`), read-only codemode
-  command-macro sandbox & allowlist enforcement (`tests/mcp_command_macros_policy.test.ts`), and
-  host-realm `AsyncFunction`/`Function`/`eval` code-mode sandbox enforcement
-  (`tests/code_mode_sandbox_policy.test.ts`).
-- **Agent text, guards & closing keywords:** enforced by `bun run check:agent-text`,
-  `bun run check:agent-guards`, and `bun run check:closing-keywords`.
-- **Shape catalog regen:** after changing `Bun.*` API usage, stage first, then run
-  `bun scripts/bun_shapes_catalog.ts --write` (checked by `tests/bun_shapes_coverage.test.ts`). The
-  shape runbook is gitignored; `bun scripts/bun_shape_contracts.ts --write` renders it on demand.
-- **Git merge policy:** merge commits only (`git merge origin/main`), never force-push. Before
-  deleting a branch checked out in an auxiliary worktree, detach `HEAD` or prune the worktree.
-
-### Full `main`-branch chain — pre-merge or scheduled only
-
-`./bin/dx` is the operator entrypoint (`README.md` §"Day-1 Operator Onboarding");
-`scripts/deploy/deploy_to_vps.sh` / `./bin/dx deploy` ship to the VPS. CI job **`verify`** runs the
-chain in order on `main` pushes and scheduled cadences and stops at the first failure. Job
-**`market-index`** is the required check on `main` for catalog edits.
-
-`bun run ci:local` replays that chain straight from `.github/workflows/ci.yml` (`--list`,
-`--keep-going`, `--install`); prefer it to assembling the steps by hand. Lint is the separate
-`lint-native` job; with a native bun lint binary, `bun run lint:check` is the local read-only gate.
-
-`config/test-timings.json` is a committed scheduling hint: with `--timings`, `--parallel` starts the
-slowest files first, so the deliberate ~12.6 s SSE keepalive soak
-(`tests/sportsdesk_mcp_server_soak.test.ts`) overlaps the rest of the suite instead of extending it
-(plain `bun test` serializes it at the end and is ~12 s slower; measured 2026-11-17: 29.5 s vs 18.5 s).
-`bun run test` merges it with the gitignored `.bun-test-timings.json`, which `--update-timings` rewrites.
-Regenerate the committed baseline after large suite changes:
-`bun test --parallel --timings=config/test-timings.json --update-timings`.
-
-When you change `market/**`, the `@deepseek-ai/dsh-plugin-market-index` devDep, or the market steps
-in `.github/workflows/ci.yml`, run **`bun run test:market-index`** first. Discover contract:
-[market/README.md](market/README.md). Upstream format:
-[DSH plugin market index Agent Note](https://github.com/deepseek-ai/deepseek-harness/blob/master/.agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.md).
+After changing `Bun.*` API usage, stage first, then run
+`bun scripts/bun_shapes_catalog.ts --write` (checked by
+`tests/bun_shapes_coverage.test.ts`). When you change `market/**`, run
+`bun run test:market-index` first.
 
 ### Before a long run
 
@@ -201,35 +148,9 @@ not for the `web` ops host by default (see `$CODE_ROOT/dsh-ops/notes/PROFILES.md
 
 ## Signal honesty
 
-Architecture and review standard: [docs/architecture/signal-honesty.md](docs/architecture/signal-honesty.md).
-PRs complete the **Signal Honesty Checklist** in
-[`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
-
-### Nov 2026 — the "lies by omission" contracts (institutional memory)
-
-Do not delete these as redundant without reading the ADR:
-
-1. **#69 / #85** — Fixture isolation; `jobFailure()` must not swallow child stdout.
-2. **#73 / #74** — KPI provenance: pending vs fixture vs live.
-3. **#75** — Replay transport 401 retry.
-4. **#87** — `--fetch-mode` wired; session/bearer fallback for getWebLog.
-5. **#88** — `resolveF402BetsJsonlPath` (env → operator default).
-6. **#89** — Reject weblog Mode B/I (shared-IP ≠ activity stream).
-7. **#90 / #92** — Weblog cron `--from` + three-tier corpus; publish data-window log line.
-8. **#84 / GSID** — Multi-sink R2 recovery; canonical `GSLIVE_SESSION_ID`; wagers two-step
-   (`--live` + `wagers:publish-snapshot`).
-9. **#91** — Weblog corpus: the hourly bridge now captures account-scoped Mode A activity
-   from a recent live pending snapshot (`--capture-pending`); never call it whole-book coverage.
-   Manual `--from` remains available; `weblog:sentinel` only reminds when a corpus is absent.
-   Contract: [capture weblog](docs/runbooks/capture_weblog.md).
-10. **#93** — Wire wagers capture + `publish-snapshot` into cron (`sched_bridge_rollup_15m` in
-    `services/reporting_scheduler_service.ts`).
-11. **#94** — `bridge3c` `--timeout` for large `getBetReport`
-    (`scripts/gslive_tally_bridge3c.ts`).
-12. **#78** — KPI data-age vs R2 `Last-Modified` (`lib/r2_pipeline_kpis.ts` /
-    `lib/desk_enhanced_health.ts`).
-13. **Desk Host `apiPort`** — Cordis `config.apiPort` wired in `dsh-plugin-sidebar/index.js`
-    (`resolveDeskOrigin`); default 4020.
+The architecture, the review standard, and the Nov 2026 contract list are in
+[docs/architecture/signal-honesty.md](docs/architecture/signal-honesty.md).
+The PR template asks whether surfaced data names its provenance.
 
 ## Layout
 

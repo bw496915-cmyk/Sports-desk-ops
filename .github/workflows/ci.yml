@@ -257,7 +257,7 @@ jobs:
           bun run audit:secrets
           bun run audit:ops
           bun bin/check-fetch-init.ts
-          bun bin/check-signal-honesty.ts
+          bun test tests/silent_catch_policy.test.ts
           bun run verify:manager-oracle-slices
           bun run gen:tokens:gate
           bun run test:docs --only-failures
@@ -545,9 +545,9 @@ jobs:
       - name: "Safe innerHTML + external-asset SRI gate"
         timeout-minutes: 3
         run: bun bin/check-innerhtml.ts --verbose
-      - name: "Signal Honesty Linter Gate"
+      - name: "Signal honesty policy (silent catch and generic throw)"
         timeout-minutes: 3
-        run: bun bin/check-signal-honesty.ts --verbose
+        run: bun test tests/silent_catch_policy.test.ts
       - name: Cache NSH v0.5.0 toolchain & TypeScript 7 cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

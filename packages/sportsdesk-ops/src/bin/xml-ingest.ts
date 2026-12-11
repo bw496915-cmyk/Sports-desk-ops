@@ -33,6 +33,7 @@ import {
   WAGER_TYPE_MASK,
   WAGER_TYPE_SHIFT,
 } from "../../../../src/lib/portal_taxonomy_normalizer.ts";
+import { encodeXmlOddsSoaSidecar } from "../../../../src/lib/board_soa_sidecar.ts";
 import {
   createXmlOddsFeedColumnStore,
   hydrateXmlOddsFeedIntoSoA,
@@ -556,6 +557,7 @@ export async function run(): Promise<void> {
   // the conditional PUT are owned by the publisher; this entrypoint never re-implements
   // either, so the unit- and end-to-end-tested path is the shipped path.
   const missingEventIdCount = countMissingEventIds(store);
+  const soaSidecarBytes = encodeXmlOddsSoaSidecar(store);
   const published = await publishXmlIngestSnapshotToR2({
     client: createXmlIngestR2Client(s3),
     prevManifestETag: currentManifestState.etag,
@@ -570,6 +572,7 @@ export async function run(): Promise<void> {
     rowCount: store.count,
     lineUnknownCount,
     missingEventIdCount,
+    soaSidecarBytes,
     dryRun,
   });
 
@@ -590,6 +593,7 @@ export async function run(): Promise<void> {
       row_count: hydratedCount,
       line_unknown_count: lineUnknownCount,
       missing_event_id_count: missingEventIdCount,
+      soa_chunk_key: published.soaChunkKey,
       chunk_already_archived: published.chunkAlreadyArchived,
       generation_reused: published.generationReused,
       unmapped_taxonomy_quarantined: quarantineRing.size,
