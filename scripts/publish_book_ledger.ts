@@ -111,6 +111,8 @@ export interface LedgerWagerRow {
   readonly sideKind: string | null;
   /** Competition label from the structured sport prefix ("Top Soccer"); null when absent. */
   readonly leagueLabel: string | null;
+  /** Matchup/pick names ("Slovan Bratislava vs Shakhtar Donetsk (Ukr)"); null when unknown. */
+  readonly eventLabel: string | null;
   readonly venue: string | null;
   /** Graded outcome when a verified grading source joins by wager id. */
   readonly status: string;
@@ -335,6 +337,8 @@ export interface WagerMarketBreakdown {
   readonly statLabel: string | null;
   /** over|under|pick, or null when unclassified/multi. */
   readonly sideKind: string | null;
+  /** Parser event label: "Team A vs Team B" matchup, or pick team on compact rows. */
+  readonly eventLabel: string | null;
 }
 
 const EMPTY_BREAKDOWN: WagerMarketBreakdown = {
@@ -342,6 +346,7 @@ const EMPTY_BREAKDOWN: WagerMarketBreakdown = {
   subjectKind: null,
   statLabel: null,
   sideKind: null,
+  eventLabel: null,
 };
 
 function subjectKindForMarketType(marketType: string): string | null {
@@ -474,7 +479,13 @@ export function classifyWagerMarket(
     if (marketType === "spread" || marketType === "moneyline") {
       statLabel = null;
     }
-    return { marketType, subjectKind, statLabel, sideKind };
+    return {
+      marketType,
+      subjectKind,
+      statLabel,
+      sideKind,
+      eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
+    };
   }
 
   // Compact rows: only player props carry a stat, as "Player/Stat O|U <line>".
@@ -502,6 +513,7 @@ export function classifyWagerMarket(
     subjectKind: subjectKindForMarketType(parsed.marketType),
     statLabel,
     sideKind,
+    eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
   };
 }
 
@@ -614,6 +626,7 @@ export function mapStreamWager(
     leagueLabel: leagueLabelFromDescription(
       str(row["ShortDesc"] ?? row["shortDesc"]),
     ),
+    eventLabel: breakdown.eventLabel,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -687,6 +700,7 @@ export function mapPendingWagerRow(
     leagueLabel: leagueLabelFromDescription(
       str(row["description"] ?? row["ShortDesc"]),
     ),
+    eventLabel: breakdown.eventLabel,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -769,6 +783,7 @@ export interface LedgerGradedRow {
   readonly statLabel: string | null;
   readonly sideKind: string | null;
   readonly leagueLabel: string | null;
+  readonly eventLabel: string | null;
   readonly period: string | null;
   readonly wagerType: string | null;
   readonly status: string;
@@ -893,6 +908,7 @@ export function buildGradedWagers(
       statLabel: breakdown.statLabel,
       sideKind: breakdown.sideKind,
       leagueLabel: leagueLabelFromDescription(descRaw),
+      eventLabel: breakdown.eventLabel,
       period: fields.period,
       wagerType,
       status: outcome?.status ?? "PENDING",
