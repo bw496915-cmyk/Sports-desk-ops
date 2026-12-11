@@ -8614,21 +8614,25 @@
     {
       "id": "script:check:signal-honesty",
       "keywords": [
-        "bin",
         "bun",
+        "catch",
         "check",
-        "check-signal-honesty",
         "check:signal-honesty",
         "honesty",
+        "policy",
         "run",
         "script",
         "signal",
+        "silent",
+        "silent_catch_policy",
+        "test",
+        "tests",
         "ts"
       ],
       "kind": "script",
       "name": "check:signal-honesty",
       "path": "package.json",
-      "summary": "bun run bin/check-signal-honesty.ts"
+      "summary": "bun test tests/silent_catch_policy.test.ts"
     },
     {
       "id": "script:check:spec-citations",

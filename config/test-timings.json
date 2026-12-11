@@ -100,7 +100,6 @@
     "tests/normalize_cli.test.ts": 237,
     "tests/agent_diagnostics.test.ts": 233,
     "tests/gate_bun_doc_blob_sha.test.ts": 229,
-    "tests/check_signal_honesty_meta.test.ts": 228,
     "scripts/wagers_by_state_capture.test.ts": 224,
     "tests/nsh_desk_contract.test.ts": 224,
     "lib/f402_agent_graph_dot.test.ts": 214,
