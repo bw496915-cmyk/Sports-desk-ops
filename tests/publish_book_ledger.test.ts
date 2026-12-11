@@ -6,7 +6,9 @@ import {
   dedupeLedgerWagers,
   mapPendingWagerRow,
   mapStreamWager,
+  normalizeWagerPeriod,
   parseLedgerWindowDays,
+  parseTicketFields,
   postLedgerBatch,
   type LedgerWagerRow,
 } from "../scripts/publish_book_ledger.ts";
@@ -188,6 +190,87 @@ describe("postLedgerBatch acknowledgement validation", () => {
     await expect(
       postLedgerBatch("tok", {}, { fetchImpl: unauthorized }),
     ).rejects.toThrow(/HTTP 401/);
+  });
+});
+
+describe("period/line/price extraction", () => {
+  test("structured GSLIVE row with &#x0D; entity parses period/line/price", () => {
+    const w = mapStreamWager({
+      WagerNumber: 9001,
+      AgentID: "AG1",
+      CustomerID: "C1",
+      WagerType: "M",
+      AmountWagered: 10000,
+      ToWinAmount: 9091,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "GSLIVE",
+      ShortDesc:
+        "M.G325\r\nBasketball - Rice W vs Houston W / 1st Half / Total / Under 53.5 -120&#x0D;\n",
+    });
+    expect(w?.period).toBe("1H");
+    expect(w?.line).toBe(53.5);
+    expect(w?.price).toBe(-120);
+  });
+
+  test("compact row with &#189; half-point entity parses signed line", () => {
+    const w = mapStreamWager({
+      WagerNumber: 9002,
+      AgentID: "AG1",
+      CustomerID: "C1",
+      WagerType: "S",
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "ALERT",
+      ShortDesc: "S:Football #107 Pittsburgh +&#189; -110 - For 1st Half ",
+    });
+    expect(w?.period).toBe("1H");
+    expect(w?.line).toBe(0.5);
+    expect(w?.price).toBe(-110);
+  });
+
+  test("moneyline carries price but null line; parlay type nulls all three", () => {
+    const ml = mapStreamWager({
+      WagerNumber: 9003,
+      AgentID: "AG1",
+      CustomerID: "C1",
+      WagerType: "M",
+      AmountWagered: 5000,
+      ToWinAmount: 5150,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "GSLIVE",
+      ShortDesc:
+        "M.G314860138\r\nHockey - Herlev Eagles vs Rodovre / Match (Including OT) / Winner (2 way) / Herlev Eagles +103&#x0D;\n",
+    });
+    expect(ml?.line).toBeNull();
+    expect(ml?.price).toBe(103);
+
+    const parlay = parseTicketFields(
+      "P.G1\r\nSoccer - A vs B / Match / Total / Over 2.5 -140&#x0D;\nSoccer - C vs D / Match / Total / Under 3.5 -110&#x0D;\n",
+      "P",
+    );
+    expect(parlay).toEqual({ period: null, line: null, price: null });
+
+    const multiRotation = parseTicketFields(
+      "Football #107 Pittsburgh +2.5 -115 - For Game Football #111 Penn St -2.5 -110 - For Game",
+      "S",
+    );
+    expect(multiRotation).toEqual({ period: null, line: null, price: null });
+  });
+
+  test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
+    expect(normalizeWagerPeriod("Game")).toBe("GAME");
+    expect(normalizeWagerPeriod("1st Half")).toBe("1H");
+    expect(normalizeWagerPeriod("2nd Half")).toBe("2H");
+    expect(normalizeWagerPeriod("1st Quarter")).toBe("1Q");
+    expect(normalizeWagerPeriod("4th Quarter")).toBe("4Q");
+    expect(normalizeWagerPeriod("1st Period")).toBe("1P");
+    expect(normalizeWagerPeriod("3rd Period")).toBe("3P");
+    expect(normalizeWagerPeriod("F5")).toBe("F5");
+    expect(normalizeWagerPeriod("live")).toBeNull();
+    expect(normalizeWagerPeriod("3rd Set")).toBeNull();
+    expect(normalizeWagerPeriod("")).toBeNull();
+    expect(normalizeWagerPeriod(null)).toBeNull();
   });
 });
 
