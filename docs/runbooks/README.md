@@ -2,7 +2,7 @@
 
 Long-form operator and engineering runbooks live here so the repository root stays CLI- and config-focused.
 
-Evidence ledger and OpenAPI citations use **filename only** (for example `operational_guardrails_runbook.md:153`); line numbers still match these files after the move. For ranked cross-repo search over all skills, runbooks, docs, scripts, `./bin/dx` commands, and MCP tools, use `sportsdesk_search` (on the `sportsdesk-desk` stdio MCP server) or `bun run agent:search <query>` backed by [`../agent-index.json`](../agent-index.json).
+Evidence ledger and OpenAPI citations use **filename only** (for example `operational_guardrails_runbook.md:153`); line numbers still match these files after the move. For ranked cross-repo search over all skills, runbooks, docs, scripts, `./bin/dx` commands, and MCP tools, use `sportsdesk_search` (on the `sportsdesk-desk` stdio MCP server) or `bun run agent:search <query>`, both backed by the agent index built from the tracked tree on demand.
 
 | Document                                                                                           | Topic                                                                                      |
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |

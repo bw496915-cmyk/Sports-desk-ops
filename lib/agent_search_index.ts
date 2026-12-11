@@ -1,8 +1,12 @@
 /**
  * @file lib/agent_search_index.ts
- * @description Deterministic, checked-in agent discovery index (`docs/agent-index.json`)
- * and ranked, paginated, read-only search over repo skills, runbooks, docs, package scripts,
- * `./bin/dx` commands, and MCP tools.
+ * @description Deterministic agent discovery index and ranked, paginated, read-only search over
+ * repo skills, runbooks, docs, package scripts, `./bin/dx` commands, and MCP tools.
+ *
+ * The index is derived from the tracked tree on demand (`generate`, ~0.5 s) and is not committed:
+ * every new script, doc or skill rewrote one shared file, so parallel PRs went stale against each
+ * other on merge. `docs/agent-index.json` is an optional, gitignored cache written by
+ * `bun run agent:index` for readers that need a file (`load`).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -12,12 +16,23 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { AgentText, DEFAULT_VENDORED_SKILLS } from "./agent_text.ts";
-import { HOME_PATH_PLACEHOLDER_USERS } from "./home_paths.ts";
+import {
+  HOME_PATH_PLACEHOLDER_USERS,
+  findForeignHomePaths,
+  findHomePaths,
+} from "./home_paths.ts";
 import { McpToolHandler } from "./mcp_tool_handler.ts";
 import { spawnSyncBounded } from "./spawn_sync_bounded.ts";
 
 export const AGENT_INDEX_RELATIVE_PATH = "docs/agent-index.json" as const;
 export const AGENT_INDEX_SCHEMA_VERSION = 1 as const;
+/** How long `AgentSearchIndex.current` reuses a generated index before rebuilding. */
+export const AGENT_INDEX_MEMO_MAX_AGE_MS = 10_000 as const;
+
+const generatedByRoot = new Map<
+  string,
+  { readonly builtAtMs: number; readonly document: Promise<AgentIndexDocument> }
+>();
 const DEFAULT_AGENT_SEARCH_LIMIT = 15 as const;
 export const MAX_AGENT_SEARCH_LIMIT = 50 as const;
 
@@ -656,7 +671,79 @@ export class AgentSearchIndex {
     }
   }
 
-  /** Load and validate the checked-in `docs/agent-index.json` fail-closed. */
+  /**
+   * Build the index from the tracked tree and live MCP servers, validated against the document
+   * schema. Fails closed with `ERR_AGENT_INDEX_INVALID` rather than returning a malformed index.
+   */
+  static async generate(root: string): Promise<AgentIndexDocument> {
+    if (!existsSync(root)) {
+      throw new AgentIndexError(
+        "ERR_AGENT_INDEX_MISSING",
+        `No repository at ${root}; the agent index is built from its tracked tree.`,
+      );
+    }
+    const mcpTools = await AgentSearchIndex.collectMcpTools(root);
+    const document = AgentSearchIndex.build({ root, mcpTools });
+    const validated = AGENT_INDEX_DOCUMENT_SCHEMA.safeParse(document);
+    if (!validated.success) {
+      throw new AgentIndexError(
+        "ERR_AGENT_INDEX_INVALID",
+        `Generated agent index fails schemaVersion=${AGENT_INDEX_SCHEMA_VERSION} validation: ${validated.error.issues[0]?.message ?? "unknown issue"}`,
+      );
+    }
+    return document;
+  }
+
+  /**
+   * Operator or foreign home paths and credential shapes in a serialized index, one message per
+   * hit. Placeholder homes (`/home/ci`, `/Users/example`) are allowed.
+   */
+  static findLeaks(serialized: string): string[] {
+    const leaks: string[] = [];
+    for (const hit of [
+      ...findHomePaths(AGENT_INDEX_RELATIVE_PATH, serialized),
+      ...findForeignHomePaths(
+        AGENT_INDEX_RELATIVE_PATH,
+        serialized,
+        "/home/ci",
+      ),
+    ]) {
+      leaks.push(`home path ${hit.match} on line ${hit.line}`);
+    }
+    if (/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/iu.test(serialized)) {
+      leaks.push("bearer token");
+    }
+    if (/[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]+@/iu.test(serialized)) {
+      leaks.push("URL with embedded credentials");
+    }
+    return leaks;
+  }
+
+  /**
+   * `generate`, memoized per root for `maxAgeMs` so a burst of searches (a macro, a session)
+   * builds once. A failed build is not memoized.
+   */
+  static current(
+    root: string,
+    maxAgeMs: number = AGENT_INDEX_MEMO_MAX_AGE_MS,
+  ): Promise<AgentIndexDocument> {
+    const key = resolve(root);
+    const now = Date.now();
+    const memo = generatedByRoot.get(key);
+    if (memo !== undefined && now - memo.builtAtMs < maxAgeMs) {
+      return memo.document;
+    }
+    const document = AgentSearchIndex.generate(key);
+    generatedByRoot.set(key, { builtAtMs: now, document });
+    document.catch(() => {
+      if (generatedByRoot.get(key)?.document === document) {
+        generatedByRoot.delete(key);
+      }
+    });
+    return document;
+  }
+
+  /** Load and validate the gitignored `docs/agent-index.json` cache fail-closed. */
   static load(root: string): {
     readonly document: AgentIndexDocument;
     readonly indexPath: string;

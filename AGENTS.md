@@ -246,11 +246,13 @@ shapes, guardrails, token architecture, R2/API, and VPS domain).
 `sportsdesk-desk` stdio MCP server (`skills/sportsdesk-desk-tools/SKILL.md`) or
 `bun run agent:search <query>` to find skills (`.cursor/skills/`, `.agents/skills/`, `skills/`),
 runbooks (`docs/runbooks/`), docs, `package.json` scripts, `./bin/dx` commands, and MCP tools in
-the checked-in index `docs/agent-index.json`. Use `sportsdesk_macro` on `sportsdesk-desk` to list
+the agent index, built from the tracked tree on demand (`docs/agent-index.json` is only a gitignored
+cache). Use `sportsdesk_macro` on `sportsdesk-desk` to list
 or execute typed, versioned, read-only command macros inside the isolated
 `@cloudflare/codemode`-pattern QuickJS WASM sandbox (`lib/codemode_macro_sandbox.ts`,
-`lib/mcp_command_macros.ts`). After adding or renaming any indexed entry, stage
-first, regenerate with `bun run agent:index`, and verify with `bun run check:agent-index`.
+`lib/mcp_command_macros.ts`). A new or renamed entry needs no regeneration or commit: stage it
+(the index reads `git ls-files`) and `bun run check:agent-index` verifies it builds and leaks
+nothing; `bun run agent:index` writes the cache for readers that need a file.
 
 ## Hard rules
 

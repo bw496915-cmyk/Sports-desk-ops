@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 /**
  * @file scripts/agent_search_index.ts
- * @description Generate, verify (`--check`), and search the checked-in agent discovery index
- * (`docs/agent-index.json`).
+ * @description Build, verify (`--check`), and search the agent discovery index. The index is
+ * derived from the tracked tree on demand; `docs/agent-index.json` is a gitignored cache.
  *
- *   bun run agent:index                       # regenerate docs/agent-index.json
- *   bun run check:agent-index                 # exit 1 if docs/agent-index.json is missing or stale
+ *   bun run agent:index                       # write the docs/agent-index.json cache
+ *   bun run check:agent-index                 # exit 1 if the index cannot be built, fails validation or leaks a home path / credential
  *   bun run agent:search <query> [--kind skill,runbook] [--server sportsdesk-desk] [--limit 15] [--offset 0] [--json]
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AGENT_INDEX_KINDS,
@@ -92,8 +92,8 @@ async function main(): Promise<void> {
     console.log(
       [
         "Usage:",
-        "  bun run agent:index                       Regenerate docs/agent-index.json",
-        "  bun run check:agent-index                 Verify docs/agent-index.json matches tracked tree",
+        "  bun run agent:index                       Write the gitignored docs/agent-index.json cache",
+        "  bun run check:agent-index                 Verify the index builds, validates and leaks nothing",
         "  bun run agent:search <query> [flags]      Search skills, runbooks, docs, scripts, dx commands, MCP tools",
         "",
         "Search flags:",
@@ -122,7 +122,7 @@ async function main(): Promise<void> {
     const offset =
       offsetRaw !== null ? Number.parseInt(offsetRaw, 10) : undefined;
 
-    const { document } = AgentSearchIndex.load(root);
+    const document = await AgentSearchIndex.generate(root);
     const response = AgentSearchIndex.search(document, {
       query,
       kinds,
@@ -148,23 +148,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  const mcpTools = await AgentSearchIndex.collectMcpTools(root);
-  const generatedDoc = AgentSearchIndex.build({ root, mcpTools });
+  const generatedDoc = await AgentSearchIndex.generate(root);
   const serialized = AgentSearchIndex.serialize(generatedDoc);
   const outputPath = resolve(root, AGENT_INDEX_RELATIVE_PATH);
 
   if (isCheck) {
-    if (!existsSync(outputPath)) {
-      console.error(
-        `check:agent-index: missing ${AGENT_INDEX_RELATIVE_PATH}; run \`bun run agent:index\`.`,
-      );
-      process.exit(1);
-    }
-    const committed = readFileSync(outputPath, "utf8");
-    if (!AgentSearchIndex.isFresh(committed, generatedDoc)) {
-      console.error(
-        `check:agent-index: ${AGENT_INDEX_RELATIVE_PATH} is stale; regenerate with \`bun run agent:index\` and commit the result.`,
-      );
+    const leaks = AgentSearchIndex.findLeaks(serialized);
+    if (leaks.length > 0) {
+      console.error(`check:agent-index: ${leaks.join("; ")}`);
       process.exit(1);
     }
     console.log(
