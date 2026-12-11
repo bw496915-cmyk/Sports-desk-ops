@@ -196,7 +196,7 @@ function assertRoutedOrNull(routeWord32: BridgeChannelPackedWord32): void {
   }
 }
 
-function writeHeader(
+function writeFrameHeader(
   view: DataView,
   messageType: number,
   flags8: number,
@@ -233,7 +233,7 @@ export class BoardDeltaFrameWriter {
         assertI32(frame.prevLineHundredths, "prevLineHundredths");
         assertI32(frame.nextLineHundredths, "nextLineHundredths");
         assertU32(frame.dataWindowMaxEpochSec, "dataWindowMaxEpochSec");
-        writeHeader(
+        writeFrameHeader(
           this.view,
           frame.messageType,
           frame.flags8,
@@ -267,7 +267,7 @@ export class BoardDeltaFrameWriter {
         ) {
           fail("wager_number_out_of_range", String(frame.wagerNumber));
         }
-        writeHeader(
+        writeFrameHeader(
           this.view,
           frame.messageType,
           frame.flags8,
@@ -299,7 +299,7 @@ export class BoardDeltaFrameWriter {
         assertI32(frame.moveHundredths, "moveHundredths");
         assertCount(frame.openLegCount, "openLegCount");
         assertCount(frame.openStakeCentsSat, "openStakeCentsSat");
-        writeHeader(
+        writeFrameHeader(
           this.view,
           frame.messageType,
           frame.flags8,
@@ -323,7 +323,7 @@ export class BoardDeltaFrameWriter {
         assertCount(frame.rowCount, "rowCount");
         assertU32(frame.merkleRootPrefix32, "merkleRootPrefix32");
         assertU32(frame.dataWindowMaxEpochSec, "dataWindowMaxEpochSec");
-        writeHeader(
+        writeFrameHeader(
           this.view,
           frame.messageType,
           frame.flags8,
