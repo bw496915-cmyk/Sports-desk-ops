@@ -223,7 +223,7 @@ function unescapeLiteral(raw: string): string {
 }
 
 function literalToHex(raw: string): string {
-  return [...unescapeLiteral(raw)]
+  return Array.from(unescapeLiteral(raw))
     .map((ch) => ch.charCodeAt(0).toString(16).padStart(2, "0"))
     .join("");
 }
