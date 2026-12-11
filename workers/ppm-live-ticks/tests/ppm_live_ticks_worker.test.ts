@@ -38,6 +38,10 @@ import {
   PPM_DEFAULT_LINE_SET,
   parseBinaryAttachmentTopic,
 } from "../src/spandora_wire.ts";
+import {
+  constantTimeBearerMatch,
+  inspectSqliteReadOnly,
+} from "../src/sqlite_inspect.ts";
 
 class InMemoryCasR2Bucket implements R2BucketLike {
   readonly objects = new Map<
@@ -496,6 +500,132 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
   });
 });
 
+describe("read-only sqlite_inspect helper", () => {
+  function fakeSql(
+    handler: (query: string) => Record<string, SqlStorageValue>[],
+  ): SqlStorage {
+    return {
+      exec(query: string) {
+        return { toArray: () => handler(query) };
+      },
+    } as unknown as SqlStorage;
+  }
+
+  test("schema and stat1 modes serve fixed queries only", () => {
+    const schemaSql = fakeSql((q) =>
+      q.includes("sqlite_master")
+        ? [
+            {
+              type: "table",
+              name: "ppm_live_ticks",
+              tbl_name: "ppm_live_ticks",
+              sql: "CREATE TABLE ...",
+            },
+          ]
+        : [],
+    );
+    expect(inspectSqliteReadOnly(schemaSql, "schema")).toMatchObject({
+      mode: "schema",
+      objects: [{ name: "ppm_live_ticks" }],
+    });
+
+    const stat1Sql = fakeSql((q) => {
+      if (q.includes("name = 'sqlite_stat1'")) return [{ "1": 1 }];
+      if (q.includes("FROM sqlite_stat1"))
+        return [{ tbl: "ppm_live_ticks", idx: "idx_x", stat: "100 10 1" }];
+      return [];
+    });
+    expect(inspectSqliteReadOnly(stat1Sql, "stat1")).toEqual({
+      mode: "stat1",
+      stat1Present: true,
+      rows: [{ tbl: "ppm_live_ticks", idx: "idx_x", stat: "100 10 1" }],
+    });
+
+    const noStat1Sql = fakeSql(() => []);
+    expect(inspectSqliteReadOnly(noStat1Sql, "stat1")).toEqual({
+      mode: "stat1",
+      stat1Present: false,
+      rows: [],
+    });
+  });
+
+  test("explain rejects non-SELECT, writes, multi-statements and bad params before exec", () => {
+    let execCalls = 0;
+    const sql = fakeSql(() => {
+      execCalls += 1;
+      return [];
+    });
+    for (const bad of [
+      "",
+      "DELETE FROM ppm_live_ticks",
+      "SELECT 1; SELECT 2",
+      "INSERT INTO t VALUES (1)",
+      "WITH x AS (SELECT 1) DELETE FROM t",
+      "SELECT create FROM t",
+      `SELECT ${"1".repeat(5000)}`,
+    ]) {
+      expect(() => inspectSqliteReadOnly(sql, "explain", bad)).toThrow(
+        /ERR_SQL_/,
+      );
+    }
+    expect(() =>
+      inspectSqliteReadOnly(sql, "explain", "SELECT ?", [{ evil: true }]),
+    ).toThrow("ERR_SQL_INVALID_PARAMS");
+    expect(execCalls).toBe(0);
+  });
+
+  test("explain detects SCAN without covering index and passes params through", () => {
+    const seen: string[] = [];
+    const scanSql = fakeSql((q) => {
+      seen.push(q);
+      return [{ id: 0, parent: 0, detail: "SCAN ppm_live_ticks" }];
+    });
+    const scanResult = inspectSqliteReadOnly(
+      scanSql,
+      "explain",
+      "SELECT * FROM ppm_live_ticks WHERE event_id = ?;",
+      [42],
+    );
+    expect(seen[0]).toBe(
+      "EXPLAIN QUERY PLAN SELECT * FROM ppm_live_ticks WHERE event_id = ?",
+    );
+    expect(scanResult).toMatchObject({ mode: "explain", hasFullScan: true });
+
+    const coveringSql = fakeSql(() => [
+      { detail: "SCAN ppm_live_ticks USING COVERING INDEX idx_x" },
+    ]);
+    expect(
+      inspectSqliteReadOnly(
+        coveringSql,
+        "explain",
+        "SELECT event_id FROM ppm_live_ticks",
+      ),
+    ).toMatchObject({ hasFullScan: false });
+
+    const searchSql = fakeSql(() => [
+      { detail: "SEARCH ppm_live_ticks USING INDEX idx_x (event_id=?)" },
+    ]);
+    expect(
+      inspectSqliteReadOnly(
+        searchSql,
+        "explain",
+        "SELECT * FROM ppm_live_ticks WHERE event_id = 1",
+      ),
+    ).toMatchObject({ hasFullScan: false });
+  });
+
+  test("constantTimeBearerMatch is exact and fail-closed", () => {
+    expect(constantTimeBearerMatch("Bearer s3cret", "s3cret")).toBe(true);
+    expect(constantTimeBearerMatch("Bearer s3creX", "s3cret")).toBe(false);
+    expect(constantTimeBearerMatch("Bearer s3cret", "s3cret-longer")).toBe(
+      false,
+    );
+    expect(constantTimeBearerMatch("bearer s3cret", "s3cret")).toBe(false);
+    expect(constantTimeBearerMatch(null, "s3cret")).toBe(false);
+    expect(constantTimeBearerMatch("Bearer s3cret", undefined)).toBe(false);
+  });
+});
+
 describe("wrangler.jsonc production guardrails", () => {
   test("enforces compatibility_date, SQLite DO migration, full observability, custom domain, and zero workers.dev", () => {
     const raw = readFileSync(
@@ -534,6 +664,7 @@ describe("wrangler.jsonc production guardrails", () => {
       "index.ts",
       "r2_cas_flush.ts",
       "spandora_wire.ts",
+      "sqlite_inspect.ts",
     ]);
 
     const forbiddenSpecifiers = [

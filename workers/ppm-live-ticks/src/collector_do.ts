@@ -50,6 +50,10 @@ import {
   parseBinaryAttachmentTopic,
   type PpmFeedFlavor,
 } from "./spandora_wire.ts";
+import {
+  inspectSqliteReadOnly,
+  type SqliteInspectRequest,
+} from "./sqlite_inspect.ts";
 
 export type PpmLeagueRow = {
   readonly league_id: number;
@@ -1252,5 +1256,47 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       lastLineFlush: this.lastLineFlush,
       lastError: this.lastError,
     };
+  }
+
+  /**
+   * Internal read-only SQLite inspection endpoint. Reached only via the
+   * Worker router (`POST /_internal/sqlite-inspect`), which enforces
+   * service-binding hostname or bearer auth before forwarding here.
+   * RPC methods above are untouched; this `fetch` exists solely for the
+   * service-binding caller in `bookdeskops-mcp`.
+   */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname !== "/_internal/sqlite-inspect") {
+      return Response.json(
+        { error: "not_found" },
+        { status: 404, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", {
+        status: 405,
+        headers: { Allow: "POST", "Cache-Control": "no-store" },
+      });
+    }
+    try {
+      const body = (await request.json()) as SqliteInspectRequest;
+      const result = inspectSqliteReadOnly(
+        this.ctx.storage.sql,
+        body.mode,
+        body.query,
+        body.params ?? [],
+      );
+      return Response.json(result, {
+        headers: { "Cache-Control": "no-store" },
+      });
+    } catch (err) {
+      return Response.json(
+        {
+          error: err instanceof Error ? err.message : "ERR_SQL_INSPECT_FAILED",
+        },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      );
+    }
   }
 }
