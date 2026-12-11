@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 
 import {
   applyGradedOutcomes,
+  buildGradedWagers,
   buildLedgerCustomers,
   buildStubCustomers,
+  mergeGradedRows,
   impliedAmericanOdds,
   dedupeLedgerWagers,
   mapPendingWagerRow,
@@ -520,5 +522,91 @@ describe("buildLedgerCustomers", () => {
       treeNodes: null,
     });
     expect(customers).toHaveLength(1);
+  });
+});
+
+describe("graded table builder (merge + map)", () => {
+  const todayRows = [
+    {
+      CustomerID: "GP300",
+      TicketNumber: "1078846973",
+      WagerNumber: "1",
+      WagerType: "M",
+      AmountWagered: "100000.0",
+      AmountWon: "0.0",
+      AmountLost: "100000.0",
+      WagerStatus: "L",
+      Description:
+        "G321451043\r\nHockey - Uta Mammoth vs St. Louis Blues / Match (Including OT) / Winner (2 way) / Uta Mammoth +111&#x0D;\n",
+      AcceptedDateTime: "2026-11-12 22:42:57.603",
+      TicketWriter: "GSLIVE",
+    },
+    {
+      CustomerID: "SYNTH_9",
+      TicketNumber: "999",
+      WagerType: "S",
+      AmountWagered: "5000.0",
+      AmountWon: "4500.0",
+      AmountLost: "0.0",
+      WagerStatus: "W",
+      Description: "Football #120 Pittsburgh -3 -117 - For Game",
+      AcceptedDateTime: "2026-11-12 10:00:00.000",
+    },
+  ];
+  const scheduledRows = [
+    {
+      CustomerID: "GP300",
+      TicketNumber: "1078846973",
+      WagerNumber: "1",
+      WagerStatus: "L",
+      AmountWagered: 100000,
+      AmountWon: 0,
+      AmountLost: 100000,
+      AmountRefunded: 0,
+      AcceptedDateTime: "2026-11-12 22:42:57.603",
+      TicketWriter: "GSLIVE",
+    },
+    {
+      CustomerID: "GP300",
+      TicketNumber: "1079000001",
+      WagerNumber: "1",
+      WagerStatus: "W",
+      AmountWagered: 2200,
+      AmountWon: 2000,
+      AmountLost: 0,
+      AmountRefunded: 0,
+      AcceptedDateTime: "2026-11-20 10:00:00.000",
+      TicketWriter: "Internet",
+    },
+  ];
+
+  test("mergeGradedRows: scheduled wins amounts/status, today description survives, deduped by ticket", () => {
+    const merged = mergeGradedRows(todayRows, scheduledRows);
+    expect(merged).toHaveLength(3);
+    const t1 = merged.find((r) => r.TicketNumber === "1078846973");
+    expect(t1?.Description).toContain("Hockey");
+    expect(t1?.AmountLost).toBe(100000);
+  });
+
+  test("buildGradedWagers: cents->USD, status canonical, SYNTH excluded, agent from roster map", () => {
+    const merged = mergeGradedRows(todayRows, scheduledRows);
+    const rows = buildGradedWagers(merged, new Map([["GP300", "AGGP"]]));
+    expect(rows.map((r) => r.ticketNumber)).toEqual([
+      "1078846973",
+      "1079000001",
+    ]);
+    const loss = rows[0]!;
+    expect(loss.customerId).toBe("GP300");
+    expect(loss.agentId).toBe("AGGP");
+    expect(loss.sport).toBe("Hockey");
+    expect(loss.wagerType).toBe("M");
+    expect(loss.status).toBe("LOST");
+    expect(loss.stakeUsd).toBe(1000);
+    expect(loss.netUsd).toBe(-1000);
+    expect(loss.acceptedAt).toBe("2026-11-12T22:42:57.603");
+    const win = rows[1]!;
+    expect(win.status).toBe("WON");
+    expect(win.netUsd).toBe(20);
+    expect(win.sport).toBeNull();
   });
 });
