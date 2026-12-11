@@ -1,0 +1,59 @@
+# design/family-themes.toml: the family themes (family-light / family-dark / family-auto).
+#
+# Each table maps every family token to a design/tokens.toml [palette] primitive name; the palette
+# stays the only tier that holds hex. design/family-themes.ts resolves these into `--family-*`
+# custom properties (`exportThemesCss()`) and fails closed on a missing or unknown key or a
+# value that is not a palette primitive. design/family-themes.test.ts audits WCAG contrast and
+# the elevation ramp (light surfaces step darker, dark surfaces step lighter).
+
+[light]
+"surface-sunken" = "white"
+"background" = "gray-50"
+"surface" = "gray-200"
+"surface-raised" = "gray-300"
+"foreground" = "slate-900"
+"foreground-secondary" = "slate-700"
+"muted" = "slate-600"
+"primary" = "blue-700"
+"on-primary" = "white"
+"accent" = "purple-700"
+"on-accent" = "white"
+"highlight" = "amber-300"
+"on-highlight" = "slate-950"
+"success" = "emerald-800"
+"on-success" = "white"
+"warning" = "amber-800"
+"on-warning" = "white"
+"error" = "red-700"
+"on-error" = "white"
+"info" = "sky-800"
+"on-info" = "white"
+"border" = "slate-500"
+"border-strong" = "slate-700"
+"focus-ring" = "blue-700"
+
+[dark]
+"surface-sunken" = "ink-254"
+"background" = "ink-549"
+"surface" = "slate-800"
+"surface-raised" = "slate-700"
+"foreground" = "slate-50"
+"foreground-secondary" = "slate-200"
+"muted" = "gray-300"
+"primary" = "blue-400"
+"on-primary" = "slate-950"
+"accent" = "violet-400"
+"on-accent" = "slate-950"
+"highlight" = "amber-300"
+"on-highlight" = "slate-950"
+"success" = "emerald-400"
+"on-success" = "slate-950"
+"warning" = "amber-400"
+"on-warning" = "slate-950"
+"error" = "red-400"
+"on-error" = "slate-950"
+"info" = "sky-300"
+"on-info" = "slate-950"
+"border" = "slate-500"
+"border-strong" = "gray-300"
+"focus-ring" = "sky-300"

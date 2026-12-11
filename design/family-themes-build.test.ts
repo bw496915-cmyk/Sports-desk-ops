@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import familyThemesToml from "./family-themes.toml";
 import tokensToml from "./tokens.toml";
 import {
   buildFamilyThemes,
@@ -8,9 +9,9 @@ import {
   type FamilyThemeTokenName,
 } from "./family-themes.ts";
 
-const toml = tokensToml as {
-  family_themes: Record<string, Record<string, string>>;
-  palette: Record<string, string>;
+const toml = {
+  family_themes: familyThemesToml as Record<string, Record<string, string>>,
+  palette: (tokensToml as { palette: Record<string, string> }).palette,
 };
 const TOKEN_NAMES = Object.keys(
   FAMILY_THEME_TOKEN_KEYS,
@@ -46,14 +47,16 @@ describe("buildFamilyThemes", () => {
         toml.palette,
       ),
     ).toThrow(
-      "ERR_FAMILY_THEME_MISSING_KEY: [family_themes.light] lacks muted",
+      "ERR_FAMILY_THEME_MISSING_KEY: design/family-themes.toml [light] lacks muted",
     );
     expect(() =>
       buildFamilyThemes(
         withLight((light) => (light["glow"] = "white")),
         toml.palette,
       ),
-    ).toThrow('ERR_FAMILY_THEME_UNKNOWN_KEY: [family_themes.light] "glow"');
+    ).toThrow(
+      'ERR_FAMILY_THEME_UNKNOWN_KEY: design/family-themes.toml [light] "glow"',
+    );
     expect(() =>
       buildFamilyThemes(
         withLight((light) => (light["muted"] = "#475569")),
@@ -71,10 +74,12 @@ describe("buildFamilyThemes", () => {
   test("fails closed on a missing or unknown mode", () => {
     expect(() =>
       buildFamilyThemes({ light: toml.family_themes["light"] }, toml.palette),
-    ).toThrow("ERR_FAMILY_THEME_MISSING: [family_themes.dark]");
+    ).toThrow("ERR_FAMILY_THEME_MISSING: design/family-themes.toml [dark]");
     expect(() =>
       buildFamilyThemes({ ...toml.family_themes, sepia: {} }, toml.palette),
-    ).toThrow("ERR_FAMILY_THEME_UNKNOWN_MODE: [family_themes.sepia]");
+    ).toThrow(
+      "ERR_FAMILY_THEME_UNKNOWN_MODE: design/family-themes.toml [sepia]",
+    );
     expect(() => buildFamilyThemes(undefined, toml.palette)).toThrow(
       "ERR_FAMILY_THEME_MISSING",
     );
