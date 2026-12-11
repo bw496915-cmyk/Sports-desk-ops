@@ -389,9 +389,3 @@ describe("downline risk route", () => {
     });
   });
 });
-
-test.skip("canonical cold-ingest parity is blocked on the canonical module", () => {
-  // When the canonical module lands, assert identical key words, lookup hits,
-  // packed (kind << 15) | rowOrdinal words, agentCount, and strict/limb behavior
-  // for the same fixture nodes before deleting scaffold-only expectations.
-});
