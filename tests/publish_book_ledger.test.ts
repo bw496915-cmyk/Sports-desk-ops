@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  applyGradedOutcomes,
   buildLedgerCustomers,
   buildStubCustomers,
+  impliedAmericanOdds,
   dedupeLedgerWagers,
   mapPendingWagerRow,
   mapStreamWager,
   normalizeWagerPeriod,
+  parseGradedOutcomes,
   parseLedgerWindowDays,
   parseTicketFields,
   postLedgerBatch,
@@ -138,6 +141,14 @@ describe("buildStubCustomers (wagers-only tick)", () => {
     period: null,
     line: null,
     price: null,
+    wagerType: null,
+    legCount: 1,
+    isLive: 0,
+    rotNum: null,
+    venue: "FANTASY_402",
+    status: "PENDING",
+    netUsd: null,
+    gradedAt: null,
     ...over,
   });
 
@@ -252,13 +263,82 @@ describe("period/line/price extraction", () => {
       "P.G1\r\nSoccer - A vs B / Match / Total / Over 2.5 -140&#x0D;\nSoccer - C vs D / Match / Total / Under 3.5 -110&#x0D;\n",
       "P",
     );
-    expect(parlay).toEqual({ period: null, line: null, price: null });
+    expect(parlay.period).toBe("MULTI");
+    expect(parlay.line).toBeNull();
+    expect(parlay.price).toBeNull();
 
     const multiRotation = parseTicketFields(
       "Football #107 Pittsburgh +2.5 -115 - For Game Football #111 Penn St -2.5 -110 - For Game",
       "S",
     );
-    expect(multiRotation).toEqual({ period: null, line: null, price: null });
+    expect(multiRotation.period).toBe("MULTI");
+    expect(multiRotation.line).toBeNull();
+    expect(multiRotation.price).toBeNull();
+  });
+
+  test("EVEN token prices at +100; 1st Qtr / 1st 5 / SET 1 period tokens normalize", () => {
+    const ev = parseTicketFields(
+      "Football #190 Mississippi St +6 EV - For Game",
+      "S",
+    );
+    expect(ev.price).toBe(100);
+    expect(ev.line).toBe(6);
+    expect(ev.period).toBe("GAME");
+
+    expect(normalizeWagerPeriod("1st Qtr")).toBe("1Q");
+    expect(normalizeWagerPeriod("2nd Qtr")).toBe("2Q");
+    expect(normalizeWagerPeriod("1st 5")).toBe("F5");
+    expect(normalizeWagerPeriod("Set 1")).toBe("S1");
+    expect(normalizeWagerPeriod("3rd Set")).toBe("S3");
+  });
+
+  test("single-leg full-game bets default to GAME; live-in-play without token stays null", () => {
+    const compact = parseTicketFields(
+      "S.Football #190 Mississippi St +6 -110 - For Game",
+      "S",
+    );
+    expect(compact.period).toBe("GAME");
+    const noToken = parseTicketFields(
+      "Football #190 Mississippi St +6 -110",
+      "S",
+    );
+    expect(noToken.period).toBe("GAME");
+    // GSLIVE structured live row with a bare Match segment: parser flags
+    // the period segment when present; here it is absent -> GAME only when
+    // not live-flagged. Structured period segment still wins when present.
+    const live = parseTicketFields(
+      "M.G314860138\r\nHockey - Herlev Eagles vs Rodovre / Match (Including OT) / Winner (2 way) / Herlev Eagles +103&#x0D;\n",
+      "M",
+    );
+    expect(live.price).toBe(103);
+    expect(live.line).toBeNull();
+  });
+
+  test("implied American odds from stake/toWin, bounded, incl. parlays via mapper", () => {
+    expect(impliedAmericanOdds(100, 250)).toBe(250);
+    expect(impliedAmericanOdds(250, 100)).toBe(-250);
+    expect(impliedAmericanOdds(100, 100)).toBe(100);
+    expect(impliedAmericanOdds(0, 100)).toBeNull();
+    expect(impliedAmericanOdds(100, 0)).toBeNull();
+    expect(impliedAmericanOdds(null, 100)).toBeNull();
+    expect(impliedAmericanOdds(1, 2000)).toBeNull();
+
+    // Parlay: explicit fields stay null, price is implied from amounts.
+    const parlay = mapStreamWager({
+      WagerNumber: 9100,
+      AgentID: "AG1",
+      CustomerID: "C9",
+      WagerType: "P",
+      AmountWagered: 10000,
+      ToWinAmount: 25000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "GSBUILDER",
+      ShortDesc:
+        "P.G12625176\r\nSoccer - France vs Italy / Match / Total / Over 2.5 -140&#x0D;\nSoccer - Belgium vs Turkiye / Match / Total / Over 2.5 -168&#x0D;\n",
+    });
+    expect(parlay?.period).toBe("MULTI");
+    expect(parlay?.line).toBeNull();
+    expect(parlay?.price).toBe(250);
   });
 
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
@@ -271,9 +351,81 @@ describe("period/line/price extraction", () => {
     expect(normalizeWagerPeriod("3rd Period")).toBe("3P");
     expect(normalizeWagerPeriod("F5")).toBe("F5");
     expect(normalizeWagerPeriod("live")).toBeNull();
-    expect(normalizeWagerPeriod("3rd Set")).toBeNull();
+    expect(normalizeWagerPeriod("3rd Set")).toBe("S3");
     expect(normalizeWagerPeriod("")).toBeNull();
     expect(normalizeWagerPeriod(null)).toBeNull();
+  });
+});
+
+describe("graded outcome join + enrichment fields", () => {
+  test("stream mapper fills wagerType/legCount/isLive/rotNum/venue with PENDING defaults", () => {
+    const w = mapStreamWager({
+      WagerNumber: 9200,
+      AgentID: "AG1",
+      CustomerID: "C9",
+      WagerType: "S",
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "GSLIVE",
+      ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+    });
+    expect(w?.wagerType).toBe("S");
+    expect(w?.legCount).toBe(1);
+    expect(w?.isLive).toBe(1);
+    expect(w?.rotNum).toBe(190);
+    expect(w?.venue).toBe("FANTASY_402");
+    expect(w?.status).toBe("PENDING");
+    expect(w?.netUsd).toBeNull();
+    expect(w?.gradedAt).toBeNull();
+  });
+
+  test("parseGradedOutcomes aggregates per ticket (cents -> USD, mixed status)", () => {
+    const outcomes = parseGradedOutcomes([
+      { TicketNumber: "T1", WagerStatus: "W", AmountWon: 2000, AmountLost: 0 },
+      { TicketNumber: "T1", WagerStatus: "W", AmountWon: 500, AmountLost: 0 },
+      { TicketNumber: "T2", WagerStatus: "L", AmountWon: 0, AmountLost: 1500 },
+      {
+        TicketNumber: "T3",
+        WagerStatus: "X",
+        AmountWon: 0,
+        AmountLost: 0,
+        AmountRefunded: 900,
+      },
+      { TicketNumber: "T4", WagerStatus: "W", AmountWon: 1000, AmountLost: 0 },
+      { TicketNumber: "T4", WagerStatus: "L", AmountWon: 0, AmountLost: 400 },
+      { WagerStatus: "W", AmountWon: 999 },
+    ]);
+    expect(outcomes.get("T1")).toEqual({ status: "WIN", netUsd: 25 });
+    expect(outcomes.get("T2")).toEqual({ status: "LOSS", netUsd: -15 });
+    expect(outcomes.get("T3")).toEqual({ status: "CANCELLED", netUsd: 0 });
+    expect(outcomes.get("T4")).toEqual({ status: "MIXED", netUsd: 6 });
+    expect(outcomes.size).toBe(4);
+  });
+
+  test("applyGradedOutcomes leaves unmatched wagers PENDING/null-honest", () => {
+    const w = mapStreamWager({
+      WagerNumber: 9300,
+      AgentID: "AG1",
+      CustomerID: "C9",
+      WagerType: "S",
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "Internet",
+      ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+    })!;
+    const outcomes = new Map([["9300", { status: "WIN", netUsd: 12.5 }]]);
+    const { wagers, matched } = applyGradedOutcomes([w], outcomes);
+    expect(matched).toBe(1);
+    expect(wagers[0]?.status).toBe("WIN");
+    expect(wagers[0]?.netUsd).toBe(12.5);
+    expect(wagers[0]?.gradedAt).toBeNull();
+
+    const unmatched = applyGradedOutcomes([w], new Map());
+    expect(unmatched.matched).toBe(0);
+    expect(unmatched.wagers[0]?.status).toBe("PENDING");
+    expect(unmatched.wagers[0]?.netUsd).toBeNull();
   });
 });
 

@@ -91,12 +91,21 @@ export interface LedgerWagerRow {
   readonly placedAt: string | null;
   readonly writer: string | null;
   readonly rotation: string | null;
-  /** Canonical period token (GAME/1H/2H/1Q..4Q/1P..3P/F5/OT) or null. */
+  /** Canonical period token (GAME/1H/2H/1Q..4Q/1P..3P/F5/S1../OT/MULTI) or null. */
   readonly period: string | null;
   /** Signed line (spread) / total value; null for moneyline & multi-leg. */
   readonly line: number | null;
-  /** American odds price; null when unparseable or multi-leg. */
+  /** American odds price (explicit, EV, or implied); null when unknowable. */
   readonly price: number | null;
+  readonly wagerType: string | null;
+  readonly legCount: number | null;
+  readonly isLive: number | null;
+  readonly rotNum: number | null;
+  readonly venue: string | null;
+  /** Graded outcome when a verified grading source joins by wager id. */
+  readonly status: string;
+  readonly netUsd: number | null;
+  readonly gradedAt: string | null;
 }
 
 export interface LedgerCustomerSubnet {
@@ -141,8 +150,12 @@ export function normalizeWagerPeriod(
 ): string | null {
   if (label == null || label.trim() === "") return null;
   const s = label.trim().toLowerCase();
-  if (/\bset\b/.test(s)) return null;
-  if (/\bf5\b|first 5|5th inning/.test(s)) return "F5";
+  const setMatch =
+    s.match(/set\s*(\d)/) ?? s.match(/(\d)(?:st|nd|rd|th)?\s*set/);
+  if (setMatch) return `S${setMatch[1]}`;
+  const qtrMatch = s.match(/(\d)(?:st|nd|rd|th)?\s*qtr/);
+  if (qtrMatch) return `${qtrMatch[1]}Q`;
+  if (/\bf5\b|first 5|1st 5|5th inning/.test(s)) return "F5";
   if (/1st period|period 1/.test(s)) return "1P";
   if (/2nd period|period 2/.test(s)) return "2P";
   if (/3rd period|period 3/.test(s)) return "3P";
@@ -161,36 +174,110 @@ export function normalizeWagerPeriod(
 export function parseTicketFields(
   descriptionRaw: string | null,
   wagerType: string | null,
-  hints: { readonly period?: string | null } = {},
+  hints: {
+    readonly period?: string | null;
+    readonly writer?: string | null;
+  } = {},
 ): {
   readonly period: string | null;
   readonly line: number | null;
   readonly price: number | null;
+  readonly legCount: number | null;
+  readonly isLive: number | null;
+  readonly rotNum: number | null;
 } {
-  const NONE = { period: null, line: null, price: null } as const;
-  if (descriptionRaw === null || descriptionRaw.trim() === "") return NONE;
-  const legs = splitWireLegs(descriptionRaw);
+  const legs = descriptionRaw === null ? [] : splitWireLegs(descriptionRaw);
   // Strip HTML entities first: "&#189;" would otherwise count as rotation #189.
   const rotations =
-    descriptionRaw.replace(/&#x?[0-9a-f]+;/gi, " ").match(/#\d+/g) ?? [];
+    descriptionRaw === null
+      ? []
+      : (descriptionRaw.replace(/&#x?[0-9a-f]+;/gi, " ").match(/#\d+/g) ?? []);
+  const legCount =
+    descriptionRaw === null || descriptionRaw.trim() === ""
+      ? null
+      : Math.max(legs.length, rotations.length, 1);
+  const writerIsLive =
+    (hints.writer ?? "").trim().toUpperCase() === "GSLIVE" ? 1 : 0;
+  if (descriptionRaw === null || descriptionRaw.trim() === "") {
+    return {
+      period: null,
+      line: null,
+      price: null,
+      legCount,
+      isLive: null,
+      rotNum: null,
+    };
+  }
   const isParlayType = (wagerType ?? "").trim().toUpperCase() === "P";
-  if (isParlayType || legs.length !== 1 || rotations.length > 1) return NONE;
+  if (isParlayType || legs.length !== 1 || rotations.length > 1) {
+    return {
+      period: "MULTI",
+      line: null,
+      price: null,
+      legCount,
+      isLive: writerIsLive,
+      rotNum: null,
+    };
+  }
+  const firstRotation = rotations[0] ? Number(rotations[0].slice(1)) : null;
   let parsed: ReturnType<typeof parseBetMarket>;
   try {
     parsed = parseBetMarket(legs[0] ?? descriptionRaw, {
       ...(hints.period ? { period: hints.period } : {}),
     });
   } catch {
-    return NONE;
+    return {
+      period:
+        normalizeWagerPeriod(hints.period ?? null) ??
+        (writerIsLive === 1 ? null : "GAME"),
+      line: null,
+      price: null,
+      legCount,
+      isLive: writerIsLive,
+      rotNum: firstRotation,
+    };
+  }
+  const explicitPeriod =
+    normalizeWagerPeriod(
+      parsed.periodLabel !== "" ? parsed.periodLabel : null,
+    ) ?? normalizeWagerPeriod(hints.period ?? null);
+  // Single-leg bets with no period token are full-game unless the ticket
+  // is live-in-play (GSLIVE writer or parser-flagged), where the period
+  // is genuinely unknown.
+  const period =
+    explicitPeriod ?? (parsed.isLive || writerIsLive === 1 ? null : "GAME");
+  let price =
+    parsed.americanOdds === null ? null : Math.round(parsed.americanOdds);
+  if (price === null && /\bEVEN\b|\bEV\b/i.test(legs[0] ?? descriptionRaw)) {
+    price = 100;
   }
   return {
-    period: normalizeWagerPeriod(
-      parsed.periodLabel !== "" ? parsed.periodLabel : (hints.period ?? null),
-    ),
+    period,
     line: parsed.marketType === "moneyline" ? null : parsed.line,
-    price:
-      parsed.americanOdds === null ? null : Math.round(parsed.americanOdds),
+    price,
+    legCount,
+    isLive: writerIsLive === 1 || parsed.isLive ? 1 : 0,
+    rotNum: parsed.rotationNumber ?? firstRotation,
   };
+}
+
+/**
+ * Exact implied American odds from stake/to-win when no explicit price
+ * token exists (including multi-leg tickets, whose price would otherwise
+ * be null). Bounded to sane odds; null when stake/to-win are not both
+ * positive or the implied price is out of range.
+ */
+export function impliedAmericanOdds(
+  stakeUsd: number | null,
+  toWinUsd: number | null,
+): number | null {
+  if (stakeUsd === null || toWinUsd === null) return null;
+  if (!(stakeUsd > 0) || !(toWinUsd > 0)) return null;
+  const implied =
+    toWinUsd >= stakeUsd
+      ? Math.round((toWinUsd / stakeUsd) * 100)
+      : -Math.round((stakeUsd / toWinUsd) * 100);
+  return implied >= -100000 && implied <= 100000 ? implied : null;
 }
 
 function cleanDescription(raw: unknown): string | null {
@@ -217,6 +304,7 @@ export function mapStreamWager(
   const ticketFields = parseTicketFields(
     str(row["ShortDesc"] ?? row["shortDesc"]),
     str(row["WagerType"] ?? row["wagerType"]),
+    { writer: str(row["TicketWriter"] ?? row["ticketWriter"]) },
   );
   const segments = (description ?? "")
     .split("/")
@@ -227,6 +315,8 @@ export function mapStreamWager(
     const n = num(v);
     return n === null ? null : Math.round(n) / 100;
   };
+  const stakeUsd = cents(row["AmountWagered"] ?? row["amountWagered"]);
+  const toWinUsd = cents(row["ToWinAmount"] ?? row["toWinAmount"]);
   return {
     wagerId,
     customerId: str(row["CustomerID"] ?? row["customerId"]),
@@ -244,8 +334,8 @@ export function mapStreamWager(
         ? marketSegment
         : str(row["WagerType"] ?? row["wagerType"]),
     description,
-    stakeUsd: cents(row["AmountWagered"] ?? row["amountWagered"]),
-    toWinUsd: cents(row["ToWinAmount"] ?? row["toWinAmount"]),
+    stakeUsd,
+    toWinUsd,
     placedAt: normalizePlacedAt(
       str(row["InsertDateTime"] ?? row["insertedAt"]),
     ),
@@ -253,7 +343,15 @@ export function mapStreamWager(
     rotation: description?.match(/#\d+/)?.[0] ?? null,
     period: ticketFields.period,
     line: ticketFields.line,
-    price: ticketFields.price,
+    price: ticketFields.price ?? impliedAmericanOdds(stakeUsd, toWinUsd),
+    wagerType: str(row["WagerType"] ?? row["wagerType"]),
+    legCount: ticketFields.legCount,
+    isLive: ticketFields.isLive,
+    rotNum: ticketFields.rotNum,
+    venue: "FANTASY_402",
+    status: "PENDING",
+    netUsd: null,
+    gradedAt: null,
   };
 }
 
@@ -276,8 +374,15 @@ export function mapPendingWagerRow(
   const ticketFields = parseTicketFields(
     str(row["description"] ?? row["ShortDesc"]),
     str(row["wagerType"] ?? row["WagerType"]),
-    { period: str(row["period"]) },
+    {
+      period: str(row["period"]),
+      writer: str(row["writer"] ?? row["TicketWriter"]),
+    },
   );
+  const stakeUsd =
+    usd(row["riskUsd"]) ?? cents(row["wagered"] ?? row["AmountWagered"]);
+  const toWinUsd =
+    usd(row["toWinUsd"]) ?? cents(row["toWin"] ?? row["ToWinAmount"]);
   return {
     wagerId,
     customerId: str(
@@ -289,16 +394,104 @@ export function mapPendingWagerRow(
     subSport: str(row["subSport"]),
     market: str(row["wagerType"] ?? row["market"]),
     description: cleanDescription(row["description"] ?? row["ShortDesc"]),
-    stakeUsd:
-      usd(row["riskUsd"]) ?? cents(row["wagered"] ?? row["AmountWagered"]),
-    toWinUsd: usd(row["toWinUsd"]) ?? cents(row["toWin"] ?? row["ToWinAmount"]),
+    stakeUsd,
+    toWinUsd,
     placedAt: normalizePlacedAt(str(row["acceptedAt"] ?? row["placed_at"])),
     writer: str(row["writer"] ?? row["TicketWriter"]),
     rotation: str(row["rotation"]),
     period: ticketFields.period,
     line: ticketFields.line,
-    price: ticketFields.price,
+    price: ticketFields.price ?? impliedAmericanOdds(stakeUsd, toWinUsd),
+    wagerType: str(row["wagerType"] ?? row["WagerType"] ?? row["market"]),
+    legCount: ticketFields.legCount,
+    isLive: ticketFields.isLive,
+    rotNum: ticketFields.rotNum,
+    venue: "FANTASY_402",
+    status: "PENDING",
+    netUsd: null,
+    gradedAt: null,
   };
+}
+
+export interface GradedOutcome {
+  readonly status: string;
+  readonly netUsd: number | null;
+}
+
+/**
+ * Aggregate Report/getGrading-shaped rows (graded-scheduled.json) by
+ * TicketNumber. Amounts are wire cents; net = won - lost. The source
+ * carries no graded timestamp, so gradedAt stays null downstream —
+ * AcceptedDateTime is placement time, never relabeled.
+ */
+export function parseGradedOutcomes(
+  rows: readonly unknown[],
+): Map<string, GradedOutcome> {
+  const agg = new Map<
+    string,
+    { won: number; lost: number; statuses: Set<string> }
+  >();
+  for (const raw of rows) {
+    if (raw === null || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const ticket = str(rec["TicketNumber"] ?? rec["ticketNumber"]);
+    if (ticket === null) continue;
+    const entry = agg.get(ticket) ?? {
+      won: 0,
+      lost: 0,
+      statuses: new Set<string>(),
+    };
+    entry.won += num(rec["AmountWon"]) ?? 0;
+    entry.lost += num(rec["AmountLost"]) ?? 0;
+    const st = (str(rec["WagerStatus"]) ?? "").toUpperCase();
+    if (st !== "") entry.statuses.add(st);
+    agg.set(ticket, entry);
+  }
+  const out = new Map<string, GradedOutcome>();
+  for (const [ticket, e] of agg) {
+    const hasWin = e.statuses.has("W");
+    const hasLoss = e.statuses.has("L");
+    const status =
+      hasWin && hasLoss
+        ? "MIXED"
+        : hasWin
+          ? "WIN"
+          : hasLoss
+            ? "LOSS"
+            : e.statuses.has("X")
+              ? "CANCELLED"
+              : "PENDING";
+    out.set(ticket, {
+      status,
+      netUsd: Math.round(e.won - e.lost) / 100,
+    });
+  }
+  return out;
+}
+
+export async function loadGradedOutcomes(
+  root: string = REPO_ROOT,
+): Promise<Map<string, GradedOutcome>> {
+  const raw = await readJsonIfExists(
+    resolve(root, "Scratch/graded/graded-scheduled.json"),
+  );
+  if (!Array.isArray(raw)) return new Map();
+  return parseGradedOutcomes(raw);
+}
+
+/** Apply graded outcomes by wager id; unmatched wagers stay PENDING/null. */
+export function applyGradedOutcomes(
+  wagers: readonly LedgerWagerRow[],
+  outcomes: ReadonlyMap<string, GradedOutcome>,
+): { readonly wagers: LedgerWagerRow[]; readonly matched: number } {
+  let matched = 0;
+  const mapped = wagers.map((w) => {
+    const outcome = outcomes.get(w.wagerId);
+    if (!outcome) return w;
+    matched += 1;
+    return { ...w, status: outcome.status, netUsd: outcome.netUsd };
+  });
+  return { wagers: mapped, matched };
 }
 
 /** Dedupe by wager id; live rows win over pending duplicates. */
@@ -592,13 +785,16 @@ export async function buildLedgerPayload(
   readonly wagers: LedgerWagerRow[];
   readonly streamCount: number;
   readonly pendingCount: number;
+  readonly gradedMatched: number;
 }> {
   if (opts.wagersOnly === true) {
-    const [streamWagers, pendingWagers] = await Promise.all([
+    const [streamWagers, pendingWagers, gradedOutcomes] = await Promise.all([
       loadStreamWagers(opts.windowDays ?? 1),
       loadPendingWagers(),
+      loadGradedOutcomes(),
     ]);
-    const wagers = dedupeLedgerWagers(streamWagers, pendingWagers);
+    const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
+    const { wagers, matched } = applyGradedOutcomes(deduped, gradedOutcomes);
     return {
       // Stub rows so brand-new wager customers are searchable by id/agent
       // within one tick; enrichment arrives with the next full run.
@@ -607,6 +803,7 @@ export async function buildLedgerPayload(
       wagers,
       streamCount: streamWagers.length,
       pendingCount: pendingWagers.length,
+      gradedMatched: matched,
     };
   }
   const [roster, treeNodes, sources, streamWagers, pendingWagers] =
@@ -626,13 +823,18 @@ export async function buildLedgerPayload(
     snapshot,
     treeNodes,
   });
-  const wagers = dedupeLedgerWagers(streamWagers, pendingWagers);
+  const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
+  const { wagers, matched } = applyGradedOutcomes(
+    deduped,
+    await loadGradedOutcomes(),
+  );
   return {
     customers,
     subnets,
     wagers,
     streamCount: streamWagers.length,
     pendingCount: pendingWagers.length,
+    gradedMatched: matched,
   };
 }
 
@@ -829,6 +1031,7 @@ async function main(): Promise<void> {
       pendingWagersInLedger: payload.wagers.filter(
         (w) => w.source === "pending",
       ).length,
+      gradedMatched: payload.gradedMatched,
       fillRates: {
         period:
           payload.wagers.length === 0
