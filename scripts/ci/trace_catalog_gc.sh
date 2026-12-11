@@ -35,7 +35,7 @@ concurrent=$(entry_address _ZN3JSC9Collector18runConcurrentPhaseENS_11GCConducto
 transition=$(entry_address _ZN3JSC9Collector19finishChangingPhaseENS_11GCConductorE)
 visit=$(entry_address _ZN3JSC9CodeBlock13visitChildrenEPNS_6JSCellERNS_11SlotVisitorE)
 printf 'concurrent %s\ntransition %s\nvisit %s\n' "$concurrent" "$transition" "$visit" > "$trace_dir/events.txt"
-# Render only: writing the gitignored catalog would add exit-time I/O to the measured process.
+# Render only: the checkout is read-only, so the shape cache is derived in memory and never written.
 docker run "${mounts[@]}" --cap-add PERFMON -e "BUILD_ID=$runtime_id" \
   -e "CONCURRENT=$concurrent" -e "TRANSITION=$transition" -e "VISIT=$visit" sportsdesk-catalog-trace -ec '
   test -e /lib/ld-musl-x86_64.so.1
@@ -43,6 +43,8 @@ docker run "${mounts[@]}" --cap-add PERFMON -e "BUILD_ID=$runtime_id" \
   echo "Build ID: $BUILD_ID"
   cat /etc/alpine-release
   git config --global --add safe.directory /desk
+  # The catalog git calls default GIT_CONFIG_GLOBAL to /dev/null; point it at the safe.directory entry.
+  export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
   export SPORTSDESK_TRACE_CATALOG=1 BUN_JSC_logGC=1 NO_COLOR=1
   exec perf record --clockid mono -c 1 -e cpu-clock/freq=499/u \
     -e "mem:$CONCURRENT:x" -e "mem:$TRANSITION:x" -e "mem:$VISIT:x" \

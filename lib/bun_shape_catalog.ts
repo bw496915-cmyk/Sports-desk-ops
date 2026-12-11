@@ -122,7 +122,17 @@ export class BunShapeCatalog {
     if (cached !== null) return cached;
 
     const data = await derive(root);
-    BunShapeCatalog.writeCache(root, digest, data);
+    try {
+      BunShapeCatalog.writeCache(root, digest, data);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EROFS" && code !== "EACCES" && code !== "EPERM") {
+        throw error;
+      }
+      process.stderr.write(
+        `[bun-shapes] cache not written (${code}, read-only checkout); derived in memory\n`,
+      );
+    }
     return data;
   }
 

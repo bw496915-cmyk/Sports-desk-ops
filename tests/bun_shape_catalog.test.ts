@@ -137,6 +137,26 @@ describe("BunShapeCatalog.load", () => {
     ).toEqual(catalog);
   });
 
+  test("derivation fails closed when git cannot list tracked tests", () => {
+    const proc = Bun.spawnSync(
+      [
+        "bun",
+        "-e",
+        "const { renderBunShapeCatalog } = await import('./scripts/bun_shapes_catalog.ts'); await renderBunShapeCatalog(process.cwd());",
+      ],
+      {
+        cwd: ROOT,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...Bun.env, GIT_DIR: join(tempDir(), "missing.git") },
+        timeout: 60_000,
+      },
+    );
+    expect(proc.exitCode).not.toBe(0);
+    expect(proc.stderr.toString()).toContain("ERR_SHAPE_CATALOG_GIT_FAILED");
+    expect(proc.stderr.toString()).not.toContain("ERR_SHAPE_NO_EVIDENCE");
+  }, 70_000);
+
   test("the generator CLI terminates (its entry module is never re-imported)", async () => {
     const proc = Bun.spawn(["bun", "scripts/bun_shapes_catalog.ts"], {
       cwd: ROOT,

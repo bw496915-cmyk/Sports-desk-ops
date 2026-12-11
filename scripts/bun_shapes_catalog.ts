@@ -106,7 +106,7 @@ export async function renderBunShapeCatalog(
     ["git", "-C", root, "ls-files", "-z", "*.test.ts", "*.test-d.ts"],
     {
       stdout: "pipe",
-      stderr: "ignore",
+      stderr: "pipe",
       env: {
         ...Bun.env,
         GIT_CONFIG_GLOBAL: Bun.env.GIT_CONFIG_GLOBAL ?? "/dev/null",
@@ -114,6 +114,12 @@ export async function renderBunShapeCatalog(
       },
     },
   );
+  // An empty list would strip every shape of test evidence and blame the overlay.
+  if (tracked.exitCode !== 0) {
+    throw new Error(
+      `ERR_SHAPE_CATALOG_GIT_FAILED: git ls-files exited ${String(tracked.exitCode)} in ${root}: ${tracked.stderr.toString().trim().slice(0, 200)}`,
+    );
+  }
   const testFiles = tracked.stdout
     .toString()
     .split("\0")
