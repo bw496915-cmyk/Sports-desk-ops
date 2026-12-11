@@ -5,6 +5,7 @@ import {
   dedupeLedgerWagers,
   mapPendingWagerRow,
   mapStreamWager,
+  parseLedgerWindowDays,
   type LedgerWagerRow,
 } from "../scripts/publish_book_ledger.ts";
 import type { CustomerPatternsSnapshot } from "../scripts/publish_customer_patterns.ts";
@@ -38,6 +39,20 @@ function patternRow(
     ...overrides,
   };
 }
+
+describe("parseLedgerWindowDays", () => {
+  test("supports = and space forms, defaults, and propagates invalid values", () => {
+    expect(parseLedgerWindowDays(["--window-days=1"])).toBe(1);
+    expect(parseLedgerWindowDays(["--window-days", "1"])).toBe(1);
+    expect(parseLedgerWindowDays(["--window-days", "7"], 1)).toBe(7);
+    expect(parseLedgerWindowDays([], 1)).toBe(1);
+    expect(parseLedgerWindowDays([])).toBe(7);
+    expect(Number.isNaN(parseLedgerWindowDays(["--window-days"]))).toBe(true);
+    expect(Number.isNaN(parseLedgerWindowDays(["--window-days=abc"]))).toBe(
+      true,
+    );
+  });
+});
 
 describe("ledger wager mapping", () => {
   test("stream wager: wire cents become USD, Login fields never copied", () => {

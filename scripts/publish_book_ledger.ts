@@ -21,9 +21,13 @@
  *
  * Usage:
  *   bun scripts/publish_book_ledger.ts [--dry-run] [--window-days=7]
- * Wagers are windowed to the most recent N days of the stream (default 7);
- * the full stream is 1.3M+ wagers since October. Pending capture rows are
- * always included.
+ *   bun scripts/publish_book_ledger.ts --wagers-only --window-days=1   (incremental tick)
+ *   bun scripts/publish_book_ledger.ts --full --window-days=7          (roster + backfill)
+ * Wagers are windowed to the most recent N days of the stream (default 7;
+ * 1 with --wagers-only); the full stream is 1.3M+ wagers since October.
+ * Pending capture rows are always included. --wagers-only skips the roster
+ * and pattern-snapshot loads entirely (tail-reads the stream), so a tick
+ * only upserts recent wagers.
  * Token: env LEDGER_WRITE_TOKEN, else Bun.secrets
  * bookdeskops-mcp/LEDGER_WRITE_TOKEN. Never printed.
  */
@@ -386,11 +390,16 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
   return doc?.nodes ?? (doc as GraphTreeNodes | null);
 }
 
-async function loadStreamWagers(windowDays: number): Promise<LedgerWagerRow[]> {
-  const path = resolveF402BetsJsonlPath();
-  const text = await Bun.file(path).text();
+const STREAM_TAIL_BYTES = 32 * 1024 * 1024;
+
+function parseStreamText(text: string): {
+  mapped: LedgerWagerRow[];
+  maxMs: number;
+  minMs: number;
+} {
   const mapped: LedgerWagerRow[] = [];
   let maxMs = 0;
+  let minMs = Number.POSITIVE_INFINITY;
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue;
     try {
@@ -399,19 +408,36 @@ async function loadStreamWagers(windowDays: number): Promise<LedgerWagerRow[]> {
       if (wager === null) continue;
       mapped.push(wager);
       const ms = wager.placedAt ? Date.parse(wager.placedAt) : NaN;
-      if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+      if (Number.isFinite(ms)) {
+        if (ms > maxMs) maxMs = ms;
+        if (ms < minMs) minMs = ms;
+      }
     } catch {
-      // skip malformed stream lines, mirroring the cron reader
+      // skip malformed stream lines (incl. the partial first tail line)
     }
   }
-  // Window the ledger to recent wagers: the full stream is 1.3M+ distinct
-  // wagers since October, which would make every recurring upsert a
-  // multi-minute repost. Pending capture rows are always included.
-  const cutoffMs = maxMs - windowDays * 24 * 60 * 60 * 1000;
+  return { mapped, maxMs, minMs };
+}
+
+async function loadStreamWagers(windowDays: number): Promise<LedgerWagerRow[]> {
+  const path = resolveF402BetsJsonlPath();
+  const file = Bun.file(path);
+  // Incremental ticks only need the recent window: read the tail first and
+  // fall back to a full read only when the tail does not cover the window.
+  const tailText =
+    file.size <= STREAM_TAIL_BYTES
+      ? await file.text()
+      : await file.slice(file.size - STREAM_TAIL_BYTES).text();
+  let parsed = parseStreamText(tailText);
+  const cutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
+  if (file.size > STREAM_TAIL_BYTES && parsed.minMs > cutoffMs) {
+    parsed = parseStreamText(await file.text());
+  }
+  const finalCutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
   const byId = new Map<string, LedgerWagerRow>();
-  for (const wager of mapped) {
+  for (const wager of parsed.mapped) {
     const ms = wager.placedAt ? Date.parse(wager.placedAt) : NaN;
-    if (Number.isFinite(ms) && ms < cutoffMs) continue;
+    if (Number.isFinite(ms) && ms < finalCutoffMs) continue;
     byId.set(wager.wagerId, wager);
   }
   return [...byId.values()];
@@ -449,8 +475,29 @@ async function resolveLedgerToken(): Promise<string | null> {
   }
 }
 
+/** `--window-days=N` and `--window-days N` forms; default 7. NaN if invalid. */
+export function parseLedgerWindowDays(
+  args: readonly string[],
+  fallback = 7,
+): number {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg.startsWith("--window-days=")) {
+      return Number(arg.slice("--window-days=".length));
+    }
+    if (arg === "--window-days") {
+      return Number(args[i + 1]);
+    }
+  }
+  return fallback;
+}
+
 export async function buildLedgerPayload(
-  opts: { readonly windowDays?: number } = {},
+  opts: {
+    readonly windowDays?: number;
+    /** Incremental tick: skip roster/snapshot loads and customer upserts. */
+    readonly wagersOnly?: boolean;
+  } = {},
 ): Promise<{
   readonly customers: LedgerCustomerRow[];
   readonly subnets: LedgerCustomerSubnet[];
@@ -458,6 +505,19 @@ export async function buildLedgerPayload(
   readonly streamCount: number;
   readonly pendingCount: number;
 }> {
+  if (opts.wagersOnly === true) {
+    const [streamWagers, pendingWagers] = await Promise.all([
+      loadStreamWagers(opts.windowDays ?? 1),
+      loadPendingWagers(),
+    ]);
+    return {
+      customers: [],
+      subnets: [],
+      wagers: dedupeLedgerWagers(streamWagers, pendingWagers),
+      streamCount: streamWagers.length,
+      pendingCount: pendingWagers.length,
+    };
+  }
   const [roster, treeNodes, sources, streamWagers, pendingWagers] =
     await Promise.all([
       loadRoster(),
@@ -507,19 +567,22 @@ async function postBatch(
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
-  const windowArg = args.find((a) => a.startsWith("--window-days"));
-  const windowDaysRaw = windowArg?.includes("=")
-    ? windowArg.split("=")[1]
-    : undefined;
-  const windowDays = windowDaysRaw !== undefined ? Number(windowDaysRaw) : 7;
+  const wagersOnly = args.includes("--wagers-only");
+  const full = args.includes("--full");
+  const windowDays = parseLedgerWindowDays(args, wagersOnly ? 1 : 7);
   if (!Number.isInteger(windowDays) || windowDays <= 0) {
     console.error("error: --window-days must be a positive integer");
     process.exit(2);
   }
   try {
-    const payload = await buildLedgerPayload({ windowDays });
+    const payload = await buildLedgerPayload({
+      windowDays,
+      wagersOnly: wagersOnly && !full,
+    });
     const summary = {
       mode: dryRun ? "dry-run" : "publish",
+      wagersOnly: wagersOnly && !full,
+      windowDays,
       customers: payload.customers.length,
       subnets: payload.subnets.length,
       wagers: payload.wagers.length,
