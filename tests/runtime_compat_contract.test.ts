@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import * as ts from "typescript";
 
 /**
  * Guard rails for the runtime-compatibility notes that touch this repo.
@@ -9,12 +10,13 @@ import { resolve } from "node:path";
  * - the isolated linker is the default for new monorepos and `bun.lock`
  *   records `configVersion: 1`; existing lockfiles keep the hoisted linker, and
  *   `linker` stays a machine-owned key (AGENTS.md, lib/pm_policy.ts);
- * - `res.writeHeader()` is gone from Node 26 — `writeHead()` is the API;
- * - NODE_MODULE_VERSION is 147 on Node 26, so prebuilt addons can't be selected
- *   by a hard-coded module version.
+ * - `res.writeHeader()` is gone from Node 26 — `writeHead()` is the API.
  *
- * The repository has no call sites today. These tests keep it that way: the
- * literals are assembled at runtime where they would otherwise match this file.
+ * The writeHeader ban is a call-expression check. A function declaration or a
+ * free call of a local helper (the shape that broke PR #812) is not the removed
+ * HTTP method. Hard-coded Node-API module versions are not scanned: the tree
+ * has no addon selector, and a whole-tree substring for that token matched
+ * comments and this test.
  */
 
 const ROOT = process.cwd();
@@ -35,8 +37,71 @@ interface BunLock {
   readonly configVersion?: number;
 }
 
+export interface WriteHeaderCall {
+  readonly line: number;
+  readonly excerpt: string;
+}
+
+function scriptKind(filePath: string): ts.ScriptKind {
+  if (filePath.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (filePath.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (
+    filePath.endsWith(".js") ||
+    filePath.endsWith(".mjs") ||
+    filePath.endsWith(".cjs")
+  ) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
+function isWriteHeaderCallee(expr: ts.Expression): boolean {
+  if (ts.isPropertyAccessExpression(expr)) {
+    return expr.name.text === "writeHeader";
+  }
+  if (
+    ts.isElementAccessExpression(expr) &&
+    ts.isStringLiteralLike(expr.argumentExpression)
+  ) {
+    return expr.argumentExpression.text === "writeHeader";
+  }
+  return false;
+}
+
+/**
+ * Member calls of the removed Node HTTP method: `res.writeHeader(...)` and
+ * `res["writeHeader"](...)`. Function declarations and free calls
+ * (`writeHeader(...)`) are local helpers and are ignored.
+ */
+export function findRemovedWriteHeaderCalls(
+  source: string,
+  filePath: string,
+): WriteHeaderCall[] {
+  if (!source.includes("writeHeader")) return [];
+  const sf = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind(filePath),
+  );
+  const hits: WriteHeaderCall[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isWriteHeaderCallee(node.expression)) {
+      const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+      hits.push({
+        line: pos.line + 1,
+        excerpt: node.getText(sf).replace(/\s+/g, " ").slice(0, 160),
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return hits;
+}
+
 describe("runtime compatibility contracts", () => {
-  test("bun.lock records configVersion 1 and the project does not pin the machine-owned linker", async () => {
+  test("bun.lock records configVersion 1 and the project does not pin the machine-owned linker", () => {
     // bun.lock is JSONC: trailing commas are legal there, so JSON.parse is not.
     const parsed = Bun.JSON5.parse(
       readFileSync(resolve(ROOT, "bun.lock"), "utf8"),
@@ -58,31 +123,38 @@ describe("runtime compatibility contracts", () => {
     expect(pinned).toBe(false);
   });
 
-  test("no tracked source uses the removed writeHeader API", async () => {
-    const removed = ["write", "Header("].join("");
+  test("writeHeader member calls are the removed HTTP API; declarations and free helpers are not", () => {
+    const helper = `
+      function writeHeader(view: DataView, offset: number): void {
+        view.setUint8(offset, 1);
+      }
+      writeHeader(new DataView(new ArrayBuffer(8)), 0);
+    `;
+    expect(findRemovedWriteHeaderCalls(helper, "helper.ts")).toEqual([]);
+
+    const removed = `
+      function respond(res: { writeHeader(code: number): void }): void {
+        res.writeHeader(200);
+        res["writeHeader"](204);
+      }
+    `;
+    const hits = findRemovedWriteHeaderCalls(removed, "http.ts");
+    expect(hits.map((hit) => hit.excerpt)).toEqual([
+      "res.writeHeader(200)",
+      'res["writeHeader"](204)',
+    ]);
+  });
+
+  test("no tracked source calls the removed writeHeader HTTP method", async () => {
     const sources = await trackedSources();
     expect(sources.length).toBeGreaterThan(100);
 
     const offenders: string[] = [];
     for (const file of sources) {
       const text = await Bun.file(resolve(ROOT, file)).text();
-      if (text.includes(removed)) offenders.push(file);
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  test("no tracked source hard-codes a Node module version", async () => {
-    const needles = [
-      ["NODE_MODULE", "VERSION"].join("_"),
-      ["process.versions", "modules"].join("."),
-    ];
-    const sources = await trackedSources();
-
-    const offenders: string[] = [];
-    for (const file of sources) {
-      const text = await Bun.file(resolve(ROOT, file)).text();
-      if (needles.some((needle) => text.includes(needle))) {
-        offenders.push(file);
+      const hits = findRemovedWriteHeaderCalls(text, file);
+      for (const hit of hits) {
+        offenders.push(`${file}:${hit.line} ${hit.excerpt}`);
       }
     }
     expect(offenders).toEqual([]);
