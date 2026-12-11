@@ -13,6 +13,7 @@ import {
   normalizeWagerPeriod,
   parseGradedOutcomes,
   parseLedgerWindowDays,
+  selectionKeyFromDescription,
   parseTicketFields,
   postLedgerBatch,
   type LedgerWagerRow,
@@ -147,6 +148,7 @@ describe("buildStubCustomers (wagers-only tick)", () => {
     legCount: 1,
     isLive: 0,
     rotNum: null,
+    selectionKey: null,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -341,6 +343,34 @@ describe("period/line/price extraction", () => {
     expect(parlay?.period).toBe("MULTI");
     expect(parlay?.line).toBeNull();
     expect(parlay?.price).toBe(250);
+  });
+
+  test("selectionKeyFromDescription keys structured and compact shapes identically", () => {
+    expect(
+      selectionKeyFromDescription(
+        "M.G1\r\nBasketball - Utah Jazz vs Los Angeles Lakers / Game / Total Points / Collin Sexton Over 13.5 -107&#x0D;\n",
+      ),
+    ).toBe("total points/collin sexton over 13.5 -107");
+    expect(
+      selectionKeyFromDescription(
+        "S.Football #190 Mississippi St +6 -110 - For Game",
+      ),
+    ).toBe("mississippi st +6 -110 - for game");
+    expect(selectionKeyFromDescription("")).toBeNull();
+    expect(selectionKeyFromDescription(null)).toBeNull();
+    // Mapper carries the key through.
+    const w = mapStreamWager({
+      WagerNumber: 9400,
+      AgentID: "AG1",
+      CustomerID: "C1",
+      WagerType: "S",
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "Internet",
+      ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+    });
+    expect(w?.selectionKey).toBe("mississippi st +6 -110 - for game");
   });
 
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
