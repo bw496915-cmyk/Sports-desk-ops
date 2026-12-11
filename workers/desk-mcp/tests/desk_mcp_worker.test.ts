@@ -119,7 +119,7 @@ function freePort(): number {
     fetch: () => new Response("ok"),
   });
   const port = probe.port;
-  probe.stop(true);
+  void probe.stop(true);
   if (port === undefined)
     throw new Error("failed to reserve an ephemeral port");
   return port;

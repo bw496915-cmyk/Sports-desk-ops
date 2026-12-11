@@ -184,14 +184,13 @@ correctness = "warn"
 "typescript/return-await" = ["error", "error-handling-correctness-only"]
 
 # Untriaged recommended type-aware rules (canary `bun lint --type-aware`, 2026-12-11 probe):
-# 254 no-floating-promises across 108 files, 215 no-base-to-string, 74 restrict-template-expressions,
+# no-floating-promises ratcheted to error with a 98-file baseline; 215 no-base-to-string, 74 restrict-template-expressions,
 # 40 no-redundant-type-constituents, 10 require-array-sort-compare, 8 await-thenable,
 # 6 no-misused-spread, 6 no-implied-eval, 4 unbound-method, 1 no-unsafe-unary-minus.
 # Turning one on here (or fixing it) is the ratchet; the counts are the cleanup size.
 "@typescript-eslint/no-base-to-string" = "off"
-# Global is off: the current probe reports 254 no-floating-promises violations in 108 files.
-# New manual-pipeline code is enforced by the scoped override below; widen the ratchet file-by-file.
-"@typescript-eslint/no-floating-promises" = "off"
+# Global error; the baseline below exempts the 98 files that already violate it. Remove a file when fixed.
+"@typescript-eslint/no-floating-promises" = "error"
 "@typescript-eslint/restrict-template-expressions" = "off"
 "@typescript-eslint/no-redundant-type-constituents" = "off"
 "@typescript-eslint/require-array-sort-compare" = "off"
@@ -201,15 +200,112 @@ correctness = "warn"
 "@typescript-eslint/unbound-method" = "off"
 "@typescript-eslint/no-unsafe-unary-minus" = "off"
 
-# Ratchet: the only files currently held to no-floating-promises as an error.
+# Baseline: global error, with the 98 files that already violated the rule exempted.
+# Generated 2026-12-11 from canary 1.4.6; remove a file here when its violations are fixed.
 [[lint.overrides]]
 files = [
-  "scripts/fetch_manual_agent_pdf.ts",
-  "scripts/fetch_manual_agent_pdf.test.ts",
+  "docs/graph.js",
+  "dsh-plugin-security/client.js",
+  "scripts/dev_dashboard.ts",
+  "scripts/enrich_bets_from_figure_date.ts",
+  "scripts/probe/client_seams_probe.ts",
+  "scripts/verify_agent_graph_pipeline.ts",
+  "scripts/wagers_by_state_capture.test.ts",
+  "scripts/wagers_by_state_history.test.ts",
+  "tests/agent_search_endpoint.test.ts",
+  "tests/agent_tree_hierarchy.test.ts",
+  "tests/analysis_endpoints.test.ts",
+  "tests/bet_ticker_ip_tracker_bridge.test.ts",
+  "tests/binary_type.test.ts",
+  "tests/blob_formdata_cli.test.ts",
+  "tests/bun_141_runtime.test.ts",
+  "tests/bun_assets_build_latency.test.ts",
+  "tests/bun_deprecated_add.test.ts",
+  "tests/bun_install_cache_flags.test.ts",
+  "tests/bun_publish_recursive.test.ts",
+  "tests/bun_request_contract.test.ts",
+  "tests/bun_s3file_contract.test.ts",
+  "tests/bun_serve_routes.test.ts",
+  "tests/bun_webview_profile_export.test.ts",
+  "tests/bunx_download_flags.test.ts",
+  "tests/canonical_osc8_links.test.ts",
+  "tests/capture_proxy.test.ts",
+  "tests/combo_uniqueness.test.ts",
+  "tests/contests_endpoint.test.ts",
+  "tests/customer_api_endpoints.test.ts",
+  "tests/customer_wager_review.test.ts",
+  "tests/daemon_image_asset_route.test.ts",
+  "tests/dashboard_asset_routes.test.ts",
+  "tests/dashboard_flags.test.ts",
+  "tests/desk_risk_bridge.test.ts",
+  "tests/dev_dashboard_args.test.ts",
+  "tests/dev_dashboard_endpoints.test.ts",
+  "tests/dns_and_bridge3c_telemetry_endpoints.test.ts",
+  "tests/docs_server.test.ts",
+  "tests/downline_risk_route.test.ts",
+  "tests/execution_api.test.ts",
+  "tests/f402_session.test.ts",
+  "tests/fantasy402_manager_wire.test.ts",
+  "tests/fetch_localhost_tls.test.ts",
+  "tests/fetch_session_contract.test.ts",
+  "tests/fetch_timeout.test.ts",
+  "tests/fetch_unix_socket.test.ts",
+  "tests/forensic_diagnostic_modes.test.ts",
+  "tests/game_admin_board_endpoint.test.ts",
+  "tests/graph_data_plane.test.ts",
+  "tests/graph_summary_api.test.ts",
+  "tests/http_compression.test.ts",
+  "tests/inspect_ansi_diagnostics.test.ts",
+  "tests/kpis_bridge_field.test.ts",
+  "tests/live_bets_endpoint.test.ts",
+  "tests/live_bets_scoreboard_join.test.ts",
+  "tests/live_bets_summary.test.ts",
+  "tests/live_bets_typed_server.test.ts",
+  "tests/live_refresh_loop.test.ts",
+  "tests/live_ticker_route.test.ts",
+  "tests/live_wagers_endpoint.test.ts",
+  "tests/manager_fetch.test.ts",
+  "tests/pii_gate.test.ts",
+  "tests/polymarket_combo.test.ts",
+  "tests/polymarket_ingest.test.ts",
+  "tests/polymarket_profile.test.ts",
+  "tests/preflight_warm.test.ts",
+  "tests/preview_server.test.ts",
+  "tests/public_route_identifiers.test.ts",
+  "tests/r2_s3_client.test.ts",
+  "tests/requestinit_body_types.test.ts",
+  "tests/requestinit_stream.test.ts",
+  "tests/requestinit_url.test.ts",
+  "tests/route_guard_boundary.test.ts",
+  "tests/route_method_table.test.ts",
+  "tests/sendfile_threshold.test.ts",
+  "tests/serve_file.test.ts",
+  "tests/server_compression.test.ts",
+  "tests/server_cors.test.ts",
+  "tests/server_endpoint_smoke.test.ts",
+  "tests/server_error.test.ts",
+  "tests/server_headers.test.ts",
+  "tests/server_ingress.test.ts",
+  "tests/server_logo_metadata.test.ts",
+  "tests/server_port.test.ts",
+  "tests/server_request_shape.test.ts",
+  "tests/signals_api.test.ts",
+  "tests/slab_build_guard.test.ts",
+  "tests/sport_catalog_endpoint.test.ts",
+  "tests/sportsdesk_mcp_server.test.ts",
+  "tests/sportsdesk_mcp_server_soak.test.ts",
+  "tests/static_dir_probe.test.ts",
+  "tests/support/safe_server.ts",
+  "tests/telegram_bot.test.ts",
+  "tests/tracker_dashboard.test.ts",
+  "tests/webview_bridge_ws.test.ts",
+  "tests/webview_pii_rejection_audit.test.ts",
+  "tests/ws_limits.test.ts",
+  "tests/ws_server_binary_type.test.ts",
 ]
 
 [lint.overrides.rules]
-"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/no-floating-promises" = "off"
 
 [run]
 # Exit automatically when the parent process dies (macOS kqueue EVFILT_PROC/NOTE_EXIT)

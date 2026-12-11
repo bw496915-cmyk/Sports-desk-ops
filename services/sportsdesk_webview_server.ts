@@ -4592,7 +4592,7 @@ if (import.meta.main)
     console.log(` • Watch List API   : ${location}api/watchlist`);
     const shutdown = (): void => {
       stopBridgeCron();
-      server.stop(true);
+      void server.stop(true);
       process.exit(0);
     };
     process.on("SIGINT", shutdown);

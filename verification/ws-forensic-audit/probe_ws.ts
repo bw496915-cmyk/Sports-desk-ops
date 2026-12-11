@@ -162,5 +162,5 @@ try {
 
   console.log(JSON.stringify(results, null, 2));
 } finally {
-  server.stop(true);
+  await server.stop(true);
 }
