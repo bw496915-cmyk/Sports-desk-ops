@@ -158,6 +158,36 @@ describe("AgentSearchIndex", () => {
     expect(new Set(seen).size).toBe(7);
   });
 
+  test("generate fails closed with ERR_AGENT_INDEX_MISSING when the root does not exist", async () => {
+    const root = join(tmpdir(), `agent-index-absent-${Date.now()}`);
+    const err = await AgentSearchIndex.generate(root).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(err).toBeInstanceOf(AgentIndexError);
+    expect((err as AgentIndexError).errorCode).toBe("ERR_AGENT_INDEX_MISSING");
+  });
+
+  test("current reuses one build inside its window and drops a failed build", async () => {
+    const repo = join(import.meta.dir, "..");
+    const first = AgentSearchIndex.current(repo, 60_000);
+    expect(AgentSearchIndex.current(repo, 60_000)).toBe(first);
+    expect(AgentSearchIndex.current(repo, 0)).not.toBe(first);
+    expect((await first).totalEntries).toBeGreaterThan(0);
+
+    const absent = join(tmpdir(), `agent-index-absent-memo-${Date.now()}`);
+    const failed = AgentSearchIndex.current(absent, 60_000);
+    await failed.then(
+      () => null,
+      () => null,
+    );
+    expect(AgentSearchIndex.current(absent, 60_000)).not.toBe(failed);
+    await AgentSearchIndex.current(absent, 60_000).then(
+      () => null,
+      () => null,
+    );
+  });
+
   test("load fails closed on missing or corrupt docs/agent-index.json", () => {
     const dir = join(tmpdir(), `agent-index-test-${Date.now()}`);
     mkdirSync(join(dir, "docs"), { recursive: true });
