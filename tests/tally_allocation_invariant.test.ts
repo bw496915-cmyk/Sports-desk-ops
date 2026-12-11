@@ -17,6 +17,7 @@ const BOARD_TIER0_SOURCES = [
   "src/lib/board_snapshot.ts",
   "src/lib/board_delta.ts",
   "src/lib/board_soa_sidecar.ts",
+  "lib/board_delta_frame.ts",
 ] as const;
 
 const SOURCES = [

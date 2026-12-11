@@ -13,6 +13,7 @@ export const DASHBOARD_WS_TOPICS = [
   "tiers-updated",
   "proxy-conduits",
   "terminal-logs",
+  "board-deltas",
 ] as const;
 
 export type DashboardWsTopic = (typeof DASHBOARD_WS_TOPICS)[number];
