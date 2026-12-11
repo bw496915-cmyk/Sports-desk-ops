@@ -13656,6 +13656,7 @@
         "--parallel",
         "bun",
         "colocated",
+        "design",
         "lib",
         "parallel",
         "pretest",
@@ -13671,7 +13672,7 @@
       "kind": "script",
       "name": "test:colocated",
       "path": "package.json",
-      "summary": "PRETEST_SKIP=1 bun test --parallel lib/ scripts/ workers/"
+      "summary": "PRETEST_SKIP=1 bun test --parallel lib/ scripts/ workers/ design/"
     },
     {
       "id": "script:test:db",
