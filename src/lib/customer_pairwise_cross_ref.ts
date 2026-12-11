@@ -1085,6 +1085,10 @@ export function evaluateColumnarPairwiseCrossRef(
     const runEndB = cursorB;
 
     // Pass 1 (A -> B): bind each B wager at most once to its closest preceding qualifying A leader.
+    // Runs are time-sorted, so scan backwards from hiA (last A at-or-before tB; monotonic across
+    // ascending B): the first qualifying A is the closest overall and the first line-sig match is
+    // the closest match — the forward scan's winners — so a match ends the search.
+    let hiA = runStartA - 1;
     for (let offsetB = runStartB; offsetB < runEndB; offsetB++) {
       const rowB = indicesB[offsetB]!;
       const tB = readEpochMs64Stride2(
@@ -1096,6 +1100,16 @@ export function evaluateColumnarPairwiseCrossRef(
         store.packedComboKey15Col[rowB]!,
       );
 
+      while (hiA + 1 < runEndA) {
+        const nextRowA = indicesA[hiA + 1]!;
+        const nextTA = readEpochMs64Stride2(
+          store.placedAtEpochMs32WordsCol,
+          nextRowA << 1,
+        );
+        if (nextTA > tB) break;
+        hiA++;
+      }
+
       let bestOffsetA = -1;
       let bestLagMsU32 = U32_MAX;
       let bestLineSigMatch = false;
@@ -1104,14 +1118,8 @@ export function evaluateColumnarPairwiseCrossRef(
       let bestSurgeSuppressed = false;
       let bestKey15A = 0;
 
-      for (let offsetA = runStartA; offsetA < runEndA; offsetA++) {
+      for (let offsetA = hiA; offsetA >= runStartA; offsetA--) {
         const rowA = indicesA[offsetA]!;
-        const tA = readEpochMs64Stride2(
-          store.placedAtEpochMs32WordsCol,
-          rowA << 1,
-        );
-        if (tA > tB) break;
-
         if (store.sideCodeU8Col[rowA]! !== sideB) continue;
         const key15A = store.packedComboKey15Col[rowA]!;
         const unpackedA = unpackSubSportComboKey15(key15A);
@@ -1122,13 +1130,13 @@ export function evaluateColumnarPairwiseCrossRef(
           continue;
         }
 
+        const tA = readEpochMs64Stride2(
+          store.placedAtEpochMs32WordsCol,
+          rowA << 1,
+        );
         const lagMsU32 = clampLagMsU32(tB - tA);
         const info = inspectPairMarketAndLine(rowA, rowB, lagMsU32);
-        const isBetter =
-          bestOffsetA === -1 ||
-          (info.lineSigMatch && !bestLineSigMatch) ||
-          (info.lineSigMatch === bestLineSigMatch && lagMsU32 <= bestLagMsU32);
-        if (isBetter) {
+        if (bestOffsetA === -1 || info.lineSigMatch) {
           bestOffsetA = offsetA;
           bestLagMsU32 = lagMsU32;
           bestLineSigMatch = info.lineSigMatch;
@@ -1136,6 +1144,7 @@ export function evaluateColumnarPairwiseCrossRef(
           bestRegimeMask2 = info.regimeMask2;
           bestSurgeSuppressed = info.broadcastSurgeSuppressed;
           bestKey15A = info.key15A;
+          if (info.lineSigMatch) break;
         }
       }
 
@@ -1191,6 +1200,9 @@ export function evaluateColumnarPairwiseCrossRef(
 
     // Pass 2 (B -> A): bind each unmatched A wager at most once to its closest strictly preceding
     // qualifying B leader when no same-side A wager on that market preceded the earliest B wager.
+    // Best-B scan mirrors Pass 1: backwards from hiB (last B strictly before tA; monotonic across
+    // ascending A), first qualifying B is closest, first line-sig match is optimal.
+    let hiB = runStartB - 1;
     for (let offsetA = runStartA; offsetA < runEndA; offsetA++) {
       if (matchedA[offsetA] === 1) continue;
       const rowA = indicesA[offsetA]!;
@@ -1253,13 +1265,18 @@ export function evaluateColumnarPairwiseCrossRef(
       let bestRegimeMask2: RegimeMask2 = REGIME_PREGAME;
       let bestSurgeSuppressed = false;
 
-      for (let offsetB = runStartB; offsetB < runEndB; offsetB++) {
-        const rowB = indicesB[offsetB]!;
-        const tB = readEpochMs64Stride2(
+      while (hiB + 1 < runEndB) {
+        const nextRowB = indicesB[hiB + 1]!;
+        const nextTB = readEpochMs64Stride2(
           store.placedAtEpochMs32WordsCol,
-          rowB << 1,
+          nextRowB << 1,
         );
-        if (tB >= tA) break;
+        if (nextTB >= tA) break;
+        hiB++;
+      }
+
+      for (let offsetB = hiB; offsetB >= runStartB; offsetB--) {
+        const rowB = indicesB[offsetB]!;
         if (store.sideCodeU8Col[rowB]! !== sideA) continue;
         const unpackedB = unpackSubSportComboKey15(
           store.packedComboKey15Col[rowB]!,
@@ -1271,19 +1288,20 @@ export function evaluateColumnarPairwiseCrossRef(
           continue;
         }
 
+        const tB = readEpochMs64Stride2(
+          store.placedAtEpochMs32WordsCol,
+          rowB << 1,
+        );
         const lagMsU32 = clampLagMsU32(tA - tB);
         const info = inspectPairMarketAndLine(rowA, rowB, lagMsU32);
-        const isBetter =
-          bestOffsetB === -1 ||
-          (info.lineSigMatch && !bestLineSigMatch) ||
-          (info.lineSigMatch === bestLineSigMatch && lagMsU32 <= bestLagMsU32);
-        if (isBetter) {
+        if (bestOffsetB === -1 || info.lineSigMatch) {
           bestOffsetB = offsetB;
           bestLagMsU32 = lagMsU32;
           bestLineSigMatch = info.lineSigMatch;
           bestRegime = info.regime;
           bestRegimeMask2 = info.regimeMask2;
           bestSurgeSuppressed = info.broadcastSurgeSuppressed;
+          if (info.lineSigMatch) break;
         }
       }
 
