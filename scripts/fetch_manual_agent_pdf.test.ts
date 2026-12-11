@@ -4,6 +4,7 @@ import {
   adaptR2S3Client,
   createHmacManifestSigner,
   fetchVerifiedManualPdf,
+  manifestGenerationKey,
   manifestSignerFromEnv,
   MANUAL_URL,
   MANIFEST_KEY,
@@ -595,6 +596,60 @@ describe("fetch_manual_agent_pdf", () => {
     expect(await signer.verify?.(goodPayload, "bad")).toBe(false);
   });
 
+  test("signed manifests fail closed when the verifier has no signer", async () => {
+    const pdf = buildValidPdfBytes("unsigned-verify");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const signer = createHmacManifestSigner(
+      "0123456789abcdef0123456789abcdef",
+      "test-key",
+    );
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+    await publishManualArtifactToR2(r2, artifact, {
+      writeId: "abcdefabcdefabcdefabcdefabcdefab",
+      signer,
+      sleep: noopSleep,
+    });
+
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    await expectCode(
+      runManualPdfCli(["--verify"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        writeStdout: () => {},
+      }),
+      "MANIFEST_READBACK_INVALID",
+    );
+
+    const lines: string[] = [];
+    await runManualPdfCli(["--verify"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      publishOptions: { signer },
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(JSON.parse(lines[0] ?? "{}").ok).toBe(true);
+  });
+
+  test("generation keys remain injective for signer key IDs", () => {
+    const hash = "a".repeat(64);
+    expect(manifestGenerationKey(hash, "a/b")).not.toBe(
+      manifestGenerationKey(hash, "a-b"),
+    );
+    expect(manifestGenerationKey(hash, "a/b")).toContain("a%2Fb");
+  });
+
   test("signing key rotation creates a new generation without overwriting the old one", async () => {
     const pdf = buildValidPdfBytes("rotation");
     const hash = sha256Hex(pdf);
@@ -643,6 +698,33 @@ describe("fetch_manual_agent_pdf", () => {
     expect(fake.objects.has(first.generationKey)).toBe(true);
     expect(fake.objects.has(second.generationKey)).toBe(true);
     expect(fake.objects.size).toBe(4);
+
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const lines: string[] = [];
+    await runManualPdfCli(["--verify"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      publishOptions: { signer: signerB },
+      writeStdout: (line) => lines.push(line),
+    });
+    expect(JSON.parse(lines[0] ?? "{}").remote.lineageMatches).toBe(true);
+
+    // Missing predecessor must fail the chain even when current objects are valid
+    fake.objects.delete(first.generationKey);
+    await expectCode(
+      runManualPdfCli(["--verify"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        publishOptions: { signer: signerB },
+        writeStdout: () => {},
+      }),
+      "MANIFEST_READBACK_INVALID",
+    );
   });
 
   test("--verify --public reads chunk, generation, and manifest from public base", async () => {
@@ -686,6 +768,7 @@ describe("fetch_manual_agent_pdf", () => {
     expect(parsed.public.chunkMatches).toBe(true);
     expect(parsed.public.generationMatches).toBe(true);
     expect(parsed.public.manifestMatches).toBe(true);
+    expect(parsed.public.lineageMatches).toBe(true);
     expect(parsed.writes).toBe(0);
   });
 

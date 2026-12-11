@@ -4585,18 +4585,29 @@ if (import.meta.main)
     });
     const stopBridgeCron = startBridgeSchedules();
     const location = server.url ? server.url.toString() : "unix domain socket";
-    console.log(`[SportsDesk Webview Server] Active on ${location}`);
-    console.log(` • Master Dashboard : ${location}`);
-    console.log(` • Mini App (TMA)   : ${location}miniapp`);
-    console.log(` • Health Probe     : ${location}health`);
-    console.log(` • Watch List API   : ${location}api/watchlist`);
-    const shutdown = (): void => {
+    console.log(
+      formatOpsLogLine(
+        "INFO",
+        "webview",
+        `active url=${location} miniapp=${location}miniapp health=${location}health`,
+      ),
+    );
+    const shutdown = async (): Promise<void> => {
       stopBridgeCron();
-      void server.stop(true);
+      await server.stop(true);
       process.exit(0);
     };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    const onSignal = (): void => {
+      void shutdown().catch((error: unknown) => {
+        console.error(
+          "[SportsDesk Webview Server] shutdown failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+        process.exit(1);
+      });
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
   });
 
 /**

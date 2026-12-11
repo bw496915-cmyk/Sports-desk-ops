@@ -96,8 +96,8 @@ scanner = "./scripts/bun_security_scanner.ts"
 # binary and exits 2 without one; CI's required lint-native job supplies the canary runtime.
 # Keep this block aligned with .oxlintrc.json (auto-discovered by the native linter).
 #
-# `typeAware` stays off deliberately: the full type-aware pass currently reports 605
-# warnings (166 no-floating-promises), and `bun check` has 11 unrelated errors.
+# `no-floating-promises` is global error with a 98-file legacy baseline below.
+# `no-misused-spread` is global error with no baseline. Other type-aware rules stay off.
 [lint]
 ignorePatterns = [
   "**/node_modules/**",

@@ -110,6 +110,32 @@ describe("verify_lint_surface preflight helpers", () => {
     }
   });
 
+  test("no-floating-promises baseline paths are unique, sorted, and existing", async () => {
+    const bunfig = Bun.TOML.parse(
+      await Bun.file(resolve(ROOT, "bunfig.toml")).text(),
+    ) as {
+      lint?: {
+        overrides?: Array<{
+          files?: string[];
+          rules?: Record<string, unknown>;
+        }>;
+      };
+    };
+    const baseline = (bunfig.lint?.overrides ?? []).find(
+      (entry) =>
+        entry.rules?.["@typescript-eslint/no-floating-promises"] === "off",
+    );
+    expect(baseline).toBeDefined();
+    const files = baseline?.files ?? [];
+    expect(files.length).toBeGreaterThan(0);
+    expect(new Set(files).size).toBe(files.length);
+    expect(files).toEqual([...files].sort());
+    for (const path of files) {
+      expect(existsSync(resolve(ROOT, path)), path).toBe(true);
+    }
+    expect(files).not.toContain("scripts/fetch_manual_agent_pdf.ts");
+  });
+
   test("parseRuleCatalog accepts metadata objects and strings and fails closed on malformed JSON", () => {
     expect(
       parseRuleCatalog('["eqeqeq", {"name":"no-console"}, {"rule":"eqeqeq"}]'),
