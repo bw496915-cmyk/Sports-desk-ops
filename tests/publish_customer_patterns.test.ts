@@ -8,6 +8,7 @@ import {
   buildGraphEdgesFromSources,
   buildGraphSyncChunks,
   clampIpSubnet,
+  pruneStaleGraphArtifacts,
   syncCustomerPatternsToGraph,
   type CustomerPatternsSnapshot,
 } from "../scripts/publish_customer_patterns.ts";
@@ -376,6 +377,63 @@ describe("graph edge export (--sync-graph)", () => {
     expect(result.chunks).toBeGreaterThan(0);
     expect(result.failures.length).toBe(result.chunks);
     expect(result.failures[0]?.error).toContain("unparseable response");
+  });
+
+  test("pruneStaleGraphArtifacts deletes only keys outside the current chunk set", async () => {
+    const deleted: string[] = [];
+    const client = {
+      async list() {
+        return {
+          objects: [
+            { key: "search-graph/customer-patterns/agent-AG1-0.json" },
+            { key: "search-graph/customer-patterns/1760000000000-3.json" },
+            { key: "search-graph/customer-patterns/ring-R1-1.json" },
+            { key: "search-graph/other/keep-me.json" },
+          ],
+          truncated: false,
+        };
+      },
+      async delete(key: string) {
+        deleted.push(key);
+      },
+    };
+    const keep = new Set(["search-graph/customer-patterns/agent-AG1-0.json"]);
+    const result = await pruneStaleGraphArtifacts(client, keep);
+    expect(result.listed).toBe(4);
+    expect(result.deleted).toBe(3);
+    expect(deleted).toEqual([
+      "search-graph/customer-patterns/1760000000000-3.json",
+      "search-graph/customer-patterns/ring-R1-1.json",
+      "search-graph/other/keep-me.json",
+    ]);
+    expect(result.failures).toEqual([]);
+
+    // Dry-run lists but deletes nothing.
+    deleted.length = 0;
+    const dry = await pruneStaleGraphArtifacts(client, keep, { dryRun: true });
+    expect(dry.deleted).toBe(0);
+    expect(dry.stale).toHaveLength(3);
+    expect(deleted).toEqual([]);
+  });
+
+  test("pruneStaleGraphArtifacts refuses to delete from a truncated listing", async () => {
+    let deleteCalls = 0;
+    const client = {
+      async list() {
+        // Bun S3 shape (contents/isTruncated) exercised here.
+        return {
+          contents: [{ key: "search-graph/customer-patterns/stale-0.json" }],
+          isTruncated: true,
+        };
+      },
+      async delete() {
+        deleteCalls += 1;
+      },
+    };
+    const result = await pruneStaleGraphArtifacts(client, new Set());
+    expect(result.truncated).toBe(true);
+    expect(result.deleted).toBe(0);
+    expect(deleteCalls).toBe(0);
   });
 
   test("sync is fail-soft: per-chunk failures are collected, never thrown", async () => {

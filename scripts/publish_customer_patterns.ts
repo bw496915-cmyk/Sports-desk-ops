@@ -861,6 +861,7 @@ export async function syncCustomerPatternsToGraph(
 ): Promise<{
   readonly edges: number;
   readonly chunks: number;
+  readonly chunkKeys: readonly string[];
   readonly failures: readonly {
     readonly batch: number;
     readonly error: string;
@@ -949,7 +950,79 @@ export async function syncCustomerPatternsToGraph(
       });
     }
   }
-  return { edges: edges.length, chunks: chunks.length, failures };
+  return {
+    edges: edges.length,
+    chunks: chunks.length,
+    chunkKeys: chunks.map((c) => c.r2Key),
+    failures,
+  };
+}
+
+export interface GraphArtifactClientLike {
+  list(input: { readonly prefix?: string; readonly limit?: number }): Promise<{
+    /** Bun S3Client shape. */
+    readonly contents?: readonly { readonly key: string }[] | null;
+    /** Generic shape used by test fakes. */
+    readonly objects?: readonly { readonly key: string }[] | null;
+    readonly truncated?: boolean;
+    readonly isTruncated?: boolean;
+  }>;
+  delete(key: string): Promise<void>;
+}
+
+/**
+ * Delete stale search-graph/customer-patterns/ artifacts not in the current
+ * chunk set. The graph DO has no artifact-delete tool, so its object rows
+ * for deleted payloads remain as tombstones (edges are keyed independently
+ * by (src, rel, dst) and are unaffected). Fail-soft per key.
+ */
+export async function pruneStaleGraphArtifacts(
+  client: GraphArtifactClientLike,
+  keepKeys: ReadonlySet<string>,
+  opts: { readonly dryRun?: boolean } = {},
+): Promise<{
+  readonly listed: number;
+  readonly stale: readonly string[];
+  readonly deleted: number;
+  readonly failures: readonly {
+    readonly key: string;
+    readonly error: string;
+  }[];
+  readonly truncated: boolean;
+}> {
+  const listedResult = await client.list({
+    prefix: SEARCH_GRAPH_KEY_PREFIX,
+    limit: 1000,
+  });
+  const objects = listedResult.contents ?? listedResult.objects ?? [];
+  const truncated = Boolean(listedResult.truncated || listedResult.isTruncated);
+  const stale = objects
+    .map((o) => o.key)
+    .filter((key) => !keepKeys.has(key))
+    .sort();
+  if (truncated || opts.dryRun === true) {
+    return {
+      listed: objects.length,
+      stale,
+      deleted: 0,
+      failures: [],
+      truncated,
+    };
+  }
+  const failures: { key: string; error: string }[] = [];
+  let deleted = 0;
+  for (const key of stale) {
+    try {
+      await client.delete(key);
+      deleted += 1;
+    } catch (err) {
+      failures.push({
+        key,
+        error: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+      });
+    }
+  }
+  return { listed: objects.length, stale, deleted, failures, truncated };
 }
 
 export async function publishCustomerPatterns(opts: {
@@ -1053,6 +1126,24 @@ async function main(): Promise<void> {
               )
             : buildCustomerPatternEdges(result.snapshot);
         const chunks = buildGraphSyncChunks(result.snapshot, edges);
+        let stalePreview: unknown = null;
+        try {
+          const pruneClient = await R2S3Client.fromEnvOrSecrets();
+          if (pruneClient !== null) {
+            const preview = await pruneStaleGraphArtifacts(
+              pruneClient,
+              new Set(chunks.map((c) => c.r2Key)),
+              { dryRun: true },
+            );
+            stalePreview = {
+              listed: preview.listed,
+              staleCount: preview.stale.length,
+              truncated: preview.truncated,
+            };
+          }
+        } catch {
+          stalePreview = null;
+        }
         graphSync = {
           mode: "dry-run",
           edges: edges.length,
@@ -1060,6 +1151,7 @@ async function main(): Promise<void> {
           maxEdgesPerChunk: Math.max(0, ...chunks.map((c) => c.edges.length)),
           profilesFromR2: graphSources?.profiles.length ?? null,
           sourcesWarning: graphSourcesWarning,
+          staleArtifactsPreview: stalePreview,
         };
       } else {
         try {
@@ -1078,7 +1170,40 @@ async function main(): Promise<void> {
                 }
               : {}),
           });
-          graphSync = synced;
+          const { chunkKeys, ...syncedCounts } = synced;
+          graphSync = syncedCounts;
+          if (synced.failures.length === 0) {
+            // Prune stale artifacts only after a fully successful sync.
+            try {
+              const pruneClient = await R2S3Client.fromEnvOrSecrets();
+              if (pruneClient !== null) {
+                const pruneResult = await pruneStaleGraphArtifacts(
+                  pruneClient,
+                  new Set(chunkKeys),
+                );
+                graphSync = { ...syncedCounts, prune: pruneResult };
+                if (pruneResult.failures.length > 0) {
+                  console.error(
+                    JSON.stringify({
+                      event: "customer_patterns_graph_prune_warning",
+                      failures: pruneResult.failures.length,
+                      first: pruneResult.failures[0] ?? null,
+                    }),
+                  );
+                }
+              }
+            } catch (err) {
+              console.error(
+                JSON.stringify({
+                  event: "customer_patterns_graph_prune_warning",
+                  error: String(err instanceof Error ? err.message : err).slice(
+                    0,
+                    300,
+                  ),
+                }),
+              );
+            }
+          }
           if (synced.failures.length > 0) {
             console.error(
               JSON.stringify({
