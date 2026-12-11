@@ -1,0 +1,177 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+  buildLedgerCustomers,
+  dedupeLedgerWagers,
+  mapPendingWagerRow,
+  mapStreamWager,
+  type LedgerWagerRow,
+} from "../scripts/publish_book_ledger.ts";
+import type { CustomerPatternsSnapshot } from "../scripts/publish_customer_patterns.ts";
+
+const GENERATED_AT = "2026-12-11T17:00:00.000Z";
+
+function patternRow(
+  overrides: Partial<CustomerPatternsSnapshot["rows"][number]> = {},
+): CustomerPatternsSnapshot["rows"][number] {
+  return {
+    customerId: "C1",
+    agentId: "AG1",
+    masterAgentId: "M1",
+    venues: ["FANTASY_402"],
+    styles: ["sharp"],
+    sharpAxisScore: 80,
+    volumeAxisScore: 20,
+    clvBps: 120,
+    betCount: 50,
+    handleUsd: 10000,
+    netUsd: 900,
+    holdPct: 9,
+    liveSharePct: 40,
+    topSports: ["NBA"],
+    topSubSports: ["NBA_REG"],
+    topMarkets: ["SPREAD"],
+    ipSubnets: ["104.28.14.0/24"],
+    ringClusterId: "ring-M1",
+    delaySec: 3,
+    lastBetAt: "2026-12-11T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("ledger wager mapping", () => {
+  test("stream wager: wire cents become USD, Login fields never copied", () => {
+    const mapped = mapStreamWager({
+      WagerNumber: 772349325,
+      AgentID: "LAKEVIEW",
+      CustomerID: "LV20      ",
+      Login: "should-never-appear",
+      AgentLogin: "agent-secret",
+      WagerType: "M",
+      AmountWagered: 11471,
+      ToWinAmount: 9576,
+      InsertDateTime: "2026-12-11 12:29:50.597",
+      TicketWriter: "GSLIVE",
+      ShortDesc:
+        "M.G325\nBasketball - Rice W vs Houston W / 1st Half / Total / Under 53.5 -120",
+    });
+    expect(mapped).not.toBeNull();
+    expect(mapped!.wagerId).toBe("772349325");
+    expect(mapped!.customerId).toBe("LV20");
+    expect(mapped!.agentId).toBe("LAKEVIEW");
+    expect(mapped!.stakeUsd).toBe(114.71);
+    expect(mapped!.toWinUsd).toBe(95.76);
+    expect(mapped!.sport).toBe("Basketball");
+    expect(mapped!.subSport).toBe("1st Half");
+    expect(mapped!.market).toBe("Total");
+    expect(mapped!.placedAt).toBe("2026-12-11T12:29:50.597");
+    const json = JSON.stringify(mapped);
+    expect(json).not.toContain("should-never-appear");
+    expect(json).not.toContain("agent-secret");
+    expect(Object.keys(mapped!)).not.toContain("Login");
+    expect(Object.keys(mapped!)).not.toContain("AgentLogin");
+  });
+
+  test("pending wager mapping and live-precedence dedupe by wager id", () => {
+    const pending = mapPendingWagerRow({
+      ticketNumber: "T9",
+      wagerNumber: "W9",
+      customerID: "C9",
+      sport: "Soccer",
+      wagerType: "TOTAL",
+      description: "Soccer - Peru vs Chile / Match / Total / Over 2.5",
+      wagered: 7500,
+      toWin: 7000,
+      acceptedAt: "2026-12-11 08:00:00.000",
+    });
+    expect(pending).not.toBeNull();
+    expect(pending!.source).toBe("pending");
+    expect(pending!.stakeUsd).toBe(75);
+    expect(pending!.toWinUsd).toBe(70);
+
+    const liveDup: LedgerWagerRow = {
+      ...pending!,
+      source: "live",
+      stakeUsd: 999,
+    };
+    const deduped = dedupeLedgerWagers([liveDup], [pending!]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]?.source).toBe("live");
+    expect(deduped[0]?.stakeUsd).toBe(999);
+  });
+});
+
+describe("buildLedgerCustomers", () => {
+  test("roster union: pattern enrichment wins, tree master resolves, SYNTH excluded, subnets clamped", () => {
+    const snapshot: CustomerPatternsSnapshot = {
+      schemaVersion: 1,
+      generatedAt: GENERATED_AT,
+      windowDays: 30,
+      rowCount: 2,
+      rows: [
+        patternRow(),
+        patternRow({
+          customerId: "PATONLY1",
+          agentId: "AGP",
+          masterAgentId: null,
+          ringClusterId: null,
+          ipSubnets: [],
+        }),
+      ],
+    };
+    const { customers, subnets } = buildLedgerCustomers({
+      roster: [
+        { customerId: "C1", agentId: "AG1" },
+        { customerId: "ROSTERONLY", agentId: "AGX" },
+        { customerId: "SYNTH_1", agentId: "AGX" },
+      ],
+      snapshot,
+      treeNodes: {
+        AG1: { p: "MID1", t: "A" },
+        MID1: { p: "TOPMASTER", t: "M" },
+        TOPMASTER: { p: null, t: "M" },
+        AGX: { p: "TOPMASTER", t: "A" },
+        AGP: { p: "TOPMASTER", t: "A" },
+      },
+    });
+    const byId = new Map(customers.map((c) => [c.customerId, c]));
+    expect(byId.has("SYNTH_1")).toBe(false);
+    expect(customers).toHaveLength(3);
+
+    const c1 = byId.get("C1")!;
+    expect(c1.masterAgentId).toBe("TOPMASTER");
+    expect(c1.clvBps).toBe(120);
+    expect(c1.ringClusterId).toBe("ring-M1");
+    expect(c1.styles).toEqual(["sharp"]);
+
+    const rosterOnly = byId.get("ROSTERONLY")!;
+    expect(rosterOnly.agentId).toBe("AGX");
+    expect(rosterOnly.masterAgentId).toBe("TOPMASTER");
+    expect(rosterOnly.clvBps).toBeNull();
+    expect(rosterOnly.venues).toEqual(["FANTASY_402"]);
+
+    const patOnly = byId.get("PATONLY1")!;
+    expect(patOnly.masterAgentId).toBe("TOPMASTER");
+
+    expect(subnets).toEqual([{ customerId: "C1", subnet: "104.28.14.0/24" }]);
+  });
+
+  test("duplicate roster entries collapse by upper-cased id", () => {
+    const snapshot: CustomerPatternsSnapshot = {
+      schemaVersion: 1,
+      generatedAt: GENERATED_AT,
+      windowDays: 30,
+      rowCount: 0,
+      rows: [],
+    };
+    const { customers } = buildLedgerCustomers({
+      roster: [
+        { customerId: "dup1", agentId: "A1" },
+        { customerId: "DUP1", agentId: "A1" },
+      ],
+      snapshot,
+      treeNodes: null,
+    });
+    expect(customers).toHaveLength(1);
+  });
+});
