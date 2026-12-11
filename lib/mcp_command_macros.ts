@@ -160,7 +160,7 @@ const SEARCH_AND_INSPECT_SURFACE_INPUT = z.strictObject({
     .string()
     .min(1)
     .max(200)
-    .describe("Search terms for docs/agent-index.json discovery."),
+    .describe("Search terms for agent-index discovery."),
 });
 
 const CUSTOMER_INVESTIGATION_PACK_INPUT = z.strictObject({

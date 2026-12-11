@@ -373,7 +373,7 @@ Fantasy402 manager API are not on this server.
 - `sportsdesk_markets` — staged combo, bridge, and backtest reports
 - `sportsdesk_ticker`, `sportsdesk_links`, `sportsdesk_endpoints`,
   `sportsdesk_weblogs`, `sportsdesk_console_depth`, `sportsdesk_terminal_profile`,
-  `sportsdesk_search` (ranked, paginated search over `docs/agent-index.json`:
+  `sportsdesk_search` (ranked, paginated search over the generated agent index:
   skills, runbooks, docs, scripts, `./bin/dx` commands, and MCP tools)
 
 Opening the repo loads [`.cursor/mcp.json`](.cursor/mcp.json): `type` `stdio`,

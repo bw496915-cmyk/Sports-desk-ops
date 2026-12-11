@@ -3,7 +3,7 @@
  * @file scripts/mcp_desk_server.ts
  * @description stdio MCP server for the read-only desk tools an agent should
  * call instead of scraping `./bin/dx` stdout, including `sportsdesk_search`
- * (`docs/agent-index.json`) and sandboxed `@cloudflare/codemode`-pattern
+ * (the agent discovery index, generated on demand) and sandboxed `@cloudflare/codemode`-pattern
  * read-only command macros (`sportsdesk_macro`).
  *
  * Launch (Cursor expands the prefix; do not use `bun run`, which resolves
@@ -92,7 +92,7 @@ export const DSH_DESK_TOOL_NAMES = [
 
 /**
  * All read-only desk tools exposed on the wire (`DSH_DESK_TOOL_NAMES` plus the
- * native `sportsdesk_search` tool backed by `docs/agent-index.json` and the
+ * native `sportsdesk_search` tool backed by the generated agent index and the
  * sandboxed `sportsdesk_macro` codemode command-macro runner).
  * `loadDeskToolDefinitions` also returns tools that execute gates or read the
  * customer book; those stay in DESK_MCP_CLOSED_TOOLS.
@@ -213,7 +213,7 @@ const SPORTSDESK_MACRO_INPUT_SHAPE = {
 
 const SPORTSDESK_SEARCH_SCHEMA_DESCRIPTOR: CodemodeToolSchemaDescriptor = {
   description:
-    "Ranked, paginated, read-only search over docs/agent-index.json (skills, runbooks, docs, scripts, dx commands, and MCP tools).",
+    "Ranked, paginated, read-only search over the agent discovery index (skills, runbooks, docs, scripts, dx commands, and MCP tools).",
   parameters: {
     properties: {
       kinds: {
@@ -335,8 +335,8 @@ export function runDeskSearchTool(
       fallbackErrorCode: "ERR_DESK_SEARCH_FAILED",
       timeoutMs,
       strictInput: true,
-      handler: (validated) => {
-        const { document } = AgentSearchIndex.load(repoPath);
+      handler: async (validated) => {
+        const document = await AgentSearchIndex.current(repoPath);
         return AgentSearchIndex.search(document, validated);
       },
     },
@@ -356,7 +356,7 @@ function buildDeskMacroContext(
   };
   const searchValidator = z.strictObject(SPORTSDESK_SEARCH_INPUT_SHAPE);
   const bindings: Record<string, CodemodeToolBinding> = {
-    sportsdesk_search: (rawArgs) => {
+    sportsdesk_search: async (rawArgs) => {
       const parsed = searchValidator.safeParse(rawArgs);
       if (!parsed.success) {
         throw new McpCommandMacroError(
@@ -364,7 +364,7 @@ function buildDeskMacroContext(
           `Invalid arguments for 'sportsdesk_search': ${parsed.error.message}`,
         );
       }
-      const { document } = AgentSearchIndex.load(repoPath);
+      const document = await AgentSearchIndex.current(repoPath);
       return AgentSearchIndex.search(document, parsed.data);
     },
   };
@@ -485,7 +485,7 @@ export function createDeskMcpServer(
     {
       title: "sportsdesk_search",
       description:
-        "Ranked, paginated, read-only search over the checked-in agent discovery index (docs/agent-index.json): skills, runbooks, docs, package.json scripts, ./bin/dx commands, and MCP tools. Fails closed when the index is missing.",
+        "Ranked, paginated, read-only search over the agent discovery index, generated from the tracked tree: skills, runbooks, docs, package.json scripts, ./bin/dx commands, and MCP tools. Fails closed when the index cannot be built.",
       inputSchema: SPORTSDESK_SEARCH_INPUT_SHAPE,
       outputSchema: SPORTSDESK_SEARCH_OUTPUT_SHAPE,
       annotations: {

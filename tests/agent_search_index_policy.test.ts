@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -8,7 +8,6 @@ import {
   AgentSearchIndex,
 } from "../lib/agent_search_index.ts";
 import { AgentText } from "../lib/agent_text.ts";
-import { findForeignHomePaths, findHomePaths } from "../lib/home_paths.ts";
 import { SPORTSDESK_MCP_TOOL_NAMES } from "../lib/sportsdesk_mcp_server.ts";
 import { MCP_TOOL_NAMES as BUN_DOCS_MCP_TOOL_NAMES } from "../scripts/bun_docs_mcp.ts";
 import {
@@ -22,23 +21,22 @@ const REPO_SCAN_TIMEOUT_MS = 30_000;
 
 describe("agent search index policy", () => {
   test(
-    "docs/agent-index.json exists and is byte-for-byte fresh against tracked files and MCP servers",
+    "the agent index generates and validates from the tree, and its cache path is never tracked",
     async () => {
-      const indexAbsPath = resolve(REPO_ROOT, AGENT_INDEX_RELATIVE_PATH);
-      expect(existsSync(indexAbsPath)).toBe(true);
-
-      const committed = readFileSync(indexAbsPath, "utf8");
-      const mcpTools = await AgentSearchIndex.collectMcpTools(REPO_ROOT);
-      const generated = AgentSearchIndex.build({ root: REPO_ROOT, mcpTools });
-      expect(AgentSearchIndex.isFresh(committed, generated)).toBe(true);
+      const document = await AgentSearchIndex.current(REPO_ROOT);
+      expect(document.totalEntries).toBe(document.entries.length);
+      expect(document.totalEntries).toBeGreaterThan(0);
+      expect(AgentSearchIndex.listTrackedFiles(REPO_ROOT)).not.toContain(
+        AGENT_INDEX_RELATIVE_PATH,
+      );
     },
     REPO_SCAN_TIMEOUT_MS,
   );
 
   test(
-    "every tracked skill, runbook, MCP tool, package script, and dx command appears in docs/agent-index.json",
-    () => {
-      const { document } = AgentSearchIndex.load(REPO_ROOT);
+    "every tracked skill, runbook, MCP tool, package script, and dx command appears in the agent index",
+    async () => {
+      const document = await AgentSearchIndex.current(REPO_ROOT);
       const byPath = new Map(
         document.entries.map((entry) => [entry.path, entry]),
       );
@@ -112,20 +110,34 @@ describe("agent search index policy", () => {
     REPO_SCAN_TIMEOUT_MS,
   );
 
-  test("docs/agent-index.json leaks no operator/foreign home paths or credentials", () => {
-    const raw = readFileSync(
-      resolve(REPO_ROOT, AGENT_INDEX_RELATIVE_PATH),
-      "utf8",
+  test(
+    "the generated agent index leaks no operator/foreign home paths or credentials",
+    async () => {
+      const document = await AgentSearchIndex.current(REPO_ROOT);
+      expect(
+        AgentSearchIndex.findLeaks(AgentSearchIndex.serialize(document)),
+      ).toEqual([]);
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
+
+  test("findLeaks names home paths and credential shapes", () => {
+    const leaks = AgentSearchIndex.findLeaks(
+      [
+        `"summary": "see ${["", "home", "someoneelse", "notes"].join("/")}"`,
+        '"summary": "Authorization: Bearer abcdefghijklmnop"',
+        '"summary": "https://user:hunter2@example.com/x"',
+        '"summary": "placeholder /home/ci/ok"',
+      ].join("\n"),
     );
-    expect(findHomePaths(AGENT_INDEX_RELATIVE_PATH, raw)).toEqual([]);
-    expect(
-      findForeignHomePaths(AGENT_INDEX_RELATIVE_PATH, raw, "/home/ci"),
-    ).toEqual([]);
-    expect(raw).not.toMatch(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/iu);
-    expect(raw).not.toMatch(/[a-z][a-z0-9+.-]*:\/\/[^/@\s]+:[^/@\s]+@/iu);
+    expect(leaks).toEqual([
+      "home path someoneelse on line 1",
+      "bearer token",
+      "URL with embedded credentials",
+    ]);
   });
 
-  test("AGENTS.md points agents at sportsdesk_search and docs/agent-index.json", () => {
+  test("AGENTS.md points agents at sportsdesk_search and the generated agent index", () => {
     const agentsMd = readFileSync(resolve(REPO_ROOT, "AGENTS.md"), "utf8");
     expect(agentsMd).toContain("`sportsdesk_search`");
     expect(agentsMd).toContain("`docs/agent-index.json`");

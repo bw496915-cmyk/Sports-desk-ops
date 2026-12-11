@@ -128,3 +128,7 @@ data/profile-snapshot.real.json
 
 # Generated on demand by `bun scripts/bun_shape_contracts.ts --write`; never committed.
 /docs/runbooks/bun_shape_contracts_runbook.md
+
+# Agent discovery index: derived from the tracked tree on demand (`AgentSearchIndex.generate`);
+# `bun run agent:index` writes this cache. Committing it made parallel PRs go stale on merge.
+/docs/agent-index.json
