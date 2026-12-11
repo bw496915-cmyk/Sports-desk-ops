@@ -825,6 +825,32 @@ function countDistinctSortedU32Runs(
 }
 
 /**
+ * First index in the time-sorted run `[start, end)` whose epoch-ms is >= `targetMs`
+ * (`end` when every run time precedes the target). Runs are sorted by
+ * (canonicalRot20, placedAtEpochMs), so times ascend within a run.
+ */
+function lowerBoundRunEpochMs(
+  store: PairwiseWagerColumnStore,
+  indices: Uint32Array,
+  start: number,
+  end: number,
+  targetMs: number,
+): number {
+  let lo = start;
+  let hi = end;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const tMid = readEpochMs64Stride2(
+      store.placedAtEpochMs32WordsCol,
+      indices[mid]! << 1,
+    );
+    if (tMid < targetMs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
  * Zero-`Set` / Zero-`Map` columnar pairwise cross-reference evaluator with follower deduplication.
  * Each follower wager binds at most once to its closest preceding qualifying leader wager.
  */
@@ -1349,6 +1375,19 @@ export function evaluateColumnarPairwiseCrossRef(
     }
 
     // Pass 3: unmatched B wagers -> closest-in-time OPPOSITE_SIDE (same market) or DIFFERENT_MARKET.
+    // Per-run side-presence bitmask by (periodCode4, marketKindCode2) combo: derives
+    // hasSameMarketMatch exactly and skips the opposite-side search when no candidate exists.
+    const comboSideMask = new Uint32Array(64);
+    for (let offsetA = runStartA; offsetA < runEndA; offsetA++) {
+      const rowA = indicesA[offsetA]!;
+      const unpackedA = unpackSubSportComboKey15(
+        store.packedComboKey15Col[rowA]!,
+      );
+      comboSideMask[
+        (unpackedA.periodCode4 << 2) | unpackedA.marketKindCode2
+      ]! |= 1 << (store.sideCodeU8Col[rowA]! & 0x03);
+    }
+
     for (let offsetB = runStartB; offsetB < runEndB; offsetB++) {
       if (matchedB[offsetB] === 1) continue;
       const rowB = indicesB[offsetB]!;
@@ -1361,38 +1400,141 @@ export function evaluateColumnarPairwiseCrossRef(
         store.packedComboKey15Col[rowB]!,
       );
 
-      let hasSameMarketMatch = false;
+      const comboSideMaskB =
+        comboSideMask[
+          (unpackedB.periodCode4 << 2) | unpackedB.marketKindCode2
+        ]!;
+      const hasSameMarketMatch = comboSideMaskB !== 0;
       let bestOppOffsetA = -1;
       let bestOppLagMsU32 = U32_MAX;
       let bestAnyOffsetA = -1;
       let bestAnyLagMsU32 = U32_MAX;
 
-      for (let offsetA = runStartA; offsetA < runEndA; offsetA++) {
-        const rowA = indicesA[offsetA]!;
-        const tA = readEpochMs64Stride2(
-          store.placedAtEpochMs32WordsCol,
-          rowA << 1,
-        );
-        const absLagMsU32 = clampLagMsU32(tB >= tA ? tB - tA : tA - tB);
-        if (bestAnyOffsetA === -1 || absLagMsU32 < bestAnyLagMsU32) {
-          bestAnyOffsetA = offsetA;
-          bestAnyLagMsU32 = absLagMsU32;
-        }
+      const insertA = lowerBoundRunEpochMs(
+        store,
+        indicesA,
+        runStartA,
+        runEndA,
+        tB,
+      );
 
-        const unpackedA = unpackSubSportComboKey15(
-          store.packedComboKey15Col[rowA]!,
-        );
-        if (
-          unpackedA.periodCode4 === unpackedB.periodCode4 &&
-          unpackedA.marketKindCode2 === unpackedB.marketKindCode2
-        ) {
-          hasSameMarketMatch = true;
-          if (store.sideCodeU8Col[rowA]! !== sideB) {
-            if (bestOppOffsetA === -1 || absLagMsU32 < bestOppLagMsU32) {
-              bestOppOffsetA = offsetA;
-              bestOppLagMsU32 = absLagMsU32;
+      if ((comboSideMaskB & ~(1 << sideB)) !== 0) {
+        // Expand outward from the insertion point in lag order. The forward scan's winner is
+        // (min clamped lag, then smallest offset); lo-side ties can still win on smaller offset,
+        // hi-side ties cannot, which bounds the expansion once a candidate is found.
+        let loCand = insertA - 1;
+        let hiCand = insertA;
+        while (loCand >= runStartA || hiCand < runEndA) {
+          const lagLoMs =
+            loCand >= runStartA
+              ? clampLagMsU32(
+                  tB -
+                    readEpochMs64Stride2(
+                      store.placedAtEpochMs32WordsCol,
+                      indicesA[loCand]! << 1,
+                    ),
+                )
+              : Infinity;
+          const lagHiMs =
+            hiCand < runEndA
+              ? clampLagMsU32(
+                  readEpochMs64Stride2(
+                    store.placedAtEpochMs32WordsCol,
+                    indicesA[hiCand]! << 1,
+                  ) - tB,
+                )
+              : Infinity;
+          if (
+            bestOppOffsetA !== -1 &&
+            lagLoMs > bestOppLagMsU32 &&
+            lagHiMs >= bestOppLagMsU32
+          ) {
+            break;
+          }
+          let offsetA: number;
+          let absLagMsU32: number;
+          if (lagLoMs <= lagHiMs) {
+            offsetA = loCand--;
+            absLagMsU32 = lagLoMs;
+          } else {
+            offsetA = hiCand++;
+            absLagMsU32 = lagHiMs;
+          }
+          if (!Number.isFinite(absLagMsU32)) break;
+          const rowA = indicesA[offsetA]!;
+          if (store.sideCodeU8Col[rowA]! === sideB) continue;
+          const unpackedA = unpackSubSportComboKey15(
+            store.packedComboKey15Col[rowA]!,
+          );
+          if (
+            unpackedA.periodCode4 !== unpackedB.periodCode4 ||
+            unpackedA.marketKindCode2 !== unpackedB.marketKindCode2
+          ) {
+            continue;
+          }
+          if (
+            bestOppOffsetA === -1 ||
+            absLagMsU32 < bestOppLagMsU32 ||
+            (absLagMsU32 === bestOppLagMsU32 && offsetA < bestOppOffsetA)
+          ) {
+            bestOppOffsetA = offsetA;
+            bestOppLagMsU32 = absLagMsU32;
+          }
+        }
+      }
+
+      if (bestOppOffsetA === -1 && !hasSameMarketMatch && runStartA < runEndA) {
+        const lagLoMs =
+          insertA > runStartA
+            ? clampLagMsU32(
+                tB -
+                  readEpochMs64Stride2(
+                    store.placedAtEpochMs32WordsCol,
+                    indicesA[insertA - 1]! << 1,
+                  ),
+              )
+            : Infinity;
+        const lagHiMs =
+          insertA < runEndA
+            ? clampLagMsU32(
+                readEpochMs64Stride2(
+                  store.placedAtEpochMs32WordsCol,
+                  indicesA[insertA]! << 1,
+                ) - tB,
+              )
+            : Infinity;
+        if (lagLoMs === U32_MAX || lagHiMs === U32_MAX) {
+          // Saturated clamp: neighbour logic cannot reproduce first-wins ties; fall back to the
+          // exact forward scan (unreachable for intra-event runs spanning far less than U32_MAX ms).
+          for (let offsetA = runStartA; offsetA < runEndA; offsetA++) {
+            const rowA = indicesA[offsetA]!;
+            const tA = readEpochMs64Stride2(
+              store.placedAtEpochMs32WordsCol,
+              rowA << 1,
+            );
+            const absLagMsU32 = clampLagMsU32(tB >= tA ? tB - tA : tA - tB);
+            if (bestAnyOffsetA === -1 || absLagMsU32 < bestAnyLagMsU32) {
+              bestAnyOffsetA = offsetA;
+              bestAnyLagMsU32 = absLagMsU32;
             }
           }
+        } else if (lagLoMs <= lagHiMs) {
+          // Smallest offset among the closest lo-side value (forward strict-< keeps the first).
+          const loValueMs = readEpochMs64Stride2(
+            store.placedAtEpochMs32WordsCol,
+            indicesA[insertA - 1]! << 1,
+          );
+          bestAnyOffsetA = lowerBoundRunEpochMs(
+            store,
+            indicesA,
+            runStartA,
+            insertA,
+            loValueMs,
+          );
+          bestAnyLagMsU32 = lagLoMs;
+        } else {
+          bestAnyOffsetA = insertA;
+          bestAnyLagMsU32 = lagHiMs;
         }
       }
 
