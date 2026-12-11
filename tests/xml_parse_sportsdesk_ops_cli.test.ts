@@ -7,8 +7,13 @@ import {
   type PortalTaxonomyEntry,
 } from "../packages/sportsdesk-ops/src/bin/xml-ingest.ts";
 import {
+  decodeXmlOddsSoaSidecar,
+  encodeXmlOddsSoaSidecar,
+} from "../src/lib/board_soa_sidecar.ts";
+import {
   createXmlOddsFeedColumnStore,
   hydrateXmlOddsFeedIntoSoA,
+  isXmlOddsLineUnknown,
 } from "../src/lib/xml_feed_spine_hydrator.ts";
 
 const BIN = joinBin();
@@ -570,8 +575,42 @@ describe("xml-ingest · end-to-end against a mock R2 + live feed", () => {
       `generations/xml-ingest/gen-41-${"b".repeat(16)}`,
     );
     expect(manifest["missing_event_id_count"]).toBe(0);
-    expect(manifest["soa_chunk_key"]).toBeNull();
-    expect(manifest["soa_sha256"]).toBeNull();
+    const expectedStore = createXmlOddsFeedColumnStore(8);
+    hydrateXmlOddsFeedIntoSoA(
+      new TextEncoder().encode(FEED_XML),
+      expectedStore,
+      (sport, sub) => (sport === "FOOTBALL" && sub === "NFL" ? 1 : 3),
+    );
+    const sidecarSha = new Bun.CryptoHasher("sha256")
+      .update(encodeXmlOddsSoaSidecar(expectedStore))
+      .digest("hex");
+    expect(manifest["soa_sha256"]).toBe(sidecarSha);
+    expect(manifest["soa_chunk_key"]).toBe(`chunks/soa/${sidecarSha}.bin`);
+    const soaPut = s3.puts.find((put) => put.key === manifest["soa_chunk_key"]);
+    expect(soaPut?.ifNoneMatch).toBe("*");
+    const soaObject = s3.objects.get(String(manifest["soa_chunk_key"]));
+    expect(soaObject).toBeDefined();
+    expect(
+      new Bun.CryptoHasher("sha256").update(soaObject!.body).digest("hex"),
+    ).toBe(sidecarSha);
+    const decoded = decodeXmlOddsSoaSidecar(soaObject!.body);
+    expect(decoded.count).toBe(expectedStore.count);
+    expect([...decoded.eventId32Col.subarray(0, decoded.count)]).toEqual([
+      ...expectedStore.eventId32Col.subarray(0, expectedStore.count),
+    ]);
+    expect([...decoded.packedComboKey15Col.subarray(0, decoded.count)]).toEqual(
+      [...expectedStore.packedComboKey15Col.subarray(0, expectedStore.count)],
+    );
+    expect([
+      ...decoded.lineHundredthsI32Col.subarray(0, decoded.count),
+    ]).toEqual([
+      ...expectedStore.lineHundredthsI32Col.subarray(0, expectedStore.count),
+    ]);
+    for (let row = 0; row < decoded.count; row += 1) {
+      expect(isXmlOddsLineUnknown(decoded, row)).toBe(
+        isXmlOddsLineUnknown(expectedStore, row),
+      );
+    }
   });
 
   test("a namespace-prefixed feed root hydrates the same rows", async () => {

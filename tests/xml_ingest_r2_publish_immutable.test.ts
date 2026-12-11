@@ -5,6 +5,14 @@ import {
 } from "../lib/r2_s3_client.ts";
 import { traceId } from "../lib/trace_id.ts";
 import {
+  decodeXmlOddsSoaSidecar,
+  encodeXmlOddsSoaSidecar,
+} from "../src/lib/board_soa_sidecar.ts";
+import {
+  createXmlOddsFeedColumnStore,
+  isXmlOddsLineUnknown,
+} from "../src/lib/xml_feed_spine_hydrator.ts";
+import {
   createXmlIngestR2Client,
   previousXmlIngestGenerationKey,
   publishXmlIngestSnapshotToR2,
@@ -170,6 +178,47 @@ describe("immutable archive writes", () => {
       sha256: sha256(soa),
       "trace-id": TRACE_A,
     });
+  });
+
+  test("a real SoA sidecar is archived immutably and decodes to the same columns", async () => {
+    const store = createXmlOddsFeedColumnStore(2);
+    store.count = 2;
+    store.eventId32Col[0] = 42;
+    store.eventId32Col[1] = 43;
+    store.packedComboKey15Col[0] = 0x0201;
+    store.packedComboKey15Col[1] = 0x0304;
+    store.lineHundredthsI32Col[0] = 350;
+    store.lineHundredthsI32Col[1] = 0;
+    store.malformedLineCount = 1;
+    store.lineUnknownFlags![0] = 1 << 1;
+    const sidecar = encodeXmlOddsSoaSidecar(store);
+    const archive = new FakeArchive();
+    const res = await publishXmlIngestSnapshotToR2(
+      input(archive, {
+        soaSidecarBytes: sidecar,
+        rowCount: 2,
+        lineUnknownCount: 1,
+      }),
+    );
+    const manifest = archive.manifest();
+    expect(res.soaChunkKey).toBe(`chunks/soa/${sha256(sidecar)}.bin`);
+    expect(manifest["soa_chunk_key"]).toBe(res.soaChunkKey);
+    expect(manifest["soa_sha256"]).toBe(sha256(sidecar));
+    const write = archive.immutableWrites.find(
+      (item) => item.key === res.soaChunkKey,
+    );
+    expect(write?.outcome).toBe("written");
+    const decoded = decodeXmlOddsSoaSidecar(
+      archive.objects.get(res.soaChunkKey!)!,
+    );
+    expect([...decoded.eventId32Col.subarray(0, 2)]).toEqual([42, 43]);
+    expect([...decoded.packedComboKey15Col.subarray(0, 2)]).toEqual([
+      0x0201, 0x0304,
+    ]);
+    expect([...decoded.lineHundredthsI32Col.subarray(0, 2)]).toEqual([350, 0]);
+    expect(isXmlOddsLineUnknown(decoded, 0)).toBe(false);
+    expect(isXmlOddsLineUnknown(decoded, 1)).toBe(true);
+    expect(encodeXmlOddsSoaSidecar(decoded)).toEqual(sidecar);
   });
 
   test("absent sidecar and counts record null and 0", async () => {
