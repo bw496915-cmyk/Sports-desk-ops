@@ -1304,7 +1304,6 @@ export function parseCliArgs(argv: readonly string[]): {
   maxBytes: number | undefined;
   publicVerify: boolean;
 } {
-  let mode: CliMode = "dry-run";
   let explicitMode: Exclude<CliMode, "dry-run"> | null = null;
   let expectedSha256: string | null | undefined;
   let maxBytes: number | undefined;
@@ -1319,7 +1318,6 @@ export function parseCliArgs(argv: readonly string[]): {
       );
     }
     explicitMode = next;
-    mode = next;
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
