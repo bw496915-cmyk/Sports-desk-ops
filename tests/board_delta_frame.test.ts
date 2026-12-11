@@ -198,5 +198,39 @@ describe("board delta frames", () => {
         }),
       "signal_kind_out_of_range",
     );
+    expectCode(
+      () =>
+        packBoardDeltaFrame({
+          messageType: BOARD_LINE_DELTA,
+          flags8: 0x04,
+          routeWord32: NULL_ROUTE,
+          generationU32: 1,
+          eventId32: 1,
+          marketKey15: 1,
+          deltaKind: 0,
+          altOrdinal8: 0,
+          prevLineHundredths: 0,
+          nextLineHundredths: 0,
+          dataWindowMaxEpochSec: 1,
+        }),
+      "invalid_flags",
+    );
+    expectCode(
+      () =>
+        packBoardDeltaFrame({
+          messageType: BOARD_LINE_DELTA,
+          flags8: 0,
+          routeWord32: NULL_ROUTE,
+          generationU32: 1,
+          eventId32: 1,
+          marketKey15: 40_000,
+          deltaKind: 0,
+          altOrdinal8: 0,
+          prevLineHundredths: 0,
+          nextLineHundredths: 0,
+          dataWindowMaxEpochSec: 1,
+        }),
+      "market_out_of_range",
+    );
   });
 });

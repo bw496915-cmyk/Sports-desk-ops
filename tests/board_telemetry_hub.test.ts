@@ -135,4 +135,18 @@ describe("board telemetry hub", () => {
     expect(nobody.frames[0]!.byteLength).toBe(64);
     expect(nobody.frames[0]![2]).toBe(BOARD_WAGER_MATCH);
   });
+
+  test("a backpressured send is counted and does not drop the other subscriber", () => {
+    const hub = new BoardTelemetryHub();
+    const slow = new FakeSocket();
+    const ready = new FakeSocket();
+    slow.send = () => -1;
+    hub.add(slow, F402_MASK);
+    hub.add(ready, F402_MASK);
+    const result = hub.publish(packBoardDeltaBatch([line(), commit()]));
+    expect(result.backpressured).toBe(1);
+    expect(result.delivered).toBe(1);
+    expect(result.slices).toBe(1);
+    expect(ready.frames).toHaveLength(1);
+  });
 });
