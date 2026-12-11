@@ -8,6 +8,19 @@
  * @file workers/ppm-live-ticks/src/spandora_wire.ts
  */
 
+import {
+  isLineKeyedMarket,
+  parsePpmWagerTypeCatalog,
+  type PpmWagerTypeCatalog,
+  type PpmWagerTypeEntry,
+} from "../../../lib/ppm_market_shape.ts";
+
+export {
+  parsePpmWagerTypeCatalog,
+  type PpmWagerTypeCatalog,
+  type PpmWagerTypeEntry,
+};
+
 export type PpmFeedFlavor = "live" | "prematch";
 
 export const PPM_DEFAULT_LINE_SET = "U0VWU1NWUkJSMFU9";
@@ -413,7 +426,6 @@ export function extractLeagueCatalog(
 }
 
 const PPM_PLACEHOLDER_DECIMAL = 1.001;
-const PPM_LINE_KEYED_MARKETS = new Set([5, 6, 7, 8]);
 
 function asPpmDecimal(value: unknown): number | null {
   return typeof value === "number" &&
@@ -429,12 +441,28 @@ function pairPricesLikeBook(a: number | null, b: number | null): boolean {
   return sum >= 1.0 && sum <= 1.3;
 }
 
-/** Map Spandora market IDs (`5=TOTAL`, `6=SPREAD`, `7/8=TEAM_TOTAL`, `1/2/3=MONEYLINE`) to canonical market kind. */
-export function mapPpmMarketKind(marketId: number): PpmMarketKind {
-  if (marketId === 6) return "SPREAD";
-  if (marketId === 5) return "TOTAL";
-  if (marketId === 7 || marketId === 8) return "TEAM_TOTAL";
-  if (marketId === 1 || marketId === 2 || marketId === 3) return "MONEYLINE";
+/**
+ * Map a Pandora wagerType template parent (`tp` 5=TOTAL, 6=SPREAD, 7/8=TEAM_TOTAL,
+ * 1/2/3=MONEYLINE; with `marketId` fallback only for uncataloged 1/2/3 moneylines)
+ * to canonical market kind. Never falls back to a `marketId` allowlist for
+ * line-keyed markets.
+ */
+export function mapPpmMarketKind(
+  marketId: number,
+  wagerType?: PpmWagerTypeEntry | null,
+): PpmMarketKind {
+  const tp = wagerType?.tp;
+  if (tp === 6) return "SPREAD";
+  if (tp === 5) return "TOTAL";
+  if (tp === 7 || tp === 8) return "TEAM_TOTAL";
+  if (
+    tp === 1 ||
+    tp === 2 ||
+    tp === 3 ||
+    (tp === undefined && (marketId === 1 || marketId === 2 || marketId === 3))
+  ) {
+    return "MONEYLINE";
+  }
   return "OTHER";
 }
 
@@ -458,10 +486,12 @@ export function mapPpmPeriodKind(periodKey: string): string {
 /**
  * Extract primary reference market lines & decimal odds from an `eventCoefficients.<eID>` document
  * (`doc.c[periodKey][marketId] = { o: { [lineOrSel]: number | [a, b] }, r?: refLine }`).
+ * Classifies line-keyed markets strictly via `wagerTypes.get(marketId)?.tp` (`isLineKeyedMarket`).
  * Filters placeholder values (`<= 1.001`) and selects the reference line `r` (or tightest two-sided book).
  */
 export function extractMarketLinesFromCoefficients(
   doc: Record<string, unknown>,
+  wagerTypes: PpmWagerTypeCatalog,
 ): PpmExtractedMarketLine[] {
   const coeffRoot = doc.c;
   if (!isRecord(coeffRoot)) return [];
@@ -476,8 +506,9 @@ export function extractMarketLinesFromCoefficients(
         continue;
       }
       if (!isRecord(node.o)) continue;
-      const lineKeyed = PPM_LINE_KEYED_MARKETS.has(marketId);
-      const marketKind = mapPpmMarketKind(marketId);
+      const wagerType = wagerTypes.get(marketId);
+      const lineKeyed = isLineKeyedMarket(wagerType);
+      const marketKind = mapPpmMarketKind(marketId, wagerType);
       const refLine =
         typeof node.r === "number" && Number.isFinite(node.r) ? node.r : null;
 

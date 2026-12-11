@@ -30,17 +30,23 @@
  * filtered before the test. When both elements survive, both are emitted, with
  * `side` 0/1 and — where the market type says so — a named `role`:
  *
- * - totals (5/7/8): `over` / `under`
- * - spread (6): `quoted` / `other`
+ * - totals (`tp` 5/7/8): `over` / `under`
+ * - spread (`tp` 6): `quoted` / `other`
  * - any other two-price pair (an exact total, a player prop): role `null`,
  *   because the payload does not say what the second side means
  *
- * A key is a line only in the line-keyed markets; elsewhere it is a
- * selection/outcome id, even when it is numeric. `line`, `side`, `role` and
- * `twoSided` record exactly that, so a consumer never has to re-guess.
+ * A key is a line only in markets whose wagerType `tp` is line-keyed; elsewhere
+ * it is a selection/outcome id, even when it is numeric. `line`, `side`,
+ * `role` and `twoSided` record exactly that, so a consumer never has to
+ * re-guess.
  */
 
 /** Which side of a pair a price is, where the market type names them. */
+import {
+  isLineKeyedMarket,
+  type PpmWagerTypeCatalog,
+  type PpmWagerTypeEntry,
+} from "./ppm_market_shape.ts";
 import { isRecord } from "./shared_primitives.ts";
 
 export type PpmSideRole = "over" | "under" | "quoted" | "other";
@@ -108,23 +114,13 @@ function asDecimal(value: unknown): number | null {
     : null;
 }
 
-/**
- * Markets whose `o` is keyed by a **line** and whose pair is the two sides of
- * that line (`[over, under]`, `[home, away]`). GSLive's wagertype metadata
- * names them: 5 Total (bId 2), 6 Spread (bId 1), 7/8 Team Total (bId 3/4).
- * Every other market keys on an outcome/selection id; its pair is two offers
- * only when it passes `pairPricesLikeBook` (e.g. a player prop quoted both
- * ways), and the second side is then emitted without a named role.
- *
- * This is metadata the payload does not carry — `parsePpmBootstrap` accepts an
- * override so a caller holding `eventsMetadata` can extend or replace it.
- */
-export const PPM_LINE_KEYED_MARKETS: ReadonlySet<number> = new Set([
-  5, 6, 7, 8,
-]);
-
 export interface PpmBootstrapOptions {
-  readonly lineKeyedMarkets?: ReadonlySet<number>;
+  /**
+   * Resolved wagerType catalog (`prematch.wagerTypes` / `live.wagerTypes` /
+   * `eventsMetadata.wagertypes`). Line-keyed shape is determined strictly from
+   * `wagerType.tp` via {@link isLineKeyedMarket} with no `marketId` fallback.
+   */
+  readonly wagerTypes: PpmWagerTypeCatalog;
 }
 
 /**
@@ -144,12 +140,12 @@ function pairPricesLikeBook(a: number | null, b: number | null): boolean {
 }
 
 function sideRole(
-  marketId: number,
+  wagerType: PpmWagerTypeEntry | undefined,
   side: number,
   lineKeyed: boolean,
 ): PpmSideRole | null {
   if (!lineKeyed) return null;
-  if (marketId === 6) return side === 0 ? "quoted" : "other";
+  if (wagerType?.tp === 6) return side === 0 ? "quoted" : "other";
   return side === 0 ? "over" : "under";
 }
 
@@ -165,9 +161,10 @@ function parseMarketNode(
   marketId: number,
   period: string,
   node: unknown,
-  lineKeyed: boolean,
+  wagerType: PpmWagerTypeEntry | undefined,
 ): PpmMarketPrices | null {
   if (!isRecord(node) || !isRecord(node.o)) return null;
+  const lineKeyed = isLineKeyedMarket(wagerType);
   const points: PpmPricePoint[] = [];
   let twoSided = false;
   for (const [key, raw] of Object.entries(node.o)) {
@@ -189,7 +186,7 @@ function parseMarketNode(
             key,
             line: lineKeyed && numeric ? numericKey : null,
             side,
-            role: sideRole(marketId, side, lineKeyed),
+            role: sideRole(wagerType, side, lineKeyed),
             decimal,
           });
         });
@@ -205,7 +202,7 @@ function parseMarketNode(
               key,
               line: numeric ? numericKey : null,
               side,
-              role: sideRole(marketId, side, true),
+              role: sideRole(wagerType, side, true),
               decimal,
             });
           }
@@ -244,12 +241,11 @@ function parseMarketNode(
 export function parsePpmEventPrices(
   eventId: string,
   entry: unknown,
-  options: PpmBootstrapOptions = {},
+  options: PpmBootstrapOptions,
 ): PpmEventPrices {
   if (!isRecord(entry) || !isRecord(entry.c)) {
     return { eventId, markets: [] };
   }
-  const lineKeyedMarkets = options.lineKeyedMarkets ?? PPM_LINE_KEYED_MARKETS;
   const markets: PpmMarketPrices[] = [];
   for (const [periodKey, periodValue] of Object.entries(entry.c)) {
     // `m` is the full match; `h1`/`h2` and `s1`…`s13` are already the feed's
@@ -264,7 +260,7 @@ export function parsePpmEventPrices(
         marketId,
         period,
         node,
-        lineKeyedMarkets.has(marketId),
+        options.wagerTypes.get(marketId),
       );
       if (parsed) markets.push(parsed);
     }
@@ -291,7 +287,7 @@ export interface PpmBootstrap {
  */
 export function parsePpmBootstrap(
   payload: unknown,
-  options: PpmBootstrapOptions = {},
+  options: PpmBootstrapOptions,
 ): PpmBootstrap {
   const first = Array.isArray(payload) ? payload[0] : payload;
   if (!isRecord(first) || !isRecord(first.c)) {

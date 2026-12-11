@@ -48,7 +48,9 @@ import {
   liveCoefficientsTopic,
   PPM_DEFAULT_LINE_SET,
   parseBinaryAttachmentTopic,
+  parsePpmWagerTypeCatalog,
   type PpmFeedFlavor,
+  type PpmWagerTypeEntry,
 } from "./spandora_wire.ts";
 
 export type PpmLeagueRow = {
@@ -133,6 +135,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
   private pendingBinaryTopic: string | null = null;
   private eventDataDoc: Record<string, unknown> = {};
   private coeffDocs = new Map<number, Record<string, unknown>>();
+  private wagerTypes = new Map<number, PpmWagerTypeEntry>();
   private lastLineSignature = new Map<string, string>();
   private subscribedIds = new Set<number>();
   private eventState = new Map<number, ScoreState>();
@@ -519,7 +522,13 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
         this.flavor,
       );
       this.sendText(
-        `42["subscribe",${JSON.stringify([eventDataTopic, "live.leagues", "prematch.leagues"])}]`,
+        `42["subscribe",${JSON.stringify([
+          "live.wagerTypes",
+          "prematch.wagerTypes",
+          eventDataTopic,
+          "live.leagues",
+          "prematch.leagues",
+        ])}]`,
       );
       return;
     }
@@ -550,6 +559,10 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     const eventDataTopic = eventDataTopicForFlavor(lineSet, this.flavor);
     const coeffPrefix = `${this.flavor}.main.${lineSet}.eventCoefficients.`;
 
+    if (topic === "live.wagerTypes" || topic === "prematch.wagerTypes") {
+      this.processWagerTypesFrame(decoded, topic);
+      return;
+    }
     if (topic === "live.leagues" || topic === "prematch.leagues") {
       this.processLeaguesFrame(decoded, topic, nowMs);
       return;
@@ -564,6 +577,31 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
         this.processCoefficientsFrame(eventId, decoded, topic, nowMs);
       }
     }
+  }
+
+  private processWagerTypesFrame(
+    decoded: Awaited<ReturnType<typeof decodeSpandoraFrame>>,
+    topic: string,
+  ): void {
+    if (decoded.isDiff || !decoded.payload) return;
+    const catalog = parsePpmWagerTypeCatalog(decoded.payload);
+    if (catalog.size === 0) return;
+
+    const preferredTopic = `${this.flavor}.wagerTypes`;
+    const overwrite = topic === preferredTopic;
+    for (const [marketId, entry] of catalog) {
+      if (overwrite || !this.wagerTypes.has(marketId)) {
+        this.wagerTypes.set(marketId, entry);
+      }
+    }
+
+    // Unsubscribe once hydrated so we don't re-stream 2.8k+ static wagerType objects
+    this.sendText(`42["unsubscribe",${JSON.stringify([topic])}]`);
+    this.logStructured("info", "hydrated ppm wagerTypes catalog", {
+      topic,
+      entries: catalog.size,
+      total: this.wagerTypes.size,
+    });
   }
 
   private processLeaguesFrame(
@@ -842,7 +880,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     rawSha256: string,
     isClosing: boolean,
   ): void {
-    const lines = extractMarketLinesFromCoefficients(doc);
+    const lines = extractMarketLinesFromCoefficients(doc, this.wagerTypes);
     if (lines.length === 0) return;
     const lineSet = this.getLineSet();
     for (const m of lines) {

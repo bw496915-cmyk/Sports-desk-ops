@@ -35,8 +35,10 @@ import {
   extractLiveEventsFromEventData,
   extractMarketLinesFromCoefficients,
   extractScoreSnapshot,
+  mapPpmMarketKind,
   PPM_DEFAULT_LINE_SET,
   parseBinaryAttachmentTopic,
+  parsePpmWagerTypeCatalog,
 } from "../src/spandora_wire.ts";
 
 class InMemoryCasR2Bucket implements R2BucketLike {
@@ -433,7 +435,14 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
       },
     };
 
-    const extracted = extractMarketLinesFromCoefficients(coeffDoc);
+    const wagerTypes = parsePpmWagerTypeCatalog({
+      "1": { n: "Money Line" },
+      "5": { n: "Total" },
+      "6": { n: "Spread" },
+      "7": { n: "Team Total 1" },
+      "8": { n: "Team Total 2" },
+    });
+    const extracted = extractMarketLinesFromCoefficients(coeffDoc, wagerTypes);
     expect(extracted.length).toBe(5);
     const fgSpread = extracted.find(
       (m) => m.marketKind === "SPREAD" && m.periodKind === "FG",
@@ -493,6 +502,180 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
     expect(lineChunkRow.id).toBe("210157911:6:FG:1795624500000:1");
     expect(lineChunkRow.is_closing).toBe(true);
     expect(PPM_LINE_TICKS_MANIFEST_KEY).toBe("manifests/ppm-live-lines/latest");
+  });
+
+  test("extractMarketLinesFromCoefficients classifies derivative tackles totals by tp and excludes tp 30/74/99/194/196 controls", () => {
+    const wagerTypes = parsePpmWagerTypeCatalog({
+      "5": { n: "Total" },
+      "32": { n: "Top 10 Finish", tp: 30 },
+      "412": { n: "Winning Conference", tp: 196 },
+      "500": { n: "Coach Of Year", tp: 194 },
+      "1865": { n: "Total Solo Tackles", tp: 74 },
+      "2373": { n: "Total Tackles", tp: 5 },
+      "2377": { n: "Team1 Total Tackles", tp: 7 },
+      "2378": { n: "Team2 Total Tackles", tp: 8 },
+      "2799": { n: "To Make The Final", tp: 99 },
+    });
+
+    const doc: Record<string, unknown> = {
+      c: {
+        m: {
+          "2373": {
+            o: { "31.5": [1.833333, 1.833333], "32.5": [1.869565, 1.869565] },
+            r: 31.5,
+          },
+          "2377": { o: { "18.5": [1.877193, 1.847458] }, r: 18.5 },
+          "2378": { o: { "13.5": [1.78125, 1.980392] }, r: 13.5 },
+          "32": { o: { "12.5": [1.85, 1.95] }, r: 12.5 },
+          "412": { o: { "132": [1.666667, 1.00001] } },
+          "500": { o: { "777": [3.5, 1.00001] } },
+          "1865": { o: { "3277122": [1.416667, 1.00001] } },
+          "2799": { o: { "101": [1.540541, 2.45] } },
+        },
+      },
+    };
+
+    const extracted = extractMarketLinesFromCoefficients(doc, wagerTypes);
+    expect(extracted).toEqual([
+      {
+        marketId: 2373,
+        marketKind: "TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 31.5,
+        oddsA: 1.833333,
+        oddsB: 1.833333,
+        twoSided: true,
+      },
+      {
+        marketId: 2377,
+        marketKind: "TEAM_TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 18.5,
+        oddsA: 1.877193,
+        oddsB: 1.847458,
+        twoSided: true,
+      },
+      {
+        marketId: 2378,
+        marketKind: "TEAM_TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 13.5,
+        oddsA: 1.78125,
+        oddsB: 1.980392,
+        twoSided: true,
+      },
+    ]);
+
+    expect(mapPpmMarketKind(32, wagerTypes.get(32))).toBe("OTHER");
+    expect(mapPpmMarketKind(1865, wagerTypes.get(1865))).toBe("OTHER");
+    expect(mapPpmMarketKind(2799, wagerTypes.get(2799))).toBe("OTHER");
+    expect(mapPpmMarketKind(412, wagerTypes.get(412))).toBe("OTHER");
+    expect(mapPpmMarketKind(500, wagerTypes.get(500))).toBe("OTHER");
+
+    // No marketId allowlist fallback for market 5 when catalog omits it
+    const emptyCatalog = extractMarketLinesFromCoefficients(
+      { c: { m: { "5": { o: { "2.5": [1.91, 1.91] }, r: 2.5 } } } },
+      new Map(),
+    );
+    expect(emptyCatalog).toEqual([]);
+  });
+
+  test("extractMarketLinesFromCoefficients reproduces offline against event 210767261 (Leeds vs Liverpool) probe fixture", () => {
+    const raw = readFileSync(
+      join(
+        import.meta.dir,
+        "..",
+        "..",
+        "..",
+        "tests",
+        "fixtures",
+        "ppm",
+        "event-210767261.probe.json",
+      ),
+      "utf8",
+    );
+    const fixture = JSON.parse(raw) as {
+      readonly wagerTypes: Record<string, unknown>;
+      readonly eventCoefficients: Record<string, unknown>;
+    };
+    const catalog = parsePpmWagerTypeCatalog(fixture.wagerTypes);
+    const lines = extractMarketLinesFromCoefficients(
+      fixture.eventCoefficients,
+      catalog,
+    );
+
+    const byId = new Map(lines.map((entry) => [entry.marketId, entry]));
+    expect(byId.get(1)).toMatchObject({
+      marketId: 1,
+      marketKind: "MONEYLINE",
+      oddsA: 3.71,
+      oddsB: 1.909091,
+    });
+    expect(byId.get(5)).toMatchObject({
+      marketId: 5,
+      marketKind: "TOTAL",
+      line: 2.5,
+      oddsA: 1.75188,
+      oddsB: 2.13,
+      twoSided: true,
+    });
+    expect(byId.get(6)).toMatchObject({
+      marketId: 6,
+      marketKind: "SPREAD",
+      twoSided: true,
+    });
+    expect(byId.get(7)?.marketKind).toBe("TEAM_TOTAL");
+    expect(byId.get(8)?.marketKind).toBe("TEAM_TOTAL");
+    expect(byId.get(975)).toMatchObject({
+      marketId: 975,
+      marketKind: "SPREAD",
+      line: -0.5,
+      oddsA: 1.943396,
+      oddsB: 1.847458,
+      twoSided: true,
+    });
+    expect(byId.get(2373)).toMatchObject({
+      marketId: 2373,
+      marketKind: "TOTAL",
+      line: 31.5,
+      oddsA: 1.833333,
+      oddsB: 1.833333,
+      twoSided: true,
+    });
+    expect(byId.get(2377)).toMatchObject({
+      marketId: 2377,
+      marketKind: "TEAM_TOTAL",
+      line: 18.5,
+      oddsA: 1.877193,
+      oddsB: 1.847458,
+      twoSided: true,
+    });
+    expect(byId.get(2378)).toMatchObject({
+      marketId: 2378,
+      marketKind: "TEAM_TOTAL",
+      line: 13.5,
+      oddsA: 1.78125,
+      oddsB: 1.980392,
+      twoSided: true,
+    });
+    // Outcome/prop markets stay outside line extraction
+    expect(byId.has(307)).toBe(false);
+    expect(byId.has(1865)).toBe(false);
+  });
+
+  test("collector_do.ts subscribes to wagerTypes catalogs and threads this.wagerTypes into line extraction", () => {
+    const src = readFileSync(
+      join(import.meta.dir, "..", "src", "collector_do.ts"),
+      "utf8",
+    );
+    expect(src).toContain('"live.wagerTypes"');
+    expect(src).toContain('"prematch.wagerTypes"');
+    expect(src).toContain(
+      "extractMarketLinesFromCoefficients(doc, this.wagerTypes)",
+    );
   });
 });
 
