@@ -53,12 +53,12 @@ import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
 import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
 import { splitWireLegs } from "../lib/wager_composition.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
-import { getSecretBounded } from "../lib/secrets.ts";
 import {
   buildCustomerPatternsSnapshot,
   clampIpSubnet,
   loadCustomerPatternSources,
   resolveMasterAgentId,
+  resolveLedgerToken,
   type CustomerPatternsSnapshot,
   type GraphTreeNodes,
 } from "./publish_customer_patterns.ts";
@@ -243,6 +243,7 @@ export function parseTicketFields(
       hints.period ? { period: hints.period } : {},
     );
   } catch {
+    // ignore: keep the wager with null line and price when market text cannot be parsed.
     return {
       period:
         normalizeWagerPeriod(hints.period ?? null) ??
@@ -873,7 +874,7 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
       return doc.nodes ?? (doc as GraphTreeNodes);
     }
   } catch {
-    // fall through to the local mirror
+    // ignore: the local tree mirror below is the fallback when R2 is unavailable.
   }
   const local = await readJsonIfExists(
     resolve(REPO_ROOT, "data/agent-tree.json"),
@@ -905,7 +906,7 @@ function parseStreamText(text: string): {
         if (ms < minMs) minMs = ms;
       }
     } catch {
-      // skip malformed stream lines (incl. the partial first tail line)
+      // ignore: a byte-range tail may start mid-record. Continue with the next independent row.
     }
   }
   return { mapped, maxMs, minMs };
@@ -949,22 +950,6 @@ async function loadPendingWagers(): Promise<LedgerWagerRow[]> {
     if (mapped !== null) out.push(mapped);
   }
   return out;
-}
-
-async function resolveLedgerToken(): Promise<string | null> {
-  const fromEnv = process.env["LEDGER_WRITE_TOKEN"]?.trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const v = await getSecretBounded(
-      Bun.secrets,
-      { service: "bookdeskops-mcp", name: "LEDGER_WRITE_TOKEN" },
-      5_000,
-    );
-    const trimmed = v?.trim() ?? "";
-    return trimmed === "" ? null : trimmed;
-  } catch {
-    return null;
-  }
 }
 
 /** `--window-days=N` and `--window-days N` forms; default 7. NaN if invalid. */

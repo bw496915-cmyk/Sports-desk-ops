@@ -795,6 +795,7 @@ export async function resolveSearchMcpToken(
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: callers treat null as unavailable and report a fixed error without credential details.
     return null;
   }
 }
@@ -811,7 +812,7 @@ function parseMcpJsonRpcText(text: string): unknown {
       try {
         last = JSON.parse(line.slice("data:".length).trim());
       } catch {
-        // keep scanning
+        // ignore: non-JSON SSE data frames do not replace the last valid JSON response.
       }
     }
     parsed = last;
@@ -927,6 +928,7 @@ export async function resolveLedgerToken(): Promise<string | null> {
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: callers treat null as unavailable and report a fixed error without credential details.
     return null;
   }
 }
