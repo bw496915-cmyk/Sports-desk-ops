@@ -11,6 +11,7 @@ import {
   PpmMarketShapeTracker,
   PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  topicFlavorFromPpmTopic,
   type PpmMarketShapeLogEvent,
 } from "../lib/ppm_market_shape.ts";
 
@@ -331,5 +332,22 @@ describe("ppm_market_shape (Phase 1 & Phase 4 living census matrix)", () => {
       ppm_market_shape_classified_other_total: 3,
       ppm_market_shape_tp_missing_total: 2,
     });
+  });
+
+  test("topicFlavorFromPpmTopic normalizes live/prematch topics and rejects unknown topics", () => {
+    expect(topicFlavorFromPpmTopic("live")).toBe("live");
+    expect(
+      topicFlavorFromPpmTopic(
+        "  LIVE.main.U0VWU1NWUkJSMFU9.eventCoefficients.5 ",
+      ),
+    ).toBe("live");
+    expect(topicFlavorFromPpmTopic("prematch")).toBe("prematch");
+    expect(
+      topicFlavorFromPpmTopic(
+        "PreMatch.main.U0VWU1NWUkJSMFU9.eventCoefficients.5",
+      ),
+    ).toBe("prematch");
+    expect(topicFlavorFromPpmTopic("livewire")).toBeNull();
+    expect(topicFlavorFromPpmTopic("")).toBeNull();
   });
 });

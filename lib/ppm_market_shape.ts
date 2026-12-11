@@ -116,7 +116,7 @@ export class PpmMarketShapeTracker {
   private readonly missingTpIds = new Set<number>();
   private loggedMissingTp = false;
 
-  constructor(logger?: PpmMarketShapeLogger | undefined) {
+  constructor(logger?: PpmMarketShapeLogger) {
     this.logger = logger ?? defaultShapeLogger;
   }
 
@@ -216,6 +216,20 @@ export function parsePpmWagerTypeCatalog(
   return catalog;
 }
 
+/** Extracts `"live"` or `"prematch"` from a Spandora topic string or flavor token. */
+export function topicFlavorFromPpmTopic(
+  topicOrFlavor: string,
+): PpmCatalogTopicFlavor | null {
+  const normalized = topicOrFlavor.trim().toLowerCase();
+  if (normalized === "live" || normalized.startsWith("live.")) {
+    return "live";
+  }
+  if (normalized === "prematch" || normalized.startsWith("prematch.")) {
+    return "prematch";
+  }
+  return null;
+}
+
 /**
  * Maintains separate `prematch.wagerTypes` and `live.wagerTypes` catalogs so
  * markets whose `tp` differs by flavor resolve per topic and emit one log event
@@ -229,7 +243,7 @@ export class PpmTopicWagerTypeStore {
   updateTopic(
     flavor: PpmCatalogTopicFlavor,
     catalog: PpmWagerTypeCatalog,
-    logger?: PpmMarketShapeLogger | undefined,
+    logger?: PpmMarketShapeLogger,
   ): readonly PpmMarketShapeLogEvent[] {
     const copy = new Map<number, PpmWagerTypeEntry>(catalog);
     if (flavor === "live") {
@@ -262,13 +276,9 @@ export class PpmTopicWagerTypeStore {
   }
 
   catalogForTopic(topicOrFlavor: string): PpmWagerTypeCatalog {
-    const normalized = topicOrFlavor.trim().toLowerCase();
-    if (normalized === "live" || normalized.startsWith("live.")) {
-      return this.live;
-    }
-    if (normalized === "prematch" || normalized.startsWith("prematch.")) {
-      return this.prematch;
-    }
+    const flavor = topicFlavorFromPpmTopic(topicOrFlavor);
+    if (flavor === "live") return this.live;
+    if (flavor === "prematch") return this.prematch;
     return EMPTY_CATALOG;
   }
 

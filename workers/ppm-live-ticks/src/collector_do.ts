@@ -47,9 +47,11 @@ import {
   extractScoreSnapshot,
   liveCoefficientsTopic,
   PPM_DEFAULT_LINE_SET,
+  PpmPendingCatalogQueue,
   PpmTopicWagerTypeStore,
   parseBinaryAttachmentTopic,
   parsePpmWagerTypeCatalog,
+  topicFlavorFromPpmTopic,
   type PpmFeedFlavor,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogEvent,
@@ -125,6 +127,7 @@ export interface CollectorStatus {
 const ALARM_INTERVAL_MS = 15_000;
 const HEARTBEAT_STALE_MS = 45_000;
 const MAX_FLUSH_BATCH = 2_000;
+const MAX_PENDING_LINE_EXTRACTIONS = 500;
 
 interface ScoreState {
   home: number | null;
@@ -132,6 +135,16 @@ interface ScoreState {
   isBlocked: boolean;
   sportId: number;
   leagueId: number;
+}
+
+interface PendingLineExtraction {
+  readonly eventId: number;
+  readonly doc: Record<string, unknown>;
+  readonly tsMs: number;
+  readonly state: ScoreState;
+  readonly topic: string;
+  readonly rawSha256: string;
+  readonly isClosing: boolean;
 }
 
 export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
@@ -144,6 +157,10 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
   private eventDataDoc: Record<string, unknown> = {};
   private coeffDocs = new Map<number, Record<string, unknown>>();
   private readonly wagerTypeStore = new PpmTopicWagerTypeStore();
+  private readonly pendingLineExtractions =
+    new PpmPendingCatalogQueue<PendingLineExtraction>(
+      MAX_PENDING_LINE_EXTRACTIONS,
+    );
   private lastShapeCounters: PpmMarketShapeCounters | null = null;
   private lastLineSignature = new Map<string, string>();
   private subscribedIds = new Set<number>();
@@ -604,6 +621,18 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     this.wagerTypeStore.updateTopic(flavor, catalog, (entry) =>
       this.logShapeEvent(entry),
     );
+    const pending = this.pendingLineExtractions.drain(flavor);
+    for (const item of pending) {
+      this.persistChangedMarketLines(
+        item.eventId,
+        item.doc,
+        item.tsMs,
+        item.state,
+        item.topic,
+        item.rawSha256,
+        item.isClosing,
+      );
+    }
 
     // Unsubscribe once hydrated so we don't re-stream 2.8k+ static wagerType objects
     this.sendText(`42["unsubscribe",${JSON.stringify([topic])}]`);
@@ -611,6 +640,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       topic,
       entries: catalog.size,
       totalForFlavor: this.wagerTypeStore.sizeFor(flavor),
+      replayedPendingFrames: pending.length,
     });
   }
 
@@ -890,6 +920,22 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     rawSha256: string,
     isClosing: boolean,
   ): void {
+    const topicFlavor = topicFlavorFromPpmTopic(topic);
+    if (
+      topicFlavor !== null &&
+      this.wagerTypeStore.sizeFor(topicFlavor) === 0
+    ) {
+      this.pendingLineExtractions.enqueue(topicFlavor, {
+        eventId,
+        doc: structuredClone(doc),
+        tsMs,
+        state: { ...state },
+        topic,
+        rawSha256,
+        isClosing,
+      });
+      return;
+    }
     const wagerTypes = this.wagerTypeStore.catalogForTopic(topic);
     const lines = extractMarketLinesFromCoefficients(doc, wagerTypes, {
       onLog: (entry) => this.logShapeEvent(entry),

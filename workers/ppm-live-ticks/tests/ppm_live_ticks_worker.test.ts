@@ -38,9 +38,11 @@ import {
   mapPpmMarketKind,
   PPM_DEFAULT_LINE_SET,
   PPM_MARKET_SHAPE_METRIC_NAMES,
+  PpmPendingCatalogQueue,
   PpmTopicWagerTypeStore,
   parseBinaryAttachmentTopic,
   parsePpmWagerTypeCatalog,
+  topicFlavorFromPpmTopic,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogEvent,
 } from "../src/spandora_wire.ts";
@@ -833,7 +835,102 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
     expect(src).toContain('"prematch.wagerTypes"');
     expect(src).toContain("this.wagerTypeStore.updateTopic(");
     expect(src).toContain("this.wagerTypeStore.catalogForTopic(topic)");
+    expect(src).toContain("topicFlavorFromPpmTopic(topic)");
+    expect(src).toContain("this.pendingLineExtractions.enqueue(");
+    expect(src).toContain("this.pendingLineExtractions.drain(");
     expect(src).toContain("extractMarketLinesFromCoefficients(doc, wagerTypes");
+  });
+
+  test("PpmPendingCatalogQueue buffers cold-start snapshots across patches and preserves closing updates under saturation", () => {
+    const store = new PpmTopicWagerTypeStore();
+    const queue = new PpmPendingCatalogQueue<{
+      readonly doc: Record<string, unknown>;
+      readonly tsMs: number;
+      readonly topic: string;
+      readonly isClosing: boolean;
+    }>(10);
+
+    const topic = "live.main.U0VWU1NWUkJSMFU9.eventCoefficients.210767261";
+    const flavor = topicFlavorFromPpmTopic(topic)!;
+    expect(flavor).toBe("live");
+    expect(store.sizeFor(flavor)).toBe(0);
+
+    const liveDoc: Record<string, unknown> = {
+      c: {
+        m: {
+          "5": { o: { "2.5": [1.85, 1.95] }, r: 2.5 },
+          "2373": { o: { "31.5": [1.833333, 1.833333] }, r: 31.5 },
+        },
+      },
+    };
+    queue.enqueue(flavor, {
+      doc: structuredClone(liveDoc),
+      tsMs: 1_000,
+      topic,
+      isClosing: false,
+    });
+
+    // Mutate original doc in place (simulating subsequent delta before catalog arrives)
+    applyJsonPatchInPlace(liveDoc, [
+      { op: "replace", path: "/c/m/5/r", value: 2.75 },
+      { op: "add", path: "/c/m/5/o/2.75", value: [1.91, 1.91] },
+    ]);
+    queue.enqueue(flavor, {
+      doc: structuredClone(liveDoc),
+      tsMs: 1_001,
+      topic,
+      isClosing: false,
+    });
+    queue.enqueue(flavor, {
+      doc: structuredClone(liveDoc),
+      tsMs: 1_002,
+      topic,
+      isClosing: true,
+    });
+    expect(queue.sizeFor(flavor)).toBe(3);
+
+    store.updateTopic(
+      flavor,
+      parsePpmWagerTypeCatalog({
+        "5": { n: "Total", mcId: 1 },
+        "2373": { n: "Total Tackles", tp: 5, mcId: 3 },
+      }),
+    );
+
+    const missingLogs: PpmMarketShapeLogEvent[] = [];
+    const replayed = queue.drain(flavor);
+    expect(queue.sizeFor(flavor)).toBe(0);
+    expect(replayed.map((item) => [item.tsMs, item.isClosing])).toEqual([
+      [1_000, false],
+      [1_001, false],
+      [1_002, true],
+    ]);
+
+    const extracted = replayed.map((item) =>
+      extractMarketLinesFromCoefficients(
+        item.doc,
+        store.catalogForTopic(item.topic),
+        { onLog: (entry) => missingLogs.push(entry) },
+      ),
+    );
+    expect(missingLogs).toEqual([]);
+    expect(extracted[0]?.find((m) => m.marketId === 5)?.line).toBe(2.5);
+    expect(extracted[1]?.find((m) => m.marketId === 5)?.line).toBe(2.75);
+    expect(extracted[2]?.find((m) => m.marketId === 5)?.line).toBe(2.75);
+    expect(extracted[0]?.find((m) => m.marketId === 2373)?.marketKind).toBe(
+      "TOTAL",
+    );
+
+    // Queue saturation preserves closing snapshots over older non-closing ticks
+    const small = new PpmPendingCatalogQueue<{
+      readonly id: number;
+      readonly isClosing: boolean;
+    }>(2);
+    small.enqueue("prematch", { id: 1, isClosing: false });
+    small.enqueue("prematch", { id: 2, isClosing: true });
+    small.enqueue("prematch", { id: 3, isClosing: false });
+    expect(small.sizeFor("prematch")).toBe(2);
+    expect(small.drain("prematch").map((x) => x.id)).toEqual([2, 3]);
   });
 });
 

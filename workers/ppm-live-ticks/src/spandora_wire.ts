@@ -14,6 +14,7 @@ import {
   PpmMarketShapeTracker,
   PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  topicFlavorFromPpmTopic,
   type PpmMarketShape,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogEvent,
@@ -29,6 +30,7 @@ export {
   PpmMarketShapeTracker,
   PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  topicFlavorFromPpmTopic,
   type PpmMarketShape,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogEvent,
@@ -655,4 +657,40 @@ export function extractMarketLinesFromCoefficients(
   tracker.flushLogs();
   options.onMetrics?.(tracker.snapshot());
   return out;
+}
+
+/**
+ * Bounded per-flavor buffer for coefficient updates that arrive before the
+ * corresponding `live.wagerTypes` / `prematch.wagerTypes` catalog has finished
+ * decoding on cold start. Evicts oldest non-closing updates first so closing
+ * line snapshots are preserved under queue saturation.
+ */
+export class PpmPendingCatalogQueue<T extends { readonly isClosing: boolean }> {
+  private readonly queues = new Map<PpmFeedFlavor, T[]>();
+  private readonly maxPerFlavor: number;
+
+  constructor(maxPerFlavor = 500) {
+    this.maxPerFlavor = Math.max(1, Math.trunc(maxPerFlavor));
+  }
+
+  enqueue(flavor: PpmFeedFlavor, item: T): void {
+    const queue = this.queues.get(flavor) ?? [];
+    if (queue.length >= this.maxPerFlavor) {
+      const evictIdx = queue.findIndex((entry) => !entry.isClosing);
+      queue.splice(evictIdx >= 0 ? evictIdx : 0, 1);
+    }
+    queue.push(item);
+    this.queues.set(flavor, queue);
+  }
+
+  drain(flavor: PpmFeedFlavor): T[] {
+    const queue = this.queues.get(flavor);
+    if (!queue || queue.length === 0) return [];
+    this.queues.delete(flavor);
+    return queue;
+  }
+
+  sizeFor(flavor: PpmFeedFlavor): number {
+    return this.queues.get(flavor)?.length ?? 0;
+  }
 }

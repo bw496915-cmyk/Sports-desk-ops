@@ -41,7 +41,6 @@
  * re-guess.
  */
 
-/** Which side of a pair a price is, where the market type names them. */
 import {
   PpmMarketShapeTracker,
   type PpmMarketShapeCounters,
@@ -51,6 +50,7 @@ import {
 } from "./ppm_market_shape.ts";
 import { isRecord } from "./shared_primitives.ts";
 
+/** Which side of a pair a price is, where the market type names them. */
 export type PpmSideRole = "over" | "under" | "quoted" | "other";
 
 /** What a market's `o` keys name. */
@@ -168,7 +168,7 @@ function parseMarketNode(
   node: unknown,
   wagerType: PpmWagerTypeEntry | undefined,
   eventTracker: PpmMarketShapeTracker,
-  snapshotTracker?: PpmMarketShapeTracker | undefined,
+  snapshotTracker?: PpmMarketShapeTracker,
 ): PpmMarketPrices | null {
   const shape = eventTracker.classify(marketId, wagerType);
   snapshotTracker?.classify(marketId, wagerType);
@@ -279,7 +279,7 @@ function parseEventEntry(
   entry: unknown,
   options: PpmBootstrapOptions,
   eventTracker: PpmMarketShapeTracker,
-  snapshotTracker?: PpmMarketShapeTracker | undefined,
+  snapshotTracker?: PpmMarketShapeTracker,
 ): PpmEventPrices {
   if (!isRecord(entry) || !isRecord(entry.c)) {
     return {
