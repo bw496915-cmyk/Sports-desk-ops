@@ -21,11 +21,36 @@ key's age is unknown, and the alert must not blame a key for the probe's own aut
 | `f402-weblog/latest.json`     | 1h30m | weblog pointer (hourly cadence) |
 | `wagers-by-state/latest.json` | 1h    | wager-state histogram           |
 
-Why only these four: the operator's live branch still predates PR #42, so the newer keys
-(`live-wagers/latest.json`, `agent-tree/latest.json`, `customer-profiles/latest.json`, etc.)
-currently 404. Adding them to v1 would spam `MISSING` alerts for keys that nothing is yet
-publishing. They move into scope once the operator is on main; edit
-`BRIDGE_STALENESS_TARGETS` in `lib/r2_staleness.ts` to add them.
+The alert target list lives in `BRIDGE_STALENESS_TARGETS` in `lib/r2_staleness.ts`.
+BookDeskOps checks its required private R2 objects separately with `r2_feed_freshness`.
+
+## Recover the private pending and directory reports
+
+Use `scripts/publish_report_feeds.ts` for the `sportsdesk-ops-reports` bucket. It runs
+independently of the digest scheduler and sends no Telegram messages. The operator's
+Keychain provides the existing R2 credentials, portal session and pending scope. Keep
+the directory subtree in `~/.local/state/sportsdesk/report-directory-scope.json` with
+mode 0600 and string fields `agentID` and `agentType`. Match the existing authorized
+subtree, including the same root IDs. Never commit the file or print its contents.
+
+Run `bun --no-env-file run scripts/publish_report_feeds.ts --dry-run` first. Compare
+the counts with the existing reports. The dry run fetches fresh inputs and validates
+the prior objects without writing R2. Append `pending` or `directory` to restrict
+the target. Use `--publish` for a manual refresh or `--scheduled` for normal operation.
+
+Render the four placeholders in `infra/launchd/com.sportsdesk.report-feed-publish.plist`
+with the home directory, checkout, Bun binary and its directory. Validate with
+`plutil -lint` before loading the user agent. It publishes `f402-pending/latest.json`
+every 15 minutes. It refreshes `agent-index/latest.json` and `agent-tree/latest.json`
+together after six hours or when observation times differ. Each write requires the
+previous ETag and verifies the byte count and SHA-256 on readback. The two directory
+writes are separate. If one fails, the next tick detects the incomplete pair.
+
+Check `launchctl print gui/$(id -u)/com.sportsdesk.report-feed-publish` and the
+receipts in `~/.local/state/sportsdesk/report-feeds.stdout.log`. Verify both directory
+objects have the same write ID and confirm all three keys with `r2_feed_freshness`.
+Investigate errors in `report-feeds.stderr.log` before retrying. Keep the shared
+scheduler stopped during a reports-only recovery.
 
 ## Required repo secrets
 

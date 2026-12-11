@@ -157,6 +157,7 @@ describe("buildStubCustomers (wagers-only tick)", () => {
     statLabel: null,
     sideKind: null,
     leagueLabel: null,
+    eventLabel: null,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -405,6 +406,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "team",
       statLabel: "tackles",
       sideKind: "over",
+      eventLabel: "Slovan Bratislava vs Shakhtar Donetsk (Ukr)",
     });
     expect(
       classifyWagerMarket(
@@ -417,6 +419,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "event",
       statLabel: "tackles",
       sideKind: "over",
+      eventLabel: "Liverpool (Eng) vs Porto (Prt)",
     });
     expect(
       classifyWagerMarket(
@@ -429,6 +432,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "team",
       statLabel: "throw-ins",
       sideKind: "over",
+      eventLabel: "Lens vs Bodo/Glimt",
     });
     expect(
       classifyWagerMarket(
@@ -441,6 +445,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "player",
       statLabel: "points",
       sideKind: "over",
+      eventLabel: "Utah Jazz vs Los Angeles Lakers",
     });
     expect(
       classifyWagerMarket(
@@ -453,6 +458,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "player",
       statLabel: "touchdowns",
       sideKind: "over",
+      eventLabel: "Detroit Lions vs Atlanta Falcons",
     });
   });
 
@@ -468,6 +474,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "team",
       statLabel: null,
       sideKind: "pick",
+      eventLabel: "Mississippi St",
     });
     expect(
       classifyWagerMarket(
@@ -480,6 +487,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "event",
       statLabel: null,
       sideKind: "under",
+      eventLabel: "Rice W vs Houston W",
     });
     expect(
       classifyWagerMarket(
@@ -499,6 +507,7 @@ describe("period/line/price extraction", () => {
       subjectKind: null,
       statLabel: null,
       sideKind: null,
+      eventLabel: null,
     });
     expect(classifyWagerMarket("", "M", 1).marketType).toBeNull();
     expect(classifyWagerMarket("garbage text", "M", 1).marketType).toBeNull();
@@ -517,6 +526,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "team",
       statLabel: "throw-ins",
       sideKind: "over",
+      eventLabel: "Lens vs Bodo/Glimt",
     });
     expect(
       classifyWagerMarket(
@@ -529,6 +539,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "event",
       statLabel: null,
       sideKind: "over",
+      eventLabel: "Bulls/Magic",
     });
     // "<Team> team total" (soccer goals) is a team total with no stat label,
     // not a "total" stat bucket.
@@ -543,6 +554,7 @@ describe("period/line/price extraction", () => {
       subjectKind: "team",
       statLabel: null,
       sideKind: "over",
+      eventLabel: "England U21 vs Slovakia U21",
     });
 
     // Mapper carries the breakdown through (AF12 prop shape).
@@ -562,6 +574,10 @@ describe("period/line/price extraction", () => {
     expect(mapped?.subjectKind).toBe("team");
     expect(mapped?.statLabel).toBe("tackles");
     expect(mapped?.sideKind).toBe("over");
+    expect(mapped?.eventLabel).toBe(
+      "Slovan Bratislava vs Shakhtar Donetsk (Ukr)",
+    );
+    expect(mapped?.leagueLabel).toBe("Top Soccer");
   });
 
   test("leagueLabelFromDescription takes structured sport prefixes only", () => {

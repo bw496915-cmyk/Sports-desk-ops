@@ -10,6 +10,8 @@ The collector queries `getGrading` for the agent using the portal calendar date 
 
 The final ledger write must acknowledge the batch and report totals, even when no ticket changed. Only then does the collector replace the private checkpoint in `Scratch/ledger-reports/graded/`, writing `verified.json` last. On an upstream failure, a hash-verified checkpoint allows the wager tick to proceed. The run exits unsuccessfully and leaves the grading check time unchanged. Without a verified checkpoint it stops. A missing checkpoint on a successful capture triggers a full replay of the current windows.
 
+When the last checkpoint predates event labels, the next incremental run also upserts tickets with a known matchup or selection. The marker records `eventLabelsPublished` after acknowledgement so later runs return to changed tickets only. Check `ledger_rollup` with the graded dataset grouped by event and by day to confirm both views read the same batch.
+
 Compare the final batch ID and `gradingReceipt` with the BookDeskOps MCP `grading_status` tool. The dashboard and RSS/Atom entry `grading/status` show the last verified upstream check, latest portal grade time and bet acceptance date separately. A check expires after 30 minutes. An empty report does not confirm new outcomes. Check the session agent and `grading_refresh_failed` log event if the check falls behind.
 
 ## Collector configuration

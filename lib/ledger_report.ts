@@ -197,6 +197,7 @@ export async function retainLedgerReports(root: string, pair: GradedPair) {
     JSON.stringify({
       today: pair.today.descriptor.sha256,
       scheduled: pair.scheduled.descriptor.sha256,
+      eventLabelsPublished: true,
     }),
   );
 }
@@ -213,5 +214,8 @@ export async function readVerifiedReports(root: string) {
     marker.scheduled !== pair.scheduled.descriptor.sha256
   )
     throw new Error("ERR_LEDGER_GRADING_CACHE");
-  return pair;
+  return {
+    ...pair,
+    eventLabelsPublished: marker.eventLabelsPublished === true,
+  };
 }

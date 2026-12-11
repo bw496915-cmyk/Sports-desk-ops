@@ -85,6 +85,11 @@ test("agent windows overlap without repeated money or login fields", async () =>
   });
   expect(changedGradedTickets(rows, rows)).toEqual([]);
   expect(changedGradedTickets(rows, [])).toEqual(rows);
+  const labeled = [{ ...rows[0]!, eventLabel: "Away vs Home" }];
+  expect(changedGradedTickets(labeled, labeled, false)).toEqual(labeled);
+  expect(changedGradedTickets(labeled, labeled, true)).toEqual([]);
+  const unlabeled = [{ ...rows[0]!, eventLabel: null }];
+  expect(changedGradedTickets(unlabeled, unlabeled, false)).toEqual([]);
   expect(changedGradedTickets(rows, [{ ...rows[0]!, netUsd: 2.5 }])).toEqual(
     rows,
   );
@@ -118,6 +123,15 @@ test("only verified capture pairs can be reused after an upstream failure", asyn
   try {
     const { captures } = await fixture();
     await retainLedgerReports(root, captures);
+    expect((await readVerifiedReports(root)).eventLabelsPublished).toBe(true);
+    await writeFile(
+      join(root, "Scratch/ledger-reports/graded/verified.json"),
+      JSON.stringify({
+        today: captures.today.descriptor.sha256,
+        scheduled: captures.scheduled.descriptor.sha256,
+      }),
+    );
+    expect((await readVerifiedReports(root)).eventLabelsPublished).toBe(false);
     expect((await readVerifiedReports(root)).today.descriptor).toEqual(
       captures.today.descriptor,
     );
