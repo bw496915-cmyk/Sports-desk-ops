@@ -35,6 +35,7 @@
 import { resolve } from "node:path";
 
 import { parseBetMarket } from "../lib/bet_market_parse.ts";
+import { SPORT_CATEGORIES } from "../lib/sport_taxonomy.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
 import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
 import { splitWireLegs } from "../lib/wager_composition.ts";
@@ -108,6 +109,8 @@ export interface LedgerWagerRow {
   readonly subjectKind: string | null;
   readonly statLabel: string | null;
   readonly sideKind: string | null;
+  /** Competition label from the structured sport prefix ("Top Soccer"); null when absent. */
+  readonly leagueLabel: string | null;
   readonly venue: string | null;
   /** Graded outcome when a verified grading source joins by wager id. */
   readonly status: string;
@@ -502,6 +505,42 @@ export function classifyWagerMarket(
   };
 }
 
+/**
+ * Competition label carried by structured descriptions: the sport prefix
+ * before " - " in the "A vs B" head segment ("Top Soccer", "Football",
+ * "C:FOOTBALL" -> "Football"). This is the finest league-like label the
+ * wager stream carries — there are no league ids/names in wager rows (true
+ * leagueIds exist only in ppm prematch payloads, in a different identity
+ * space). "Top Soccer" is a virtual grouping over Soccer competitions, kept
+ * verbatim because it is the book's own label. Compact rows and anything
+ * that does not validate as a short alphabetic prefix stay null.
+ */
+export function leagueLabelFromDescription(
+  descriptionRaw: string | null,
+): string | null {
+  if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
+  const clean = cleanDescription(descriptionRaw) ?? "";
+  const firstSeg = clean.split(" / ")[0] ?? "";
+  if (!/\s+vs\.?\s+/i.test(firstSeg)) return null;
+  const dash = firstSeg.indexOf(" - ");
+  if (dash <= 0) return null;
+  let head = firstSeg.slice(0, dash).trim();
+  head = head
+    .replace(/^[A-Z]\.(?:[A-Z]?\d+)?\s+/i, "")
+    .replace(/^[A-Z]:/i, "")
+    .replace(/^G\d+\s+/i, "")
+    .trim();
+  if (head === "" || head.length > 40) return null;
+  if (/[#\d()+]/.test(head)) return null;
+  if (!/^[\p{L}][\p{L} '\-.]*$/u.test(head)) return null;
+  const lower = head.toLowerCase();
+  const exact = SPORT_CATEGORIES.find((c) => c.toLowerCase() === lower);
+  if (exact !== undefined) return exact;
+  const words = head.split(/\s+/).filter((w) => w !== "");
+  if (words.length > 4) return null;
+  return head;
+}
+
 /** Map one raw f402-bets.jsonl / LIST row. Login fields are never copied. */
 export function mapStreamWager(
   row: Record<string, unknown>,
@@ -572,6 +611,9 @@ export function mapStreamWager(
     subjectKind: breakdown.subjectKind,
     statLabel: breakdown.statLabel,
     sideKind: breakdown.sideKind,
+    leagueLabel: leagueLabelFromDescription(
+      str(row["ShortDesc"] ?? row["shortDesc"]),
+    ),
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -642,6 +684,9 @@ export function mapPendingWagerRow(
     subjectKind: breakdown.subjectKind,
     statLabel: breakdown.statLabel,
     sideKind: breakdown.sideKind,
+    leagueLabel: leagueLabelFromDescription(
+      str(row["description"] ?? row["ShortDesc"]),
+    ),
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -723,6 +768,7 @@ export interface LedgerGradedRow {
   readonly subjectKind: string | null;
   readonly statLabel: string | null;
   readonly sideKind: string | null;
+  readonly leagueLabel: string | null;
   readonly period: string | null;
   readonly wagerType: string | null;
   readonly status: string;
@@ -846,6 +892,7 @@ export function buildGradedWagers(
       subjectKind: breakdown.subjectKind,
       statLabel: breakdown.statLabel,
       sideKind: breakdown.sideKind,
+      leagueLabel: leagueLabelFromDescription(descRaw),
       period: fields.period,
       wagerType,
       status: outcome?.status ?? "PENDING",

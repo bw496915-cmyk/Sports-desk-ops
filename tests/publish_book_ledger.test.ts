@@ -15,6 +15,7 @@ import {
   parseLedgerWindowDays,
   selectionKeyFromDescription,
   classifyWagerMarket,
+  leagueLabelFromDescription,
   parseTicketFields,
   postLedgerBatch,
   type LedgerWagerRow,
@@ -154,6 +155,7 @@ describe("buildStubCustomers (wagers-only tick)", () => {
     subjectKind: null,
     statLabel: null,
     sideKind: null,
+    leagueLabel: null,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -547,6 +549,43 @@ describe("period/line/price extraction", () => {
     expect(mapped?.subjectKind).toBe("team");
     expect(mapped?.statLabel).toBe("tackles");
     expect(mapped?.sideKind).toBe("over");
+  });
+
+  test("leagueLabelFromDescription takes structured sport prefixes only", () => {
+    expect(
+      leagueLabelFromDescription(
+        "M.G16892836 Top Soccer - Slovan Bratislava vs Shakhtar Donetsk (Ukr) / Match / Slovan Bratislava total tackles / Over 16.5 -128",
+      ),
+    ).toBe("Top Soccer");
+    expect(
+      leagueLabelFromDescription(
+        "M.G16927307 Basketball - Utah Jazz vs Los Angeles Lakers / Game / Total Points / Collin Sexton Over 13.5 -107&#x0D;\n",
+      ),
+    ).toBe("Basketball");
+    expect(
+      leagueLabelFromDescription(
+        "C:FOOTBALL - Detroit Lions vs Atlanta Falcons / Game / Winner / Detroit Lions -110",
+      ),
+    ).toBe("Football");
+    expect(
+      leagueLabelFromDescription(
+        "M.G1 Fifa Women's World Cup - England vs Spain / Match / Total / Over 2.5 -110",
+      ),
+    ).toBe("Fifa Women's World Cup");
+    // Compact rows carry no competition prefix.
+    expect(
+      leagueLabelFromDescription(
+        "S.Football #190 Mississippi St +6 -110 - For Game",
+      ),
+    ).toBeNull();
+    // Draw-prop picks with vs/digits are not sport prefixes.
+    expect(
+      leagueLabelFromDescription(
+        "#224519 Draw ( OFI vs Hapoel Beer Sheva ) +130",
+      ),
+    ).toBeNull();
+    expect(leagueLabelFromDescription("")).toBeNull();
+    expect(leagueLabelFromDescription(null)).toBeNull();
   });
 
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
