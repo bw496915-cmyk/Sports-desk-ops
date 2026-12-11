@@ -359,6 +359,25 @@ describe("graph edge export (--sync-graph)", () => {
     expect(rebuilt.map((c) => c.r2Key)).toEqual(chunks.map((c) => c.r2Key));
   });
 
+  test("HTTP 200 HTML (Access intercept) counts as chunk failures, never silent success", async () => {
+    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CXHTML" }]);
+    const htmlFetch = (async () =>
+      new Response(
+        "<!DOCTYPE html><title>Sign in - Cloudflare Access</title>",
+        {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        },
+      )) as unknown as typeof fetch;
+    const result = await syncCustomerPatternsToGraph(snapshot, {
+      token: "test-token-not-real",
+      fetchImpl: htmlFetch,
+    });
+    expect(result.chunks).toBeGreaterThan(0);
+    expect(result.failures.length).toBe(result.chunks);
+    expect(result.failures[0]?.error).toContain("unparseable response");
+  });
+
   test("sync is fail-soft: per-chunk failures are collected, never thrown", async () => {
     const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CX1" }]);
     let calls = 0;

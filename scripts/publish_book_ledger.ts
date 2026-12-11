@@ -510,10 +510,13 @@ export async function buildLedgerPayload(
       loadStreamWagers(opts.windowDays ?? 1),
       loadPendingWagers(),
     ]);
+    const wagers = dedupeLedgerWagers(streamWagers, pendingWagers);
     return {
-      customers: [],
+      // Stub rows so brand-new wager customers are searchable by id/agent
+      // within one tick; enrichment arrives with the next full run.
+      customers: buildStubCustomers(wagers),
       subnets: [],
-      wagers: dedupeLedgerWagers(streamWagers, pendingWagers),
+      wagers,
       streamCount: streamWagers.length,
       pendingCount: pendingWagers.length,
     };
@@ -545,11 +548,64 @@ export async function buildLedgerPayload(
   };
 }
 
-async function postBatch(
+/**
+ * Minimal stub rows for wager-only ticks: a customer seen only in the
+ * wager stream still becomes searchable by id/agent immediately (the DO
+ * upsert COALESCEs enrichment fields, so stubs never erase pattern data).
+ * All measured fields stay null — honest absence, not zeros.
+ */
+export function buildStubCustomers(
+  wagers: readonly LedgerWagerRow[],
+): LedgerCustomerRow[] {
+  const byId = new Map<string, LedgerCustomerRow>();
+  for (const w of wagers) {
+    const rawId = w.customerId?.trim() ?? "";
+    if (rawId === "" || rawId.toUpperCase().startsWith("SYNTH")) continue;
+    const key = rawId.toUpperCase();
+    const existing = byId.get(key);
+    if (existing) continue;
+    byId.set(key, {
+      customerId: rawId,
+      agentId: w.agentId,
+      masterAgentId: null,
+      venues: [],
+      styles: [],
+      sharpAxisScore: null,
+      volumeAxisScore: null,
+      clvBps: null,
+      betCount: null,
+      handleUsd: null,
+      netUsd: null,
+      holdPct: null,
+      liveSharePct: null,
+      topSports: [],
+      topSubSports: [],
+      topMarkets: [],
+      ringClusterId: null,
+      delaySec: null,
+      lastBetAt: null,
+    });
+  }
+  return [...byId.values()].sort((a, b) =>
+    a.customerId.localeCompare(b.customerId),
+  );
+}
+
+/**
+ * POST one ledger batch and REQUIRE an explicit `{ok:true}` acknowledgement.
+ * An HTTP 200 with an HTML body (e.g. a mis-scoped Cloudflare Access
+ * sign-in page intercepting the path) is a failure, never a silent success.
+ */
+export async function postLedgerBatch(
   token: string,
   body: Record<string, unknown>,
-): Promise<void> {
-  const res = await fetch(LEDGER_URL, {
+  opts: {
+    readonly endpoint?: string;
+    readonly fetchImpl?: typeof fetch;
+  } = {},
+): Promise<{ readonly ok: true; readonly stats?: unknown }> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  const res = await doFetch(opts.endpoint ?? LEDGER_URL, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -558,10 +614,27 @@ async function postBatch(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(60_000),
   });
+  const text = await res.text();
   if (!res.ok) {
-    const text = (await res.text()).slice(0, 300);
-    throw new Error(`ledger upsert failed HTTP ${res.status}: ${text}`);
+    throw new Error(
+      `ledger upsert failed HTTP ${res.status}: ${text.slice(0, 300)}`,
+    );
   }
+  let json: { ok?: unknown; stats?: unknown } | null = null;
+  try {
+    json = JSON.parse(text) as { ok?: unknown; stats?: unknown };
+  } catch {
+    json = null;
+  }
+  if (json === null || json.ok !== true) {
+    throw new Error(
+      `ledger upsert not acknowledged (HTTP ${res.status}, possible Access HTML intercept): ${text.slice(0, 300)}`,
+    );
+  }
+  return {
+    ok: true,
+    ...(json.stats !== undefined ? { stats: json.stats } : {}),
+  };
 }
 
 async function main(): Promise<void> {
@@ -611,7 +684,7 @@ async function main(): Promise<void> {
       const sliceSubnets = payload.subnets.filter((s) =>
         ids.has(s.customerId.toUpperCase()),
       );
-      await postBatch(token, {
+      await postLedgerBatch(token, {
         batchId,
         customers: slice,
         subnets: sliceSubnets,
@@ -621,7 +694,7 @@ async function main(): Promise<void> {
     }
     let wagerBatches = 0;
     for (let i = 0; i < payload.wagers.length; i += BATCH_SIZE) {
-      await postBatch(token, {
+      await postLedgerBatch(token, {
         batchId,
         customers: [],
         subnets: [],
