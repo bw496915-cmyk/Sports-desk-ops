@@ -1080,6 +1080,16 @@ export async function publishManualArtifactToR2(
     }
   }
 
+  if (currentHead !== null && !isRecord(parsedExisting)) {
+    throw new ManualPdfError(
+      "MANIFEST_READBACK_INVALID",
+      "Existing latest manifest at " +
+        manifestKey +
+        " is not a JSON object; refusing to replace it (repair or remove it explicitly)",
+      { manifestKey },
+    );
+  }
+
   if (
     signer === undefined &&
     isRecord(parsedExisting) &&

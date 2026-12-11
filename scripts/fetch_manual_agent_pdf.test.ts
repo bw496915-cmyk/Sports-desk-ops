@@ -627,6 +627,33 @@ describe("fetch_manual_agent_pdf", () => {
     expect(await signer.verify?.(goodPayload, "bad")).toBe(false);
   });
 
+  test("corrupt latest manifest fails closed instead of being replaced", async () => {
+    const pdf = buildValidPdfBytes("corrupt-latest");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    await fake.writeWithMetadata(MANIFEST_KEY, "{not-json", {
+      type: "application/json",
+    });
+    const before = fake.objects.get(MANIFEST_KEY);
+    if (before === undefined) throw new Error("missing seeded manifest");
+    const original = new Uint8Array(before.body);
+    const artifact = await fetchVerifiedManualPdf({
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    });
+
+    await expectCode(
+      publishManualArtifactToR2(r2, artifact, { sleep: noopSleep }),
+      "MANIFEST_READBACK_INVALID",
+    );
+    const after = fake.objects.get(MANIFEST_KEY);
+    expect(after?.body).toEqual(original);
+    expect(fake.objects.has("chunks/" + hash + ".bin")).toBe(false);
+  });
+
   test("signed manifests fail closed when the verifier has no signer", async () => {
     const pdf = buildValidPdfBytes("unsigned-verify");
     const hash = sha256Hex(pdf);
