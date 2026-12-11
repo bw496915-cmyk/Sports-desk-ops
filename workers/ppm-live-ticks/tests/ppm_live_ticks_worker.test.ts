@@ -9,6 +9,7 @@ import {
   deskDateUtc,
   elapsedMsFromNs,
   lazyRandomHex,
+  shouldRecycleForVersion,
   timingSafeBearerMatch,
 } from "../src/clocks.ts";
 import {
@@ -120,6 +121,18 @@ describe("ppm-live-ticks clocks, lazy entropy & constant-time auth", () => {
     expect(computeReconnectBackoffMs(10, 1_000, 30_000, () => 0.99)).toBe(
       30_000,
     );
+  });
+
+  test("shouldRecycleForVersion recycles only on a real version change", () => {
+    expect(shouldRecycleForVersion("v1", "v2")).toBe(true);
+    expect(shouldRecycleForVersion("v1", "v1")).toBe(false);
+    // First sighting (nothing stamped yet) baselines without recycling.
+    expect(shouldRecycleForVersion(null, "v2")).toBe(false);
+    expect(shouldRecycleForVersion("", "v2")).toBe(false);
+    // Missing current version (binding absent) never recycles.
+    expect(shouldRecycleForVersion("v1", null)).toBe(false);
+    expect(shouldRecycleForVersion("v1", undefined)).toBe(false);
+    expect(shouldRecycleForVersion("v1", "")).toBe(false);
   });
 
   test("timingSafeBearerMatch validates exact bearer tokens and rejects missing/mismatched tokens", async () => {

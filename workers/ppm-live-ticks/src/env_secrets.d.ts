@@ -5,6 +5,10 @@
 declare global {
   interface Env {
     readonly TICKS_API_TOKEN?: string;
+    /** Worker version metadata (wrangler `version_metadata` binding). */
+    readonly CF_VERSION_METADATA?: { readonly id?: string };
+    /** OpsState KV (code-version recycle stamp). Declared in wrangler.jsonc. */
+    readonly OPS_STATE?: KVNamespace;
   }
 }
 

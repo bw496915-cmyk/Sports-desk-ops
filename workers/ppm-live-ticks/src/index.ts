@@ -15,7 +15,7 @@
  * @file workers/ppm-live-ticks/src/index.ts
  */
 
-import { timingSafeBearerMatch } from "./clocks.ts";
+import { shouldRecycleForVersion, timingSafeBearerMatch } from "./clocks.ts";
 import {
   PpmLiveTicksCollectorDO,
   type BetAnomalyEvaluationInput,
@@ -285,38 +285,71 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    const stub = env.PPM_TICKS_COLLECTOR.getByName(
-      collectorNameForFlavor("live"),
-    );
+    const name = collectorNameForFlavor("live");
+    const stub = env.PPM_TICKS_COLLECTOR.getByName(name);
     ctx.waitUntil(
-      Promise.allSettled([
-        stub.ensureRunning("live").then((status) => {
-          console.log(
-            JSON.stringify({
-              service: "ppm-live-ticks",
-              message: "cron watchdog ensured collector running",
-              connected: status.connected,
-              subscribedEvents: status.subscribedEvents,
-              ticksUnflushed: status.ticksUnflushed,
-            }),
-          );
-        }),
-        // Daily-gated ANALYZE (persisted last_analyzed_at in the DO); the
-        // 5-minute cron calls it, the DO no-ops unless 24h have elapsed.
-        stub.analyzeIfStale().then((result) => {
-          if (result.analyzed || result.error) {
+      (async () => {
+        // Code-version recycle: a pinned collector isolate (live socket +
+        // 15s alarm) never idle-evicts, so a deploy would otherwise run
+        // stale code until a chance turnover. Compare this Worker's
+        // version id against the KV stamp; on mismatch, force ONE isolate
+        // reset (pre-existing RPC, works on old isolates too) and re-stamp.
+        // The fresh isolate boots current code on the calls below.
+        let activeStub = stub;
+        const currentVersion = env.CF_VERSION_METADATA?.id ?? null;
+        if (currentVersion && env.OPS_STATE) {
+          try {
+            const stored = await env.OPS_STATE.get("ppm_code_version");
+            if (shouldRecycleForVersion(stored, currentVersion)) {
+              console.log(
+                JSON.stringify({
+                  service: "ppm-live-ticks",
+                  message: "code version changed; recycling DO isolate",
+                  storedVersion: stored,
+                  currentVersion,
+                }),
+              );
+              try {
+                await stub.resetIsolate();
+              } catch {
+                // Expected: ctx.abort() terminates the isolate mid-RPC.
+              }
+              activeStub = env.PPM_TICKS_COLLECTOR.getByName(name);
+            }
+            await env.OPS_STATE.put("ppm_code_version", currentVersion);
+          } catch {
+            // KV failure must never block the watchdog path below.
+          }
+        }
+        await Promise.allSettled([
+          activeStub.ensureRunning("live").then((status) => {
             console.log(
               JSON.stringify({
                 service: "ppm-live-ticks",
-                message: "cron watchdog ANALYZE check",
-                analyzed: result.analyzed,
-                stat1Rows: result.stat1Rows,
-                error: result.error,
+                message: "cron watchdog ensured collector running",
+                connected: status.connected,
+                subscribedEvents: status.subscribedEvents,
+                ticksUnflushed: status.ticksUnflushed,
               }),
             );
-          }
-        }),
-      ]),
+          }),
+          // Daily-gated ANALYZE (persisted last_analyzed_at in the DO); the
+          // 5-minute cron calls it, the DO no-ops unless 24h have elapsed.
+          activeStub.analyzeIfStale().then((result) => {
+            if (result.analyzed || result.error) {
+              console.log(
+                JSON.stringify({
+                  service: "ppm-live-ticks",
+                  message: "cron watchdog ANALYZE check",
+                  analyzed: result.analyzed,
+                  stat1Rows: result.stat1Rows,
+                  error: result.error,
+                }),
+              );
+            }
+          }),
+        ]);
+      })(),
     );
   },
 } satisfies ExportedHandler<Env>;
