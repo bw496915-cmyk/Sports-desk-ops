@@ -91,6 +91,33 @@ Only **weblog** uses an empty `requiredEnv` array; credentials are **corpus pres
 | `bearer source=session`                  | No env bearer; using session file                                     | OK for dev; set keychain/env bearer for cron                                                                                    |
 | Weblog cron “fresh” KPI, old desk window | Republish of stale corpus                                             | Tail cron for `weblog: published rollup for data window … (Nd old)`                                                             |
 
+## Nov 2026 contracts
+
+These are the landed fixes this ADR governs. The principles above do not replace
+them; each one names a specific regression.
+
+1. **#69 / #85** — Fixture isolation; `jobFailure()` must not swallow child stdout.
+2. **#73 / #74** — KPI provenance: pending vs fixture vs live.
+3. **#75** — Replay transport 401 retry.
+4. **#87** — `--fetch-mode` wired; session/bearer fallback for getWebLog.
+5. **#88** — `resolveF402BetsJsonlPath` (env → operator default).
+6. **#89** — Reject weblog Mode B/I (shared-IP ≠ activity stream).
+7. **#90 / #92** — Weblog cron `--from` + three-tier corpus; publish data-window log line.
+8. **#84 / GSID** — Multi-sink R2 recovery; canonical `GSLIVE_SESSION_ID`; wagers two-step
+   (`--live` + `wagers:publish-snapshot`).
+9. **#91** — Weblog corpus: the hourly bridge now captures account-scoped Mode A activity
+   from a recent live pending snapshot (`--capture-pending`); never call it whole-book coverage.
+   Manual `--from` remains available; `weblog:sentinel` only reminds when a corpus is absent.
+   Contract: [capture weblog](../runbooks/capture_weblog.md).
+10. **#93** — Wire wagers capture + `publish-snapshot` into cron (`sched_bridge_rollup_15m` in
+    `services/reporting_scheduler_service.ts`).
+11. **#94** — `bridge3c` `--timeout` for large `getBetReport`
+    (`scripts/gslive_tally_bridge3c.ts`).
+12. **#78** — KPI data-age vs R2 `Last-Modified` (`lib/r2_pipeline_kpis.ts` /
+    `lib/desk_enhanced_health.ts`).
+13. **Desk Host `apiPort`** — Cordis `config.apiPort` wired in `dsh-plugin-sidebar/index.js`
+    (`resolveDeskOrigin`); default 4020.
+
 ## References
 
 - Incident: `docs/incidents/2026-11-04-bridge-outage-recovery.md`

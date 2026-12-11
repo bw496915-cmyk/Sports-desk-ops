@@ -91,11 +91,6 @@ describe("package manager policy", () => {
     expect(drift.issues.some((i) => i.includes("lock must match"))).toBe(true);
   });
 
-  test.skip("bun link --trust writes a non-empty list (regression hazard)", async () => {
-    // Fixture would run `bun link --trust <pkg>` against trustedDependencies: [].
-    // Policy violation when manifest becomes ["pkg"] and default allow list is replaced.
-  });
-
   test("package manager and engine match the runtime", () => {
     const engine = pkg.engines?.bun ?? "";
     expect(pkg.packageManager).toBe(`bun@${engine}`);
