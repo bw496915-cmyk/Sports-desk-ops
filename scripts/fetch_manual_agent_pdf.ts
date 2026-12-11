@@ -245,6 +245,15 @@ export interface PublishManualOptions {
   signer?: ManifestSigner;
 }
 
+export interface DnsCacheStats {
+  cacheHitsCompleted: number;
+  cacheHitsInflight: number;
+  cacheMisses: number;
+  size: number;
+  errors: number;
+  totalCount: number;
+}
+
 export interface CliRunDeps {
   fetchOptions?: FetchManualOptions;
   publishOptions?: PublishManualOptions;
@@ -253,6 +262,7 @@ export interface CliRunDeps {
   publicBase?: string;
   fetchPublic?: typeof fetch;
   publicHeaders?: Record<string, string>;
+  dnsStats?: () => DnsCacheStats;
   writeStdout?: (text: string) => void;
 }
 
@@ -270,7 +280,7 @@ export const CLI_HELP = [
   "",
   "Modes:",
   "  --dry-run       Fetch and validate the PDF; print its fingerprint (default)",
-  "  --preflight     Resolve R2 credentials and reported bucket; read manifest ETag; no PDF fetch, no writes",
+  "  --preflight     Resolve R2 credentials and reported bucket; read manifest ETag; report DNS cache stats; no PDF fetch, no writes",
   "  --verify        Fetch the PDF, then compare the remote chunk, generation, and manifest; no writes",
   "  --sync-r2       Fetch, verify, and publish chunk + generation + manifest via CAS",
   "  --help, -h      Print this help",
@@ -1387,6 +1397,7 @@ export async function runManualPdfCli(
       );
     }
     const manifestETag = await client.headEtag(MANIFEST_KEY);
+    const dnsStats = deps.dnsStats ?? (() => Bun.dns.getCacheStats());
     writeStdout(
       JSON.stringify(
         {
@@ -1395,6 +1406,7 @@ export async function runManualPdfCli(
           bucket: client.bucket ?? null,
           manifestKey: MANIFEST_KEY,
           manifestETag,
+          dns: dnsStats(),
           writes: 0,
         },
         null,

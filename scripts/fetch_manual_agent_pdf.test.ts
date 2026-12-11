@@ -512,6 +512,14 @@ describe("fetch_manual_agent_pdf", () => {
     await runManualPdfCli(["--preflight"], {
       fetchOptions,
       createR2Client: () => fake,
+      dnsStats: () => ({
+        cacheHitsCompleted: 0,
+        cacheHitsInflight: 0,
+        cacheMisses: 1,
+        size: 1,
+        errors: 0,
+        totalCount: 1,
+      }),
       writeStdout: (line) => lines.push(line),
     });
     expect(fetches).toBe(0);
@@ -519,6 +527,7 @@ describe("fetch_manual_agent_pdf", () => {
     expect(preflight.mode).toBe("preflight");
     expect(preflight.writes).toBe(0);
     expect(preflight.manifestETag).toBeNull();
+    expect(preflight.dns.cacheMisses).toBe(1);
 
     await runManualPdfCli(["--sync-r2"], {
       fetchOptions,
