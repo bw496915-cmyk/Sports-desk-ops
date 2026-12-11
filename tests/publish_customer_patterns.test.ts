@@ -7,7 +7,10 @@ import {
   buildCustomerPatternsSnapshot,
   buildGraphEdgesFromSources,
   buildGraphSyncChunks,
+  buildTimingRingEdges,
+  buildTimingRingsChunks,
   clampIpSubnet,
+  fetchTimingRingPairs,
   pruneStaleGraphArtifacts,
   syncCustomerPatternsToGraph,
   type CustomerPatternsSnapshot,
@@ -582,5 +585,65 @@ describe("graph edge export (--sync-graph)", () => {
     expect(
       sentEdges.some((e) => e.src === "cust:PONLY1" && e.rel === "managed_by"),
     ).toBe(true);
+  });
+});
+
+describe("timing-ring graph feed", () => {
+  test("buildTimingRingEdges canonicalizes and dedupes pairs", () => {
+    const edges = buildTimingRingEdges([
+      { customerA: "CB", customerB: "CA", coHits: 3 },
+      { customerA: "CA", customerB: "CB", coHits: 3 },
+      { customerA: "CA", customerB: "CA" },
+      { customerA: "", customerB: "CB" },
+    ]);
+    expect(edges).toEqual([
+      { src: "cust:CA", rel: "timing_ring", dst: "cust:CB" },
+    ]);
+  });
+
+  test("buildTimingRingsChunks uses stable timing-rings keys, <=200 edges each", () => {
+    const pairs = Array.from({ length: 250 }, (_, i) => ({
+      customerA: `A${i}`,
+      customerB: `B${i}`,
+    }));
+    const chunks = buildTimingRingsChunks(pairs, GENERATED_AT);
+    expect(chunks.length).toBe(2);
+    expect(chunks[0]?.r2Key).toBe(
+      "search-graph/customer-patterns/timing-rings.json",
+    );
+    expect(chunks[1]?.r2Key).toBe(
+      "search-graph/customer-patterns/timing-rings-2.json",
+    );
+    for (const c of chunks) {
+      expect(c.edges.length).toBeLessThanOrEqual(200);
+      expect(c.r2Key.startsWith("search-graph/customer-patterns/")).toBe(true);
+      expect(new TextEncoder().encode(c.body).byteLength).toBeLessThanOrEqual(
+        524_288,
+      );
+    }
+  });
+
+  test("fetchTimingRingPairs rejects HTML 200 intercepts, accepts ok JSON", async () => {
+    const htmlFetch = (async () =>
+      new Response("<!DOCTYPE html><title>Sign in</title>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      })) as unknown as typeof fetch;
+    await expect(
+      fetchTimingRingPairs({ token: "t", fetchImpl: htmlFetch }),
+    ).rejects.toThrow(/not acknowledged/);
+
+    const okFetch = (async () =>
+      Response.json({
+        ok: true,
+        totalPairs: 1,
+        pairs: [{ customerA: "CA", customerB: "CB", coHits: 4 }],
+      })) as unknown as typeof fetch;
+    const pairs = await fetchTimingRingPairs({
+      token: "t",
+      fetchImpl: okFetch,
+    });
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]?.customerA).toBe("CA");
   });
 });
