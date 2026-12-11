@@ -5,6 +5,7 @@ import {
   assertNoRawPii,
   buildCustomerPatternEdges,
   buildCustomerPatternsSnapshot,
+  buildGraphEdgesFromSources,
   buildGraphSyncChunks,
   clampIpSubnet,
   syncCustomerPatternsToGraph,
@@ -413,5 +414,96 @@ describe("graph edge export (--sync-graph)", () => {
       expect(Array.isArray(args.edges)).toBe(true);
       expect((args.edges as unknown[]).length).toBeLessThanOrEqual(200);
     }
+  });
+
+  test("chunk keys never contain '..' even for dotted agent ids (CHASE..)", () => {
+    const snapshot = snapshotWithRows([
+      {
+        ...baseRow,
+        customerId: "CDOT1",
+        agentId: "CHASE..",
+        masterAgentId: null,
+        ringClusterId: null,
+      },
+    ]);
+    const edges = buildCustomerPatternEdges(snapshot);
+    const chunks = buildGraphSyncChunks(snapshot, edges);
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const chunk of chunks) {
+      expect(chunk.r2Key.includes("..")).toBe(false);
+      expect(chunk.r2Key.startsWith("search-graph/customer-patterns/")).toBe(
+        true,
+      );
+    }
+  });
+
+  test("R2-sourced profiles union: profile-only edges, tree-resolved master, SYNTH excluded, deduped", () => {
+    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "C1" }]);
+    const profiles = [
+      { customerId: "C1", agentId: "AG1", masterAgent: "PROFILEMASTER" },
+      { customerId: "PONLY1", agentId: "AGX", masterAgent: "PROFILEMASTER" },
+      {
+        customerId: "SYNTH_EVIL",
+        agentId: "AGX",
+        masterAgent: "PROFILEMASTER",
+      },
+    ];
+    const treeNodes = {
+      AG1: { p: "MID1", t: "A" },
+      MID1: { p: "TOPMASTER", t: "M" },
+      TOPMASTER: { p: null, t: "M" },
+      AGX: { p: "TOPMASTER", t: "A" },
+    };
+    const edges = buildGraphEdgesFromSources(snapshot, profiles, treeNodes);
+    const keys = edges.map((e) => `${e.src}|${e.rel}|${e.dst}`);
+    expect(keys).toContain("cust:PONLY1|managed_by|agent:AGX");
+    // Tree resolution wins over the profile's stored master label.
+    expect(keys).toContain("agent:AGX|reports_to|master:TOPMASTER");
+    expect(keys).toContain("agent:AG1|reports_to|master:TOPMASTER");
+    expect(keys.some((k) => k.includes("SYNTH"))).toBe(false);
+    expect(keys.some((k) => k.includes("PROFILEMASTER"))).toBe(false);
+    expect(new Set(keys).size).toBe(keys.length);
+    // Snapshot edges preserved.
+    expect(keys).toContain("cust:C1|in_ring|ring:ring-M1");
+    expect(keys).toContain("cust:C1|uses_subnet|subnet:104.28.14.0/24");
+
+    const chunks = buildGraphSyncChunks(snapshot, edges);
+    for (const chunk of chunks) {
+      expect(chunk.edges.length).toBeLessThanOrEqual(200);
+      expect(chunk.r2Key.startsWith("search-graph/customer-patterns/")).toBe(
+        true,
+      );
+    }
+    expect(new Set(chunks.map((c) => c.r2Key)).size).toBe(chunks.length);
+  });
+
+  test("sync with R2 profiles sends the union edge set", async () => {
+    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "C1" }]);
+    const sentEdges: Array<{ src: string; rel: string; dst: string }> = [];
+    const fetchImpl = (async (_url: unknown, init?: { body?: string }) => {
+      const rpc = JSON.parse(init?.body ?? "{}") as {
+        params: {
+          arguments: {
+            edges: Array<{ src: string; rel: string; dst: string }>;
+          };
+        };
+      };
+      sentEdges.push(...rpc.params.arguments.edges);
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { content: [{ type: "text", text: "Indexed" }] },
+      });
+    }) as unknown as typeof fetch;
+    const result = await syncCustomerPatternsToGraph(snapshot, {
+      token: "test-token-not-real",
+      fetchImpl,
+      profiles: [{ customerId: "PONLY1", agentId: "AGX", masterAgent: "M1" }],
+      treeNodes: { AGX: { p: "M1", t: "A" }, M1: { p: null, t: "M" } },
+    });
+    expect(result.failures).toEqual([]);
+    expect(
+      sentEdges.some((e) => e.src === "cust:PONLY1" && e.rel === "managed_by"),
+    ).toBe(true);
   });
 });

@@ -574,19 +574,25 @@ const cmpEdge = (a: CustomerPatternEdge, b: CustomerPatternEdge): number =>
   a.rel.localeCompare(b.rel) ||
   a.dst.localeCompare(b.dst);
 
-/** Deduplicated (src, rel, dst) edges derived from a snapshot's rows. */
-export function buildCustomerPatternEdges(
-  snapshot: CustomerPatternsSnapshot,
-): CustomerPatternEdge[] {
-  const seen = new Set<string>();
-  const edges: CustomerPatternEdge[] = [];
-  const push = (src: string, rel: string, dst: string): void => {
+function makeEdgePusher(edges: CustomerPatternEdge[]) {
+  const seen = new Set(
+    edges.map((e) => `${e.src}\u0000${e.rel}\u0000${e.dst}`),
+  );
+  return (src: string, rel: string, dst: string): void => {
     if (src.length > 256 || dst.length > 256 || rel.length > 64) return;
     const key = `${src}\u0000${rel}\u0000${dst}`;
     if (seen.has(key)) return;
     seen.add(key);
     edges.push({ src, rel, dst });
   };
+}
+
+/** Deduplicated (src, rel, dst) edges derived from a snapshot's rows. */
+export function buildCustomerPatternEdges(
+  snapshot: CustomerPatternsSnapshot,
+): CustomerPatternEdge[] {
+  const edges: CustomerPatternEdge[] = [];
+  const push = makeEdgePusher(edges);
   for (const row of snapshot.rows) {
     const cust = `cust:${row.customerId}`;
     if (row.agentId !== null) {
@@ -611,6 +617,73 @@ export function buildCustomerPatternEdges(
     for (const style of row.styles) {
       if (style.trim().toLowerCase() === "square") continue;
       push(cust, "has_style", `style:${style}`);
+    }
+  }
+  return edges.sort(cmpEdge);
+}
+
+export interface GraphProfileLike {
+  readonly customerId?: string | null;
+  readonly agentId?: string | null;
+  readonly masterAgent?: string | null;
+}
+
+export type GraphTreeNodes = Readonly<
+  Record<string, { readonly p?: string | null; readonly t?: string | null }>
+>;
+
+/** Walk agent-tree parent links to the root ancestor (the master). */
+export function resolveMasterAgentId(
+  treeNodes: GraphTreeNodes | null,
+  agentId: string | null,
+  fallback: string | null,
+): string | null {
+  if (treeNodes === null || agentId === null) return fallback;
+  const lookup = (id: string) =>
+    treeNodes[id] ??
+    treeNodes[`${id}.`] ??
+    treeNodes[id.replace(/\.$/, "")] ??
+    null;
+  const seen = new Set<string>();
+  let current: string | null = agentId;
+  let root: string | null = null;
+  while (current !== null && current.trim() !== "" && !seen.has(current)) {
+    seen.add(current);
+    const node = lookup(current);
+    if (node === null) break;
+    root = current;
+    current = typeof node.p === "string" ? node.p : null;
+  }
+  return root ?? fallback;
+}
+
+/**
+ * Union of snapshot edges and full-roster profile edges (R2-sourced):
+ * profile customers contribute managed_by/reports_to edges with the master
+ * resolved through the agent tree (profile masterAgent as fallback).
+ * SYNTH_* profile customers are excluded, matching the snapshot builder.
+ */
+export function buildGraphEdgesFromSources(
+  snapshot: CustomerPatternsSnapshot,
+  profiles: readonly GraphProfileLike[],
+  treeNodes: GraphTreeNodes | null,
+): CustomerPatternEdge[] {
+  const edges = buildCustomerPatternEdges(snapshot);
+  const push = makeEdgePusher(edges);
+  for (const profile of profiles) {
+    const customerId = profile.customerId?.trim() ?? "";
+    if (customerId === "" || isSyntheticId(customerId)) continue;
+    const agentId = profile.agentId?.trim() ?? "";
+    if (agentId === "") continue;
+    const cust = `cust:${customerId}`;
+    push(cust, "managed_by", `agent:${agentId}`);
+    const master = resolveMasterAgentId(
+      treeNodes,
+      agentId,
+      profile.masterAgent?.trim() ?? null,
+    );
+    if (master !== null && master.trim() !== "") {
+      push(`agent:${agentId}`, "reports_to", `master:${master}`);
     }
   }
   return edges.sort(cmpEdge);
@@ -641,6 +714,9 @@ export function buildGraphSyncChunks(
       const row = rowByCust.get(edge.src.slice("cust:".length));
       if (row?.ringClusterId) return `ring:${row.ringClusterId}`;
       if (row?.agentId) return `agent:${row.agentId}`;
+      // Profile-only customers (R2 roster without a snapshot row) batch
+      // under their managed_by agent.
+      if (edge.rel === "managed_by") return edge.dst;
       return "unassigned";
     }
     return edge.dst; // reports_to edges batch under master:<id>
@@ -662,7 +738,8 @@ export function buildGraphSyncChunks(
     const slug =
       groupKey
         .replace(/^[^A-Za-z0-9]+/, "")
-        .replace(/[^A-Za-z0-9._-]+/g, "-")
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
         .slice(0, 80) || "group";
     let chunkIndex = 0;
     for (let i = 0; i < groupEdges.length; i += SEARCH_GRAPH_MAX_EDGES) {
@@ -739,12 +816,47 @@ function parseMcpJsonRpcText(text: string): unknown {
   return parsed;
 }
 
+/**
+ * Read the full roster + agent hierarchy from R2 for graph sync.
+ * Throws on missing keys/credentials; callers fail soft to snapshot-only edges.
+ */
+export async function fetchGraphSourcesFromR2(): Promise<{
+  readonly profiles: GraphProfileLike[];
+  readonly treeNodes: GraphTreeNodes | null;
+}> {
+  const client = await R2S3Client.fromEnvOrSecrets();
+  if (client === null) {
+    throw new Error(
+      "R2 credentials unresolved for graph source fetch (env: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CLOUDFLARE_ACCOUNT_ID, R2_BUCKET_NAME)",
+    );
+  }
+  const readKey = async (key: string): Promise<unknown> => {
+    const etag = await client.headEtag(key);
+    if (etag === null) throw new Error(`${key} missing in reports bucket`);
+    return JSON.parse(await client.file(key).text()) as unknown;
+  };
+  const profilesDoc = (await readKey("customer-profiles/latest.json")) as {
+    profiles?: unknown;
+  };
+  const profiles = Array.isArray(profilesDoc.profiles)
+    ? (profilesDoc.profiles as GraphProfileLike[])
+    : [];
+  const treeDoc = (await readKey("agent-tree/latest.json")) as {
+    nodes?: GraphTreeNodes;
+  };
+  const treeNodes = (treeDoc.nodes ?? treeDoc) as GraphTreeNodes;
+  return { profiles, treeNodes };
+}
+
 export async function syncCustomerPatternsToGraph(
   snapshot: CustomerPatternsSnapshot,
   opts: {
     readonly token: string;
     readonly endpoint?: string;
     readonly fetchImpl?: typeof fetch;
+    /** Full-roster R2 profiles; when present, edges union with snapshot edges. */
+    readonly profiles?: readonly GraphProfileLike[];
+    readonly treeNodes?: GraphTreeNodes | null;
   },
 ): Promise<{
   readonly edges: number;
@@ -754,7 +866,14 @@ export async function syncCustomerPatternsToGraph(
     readonly error: string;
   }[];
 }> {
-  const edges = buildCustomerPatternEdges(snapshot);
+  const edges =
+    opts.profiles !== undefined
+      ? buildGraphEdgesFromSources(
+          snapshot,
+          opts.profiles,
+          opts.treeNodes ?? null,
+        )
+      : buildCustomerPatternEdges(snapshot);
   const chunks = buildGraphSyncChunks(snapshot, edges);
   const doFetch = opts.fetchImpl ?? fetch;
   const endpoint = opts.endpoint ?? SEARCH_GRAPH_MCP_URL;
@@ -891,14 +1010,44 @@ async function main(): Promise<void> {
     // fail-soft: a sync failure warns (structured) and never rolls back R2.
     let graphSync: unknown = null;
     if (syncGraph) {
+      // Re-source the full roster + hierarchy from R2 (fail-soft to
+      // snapshot-only edges). graphGroupOf in chunking still keys off the
+      // snapshot rows; profile-only customers batch under their agent.
+      let graphSources: Awaited<
+        ReturnType<typeof fetchGraphSourcesFromR2>
+      > | null = null;
+      let graphSourcesWarning: string | null = null;
+      try {
+        graphSources = await fetchGraphSourcesFromR2();
+      } catch (err) {
+        graphSourcesWarning = (
+          err instanceof Error ? err.message : String(err)
+        ).slice(0, 300);
+        console.error(
+          JSON.stringify({
+            event: "customer_patterns_graph_sync_warning",
+            stage: "r2-source-fetch",
+            error: graphSourcesWarning,
+          }),
+        );
+      }
       if (dryRun) {
-        const edges = buildCustomerPatternEdges(result.snapshot);
+        const edges =
+          graphSources !== null
+            ? buildGraphEdgesFromSources(
+                result.snapshot,
+                graphSources.profiles,
+                graphSources.treeNodes,
+              )
+            : buildCustomerPatternEdges(result.snapshot);
         const chunks = buildGraphSyncChunks(result.snapshot, edges);
         graphSync = {
           mode: "dry-run",
           edges: edges.length,
           chunks: chunks.length,
           maxEdgesPerChunk: Math.max(0, ...chunks.map((c) => c.edges.length)),
+          profilesFromR2: graphSources?.profiles.length ?? null,
+          sourcesWarning: graphSourcesWarning,
         };
       } else {
         try {
@@ -910,6 +1059,12 @@ async function main(): Promise<void> {
           }
           const synced = await syncCustomerPatternsToGraph(result.snapshot, {
             token,
+            ...(graphSources !== null
+              ? {
+                  profiles: graphSources.profiles,
+                  treeNodes: graphSources.treeNodes,
+                }
+              : {}),
           });
           graphSync = synced;
           if (synced.failures.length > 0) {
