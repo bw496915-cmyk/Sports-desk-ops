@@ -6,7 +6,8 @@
  *
  * Invariants:
  *  - `blockConcurrencyWhile` is ONLY used in the constructor for synchronous SQLite DDL (never
- *    across `fetch()` or external WebSocket I/O).
+ *    across `fetch()` or external WebSocket I/O). A failed initialization is caught, stored on
+ *    `lastError` and logged, so it cannot surface as an unhandled rejection.
  *  - `MonotonicClock.nowNs()` drives heartbeat timeouts, reconnect backoff, and flush intervals;
  *    `WallClock.nowMs()` stamps event `ts_ms` and R2 publish metadata.
  *  - Zero manager credentials: anonymous `partnerId: "118"`, `flavor: "live"`.
@@ -148,7 +149,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    void ctx.blockConcurrencyWhile(async () => {
+    const initialization = ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS ppm_live_ticks (
           event_id INTEGER NOT NULL,
@@ -210,6 +211,18 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       if (storedFlavor === "prematch" || storedFlavor === "live") {
         this.flavor = storedFlavor;
       }
+    });
+    void initialization.catch((error: unknown) => {
+      // A failed schema init must not become an unhandled rejection: record it on the
+      // existing status surface so operators see the DO in a degraded state.
+      this.lastError = error instanceof Error ? error.message : String(error);
+      this.logStructured(
+        "error",
+        "durable object sqlite initialization failed",
+        {
+          error: this.lastError,
+        },
+      );
     });
   }
 
@@ -624,7 +637,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
         }
       }
 
-      for (const existingId of [...this.subscribedIds]) {
+      for (const existingId of this.subscribedIds) {
         if (!liveNow.has(existingId)) {
           this.subscribedIds.delete(existingId);
           this.coeffDocs.delete(existingId);
@@ -788,7 +801,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
 
   private clearEventLineSignatures(eventId: number): void {
     const prefix = `${eventId}:`;
-    for (const key of [...this.lastLineSignature.keys()]) {
+    for (const key of this.lastLineSignature.keys()) {
       if (key.startsWith(prefix)) this.lastLineSignature.delete(key);
     }
   }

@@ -15,6 +15,7 @@ import {
   runManualPdfCli,
   validatePdfStructure,
   type FetchLikeResponse,
+  type ManifestSigner,
   type ManualPdfErrorCode,
   type R2S3ClientLike,
   type ReplayTransportLike,
@@ -155,24 +156,24 @@ class FakeR2 implements R2S3ClientLike {
     return { etag };
   }
 
-  file(key: string) {
-    const self = this;
+  file = (key: string) => {
+    const objects = this.objects;
     return {
       get type() {
-        return self.objects.get(key)?.type;
+        return objects.get(key)?.type;
       },
-      async bytes() {
-        const obj = self.objects.get(key);
+      bytes: async () => {
+        const obj = objects.get(key);
         if (!obj) throw new Error("NoSuchKey");
-        if (self.corruptChunk && key.startsWith("chunks/"))
+        if (this.corruptChunk && key.startsWith("chunks/"))
           return new Uint8Array([1, 2, 3]);
-        if (self.corruptManifestJson && key === MANIFEST_KEY) {
+        if (this.corruptManifestJson && key === MANIFEST_KEY) {
           return new TextEncoder().encode("{bad-json");
         }
         return obj.body;
       },
     };
-  }
+  };
 
   async stat(key: string) {
     const obj = this.objects.get(key);
@@ -182,6 +183,36 @@ class FakeR2 implements R2S3ClientLike {
 }
 
 const noopSleep = async (): Promise<void> => {};
+
+function readStoredJson(fake: FakeR2, key: string): Record<string, unknown> {
+  const object = fake.objects.get(key);
+  if (object === undefined) throw new Error("Missing stored object: " + key);
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(object.body));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Stored object is not a JSON object: " + key);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function writeStoredJson(fake: FakeR2, key: string, value: unknown): void {
+  const object = fake.objects.get(key);
+  if (object === undefined) throw new Error("Missing stored object: " + key);
+  fake.objects.set(key, {
+    ...object,
+    body: new TextEncoder().encode(JSON.stringify(value, null, 2)),
+  });
+}
+
+function withoutLineage(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "previousGenerationKey" || key === "previousSha256") continue;
+    copy[key] = entry;
+  }
+  return copy;
+}
 
 const directHeaders = (bytes: Uint8Array) => ({
   "content-type": "application/pdf",
@@ -642,6 +673,71 @@ describe("fetch_manual_agent_pdf", () => {
     expect(JSON.parse(lines[0] ?? "{}").ok).toBe(true);
   });
 
+  test("unsigned publish fails closed instead of stripping a signed latest", async () => {
+    const pdf = buildValidPdfBytes("signed-downgrade");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const signer = createHmacManifestSigner(
+      "0123456789abcdef0123456789abcdef",
+      "test-key",
+    );
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const artifact = await fetchVerifiedManualPdf(fetchOptions);
+    await publishManualArtifactToR2(r2, artifact, {
+      writeId: "12121212121212121212121212121212",
+      signer,
+      sleep: noopSleep,
+    });
+    const signedBody = fake.objects.get(MANIFEST_KEY)?.body;
+    expect(signedBody).toBeDefined();
+    const writesBefore = fake.writeTypes.length;
+
+    const err = await expectCode(
+      publishManualArtifactToR2(r2, artifact, {
+        writeId: "34343434343434343434343434343434",
+        sleep: noopSleep,
+      }),
+      "CLI_USAGE_ERROR",
+    );
+    expect(err.message).toContain("signed");
+    expect(err.details?.manifestKey).toBe(MANIFEST_KEY);
+    expect(err.details?.keyId).toBe("test-key");
+    // No chunk, generation, or latest write may happen before the refusal.
+    expect(fake.writeTypes.length).toBe(writesBefore);
+    expect(fake.objects.get(MANIFEST_KEY)?.body).toEqual(signedBody);
+    expect(fake.objects.has(manifestGenerationKey(hash))).toBe(false);
+  });
+
+  test("verify rejects a signer without verify() with CLI_USAGE_ERROR", async () => {
+    const pdf = buildValidPdfBytes("bad-signer");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const malformedSigner = { keyId: "broken" } as unknown as ManifestSigner;
+    const err = await expectCode(
+      runManualPdfCli(["--verify"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        publishOptions: { signer: malformedSigner },
+        writeStdout: () => {},
+      }),
+      "CLI_USAGE_ERROR",
+    );
+    expect(err.message).toContain("verify");
+    expect(err.details?.keyId).toBe("broken");
+  });
+
   test("generation keys remain injective for signer key IDs", () => {
     const hash = "a".repeat(64);
     expect(manifestGenerationKey(hash, "a/b")).not.toBe(
@@ -727,6 +823,134 @@ describe("fetch_manual_agent_pdf", () => {
     );
   });
 
+  test("S3 verify rejects a generation whose lineage disagrees with latest", async () => {
+    const pdf = buildValidPdfBytes("lineage-mismatch");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const artifact = await fetchVerifiedManualPdf(fetchOptions);
+    const published = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "56565656565656565656565656565656",
+      sleep: noopSleep,
+    });
+    expect(published.manifest.previousGenerationKey).toBeNull();
+
+    const generation = readStoredJson(fake, published.generationKey);
+    generation.previousGenerationKey = manifestGenerationKey("f".repeat(64));
+    generation.previousSha256 = "e".repeat(64);
+    writeStoredJson(fake, published.generationKey, generation);
+
+    const lines: string[] = [];
+    await expectCode(
+      runManualPdfCli(["--verify"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        writeStdout: (line) => lines.push(line),
+      }),
+      "MANIFEST_READBACK_INVALID",
+    );
+    const verify = JSON.parse(lines[0] ?? "{}");
+    expect(verify.ok).toBe(false);
+    expect(verify.remote.manifestMatches).toBe(true);
+    expect(verify.remote.generationMatches).toBe(false);
+  });
+
+  test("legacy generation without lineage verifies when latest has no predecessor", async () => {
+    const pdf = buildValidPdfBytes("legacy-no-predecessor");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const artifact = await fetchVerifiedManualPdf(fetchOptions);
+    const published = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "71717171717171717171717171717171",
+      sleep: noopSleep,
+    });
+    expect(published.manifest.previousGenerationKey).toBeNull();
+    writeStoredJson(
+      fake,
+      published.generationKey,
+      withoutLineage(readStoredJson(fake, published.generationKey)),
+    );
+
+    const lines: string[] = [];
+    await runManualPdfCli(["--verify"], {
+      fetchOptions,
+      createR2Client: () => fake,
+      writeStdout: (line) => lines.push(line),
+    });
+    const verify = JSON.parse(lines[0] ?? "{}");
+    expect(verify.ok).toBe(true);
+    expect(verify.remote.generationMatches).toBe(true);
+  });
+
+  test("legacy generation lineage is rejected once latest records a predecessor", async () => {
+    const pdfA = buildValidPdfBytes("legacy-predecessor-a");
+    const hashA = sha256Hex(pdfA);
+    const pdfB = buildValidPdfBytes("legacy-predecessor-b");
+    const hashB = sha256Hex(pdfB);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const artifactA = await fetchVerifiedManualPdf({
+      expectedSha256: hashA,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdfA), body: pdfA }),
+    });
+    const artifactB = await fetchVerifiedManualPdf({
+      expectedSha256: hashB,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdfB), body: pdfB }),
+    });
+    await publishManualArtifactToR2(r2, artifactA, {
+      writeId: "81818181818181818181818181818181",
+      sleep: noopSleep,
+    });
+    const publishedB = await publishManualArtifactToR2(r2, artifactB, {
+      writeId: "82828282828282828282828282828282",
+      sleep: noopSleep,
+    });
+    expect(publishedB.manifest.previousGenerationKey).toBe(
+      manifestGenerationKey(hashA),
+    );
+    writeStoredJson(
+      fake,
+      publishedB.generationKey,
+      withoutLineage(readStoredJson(fake, publishedB.generationKey)),
+    );
+
+    const lines: string[] = [];
+    await expectCode(
+      runManualPdfCli(["--verify"], {
+        fetchOptions: {
+          expectedSha256: hashB,
+          sleep: noopSleep,
+          directFetch: async () =>
+            makeResponse({ headers: directHeaders(pdfB), body: pdfB }),
+        },
+        createR2Client: () => fake,
+        writeStdout: (line) => lines.push(line),
+      }),
+      "MANIFEST_READBACK_INVALID",
+    );
+    const verify = JSON.parse(lines[0] ?? "{}");
+    expect(verify.remote.manifestMatches).toBe(true);
+    expect(verify.remote.generationMatches).toBe(false);
+    expect(verify.remote.lineageMatches).toBe(true);
+  });
+
   test("--verify --public reads chunk, generation, and manifest from public base", async () => {
     const pdf = buildValidPdfBytes("public");
     const hash = sha256Hex(pdf);
@@ -770,6 +994,54 @@ describe("fetch_manual_agent_pdf", () => {
     expect(parsed.public.manifestMatches).toBe(true);
     expect(parsed.public.lineageMatches).toBe(true);
     expect(parsed.writes).toBe(0);
+  });
+
+  test("public verify reports lineage mismatch instead of http_error", async () => {
+    const pdf = buildValidPdfBytes("public-lineage-mismatch");
+    const hash = sha256Hex(pdf);
+    const fake = new FakeR2();
+    const r2 = adaptR2S3Client(fake);
+    const fetchOptions = {
+      expectedSha256: hash,
+      sleep: noopSleep,
+      directFetch: async () =>
+        makeResponse({ headers: directHeaders(pdf), body: pdf }),
+    };
+    const artifact = await fetchVerifiedManualPdf(fetchOptions);
+    const published = await publishManualArtifactToR2(r2, artifact, {
+      writeId: "93939393939393939393939393939393",
+      sleep: noopSleep,
+    });
+    const generation = readStoredJson(fake, published.generationKey);
+    generation.previousGenerationKey = manifestGenerationKey("d".repeat(64));
+    generation.previousSha256 = "c".repeat(64);
+    writeStoredJson(fake, published.generationKey, generation);
+
+    const fetchPublic = (async (input: string | URL | Request) => {
+      const url = String(input);
+      const key = url.replace("https://pub.test/", "");
+      const object = fake.objects.get(key);
+      if (!object) return new Response("not found", { status: 404 });
+      return new Response(object.body, { status: 200 });
+    }) as typeof fetch;
+
+    const lines: string[] = [];
+    await expectCode(
+      runManualPdfCli(["--verify", "--public"], {
+        fetchOptions,
+        createR2Client: () => fake,
+        fetchPublic,
+        writeStdout: (line) => lines.push(line),
+      }),
+      "MANIFEST_READBACK_INVALID",
+    );
+    const verify = JSON.parse(lines[0] ?? "{}");
+    expect(verify.ok).toBe(false);
+    expect(verify.remote.generationMatches).toBe(false);
+    expect(verify.public.ok).toBe(false);
+    expect(verify.public.manifestMatches).toBe(true);
+    expect(verify.public.generationMatches).toBe(false);
+    expect(verify.public.access).toBe("lineage_mismatch");
   });
 
   test("env-driven signer and public access headers are opt-in", async () => {

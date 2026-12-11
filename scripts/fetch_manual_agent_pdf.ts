@@ -198,7 +198,8 @@ export type PublicAccessState =
   | "public_access_disabled"
   | "object_missing"
   | "http_error"
-  | "network_error";
+  | "network_error"
+  | "lineage_mismatch";
 
 export interface PublicVerifyResult {
   publicBase: string;
@@ -317,6 +318,14 @@ function formatError(err: unknown): string {
 
 function extractErrorCode(err: unknown): ManualPdfErrorCode | "UNKNOWN_ERROR" {
   return err instanceof ManualPdfError ? err.code : "UNKNOWN_ERROR";
+}
+
+function assertSignerVerifiable(signer: ManifestSigner, message: string): void {
+  if (typeof signer.verify !== "function") {
+    throw new ManualPdfError("CLI_USAGE_ERROR", message, {
+      keyId: signer.keyId,
+    });
+  }
 }
 
 export function adaptR2S3Client(
@@ -832,6 +841,10 @@ async function manifestSignatureValid(
   signer: ManifestSigner | undefined,
 ): Promise<boolean> {
   if (signer === undefined) return manifest.signature === undefined;
+  assertSignerVerifiable(
+    signer,
+    "ManifestSigner.verify is required for signature verification",
+  );
   if (manifest.signature === undefined) return false;
   if (
     manifest.signature.algorithm !== "hmac-sha256" ||
@@ -873,6 +886,23 @@ function lineageFieldsMatch(
   return (
     value.previousGenerationKey === expected.previousGenerationKey &&
     value.previousSha256 === expected.previousSha256
+  );
+}
+
+/**
+ * A generation object is the same manifest payload that latest holds, so its
+ * predecessor must equal latest's predecessor exactly. Legacy generation
+ * objects may omit lineage entirely, but only when latest records no
+ * predecessor; otherwise the chain's first link would be unverifiable.
+ */
+function generationLineageMatches(
+  generation: Record<string, unknown>,
+  latest: ManualAgentManifestV1,
+): boolean {
+  return lineageFieldsMatch(
+    generation,
+    latest,
+    latest.previousGenerationKey === null,
   );
 }
 
@@ -1011,14 +1041,65 @@ export async function publishManualArtifactToR2(
   const writeId = options.writeId ?? randomWriteId();
   const sleep = options.sleep ?? defaultSleep;
   const signer = options.signer;
-  if (signer !== undefined && typeof signer.verify !== "function") {
-    throw new ManualPdfError(
-      "CLI_USAGE_ERROR",
+  if (signer !== undefined) {
+    assertSignerVerifiable(
+      signer,
       "ManifestSigner.verify is required before any R2 write",
     );
   }
   const generationKey = manifestGenerationKey(artifact.sha256, signer?.keyId);
   let chunkWriteStatus: "created" | "already-present" = "created";
+
+  // Read latest before any write. An unsigned publisher must fail closed
+  // rather than replace a latest manifest the previous publisher signed, and
+  // the guard has to run before the chunk/generation/latest writes it would
+  // otherwise leave behind.
+  const currentHead = await withR2Retry(
+    "R2 manifest HEAD " + manifestKey,
+    () => r2.headObject(manifestKey),
+    sleep,
+  );
+
+  let strongCurrentETag: string | null = null;
+  let parsedExisting: unknown = null;
+  if (currentHead !== null) {
+    strongCurrentETag = assertStrongETag(currentHead.etag, manifestKey);
+    const existingObject = await withR2Retry(
+      "R2 manifest read " + manifestKey,
+      () => r2.getObject(manifestKey),
+      sleep,
+    );
+    if (existingObject !== null) {
+      try {
+        parsedExisting = JSON.parse(
+          new TextDecoder().decode(existingObject.body),
+        );
+      } catch {
+        parsedExisting = null;
+      }
+    }
+  }
+
+  if (
+    signer === undefined &&
+    isRecord(parsedExisting) &&
+    parsedExisting.signature !== undefined
+  ) {
+    const existingSignature = parsedExisting.signature;
+    const keyId =
+      isRecord(existingSignature) && typeof existingSignature.keyId === "string"
+        ? existingSignature.keyId
+        : null;
+    throw new ManualPdfError(
+      "CLI_USAGE_ERROR",
+      "Refusing unsigned publish: existing " +
+        manifestKey +
+        " manifest is signed" +
+        (keyId === null ? "" : " (keyId " + keyId + ")") +
+        "; configure a manifest signer before publishing",
+      { manifestKey, keyId },
+    );
+  }
 
   try {
     await withR2Retry(
@@ -1060,32 +1141,6 @@ export async function publishManualArtifactToR2(
       "Chunk readback integrity mismatch for " + artifact.r2ChunkKey,
       { expectedSha256: artifact.sha256, actualSha256: readbackDigest },
     );
-  }
-
-  const currentHead = await withR2Retry(
-    "R2 manifest HEAD " + manifestKey,
-    () => r2.headObject(manifestKey),
-    sleep,
-  );
-
-  let strongCurrentETag: string | null = null;
-  let parsedExisting: unknown = null;
-  if (currentHead !== null) {
-    strongCurrentETag = assertStrongETag(currentHead.etag, manifestKey);
-    const existingObject = await withR2Retry(
-      "R2 manifest read " + manifestKey,
-      () => r2.getObject(manifestKey),
-      sleep,
-    );
-    if (existingObject !== null) {
-      try {
-        parsedExisting = JSON.parse(
-          new TextDecoder().decode(existingObject.body),
-        );
-      } catch {
-        parsedExisting = null;
-      }
-    }
   }
 
   const previousGenerationKey =
@@ -1289,6 +1344,12 @@ export async function verifyPublicArtifacts(
   const publicBase = options.publicBase.replace(/\/+$/, "");
   const fetchPublic = options.fetchPublic ?? fetch;
   const signer = options.signer;
+  if (signer !== undefined) {
+    assertSignerVerifiable(
+      signer,
+      "ManifestSigner.verify is required for public verification",
+    );
+  }
   const readKey = async (
     key: string,
   ): Promise<{ bytes: Uint8Array | null; status: number | null }> => {
@@ -1357,6 +1418,11 @@ export async function verifyPublicArtifacts(
       );
       generationMatches =
         manifestIdentityMatches(parsed, artifact, generationKey) &&
+        (manifest === null ||
+          generationLineageMatches(
+            parsed as unknown as Record<string, unknown>,
+            manifest,
+          )) &&
         (await manifestSignatureValid(parsed, signer));
     } catch {
       generationMatches = false;
@@ -1375,6 +1441,8 @@ export async function verifyPublicArtifacts(
   ];
   const ok =
     chunkMatches && manifestMatches && generationMatches && lineageMatches;
+  // All three objects were readable, so a failed comparison is a content or
+  // lineage mismatch rather than an HTTP/access failure.
   const access: PublicAccessState = ok
     ? "ok"
     : statuses.every((status) => status === 401)
@@ -1383,7 +1451,9 @@ export async function verifyPublicArtifacts(
         ? "object_missing"
         : statuses.every((status) => status === null)
           ? "network_error"
-          : "http_error";
+          : statuses.every((status) => status === 200)
+            ? "lineage_mismatch"
+            : "http_error";
 
   return {
     publicBase,
@@ -1593,6 +1663,12 @@ export async function runManualPdfCli(
   const r2 = adaptR2S3Client(rawR2Client);
 
   if (cli.mode === "verify") {
+    if (signer !== undefined) {
+      assertSignerVerifiable(
+        signer,
+        "ManifestSigner.verify is required for --verify",
+      );
+    }
     let generationKey = manifestGenerationKey(artifact.sha256, signer?.keyId);
     const chunk = await r2.getObject(artifact.r2ChunkKey);
     const manifestObject = await r2.getObject(MANIFEST_KEY);
@@ -1640,9 +1716,9 @@ export async function runManualPdfCli(
         generationMatches =
           manifestIdentityMatches(parsed, artifact, generationKey) &&
           (manifest === null ||
-            lineageShapeValid(
+            generationLineageMatches(
               parsed as unknown as Record<string, unknown>,
-              true,
+              manifest,
             )) &&
           (await manifestSignatureValid(parsed, signer));
       } catch {

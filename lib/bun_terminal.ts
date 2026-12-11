@@ -547,7 +547,7 @@ export class TerminalSession implements AsyncDisposable {
       timestamp: this._startedAt,
     });
 
-    void proc.exited.then((code) => {
+    const exited = proc.exited.then((code) => {
       this._cleanupTimeout();
       this._exitCode = code;
       this._signalCode = proc.signalCode;
@@ -563,6 +563,13 @@ export class TerminalSession implements AsyncDisposable {
         durationMs: this._exitedAt - this._startedAt,
         timestamp: this._exitedAt,
       });
+    });
+    void exited.catch((error: unknown) => {
+      // A rejected `proc.exited` means no exit status was reported. Record it on the
+      // session's existing spawn-error state instead of leaking an unhandled rejection.
+      this._cleanupTimeout();
+      this._spawnError ??=
+        error instanceof Error ? error : new Error(String(error));
     });
 
     if (this._options.timeoutMs && this._options.timeoutMs > 0) {
@@ -724,7 +731,7 @@ export class TerminalSession implements AsyncDisposable {
       this._listeners.push(onDataListener);
 
       if (this._proc) {
-        void this._proc.exited.then(() => {
+        const exited = this._proc.exited.then(() => {
           if (!matcher(this.text) && !matcher(this.raw)) {
             cleanup();
             reject(
@@ -733,6 +740,16 @@ export class TerminalSession implements AsyncDisposable {
               ),
             );
           }
+        });
+        void exited.catch((error: unknown) => {
+          // Surface an unavailable exit status through this caller (and keep it on the
+          // session) rather than leaving the rejected exit promise unhandled.
+          const failure =
+            error instanceof Error ? error : new Error(String(error));
+          this._cleanupTimeout();
+          this._spawnError ??= failure;
+          cleanup();
+          reject(failure);
         });
       }
     });
@@ -824,7 +841,7 @@ export class TerminalSession implements AsyncDisposable {
     return this._resourceUsage;
   }
 
-  /** Async OS/spawn error reported via `Bun.spawn({ onExit })`, if any. */
+  /** Async spawn/exit-lifecycle error (`Bun.spawn({ onExit })` or a rejected `proc.exited`), if any. */
   get spawnError(): Error | undefined {
     return this._spawnError;
   }
