@@ -146,7 +146,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/bun_cron.test.ts",
       "test:lib/wagers_capture_config.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
-      "test:tests/bun_pr_cli.test.ts",
+      "test:tests/bun_url_native_utils.test.ts",
     ],
   },
   {
