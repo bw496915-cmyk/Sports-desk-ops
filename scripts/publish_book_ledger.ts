@@ -108,6 +108,8 @@ export interface LedgerWagerRow {
   readonly legCount: number | null;
   readonly isLive: number | null;
   readonly rotNum: number | null;
+  /** Normalized selection identity for copy-pair detection (lowercased tail). */
+  readonly selectionKey: string | null;
   readonly venue: string | null;
   /** Graded outcome when a verified grading source joins by wager id. */
   readonly status: string;
@@ -298,6 +300,32 @@ function cleanDescription(raw: unknown): string | null {
   return cleaned === "" ? null : cleaned;
 }
 
+/**
+ * Normalized selection identity shared by copy-detection: structured rows
+ * key on the trailing market/selection segments, compact rows on the text
+ * after the rotation token. Lowercased, entity-stripped, whitespace-folded.
+ */
+export function selectionKeyFromDescription(
+  desc: string | null,
+): string | null {
+  if (desc === null) return null;
+  const clean = desc
+    .replace(/&#x0D;/gi, " ")
+    .replace(/&#189;/gi, "½")
+    .replace(/&#x?[0-9a-f]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (clean === "") return null;
+  const parts = clean
+    .split("/")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  if (parts.length >= 3) return parts.slice(2).join("/");
+  const m = clean.match(/#\d+\s+(.+)$/);
+  return (m ? m[1]! : clean).slice(0, 240);
+}
+
 /** Map one raw f402-bets.jsonl / LIST row. Login fields are never copied. */
 export function mapStreamWager(
   row: Record<string, unknown>,
@@ -356,6 +384,9 @@ export function mapStreamWager(
     legCount: ticketFields.legCount,
     isLive: ticketFields.isLive,
     rotNum: ticketFields.rotNum,
+    selectionKey: selectionKeyFromDescription(
+      str(row["ShortDesc"] ?? row["shortDesc"]),
+    ),
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
@@ -414,6 +445,9 @@ export function mapPendingWagerRow(
     legCount: ticketFields.legCount,
     isLive: ticketFields.isLive,
     rotNum: ticketFields.rotNum,
+    selectionKey: selectionKeyFromDescription(
+      str(row["description"] ?? row["ShortDesc"]),
+    ),
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
