@@ -51,7 +51,9 @@ import {
   type PpmFeedFlavor,
 } from "./spandora_wire.ts";
 import {
+  ANALYZE_INTERVAL_MS,
   inspectSqliteReadOnly,
+  shouldAnalyze,
   type SqliteInspectRequest,
 } from "./sqlite_inspect.ts";
 
@@ -997,6 +999,71 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     }
     this.lastFlushNs = defaultMonotonicClock.nowNs();
     return result;
+  }
+
+  /**
+   * Recurring planner-statistics refresh, gated to once per
+   * `ANALYZE_INTERVAL_MS` (24h) via the persisted `last_analyzed_at`
+   * timestamp in `collector_meta`. Called from the Worker's `scheduled()`
+   * watchdog only — the HTTP inspect route stays strictly read-only.
+   * Never throws: failures are logged and reported in the return value so
+   * the watchdog's collector-ensure path is unaffected.
+   */
+  analyzeIfStale(): {
+    analyzed: boolean;
+    lastAnalyzedAt: number | null;
+    stat1Rows: number | null;
+    error: string | null;
+  } {
+    try {
+      const row = this.ctx.storage.sql
+        .exec<{ v: string }>(
+          "SELECT v FROM collector_meta WHERE k = 'last_analyzed_at'",
+        )
+        .toArray()[0];
+      const parsed = row ? Number(row.v) : NaN;
+      const lastAnalyzedAt = Number.isFinite(parsed) ? parsed : null;
+      const nowMs = defaultWallClock.nowMs();
+      if (!shouldAnalyze(lastAnalyzedAt, nowMs, ANALYZE_INTERVAL_MS)) {
+        return {
+          analyzed: false,
+          lastAnalyzedAt,
+          stat1Rows: null,
+          error: null,
+        };
+      }
+      this.ctx.storage.sql.exec("ANALYZE").toArray();
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO collector_meta (k, v) VALUES ('last_analyzed_at', ?)",
+        String(nowMs),
+      );
+      const stat1Rows = this.ctx.storage.sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_stat1")
+        .toArray()[0];
+      const result = {
+        analyzed: true,
+        lastAnalyzedAt: nowMs,
+        stat1Rows: Number(stat1Rows?.n ?? 0),
+        error: null,
+      };
+      this.logStructured(
+        "info",
+        "sqlite ANALYZE refreshed planner statistics",
+        {
+          stat1Rows: result.stat1Rows,
+        },
+      );
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logStructured("error", "sqlite ANALYZE failed", { error: message });
+      return {
+        analyzed: false,
+        lastAnalyzedAt: null,
+        stat1Rows: null,
+        error: message,
+      };
+    }
   }
 
   /** Query stored PPM market line & odds ticks (or closing snapshots) for Partner 118 `eID`s. */

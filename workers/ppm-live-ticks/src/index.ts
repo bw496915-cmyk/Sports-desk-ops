@@ -290,17 +290,34 @@ export default {
     );
     void stub.noteCronRun();
     ctx.waitUntil(
-      stub.ensureRunning("live").then((status) => {
-        console.log(
-          JSON.stringify({
-            service: "ppm-live-ticks",
-            message: "cron watchdog ensured collector running",
-            connected: status.connected,
-            subscribedEvents: status.subscribedEvents,
-            ticksUnflushed: status.ticksUnflushed,
-          }),
-        );
-      }),
+      Promise.allSettled([
+        stub.ensureRunning("live").then((status) => {
+          console.log(
+            JSON.stringify({
+              service: "ppm-live-ticks",
+              message: "cron watchdog ensured collector running",
+              connected: status.connected,
+              subscribedEvents: status.subscribedEvents,
+              ticksUnflushed: status.ticksUnflushed,
+            }),
+          );
+        }),
+        // Daily-gated ANALYZE (persisted last_analyzed_at in the DO); the
+        // 5-minute cron calls it, the DO no-ops unless 24h have elapsed.
+        stub.analyzeIfStale().then((result) => {
+          if (result.analyzed || result.error) {
+            console.log(
+              JSON.stringify({
+                service: "ppm-live-ticks",
+                message: "cron watchdog ANALYZE check",
+                analyzed: result.analyzed,
+                stat1Rows: result.stat1Rows,
+                error: result.error,
+              }),
+            );
+          }
+        }),
+      ]),
     );
   },
 } satisfies ExportedHandler<Env>;

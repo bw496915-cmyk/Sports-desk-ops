@@ -104,6 +104,27 @@ export function inspectSqliteReadOnly(
   return { mode, query: trimmed, hasFullScan, plan };
 }
 
+/** Minimum spacing between automatic `ANALYZE` runs (24h). */
+export const ANALYZE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether a scheduled ANALYZE is due. `lastAnalyzedAtMs` is the persisted
+ * `collector_meta.last_analyzed_at` value (epoch ms), or null/unparseable
+ * when it has never run — both mean "due". The inspect endpoint above stays
+ * strictly read-only; ANALYZE is only ever invoked by the DO's own cron
+ * watchdog via `analyzeIfStale` in collector_do.ts.
+ */
+export function shouldAnalyze(
+  lastAnalyzedAtMs: number | null,
+  nowMs: number,
+  intervalMs: number = ANALYZE_INTERVAL_MS,
+): boolean {
+  if (lastAnalyzedAtMs === null || !Number.isFinite(lastAnalyzedAtMs)) {
+    return true;
+  }
+  return nowMs - lastAnalyzedAtMs >= intervalMs;
+}
+
 /**
  * Synchronous bearer comparison for callers that cannot await shared
  * `timingSafeBearerMatch` (clocks.ts, SHA-256 based). Length is checked

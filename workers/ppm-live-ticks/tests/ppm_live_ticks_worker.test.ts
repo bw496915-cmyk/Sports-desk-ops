@@ -39,8 +39,10 @@ import {
   parseBinaryAttachmentTopic,
 } from "../src/spandora_wire.ts";
 import {
+  ANALYZE_INTERVAL_MS,
   constantTimeBearerMatch,
   inspectSqliteReadOnly,
+  shouldAnalyze,
 } from "../src/sqlite_inspect.ts";
 
 class InMemoryCasR2Bucket implements R2BucketLike {
@@ -612,6 +614,27 @@ describe("read-only sqlite_inspect helper", () => {
         "SELECT * FROM ppm_live_ticks WHERE event_id = 1",
       ),
     ).toMatchObject({ hasFullScan: false });
+  });
+
+  test("ANALYZE is not an inspect mode: the read-only route can never trigger it", () => {
+    const sql = fakeSql(() => []);
+    expect(() =>
+      inspectSqliteReadOnly(sql, "analyze" as never, undefined),
+    ).toThrow("ERR_SQL_INVALID_MODE");
+  });
+
+  test("shouldAnalyze gates to once per 24h via persisted timestamp", () => {
+    const now = 1_800_000_000_000;
+    expect(ANALYZE_INTERVAL_MS).toBe(24 * 60 * 60 * 1000);
+    expect(shouldAnalyze(null, now)).toBe(true);
+    expect(shouldAnalyze(Number.NaN, now)).toBe(true);
+    expect(shouldAnalyze(now - 1000, now)).toBe(false);
+    expect(shouldAnalyze(now - ANALYZE_INTERVAL_MS + 1, now)).toBe(false);
+    expect(shouldAnalyze(now - ANALYZE_INTERVAL_MS, now)).toBe(true);
+    expect(shouldAnalyze(now - ANALYZE_INTERVAL_MS - 1, now)).toBe(true);
+    // Custom interval override still honored.
+    expect(shouldAnalyze(now - 500, now, 1000)).toBe(false);
+    expect(shouldAnalyze(now - 1500, now, 1000)).toBe(true);
   });
 
   test("constantTimeBearerMatch is exact and fail-closed", () => {
