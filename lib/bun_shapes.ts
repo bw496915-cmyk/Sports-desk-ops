@@ -9,12 +9,13 @@
  * come from the pinned Bun commit. This module quotes no upstream text — it points at
  * the sources so there is only ever one copy to drift.
  *
- * The table itself is generated: `scripts/bun_shapes_catalog.ts` derives membership
- * from the tracked-source usage scan, `kind`/`heading` from the declarations, and
- * takes subsystem + evidence from `lib/bun_shapes_overlay.ts`. `analyzeBunShapes`
- * is pure and the coverage test feeds it the real repository, so adding a `Bun.*`
- * call makes the generated file stale until it is regenerated and the overlay gains
- * a row.
+ * The tables themselves are derived on demand, never committed:
+ * `BunShapeCatalog.load()` (`lib/bun_shape_catalog.ts`) runs
+ * `scripts/bun_shapes_catalog.ts`, which takes membership from the tracked-source
+ * usage scan, `kind`/`heading` from the declarations, and subsystem + evidence from
+ * `lib/bun_shapes_overlay.ts`. `analyzeBunShapes` is pure and the coverage test
+ * feeds it the real repository, so adding a `Bun.*` call fails derivation
+ * (`ERR_SHAPE_OVERLAY_MISSING`) until the overlay gains a row.
  */
 
 import * as ts from "typescript";
@@ -102,17 +103,6 @@ export interface BunSubmoduleSymbol {
  * Built-in `bun:*` submodule symbols imported by non-test source files (`bun:sqlite`,
  * `bun:jsc`, `bun:bundle`). Tracked alongside `BUN_SHAPES` so no `bun:*` surface goes dark.
  */
-/**
- * Derived: every `bun:*` symbol the tracked sources import, with the surface
- * probe or test that covers it. The only hand-written part is which symbols are
- * bundler macros rather than runtime values (`MACRO_SUBMODULE_SYMBOLS` in the
- * generator).
- */
-export {
-  BUN_SUBMODULE_SHAPES,
-  BUN_WEB_GLOBAL_SHAPES,
-} from "./bun_shapes.generated.ts";
-
 export const WEB_GLOBAL_CATEGORIES = [
   "url",
   "binary",
@@ -323,14 +313,6 @@ export function webGlobalSurfaceMembers(value: unknown): string[] {
   const protos = surfacePrototypeMembers(value).map((m) => `prototype.${m}`);
   return [...statics, ...protos];
 }
-
-/**
- * Derived, not hand-written: membership from the tracked-source usage scan,
- * `kind`/`heading` from bun-types declarations, subsystem and evidence from
- * `lib/bun_shapes_overlay.ts`. Regenerate with
- * `bun scripts/bun_shapes_catalog.ts --write`.
- */
-export { BUN_SHAPES } from "./bun_shapes.generated.ts";
 
 /** `#### Title` lines, in file order. */
 export function catalogHeadings(markdown: string): string[] {

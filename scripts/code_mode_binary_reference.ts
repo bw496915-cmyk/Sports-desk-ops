@@ -8,7 +8,9 @@
 import { join } from "node:path";
 import { BunDocsMcp } from "./bun_docs_mcp.ts";
 import { bunReferenceUrl, bunUrl } from "../lib/bun_urls.ts";
-import { BUN_SHAPES } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const { shapes: BUN_SHAPES } = await BunShapeCatalog.load();
 
 const root = join(import.meta.dir, "..");
 const offline = process.argv.includes("--offline");

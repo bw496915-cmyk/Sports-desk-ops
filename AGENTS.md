@@ -57,9 +57,11 @@ and prints the owner command for unreferenced or high-fanout paths (`.bun-versio
   (`tests/code_mode_sandbox_policy.test.ts`).
 - **Agent text, guards & closing keywords:** enforced by `bun run check:agent-text`,
   `bun run check:agent-guards`, and `bun run check:closing-keywords`.
-- **Shape catalog regen:** after changing `Bun.*` API usage, stage first, then run
-  `bun scripts/bun_shapes_catalog.ts --write` (checked by `tests/bun_shapes_coverage.test.ts`). The
-  shape runbook is gitignored; `bun scripts/bun_shape_contracts.ts --write` renders it on demand.
+- **Shape catalog:** derived on demand, never committed. `BunShapeCatalog.load()`
+  (`lib/bun_shape_catalog.ts`) caches it under `node_modules/.cache/` keyed by an input digest, so a
+  new `Bun.*` call needs only an overlay row (`ERR_SHAPE_OVERLAY_MISSING`) once staged;
+  `bun scripts/bun_shapes_catalog.ts` derives it. The shape runbook is gitignored too;
+  `bun scripts/bun_shape_contracts.ts --write` renders it on demand.
 - **Git merge policy:** merge commits only (`git merge origin/main`), never force-push. Before
   deleting a branch checked out in an auxiliary worktree, detach `HEAD` or prune the worktree.
 

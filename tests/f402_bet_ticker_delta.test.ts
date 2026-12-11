@@ -677,7 +677,7 @@ test("a rejected overflow row cannot advance the covered-event clock", () => {
   expect(store.dataWindowMaxEpochMs).toBe(Date.parse("2026-11-03T16:00:00Z"));
 });
 
-// Lives beside the ticker heapStats check: lib/bun_shapes.generated.ts lists every bun:jsc importer.
+// Lives beside the ticker heapStats check: the derived shape catalog lists every bun:jsc importer.
 describe("board Tier-0 JSC shape stability", () => {
   test("board probe, rebuild and diff keep JSC shapes stable in steady state", () => {
     const maxRows = 2048;

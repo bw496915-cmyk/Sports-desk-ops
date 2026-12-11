@@ -14,7 +14,8 @@
  */
 
 import { z } from "zod";
-import { BUN_SHAPES, type BunShape } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+import type { BunShape } from "../lib/bun_shapes.ts";
 
 /** Keep in sync with ~/dotfiles/lib/cli/bun-docs-mcp-url.ts */
 export const DEFAULT_BUN_DOCS_MCP_URL = "https://bun.sh/docs/mcp";
@@ -346,7 +347,7 @@ export async function auditBunSurfaceDocs(
     readonly limit?: number;
   } = {},
 ): Promise<BunShapeDocsAudit> {
-  const shapes = options.shapes ?? BUN_SHAPES;
+  const shapes = options.shapes ?? (await BunShapeCatalog.load()).shapes;
   const entries: BunShapeDocsEntry[] = [];
   for (const shape of shapes) {
     let text = "";
@@ -397,7 +398,7 @@ export function diffBunShapeDocs(
  */
 export function checkBunShapeDocsBaseline(
   baseline: BunShapeDocsBaseline,
-  shapes: readonly Pick<BunShape, "name">[] = BUN_SHAPES,
+  shapes: readonly Pick<BunShape, "name">[],
 ): readonly string[] {
   const catalog = new Set(shapes.map((shape) => shape.name));
   const problems: string[] = [];
@@ -498,7 +499,10 @@ async function main(args: readonly string[]): Promise<void> {
         const baseline = (await Bun.file(
           baselinePath,
         ).json()) as BunShapeDocsBaseline;
-        const problems = checkBunShapeDocsBaseline(baseline);
+        const problems = checkBunShapeDocsBaseline(
+          baseline,
+          (await BunShapeCatalog.load()).shapes,
+        );
         print(JSON.stringify({ baselinePath, problems }, null, 2));
         if (problems.length > 0) {
           throw new Error(

@@ -128,3 +128,5 @@ data/profile-snapshot.real.json
 
 # Generated on demand by `bun scripts/bun_shape_contracts.ts --write`; never committed.
 /docs/runbooks/bun_shape_contracts_runbook.md
+# Derived on demand by `BunShapeCatalog.load()` (cached in node_modules/.cache/); never committed.
+/lib/bun_shapes.generated.ts

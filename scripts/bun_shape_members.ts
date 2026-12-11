@@ -15,15 +15,17 @@
 
 import { resolve } from "node:path";
 import {
-  BUN_SHAPES,
   BUN_SHAPE_PINS,
-  BUN_WEB_GLOBAL_SHAPES,
   PROTOTYPE_SNAPSHOT_EXCLUDED,
   VOLATILE_SHAPES,
   surfaceMembers,
   surfacePrototypeMembers,
   webGlobalSurfaceMembers,
 } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const { shapes: BUN_SHAPES, webGlobalShapes: BUN_WEB_GLOBAL_SHAPES } =
+  await BunShapeCatalog.load();
 
 const USAGE = `usage: bun scripts/bun_shape_members.ts [--baseline <file> | --check <file>]`;
 

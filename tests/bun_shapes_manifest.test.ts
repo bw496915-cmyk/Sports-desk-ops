@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BUN_SHAPES,
-  BUN_SUBMODULE_SHAPES,
-  BUN_WEB_GLOBAL_SHAPES,
   RUNTIME_ONLY_SHAPES,
   SHAPE_SECTIONS,
   SHAPE_SUBSYSTEMS,
@@ -14,6 +11,13 @@ import {
   type BunShape,
   type ShapeWorld,
 } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const {
+  shapes: BUN_SHAPES,
+  submoduleShapes: BUN_SUBMODULE_SHAPES,
+  webGlobalShapes: BUN_WEB_GLOBAL_SHAPES,
+} = await BunShapeCatalog.load();
 
 const shape = (name: string, over: Partial<BunShape> = {}): BunShape => ({
   name,

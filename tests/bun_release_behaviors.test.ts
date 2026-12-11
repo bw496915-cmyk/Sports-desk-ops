@@ -15,7 +15,9 @@ import {
   parseBehaviorDocSections,
   readBunReleaseBehaviors,
 } from "../lib/bun_release_behaviors.ts";
-import { BUN_SHAPES } from "../lib/bun_shapes.ts";
+import { BunShapeCatalog } from "../lib/bun_shape_catalog.ts";
+
+const { shapes: BUN_SHAPES } = await BunShapeCatalog.load();
 
 const ROOT = join(import.meta.dir, "..");
 
