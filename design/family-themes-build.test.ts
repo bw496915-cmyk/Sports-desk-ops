@@ -100,10 +100,10 @@ describe("exportThemesCss structure", () => {
   });
 
   test("the auto block and both explicit blocks declare every token with the right values", () => {
-    const auto = blockAfter('[data-theme="family-auto"] {');
+    const auto = blockAfter(':root[data-theme="family-auto"] {');
     const media = css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
-    const light = blockAfter('[data-theme="family-light"] {');
-    const dark = blockAfter('[data-theme="family-dark"] {');
+    const light = blockAfter(':root[data-theme="family-light"] {');
+    const dark = blockAfter(':root[data-theme="family-dark"] {');
     for (const name of TOKEN_NAMES) {
       const property = `--family-${FAMILY_THEME_TOKEN_KEYS[name]}`;
       expect(auto).toContain(
@@ -121,15 +121,18 @@ describe("exportThemesCss structure", () => {
     expect(dark).toContain("color-scheme: dark;");
   });
 
-  test("the default :root is guarded and shares the auto rule, inside and outside the media query", () => {
+  test("the default :root is a zero-specificity guard sharing the auto rule, inside and outside the media query", () => {
     const guardedAuto =
-      ':root:not([data-theme^="family-"]),\n[data-theme="family-auto"] {';
+      ':where(:root:not([data-theme^="family-"])),\n:root[data-theme="family-auto"] {';
     expect(css).toContain(guardedAuto);
     expect(css).toContain(
-      '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme^="family-"]),\n  [data-theme="family-auto"] {',
+      '@media (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme^="family-"])),\n  :root[data-theme="family-auto"] {',
     );
+    expect(css.match(/(?<!:where\():root:not\(/g)).toBeNull();
     expect(
-      css.match(/:root(?!:not\(\[data-theme\^="family-"\]\))/g),
+      css.match(
+        /:root(?!:not\(\[data-theme\^="family-"\]\)|\[data-theme="family-(?:auto|light|dark)"\])/g,
+      ),
     ).toBeNull();
   });
 

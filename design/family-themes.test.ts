@@ -2,37 +2,42 @@ import { describe, expect, test } from "bun:test";
 import "./matchers/contrast";
 import { FamilyThemes, exportThemesCss } from "./family-themes";
 
+/** Every surface tier text and UI can sit on; status tokens are allowed on all of them. */
+const SURFACES = [
+  "surfaceSunken",
+  "background",
+  "surface",
+  "surfaceRaised",
+] as const;
+/** Normal-size text tokens: AA (4.5:1) on every tier. */
+const TEXT_TOKENS = [
+  "foreground",
+  "foregroundSecondary",
+  "muted",
+  "primary",
+  "accent",
+  "success",
+  "warning",
+  "error",
+  "info",
+] as const;
+/** WCAG 1.4.11 non-text tokens: UI (3:1) on every tier. */
+const UI_TOKENS = ["border", "borderStrong", "focusRing"] as const;
+
 describe.each(Object.values(FamilyThemes))("$name theme audit", (theme) => {
   const { tokens, mode } = theme;
   const elevationDir = mode === "dark" ? "lighter" : "darker";
 
   describe("typography & semantic text contrast", () => {
-    test("primary foreground meets AAA on background and surface", () => {
-      expect(tokens.foreground).toMeetContrast(tokens.background, "AAA");
-      expect(tokens.foreground).toMeetContrast(tokens.surface, "AAA");
-      expect(tokens.foreground).toMeetContrast(tokens.surfaceRaised, "AAA");
+    test("primary foreground meets AAA on every surface tier", () => {
+      for (const surface of SURFACES) {
+        expect(tokens.foreground).toMeetContrast(tokens[surface], "AAA");
+      }
     });
 
-    test("secondary & muted text meet AA on background and surface", () => {
-      expect(tokens.foregroundSecondary).toMeetContrast(
-        tokens.background,
-        "AA",
-      );
-      expect(tokens.foregroundSecondary).toMeetContrast(tokens.surface, "AA");
-      expect(tokens.muted).toMeetContrast(tokens.background, "AA");
-      expect(tokens.muted).toMeetContrast(tokens.surface, "AA");
-    });
-
-    test("status foreground tokens meet AA on background and surface", () => {
-      for (const key of [
-        "primary",
-        "success",
-        "warning",
-        "error",
-        "info",
-      ] as const) {
-        expect(tokens[key]).toMeetContrast(tokens.background, "AA");
-        expect(tokens[key]).toMeetContrast(tokens.surface, "AA");
+    test.each(SURFACES)("every text token meets AA on %s", (surface) => {
+      for (const key of TEXT_TOKENS) {
+        expect(tokens[key]).toMeetContrast(tokens[surface], "AA");
       }
     });
 
@@ -48,16 +53,14 @@ describe.each(Object.values(FamilyThemes))("$name theme audit", (theme) => {
   });
 
   describe("WCAG 1.4.11 non-text UI boundaries & focus", () => {
-    test("interactive border and borderStrong meet UI 3:1 on surface", () => {
-      expect(tokens.border).toMeetContrast(tokens.surface, "UI");
-      expect(tokens.borderStrong).toMeetContrast(tokens.surface, "UI");
-      expect(tokens.borderStrong).toMeetContrast(tokens.background, "UI");
-    });
-
-    test("focusRing meets UI 3:1 on background and surface", () => {
-      expect(tokens.focusRing).toMeetContrast(tokens.background, "UI");
-      expect(tokens.focusRing).toMeetContrast(tokens.surface, "UI");
-    });
+    test.each(SURFACES)(
+      "border, borderStrong and focusRing meet UI 3:1 on %s",
+      (surface) => {
+        for (const key of UI_TOKENS) {
+          expect(tokens[key]).toMeetContrast(tokens[surface], "UI");
+        }
+      },
+    );
   });
 
   describe("surface & elevation ramp", () => {
@@ -82,8 +85,8 @@ describe("exportThemesCss()", () => {
   const css = exportThemesCss();
 
   test("guards :root against source-order fragility and scopes [data-theme^='family-']", () => {
-    expect(css).toContain(':root:not([data-theme^="family-"])');
-    expect(css).toContain('[data-theme="family-auto"]');
+    expect(css).toContain(':where(:root:not([data-theme^="family-"]))');
+    expect(css).toContain(':root[data-theme="family-auto"]');
     expect(css).toContain("color-scheme: light dark;");
     expect(css).toContain("--family-focus-halo: var(--family-background);");
     expect(css).not.toContain("--family-focus-offset");

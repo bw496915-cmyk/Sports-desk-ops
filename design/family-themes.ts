@@ -9,11 +9,16 @@
  * or unknown mode, a missing or unknown token key, and a value that is not a palette primitive.
  *
  * `exportThemesCss()` emits:
- * - `:root:not([data-theme^="family-"])` and `[data-theme="family-auto"]`: `color-scheme: light
- *   dark`, the light values, and the dark values under `prefers-color-scheme: dark`. The `:not()`
- *   guard means the default can never out-rank an explicit family theme, whatever the
- *   stylesheet order;
- * - `[data-theme="family-light"]` and `[data-theme="family-dark"]`: one mode each.
+ * - `:where(:root:not([data-theme^="family-"]))` and `:root[data-theme="family-auto"]`:
+ *   `color-scheme: light dark`, the light values, and the dark values under
+ *   `prefers-color-scheme: dark`. The default is wrapped in `:where()` (specificity 0,0,0) so it
+ *   only supplies `--family-*` fallbacks and can never out-rank the desk's own `color-scheme`
+ *   rules (`:root` dark default 0,1,0; `:root[data-theme="light"]` and
+ *   `:root[data-theme="high-contrast"]` 0,2,0), whatever the stylesheet order;
+ * - `:root[data-theme="family-light"]` and `:root[data-theme="family-dark"]`: one mode each.
+ * Every explicit family selector is `:root[data-theme="family-*"]` (0,2,0): it out-ranks the
+ * `:root` dark default and shares no `data-theme` value with `light` / `high-contrast`, so no two
+ * equal-specificity `color-scheme` rules ever match the same element.
  * Every block sets `--family-focus-halo: var(--family-background)`, the gap colour between a
  * focus ring and its control.
  */
@@ -157,8 +162,8 @@ export const FamilyThemes: FamilyThemeSet = buildFamilyThemes(
 );
 
 const AUTO_SELECTORS = [
-  ':root:not([data-theme^="family-"])',
-  '[data-theme="family-auto"]',
+  ':where(:root:not([data-theme^="family-"]))',
+  ':root[data-theme="family-auto"]',
 ];
 
 function declarations(theme: FamilyTheme, indent: string): string[] {
@@ -198,7 +203,7 @@ export function exportThemesCss(themes: FamilyThemeSet = FamilyThemes): string {
       ].join("\n"),
       ...FAMILY_THEME_MODES.map((mode) =>
         block(
-          [`[data-theme="family-${mode}"]`],
+          [`:root[data-theme="family-${mode}"]`],
           [
             `  color-scheme: ${mode};`,
             ...declarations(themes[mode], "  "),
