@@ -476,8 +476,145 @@ export function parseGradedOutcomes(
   return out;
 }
 
+export interface LedgerGradedRow {
+  readonly ticketNumber: string;
+  readonly customerId: string | null;
+  readonly agentId: string | null;
+  readonly sport: string | null;
+  readonly subSport: string | null;
+  readonly market: string | null;
+  readonly period: string | null;
+  readonly wagerType: string | null;
+  readonly status: string;
+  readonly stakeUsd: number | null;
+  readonly netUsd: number | null;
+  readonly acceptedAt: string | null;
+}
+
+function gradedAmount(v: unknown): number {
+  const n = typeof v === "string" ? Number(v) : num(v);
+  return n !== null && Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Merge graded-today + graded-scheduled rows by TicketNumber. Scheduled
+ * (later capture) wins for amounts/status; today's Description survives
+ * because scheduled rows carry none.
+ */
+export function mergeGradedRows(
+  todayRows: readonly unknown[],
+  scheduledRows: readonly unknown[],
+): Array<Record<string, unknown>> {
+  const byTicket = new Map<string, Record<string, unknown>>();
+  for (const raw of todayRows) {
+    if (raw === null || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const ticket = str(rec["TicketNumber"] ?? rec["ticketNumber"]);
+    if (ticket !== null) byTicket.set(ticket, { ...rec });
+  }
+  for (const raw of scheduledRows) {
+    if (raw === null || typeof raw !== "object") continue;
+    const rec = raw as Record<string, unknown>;
+    const ticket = str(rec["TicketNumber"] ?? rec["ticketNumber"]);
+    if (ticket === null) continue;
+    const existing = byTicket.get(ticket) ?? {};
+    byTicket.set(ticket, {
+      ...existing,
+      ...rec,
+      Description:
+        typeof rec["Description"] === "string" && rec["Description"] !== ""
+          ? rec["Description"]
+          : existing["Description"],
+      WagerType:
+        typeof rec["WagerType"] === "string" && rec["WagerType"] !== ""
+          ? rec["WagerType"]
+          : existing["WagerType"],
+    });
+  }
+  return [...byTicket.values()];
+}
+
+/** Build BookLedgerDO graded_wagers rows from merged raw graded rows. */
+export function buildGradedWagers(
+  mergedRows: readonly Record<string, unknown>[],
+  agentByCustomerId: ReadonlyMap<string, string | null>,
+): LedgerGradedRow[] {
+  const byTicket = new Map<string, Record<string, unknown>[]>();
+  for (const rec of mergedRows) {
+    const ticket = str(rec["TicketNumber"] ?? rec["ticketNumber"]);
+    if (ticket === null) continue;
+    const group = byTicket.get(ticket) ?? [];
+    group.push(rec);
+    byTicket.set(ticket, group);
+  }
+  const outcomes = parseGradedOutcomes(mergedRows);
+  const rows: LedgerGradedRow[] = [];
+  for (const [ticket, legs] of [...byTicket.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    const first = legs[0]!;
+    const customerId = str(first["CustomerID"] ?? first["customerId"]);
+    if (customerId === null || customerId.toUpperCase().startsWith("SYNTH")) {
+      continue;
+    }
+    const descRaw =
+      legs
+        .map((l) => str(l["Description"] ?? l["ShortDesc"]))
+        .find((d) => d !== null) ?? null;
+    const wagerType = str(first["WagerType"] ?? first["wagerType"]);
+    const fields = parseTicketFields(descRaw ?? null, wagerType);
+    let sport: string | null = sportOfWagerDescription(descRaw ?? null);
+    let parsedSport: string | null = null;
+    if (descRaw !== null) {
+      try {
+        const parsed = parseBetMarket(descRaw);
+        parsedSport = parsed.sport === "" ? null : parsed.sport;
+      } catch {
+        parsedSport = null;
+      }
+    }
+    if (parsedSport !== null) sport = parsedSport;
+    const segments = cleanDescription(descRaw ?? null)
+      ?.split("/")
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
+    const outcome = outcomes.get(ticket);
+    const stakeCents = legs.reduce(
+      (acc, l) => acc + gradedAmount(l["AmountWagered"]),
+      0,
+    );
+    const acceptedCandidates = legs
+      .map((l) =>
+        normalizePlacedAt(str(l["AcceptedDateTime"] ?? l["acceptedAt"])),
+      )
+      .filter((d): d is string => d !== null)
+      .sort();
+    rows.push({
+      ticketNumber: ticket,
+      customerId,
+      agentId: agentByCustomerId.get(customerId.toUpperCase()) ?? null,
+      sport,
+      subSport:
+        segments !== undefined &&
+        segments.length >= 2 &&
+        segments[1]!.length <= 40
+          ? segments[1]!
+          : null,
+      market: wagerType,
+      period: fields.period,
+      wagerType,
+      status: outcome?.status ?? "PENDING",
+      stakeUsd: stakeCents > 0 ? Math.round(stakeCents) / 100 : null,
+      netUsd: outcome?.netUsd ?? null,
+      acceptedAt: acceptedCandidates[0] ?? null,
+    });
+  }
+  return rows;
+}
+
 export async function loadGradedOutcomes(
   root: string = REPO_ROOT,
+  opts: { readonly todayOnly?: boolean } = {},
 ): Promise<Map<string, GradedOutcome>> {
   // graded-today.json carries the same named fields alongside positional
   // cells; graded-scheduled.json is the later capture and wins per ticket.
@@ -489,13 +626,31 @@ export async function loadGradedOutcomes(
   const merged = new Map<string, GradedOutcome>();
   for (const rel of [
     "Scratch/graded/graded-today.json",
-    "Scratch/graded/graded-scheduled.json",
+    ...(opts.todayOnly === true
+      ? []
+      : ["Scratch/graded/graded-scheduled.json"]),
   ]) {
     const raw = await readJsonIfExists(resolve(root, rel));
     if (!Array.isArray(raw)) continue;
     for (const [k, v] of parseGradedOutcomes(raw)) merged.set(k, v);
   }
   return merged;
+}
+
+/** Raw merged graded rows (today + scheduled, scheduled wins per ticket). */
+export async function loadMergedGradedRows(
+  root: string = REPO_ROOT,
+): Promise<Array<Record<string, unknown>>> {
+  const todayRaw = await readJsonIfExists(
+    resolve(root, "Scratch/graded/graded-today.json"),
+  );
+  const scheduledRaw = await readJsonIfExists(
+    resolve(root, "Scratch/graded/graded-scheduled.json"),
+  );
+  return mergeGradedRows(
+    Array.isArray(todayRaw) ? todayRaw : [],
+    Array.isArray(scheduledRaw) ? scheduledRaw : [],
+  );
 }
 
 /** Apply graded outcomes by wager id; unmatched wagers stay PENDING/null. */
@@ -797,20 +952,43 @@ export async function buildLedgerPayload(
     readonly windowDays?: number;
     /** Incremental tick: skip roster/snapshot loads and customer upserts. */
     readonly wagersOnly?: boolean;
+    /** Graded-table backfill only: skip roster/stream loads entirely. */
+    readonly gradedOnly?: boolean;
   } = {},
 ): Promise<{
   readonly customers: LedgerCustomerRow[];
   readonly subnets: LedgerCustomerSubnet[];
   readonly wagers: LedgerWagerRow[];
+  readonly gradedWagers: LedgerGradedRow[];
   readonly streamCount: number;
   readonly pendingCount: number;
   readonly gradedMatched: number;
 }> {
+  if (opts.gradedOnly === true) {
+    const [mergedRows, roster] = await Promise.all([
+      loadMergedGradedRows(),
+      loadRoster(),
+    ]);
+    const agentById = new Map(
+      roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
+    );
+    return {
+      customers: [],
+      subnets: [],
+      wagers: [],
+      gradedWagers: buildGradedWagers(mergedRows, agentById),
+      streamCount: 0,
+      pendingCount: 0,
+      gradedMatched: 0,
+    };
+  }
   if (opts.wagersOnly === true) {
     const [streamWagers, pendingWagers, gradedOutcomes] = await Promise.all([
       loadStreamWagers(opts.windowDays ?? 1),
       loadPendingWagers(),
-      loadGradedOutcomes(),
+      // Fast ticks join graded outcomes from graded-today.json only; the
+      // full scheduled file is joined on --full / --graded-only runs.
+      loadGradedOutcomes(REPO_ROOT, { todayOnly: true }),
     ]);
     const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
     const { wagers, matched } = applyGradedOutcomes(deduped, gradedOutcomes);
@@ -820,6 +998,7 @@ export async function buildLedgerPayload(
       customers: buildStubCustomers(wagers),
       subnets: [],
       wagers,
+      gradedWagers: [],
       streamCount: streamWagers.length,
       pendingCount: pendingWagers.length,
       gradedMatched: matched,
@@ -847,10 +1026,18 @@ export async function buildLedgerPayload(
     deduped,
     await loadGradedOutcomes(),
   );
+  const agentById = new Map(
+    roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
+  );
+  const gradedWagers = buildGradedWagers(
+    await loadMergedGradedRows(),
+    agentById,
+  );
   return {
     customers,
     subnets,
     wagers,
+    gradedWagers,
     streamCount: streamWagers.length,
     pendingCount: pendingWagers.length,
     gradedMatched: matched,
@@ -974,6 +1161,22 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const pruneOnly = args.includes("--prune-only");
+  const gradedOnly = args.includes("--graded-only");
+  if (gradedOnly && (wagersOnly || pruneOnly)) {
+    console.error(
+      "error: --graded-only cannot combine with --wagers-only/--prune-only",
+    );
+    process.exit(2);
+  }
+  const gradedRetentionDays = parseIntFlag(args, "--graded-retention-days", 90);
+  if (
+    !Number.isInteger(gradedRetentionDays) ||
+    gradedRetentionDays < 30 ||
+    gradedRetentionDays > 720
+  ) {
+    console.error("error: --graded-retention-days out of range (30..720)");
+    process.exit(2);
+  }
   const wagerRetentionDays = parseIntFlag(args, "--wager-retention-days", 30);
   const stubRetentionDays = parseIntFlag(args, "--stub-retention-days", 90);
   if (
@@ -1014,7 +1217,7 @@ async function main(): Promise<void> {
       }
       const pruneResult = await postLedgerBatch(
         pruneToken,
-        { wagerRetentionDays, stubRetentionDays },
+        { wagerRetentionDays, stubRetentionDays, gradedRetentionDays },
         { endpoint: LEDGER_PRUNE_URL },
       );
       console.log(
@@ -1023,8 +1226,10 @@ async function main(): Promise<void> {
             mode: "prune-only",
             wagerRetentionDays,
             stubRetentionDays,
+            gradedRetentionDays,
             wagersDeleted: pruneResult["wagersDeleted"] ?? null,
             stubCustomersDeleted: pruneResult["stubCustomersDeleted"] ?? null,
+            gradedDeleted: pruneResult["gradedDeleted"] ?? null,
             stats: pruneResult["stats"] ?? null,
           },
           null,
@@ -1036,11 +1241,14 @@ async function main(): Promise<void> {
     const payload = await buildLedgerPayload({
       windowDays,
       wagersOnly: wagersOnly && !full,
+      gradedOnly,
     });
     const summary = {
       mode: dryRun ? "dry-run" : "publish",
       wagersOnly: wagersOnly && !full,
+      gradedOnly,
       windowDays,
+      gradedRows: payload.gradedWagers.length,
       customers: payload.customers.length,
       subnets: payload.subnets.length,
       wagers: payload.wagers.length,
@@ -1105,6 +1313,17 @@ async function main(): Promise<void> {
       });
       wagerBatches += 1;
     }
+    let gradedBatches = 0;
+    for (let i = 0; i < payload.gradedWagers.length; i += BATCH_SIZE) {
+      await postLedgerBatch(token, {
+        batchId,
+        customers: [],
+        subnets: [],
+        wagers: [],
+        gradedWagers: payload.gradedWagers.slice(i, i + BATCH_SIZE),
+      });
+      gradedBatches += 1;
+    }
     // Retention pruning rides along on full runs only (the 15-minute
     // wagers-only tick never prunes). Fail-soft: upserts already landed.
     let prune: Record<string, unknown> | null = null;
@@ -1112,12 +1331,13 @@ async function main(): Promise<void> {
       try {
         const pruneResult = await postLedgerBatch(
           token,
-          { wagerRetentionDays, stubRetentionDays },
+          { wagerRetentionDays, stubRetentionDays, gradedRetentionDays },
           { endpoint: LEDGER_PRUNE_URL },
         );
         prune = {
           wagersDeleted: pruneResult["wagersDeleted"] ?? null,
           stubCustomersDeleted: pruneResult["stubCustomersDeleted"] ?? null,
+          gradedDeleted: pruneResult["gradedDeleted"] ?? null,
         };
       } catch (err) {
         prune = {
@@ -1139,7 +1359,14 @@ async function main(): Promise<void> {
     }
     console.log(
       JSON.stringify(
-        { ...summary, batchId, customerBatches, wagerBatches, prune },
+        {
+          ...summary,
+          batchId,
+          customerBatches,
+          wagerBatches,
+          gradedBatches,
+          prune,
+        },
         null,
         2,
       ),
