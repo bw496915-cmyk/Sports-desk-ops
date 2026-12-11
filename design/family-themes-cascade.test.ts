@@ -5,10 +5,9 @@
  * stylesheets in every load order; any equal-specificity tie with different values fails.
  */
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import deskCss from "../packages/ui/src/desk.css" with { type: "text" };
+import tokensCss from "../src/dashboard/tokens.generated.css" with { type: "text" };
 import { exportThemesCss } from "./family-themes.ts";
-
-const ROOT = join(import.meta.dir, "..");
 
 interface Rule {
   readonly selectors: readonly string[];
@@ -170,12 +169,8 @@ function permutations<T>(items: readonly T[]): T[][] {
 }
 
 const SHEETS = {
-  "src/dashboard/tokens.generated.css": await Bun.file(
-    join(ROOT, "src/dashboard/tokens.generated.css"),
-  ).text(),
-  "packages/ui/src/desk.css": await Bun.file(
-    join(ROOT, "packages/ui/src/desk.css"),
-  ).text(),
+  "src/dashboard/tokens.generated.css": tokensCss,
+  "packages/ui/src/desk.css": deskCss,
   "exportThemesCss()": exportThemesCss(),
 };
 
