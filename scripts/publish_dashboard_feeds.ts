@@ -233,11 +233,13 @@ export async function publishEnrichedBets(store: Store, publish: boolean) {
 function recordFailure(key: string, error: unknown) {
   const code =
     error instanceof Error &&
-    /^ERR_(?:DASHBOARD_FEED|LIVE_BET_ENRICHMENT|LEDGER_GRADING)_[A-Z_]+$/.test(
+    /^ERR_(?:DASHBOARD_FEED|LIVE_BET_ENRICHMENT|LEDGER_GRADING|REPORT_FEEDS)_[A-Z_]+$/.test(
       error.message,
     )
       ? error.message
-      : "ERR_DASHBOARD_FEED_REQUEST";
+      : error instanceof Error && error.name === "KeychainTimeoutError"
+        ? "ERR_DASHBOARD_FEED_KEYCHAIN_TIMEOUT"
+        : "ERR_DASHBOARD_FEED_REQUEST";
   console.error(JSON.stringify({ key, code }));
   process.exitCode = 1;
 }

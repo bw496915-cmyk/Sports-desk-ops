@@ -15,6 +15,7 @@ import { R2S3Client } from "../lib/r2_s3_client.ts";
 import {
   F402_KEYCHAIN_NAMES,
   readSecretCanonicalThenLegacy,
+  SecretsService,
 } from "../lib/secrets.ts";
 import { isRecord, sha256Hex } from "../lib/shared_primitives.ts";
 
@@ -55,7 +56,8 @@ export async function openReportsBucket() {
     "CLOUDFLARE_ACCOUNT_ID",
     "R2_BUCKET_NAME",
   ]) {
-    const value = await readSecretCanonicalThenLegacy(key);
+    // Background launchd jobs can be suspended past an interactive lookup's 500 ms budget.
+    const value = (await SecretsService.get(Bun.secrets, key, 5000))?.trim();
     if (!value) fail("CREDENTIALS");
     env[key] = value;
   }
