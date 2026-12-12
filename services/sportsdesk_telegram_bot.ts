@@ -157,6 +157,33 @@ export function decidedLiveBetKeyboard(choice: "rebet" | "pass"): {
  * decimal/implied from `wager_card.ts`. User-controlled values are escaped.
  */
 export function formatLiveBetAlertHtml(p: LiveBetAlertPayload): string {
+  const reject = (field: string, value: unknown): never => {
+    throw new TypeError(
+      `LiveBetAlertPayload.${field} is out of bounds: ${String(value)}`,
+    );
+  };
+  if (!Number.isFinite(p.riskUSD) || p.riskUSD < 0) {
+    reject("riskUSD", p.riskUSD);
+  }
+  if (!Number.isFinite(p.toWinUSD) || p.toWinUSD < 0) {
+    reject("toWinUSD", p.toWinUSD);
+  }
+  const price = p.leg.priceAmerican;
+  if (!Number.isFinite(price) || (price > -100 && price < 100)) {
+    reject("priceAmerican", price);
+  }
+  if (!Number.isInteger(p.leg.rotation) || p.leg.rotation < 0) {
+    reject("rotation", p.leg.rotation);
+  }
+  if (!Number.isInteger(p.vip) || p.vip < 0) {
+    reject("vip", p.vip);
+  }
+  if (p.ticketNumber.trim() === "") {
+    reject("ticketNumber", JSON.stringify(p.ticketNumber));
+  }
+  if (p.wagerNumber.trim() === "") {
+    reject("wagerNumber", JSON.stringify(p.wagerNumber));
+  }
   const esc = Bun.escapeHTML;
   const { leg } = p;
   const hashes = computeComboIdentityHashes([leg.leg]);
@@ -190,6 +217,9 @@ export function formatLiveBetAlertHtml(p: LiveBetAlertPayload): string {
   ];
   return lines.join("\n");
 }
+
+/** Bounds for the callback dedupe/decision caches on a long-lived bot process. */
+const LIVE_BET_CALLBACK_CACHE_CAP = 10_000;
 
 export interface TelegramInlineKeyboardButton {
   readonly text: string;
@@ -327,6 +357,7 @@ export class SportsDeskTelegramService {
   private readonly liveBetDecisions: Map<string, "rebet" | "pass"> = new Map();
   /** Callback query ids already answered, so redeliveries never re-run a decision. */
   private readonly answeredCallbackIds: Set<string> = new Set();
+  private readonly liveBetDecisionCap: number;
 
   /**
    * `activityLogPath` is shared by the polling daemon and the web server (separate processes),
@@ -341,7 +372,16 @@ export class SportsDeskTelegramService {
     sessionInit?: Bun.FetchSessionInit;
     fetchSession?: Pick<Bun.FetchSession, "fetch" | "close">;
     warmOnInit?: boolean;
+    /** Retention bound for live-bet decisions; oldest evicted first. Default 10,000. */
+    liveBetDecisionCap?: number;
   }) {
+    const decisionCap = options?.liveBetDecisionCap;
+    this.liveBetDecisionCap =
+      decisionCap !== undefined &&
+      Number.isInteger(decisionCap) &&
+      decisionCap > 0
+        ? decisionCap
+        : LIVE_BET_CALLBACK_CACHE_CAP;
     this.activityLogPath =
       options?.activityLogPath !== undefined
         ? options.activityLogPath
@@ -1693,13 +1733,33 @@ export class SportsDeskTelegramService {
       });
       return;
     }
-    if (this.answeredCallbackIds.size >= 10_000) {
-      this.answeredCallbackIds.clear();
-    }
     this.answeredCallbackIds.add(query.id);
-    // Answer first: this clears the client progress bar even if the edit fails.
-    await this.api("answerCallbackQuery", { callback_query_id: query.id });
+    while (this.answeredCallbackIds.size > LIVE_BET_CALLBACK_CACHE_CAP) {
+      const oldest = this.answeredCallbackIds.values().next().value;
+      if (oldest === undefined) break;
+      this.answeredCallbackIds.delete(oldest);
+    }
+    // Record the decision before answering: it must stand even if the answer
+    // call itself fails (expired query, timeout, 5xx).
     this.liveBetDecisions.set(decisionKey, action);
+    while (this.liveBetDecisions.size > this.liveBetDecisionCap) {
+      const oldest = this.liveBetDecisions.keys().next().value;
+      if (oldest === undefined) break;
+      this.liveBetDecisions.delete(oldest);
+    }
+    // Answer first: this clears the client progress bar even if the edit fails.
+    const answer = await this.api("answerCallbackQuery", {
+      callback_query_id: query.id,
+    });
+    if (!answer.ok) {
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "telegram",
+          `answerCallbackQuery failed: ${answer.description ?? "unknown error"}`,
+        ),
+      );
+    }
     console.log(
       formatOpsLogLine(
         "INFO",
@@ -1804,24 +1864,36 @@ ${action}
     return result.ok;
   }
 
-  /** Send one live-bet alert in the `formatLiveBetAlertHtml` layout with the Rebet/Pass keyboard. */
+  /**
+   * Send one live-bet alert in the `formatLiveBetAlertHtml` layout with the Rebet/Pass keyboard.
+   * Malformed payloads (formatter/byte-guard rejects) are logged and return `false`
+   * without sending — a bad upstream tick must never crash the caller's loop.
+   */
   public async dispatchLiveBetAlert(
     payload: LiveBetAlertPayload,
     targetChatId?: string,
   ): Promise<boolean> {
     const chatId = targetChatId || this.defaultChatId;
-    const result = await this.sendMessage(
-      chatId,
-      formatLiveBetAlertHtml(payload),
-      {
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-        reply_markup: liveBetKeyboard(
-          payload.ticketNumber,
-          payload.wagerNumber,
+    let text: string;
+    let replyMarkup: ReturnType<typeof liveBetKeyboard>;
+    try {
+      text = formatLiveBetAlertHtml(payload);
+      replyMarkup = liveBetKeyboard(payload.ticketNumber, payload.wagerNumber);
+    } catch (err) {
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "telegram",
+          `live-bet alert rejected: ${err instanceof Error ? err.message : String(err)}`,
         ),
-      },
-    );
+      );
+      return false;
+    }
+    const result = await this.sendMessage(chatId, text, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: replyMarkup,
+    });
     return result.ok;
   }
 
