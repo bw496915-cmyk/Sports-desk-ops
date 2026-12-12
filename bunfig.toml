@@ -96,7 +96,7 @@ scanner = "./scripts/bun_security_scanner.ts"
 # binary and exits 2 without one; CI's required lint-native job supplies the canary runtime.
 # Keep this block aligned with .oxlintrc.json (auto-discovered by the native linter).
 #
-# `no-floating-promises` is global error with a 98-file legacy baseline below.
+# `no-floating-promises` is global error with a 96-file legacy baseline below.
 # `no-misused-spread` is global error with no baseline. Other type-aware rules stay off.
 [lint]
 ignorePatterns = [
@@ -184,12 +184,12 @@ correctness = "warn"
 "typescript/return-await" = ["error", "error-handling-correctness-only"]
 
 # Untriaged recommended type-aware rules (canary `bun lint --type-aware`, 2026-12-11 probe):
-# no-floating-promises ratcheted to error with a 98-file baseline; no-misused-spread fixed and enabled;
+# no-floating-promises ratcheted to error with a 96-file baseline; no-misused-spread fixed and enabled;
 # 215 no-base-to-string, 74 restrict-template-expressions, 40 no-redundant-type-constituents,
 # 10 require-array-sort-compare, 8 await-thenable, 6 no-implied-eval, 4 unbound-method, 1 no-unsafe-unary-minus.
 # Turning one on here (or fixing it) is the ratchet; the counts are the cleanup size.
 "@typescript-eslint/no-base-to-string" = "off"
-# Global error; the baseline below exempts the 98 files that already violate it. Remove a file when fixed.
+# Global error; the baseline below exempts the 96 files that already violate it. Remove a file when fixed.
 "@typescript-eslint/no-floating-promises" = "error"
 "@typescript-eslint/restrict-template-expressions" = "off"
 "@typescript-eslint/no-redundant-type-constituents" = "off"
@@ -200,7 +200,7 @@ correctness = "warn"
 "@typescript-eslint/unbound-method" = "off"
 "@typescript-eslint/no-unsafe-unary-minus" = "off"
 
-# Baseline: global error, with the 98 files that already violated the rule exempted.
+# Baseline: global error, with the 96 files that already violated the rule exempted.
 # Generated 2026-12-11 from canary 1.4.6; remove a file here when its violations are fixed.
 [[lint.overrides]]
 files = [
@@ -216,7 +216,6 @@ files = [
   "tests/agent_tree_hierarchy.test.ts",
   "tests/analysis_endpoints.test.ts",
   "tests/bet_ticker_ip_tracker_bridge.test.ts",
-  "tests/binary_type.test.ts",
   "tests/blob_formdata_cli.test.ts",
   "tests/bun_141_runtime.test.ts",
   "tests/bun_assets_build_latency.test.ts",
@@ -238,7 +237,6 @@ files = [
   "tests/dashboard_asset_routes.test.ts",
   "tests/dashboard_flags.test.ts",
   "tests/desk_risk_bridge.test.ts",
-  "tests/dev_dashboard_args.test.ts",
   "tests/dev_dashboard_endpoints.test.ts",
   "tests/dns_and_bridge3c_telemetry_endpoints.test.ts",
   "tests/docs_server.test.ts",
