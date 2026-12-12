@@ -1774,7 +1774,11 @@ async function main(): Promise<void> {
       gradingReceipt,
       (body) => postLedgerBatch(token, body),
     );
-    if (live) await retainLedgerReports(REPO_ROOT, captures);
+    if (live && gradingReceipt)
+      await retainLedgerReports(REPO_ROOT, captures, {
+        batchId,
+        receipt: gradingReceipt,
+      });
     if (refreshGrading && !live) process.exitCode = 1;
     // Retention pruning rides along on full runs only (the 15-minute
     // wagers-only tick never prunes). Fail-soft: upserts already landed.

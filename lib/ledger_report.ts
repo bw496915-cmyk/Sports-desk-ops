@@ -177,7 +177,13 @@ export function verifyGradingReceipt(
 
 /** Write only after the archive AND final ledger acknowledgement. The hash
  * marker is committed last. Partial copies cannot qualify for fallback. */
-export async function retainLedgerReports(root: string, pair: GradedPair) {
+export async function retainLedgerReports(
+  root: string,
+  pair: GradedPair,
+  acknowledgement?: { batchId: string; receipt: GradingReceipt },
+) {
+  if (acknowledgement && acknowledgement.receipt.capturedAt !== pair.capturedAt)
+    throw new Error("ERR_LEDGER_GRADING_CHECKPOINT");
   const dir = resolve(root, "Scratch/ledger-reports/graded");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   async function replaceCapture(name: string, bytes: Uint8Array | string) {
@@ -198,6 +204,14 @@ export async function retainLedgerReports(root: string, pair: GradedPair) {
       today: pair.today.descriptor.sha256,
       scheduled: pair.scheduled.descriptor.sha256,
       eventLabelsPublished: true,
+      ...(acknowledgement
+        ? {
+            gradingReceipt: {
+              ...acknowledgement.receipt,
+              batchId: acknowledgement.batchId,
+            },
+          }
+        : {}),
     }),
   );
 }

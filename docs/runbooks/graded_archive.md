@@ -14,6 +14,16 @@ When the last checkpoint predates event labels, the next incremental run also up
 
 Compare the final batch ID and `gradingReceipt` with the BookDeskOps MCP `grading_status` tool. The dashboard and RSS/Atom entry `grading/status` show the last verified upstream check, latest portal grade time and bet acceptance date separately. A check expires after 30 minutes. An empty report does not confirm new outcomes. Check the session agent and `grading_refresh_failed` log event if the check falls behind.
 
+## SportsDesk dashboard feeds
+
+After BookLedger acknowledges the final grading batch, the verified marker also holds its receipt and batch ID. The dashboard publisher checks the marker against both archived input hashes before publishing the allowlisted counts and timestamps to `grading/status.json` in the private `sportsdesk-ops-reports` bucket. The source time is the upstream check time. The receipt expires after 30 minutes.
+
+The same publisher joins `live-bets/latest.json` against the matching agent index and tree by agent ID. It writes the result to `live-bets/enriched.json`. Each game retains its own wager and amount fields with a separate hierarchy. The input is a bounded sample of the latest open wagers in the 24-hour window. Use `rowCount` for the sample size, `totalOpen` for the upstream denominator and `matchedCount` for hierarchy coverage. Never count the enriched sample as a second ingest of the same wagers.
+
+Run `bun --no-env-file run scripts/publish_dashboard_feeds.ts --dry-run` from the active collector checkout. Append `grading` or `enrichment` for a single check. The template `infra/launchd/com.sportsdesk.dashboard-feed-publish.plist` runs `--publish` once per minute with the same four substitutions as the private report publisher. The job uses Keychain access to the reports bucket and has no messaging or portal login step.
+
+Unchanged source captures do not advance R2 upload times. Writes require the previous ETag or an absent object, then verify bytes and SHA-256 on readback. See `~/.local/state/sportsdesk/dashboard-feeds.stdout.log` for changes and `dashboard-feeds.stderr.log` for failures. Compare the authenticated dashboard's grading batch with MCP `grading_status`. Check the sample time against the five-minute limit and the directory time against the one-day limit.
+
 ## Collector configuration
 
 - For manual file-based runs without `--refresh-grading`, keep `Scratch/graded/graded-today.json` and `Scratch/graded/graded-scheduled.json` in the collector checkout. Each must be a UTF-8 JSON array of objects. An explicit empty array has zero rows. Missing, malformed or changing inputs stop the run. Replace completed files atomically.

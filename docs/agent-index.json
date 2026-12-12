@@ -6087,7 +6087,6 @@
         "archive",
         "archivepreview",
         "archives",
-        "batch",
         "before",
         "bookledger",
         "both",
@@ -6096,8 +6095,10 @@
         "changing",
         "collector",
         "configuration",
+        "dashboard",
         "docs",
         "dry",
+        "feeds",
         "graded",
         "graded_archive",
         "hashes",
@@ -6105,8 +6106,7 @@
         "ledger",
         "only",
         "post",
-        "prune",
-        "prune-only"
+        "prune"
       ],
       "kind": "runbook",
       "name": "Recover the graded inputs for a BookLedger publish",

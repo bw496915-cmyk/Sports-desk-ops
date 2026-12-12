@@ -47,7 +47,7 @@ function fail(reason: string): never {
   throw new Error("ERR_REPORT_FEEDS_" + reason);
 }
 
-async function openReportsBucket() {
+export async function openReportsBucket() {
   const env: Record<string, string> = {};
   for (const key of [
     "R2_ACCESS_KEY_ID",
