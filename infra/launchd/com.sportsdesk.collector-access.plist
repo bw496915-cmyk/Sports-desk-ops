@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.sportsdesk.collector-access-__MODE__</string>
+  <key>WorkingDirectory</key><string>__REPO_PATH__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string><string>-i</string>
+    <string>HOME=__OPERATOR_HOME__</string>
+    <string>PATH=/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>__BUN_BIN__</string><string>--no-env-file</string><string>--no-install</string>
+    <string>run</string><string>scripts/serve_collector_access.ts</string><string>__MODE__</string>
+  </array>
+  <key>Umask</key><integer>63</integer>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
+</dict>
+</plist>

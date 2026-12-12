@@ -400,7 +400,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_eval_patterns.test.ts",
       "test:tests/bun_terminal_write_buffer_source.test.ts",
-      "probe:proc.stdio",
+      "test:tests/f402_collector_password.test.ts",
     ],
   },
   {
@@ -1821,7 +1821,6 @@ export const BUN_WEB_GLOBAL_SHAPES: readonly BunWebGlobalShape[] = [
     category: "encoding",
     topic: "Base64",
     expectedTypeof: "function",
-    status: "declared-only",
     note: "Base64 decode.",
   },
   {
@@ -1829,7 +1828,6 @@ export const BUN_WEB_GLOBAL_SHAPES: readonly BunWebGlobalShape[] = [
     category: "encoding",
     topic: "Base64",
     expectedTypeof: "function",
-    status: "declared-only",
     note: "Base64 encode.",
   },
   {

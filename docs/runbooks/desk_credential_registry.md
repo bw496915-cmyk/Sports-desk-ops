@@ -18,6 +18,43 @@ rest comes from name scans of each repo and can miss names (see "Known gaps").
   config flags that sit in `lib/secret_manifest.ts` but are not secrets.
 - Browser sign-in for Fantasy402, PLIVE and Manager Tools stays vault-only (`vault:browser-sign-in`).
 
+## Owner updates for the Mac collectors
+
+The owner page at `keys.bookdeskops.com` accepts a replacement password for
+one of the two configured collectors. Only the owner can submit an update.
+Use the Access email PIN and an enrolled biometric authenticator. Never enter
+the Mac login password, PIN or a session token in the collector form. The
+page cannot display a stored password, change accounts, rotate a provider
+password or edit the browser vault.
+
+- GSLive uses the existing Keychain username and tests report access before
+  persisting a verified session and then the supplied password. The next
+  five-minute check detects recovery and publishes eligible reports. Check
+  the report status separately. A failed Keychain write can leave a verified
+  session in place with the previous password.
+- Fantasy402 uses the current LaunchAgent's private 0600 materialized
+  `f402-session.env`. The owner can replace its password without interrupting
+  an active session. The service validates the file with Bun and checks the
+  saved value. The provider checks it at the next login. Rebuilding the file
+  from 1Password will replace this local change, so keep that source current.
+  Avoid simultaneous manual edits or reinstallation during an update.
+
+The dedicated local service uses a private Unix socket in
+`~/.local/state/sportsdesk/collector-access` and a separate Cloudflare Tunnel.
+Configure separate staging and production Access applications. Use one owner,
+one-time PIN, biometric MFA, a 15-minute session and no service tokens.
+Each mode's private JSON configuration holds `hostname`, `issuer`, `audience`,
+`owner`, `staging` and the absolute `f402Journal` path. Install the launchd
+template once for each mode. Configure tunnel ingress per hostname with
+Access required and the matching audience, then finish with a 404 rule.
+Staging is read-only. A change uses a one-minute, single-use encrypted request
+bound to the signed session and collector. There is no notification path.
+
+If access is in doubt, disable the new Access applications with a deny policy
+and boot out the dedicated `com.sportsdesk.collector-access-tunnel` job. Leave
+the session refreshers running. Do not remove Access protection while routing
+traffic to an origin. Verify unsigned requests cannot reach status or updates.
+
 ## Stores
 
 | Store id                                                                          | What it is                                                                                                                                                                                                                                                                                                                           |

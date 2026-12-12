@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    />
+    <title>Collector access · BookDeskOps</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">▥</span>BookDeskOps
+        </div>
+        <span class="tag" id="mode">Private owner access</span>
+      </div>
+    </header>
+    <main>
+      <h1>Collector access</h1>
+      <p class="intro">
+        Check sign-ins and replace a saved collector password.
+      </p>
+      <div class="note">
+        <span aria-hidden="true">◇</span>
+        <p>
+          Only the collector password belongs here. Email codes and device
+          verification stay in the access screen.
+        </p>
+      </div>
+      <noscript
+        ><p class="notice error">
+          JavaScript is required. Password inputs and updates remain disabled.
+        </p></noscript
+      >
+      <p id="page-status" class="notice" role="status" aria-live="polite">
+        Loading collector status. Updates are locked until this check completes.
+      </p>
+      <article aria-labelledby="gslive-title">
+        <div class="head">
+          <h2 id="gslive-title">GSLive</h2>
+          <span id="gslive-state" class="state">Unknown</span>
+        </div>
+        <p class="detail">
+          The Mac checks report access before saving a new password in Keychain.
+          The collector checks the session every five minutes and refreshes both
+          feeds after sign-in.
+        </p>
+        <div class="row">
+          <strong>Report feeds</strong
+          ><span id="gslive-feeds">Not verified</span>
+        </div>
+        <div class="row">
+          <strong>Last session check</strong
+          ><span id="gslive-checked">Not reported</span>
+        </div>
+        <div class="actions">
+          <button
+            type="button"
+            id="open-gslive"
+            disabled
+            aria-haspopup="dialog"
+          >
+            Replace GSLive password
+          </button>
+        </div>
+      </article>
+      <article aria-labelledby="f402-title">
+        <div class="head">
+          <h2 id="f402-title">Fantasy402</h2>
+          <span id="f402-state" class="state">Unknown</span>
+        </div>
+        <p class="detail">
+          This updates the Mac’s next sign-in. The current session stays active.
+          The password is checked at the next login.
+        </p>
+        <div class="row">
+          <strong>Last session check</strong
+          ><span id="f402-checked">Not reported</span>
+        </div>
+        <div class="actions">
+          <button type="button" id="open-f402" disabled aria-haspopup="dialog">
+            Replace Fantasy402 password
+          </button>
+        </div>
+      </article>
+      <footer>
+        <span>Local collector settings only</span
+        ><button type="button" id="refresh" class="quiet" disabled>
+          Refresh status
+        </button>
+      </footer>
+      <p class="footer-note">
+        This page does not change the password at the provider or update an
+        external password vault.
+      </p>
+    </main>
+    <dialog
+      id="update-dialog"
+      aria-labelledby="update-title"
+      aria-describedby="update-description"
+    >
+      <span class="tag">One collector at a time</span>
+      <h2 id="update-title">Replace collector password</h2>
+      <p id="update-description" class="detail">
+        Enter the current password for the fixed collector account.
+      </p>
+      <div id="password-fields">
+        <label for="replacement">Replacement password</label>
+        <div class="password-row">
+          <input
+            id="replacement"
+            type="password"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            disabled
+            aria-describedby="password-help"
+          /><button
+            type="button"
+            id="toggle-password"
+            class="quiet"
+            disabled
+            aria-controls="replacement confirmation"
+            aria-pressed="false"
+          >
+            Show
+          </button>
+        </div>
+        <label for="confirmation">Confirm password</label>
+        <input
+          id="confirmation"
+          type="password"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          disabled
+          aria-describedby="password-help"
+        />
+        <p id="password-help" class="hint">
+          Enter the same password twice. Spaces are preserved. Maximum 128 UTF-8
+          bytes. Line breaks are not allowed.
+        </p>
+      </div>
+      <p id="update-result" class="notice" role="status" aria-live="polite">
+        Nothing has been changed.
+      </p>
+      <div class="actions dialog-actions">
+        <button type="button" id="save" disabled>Save replacement on Mac</button
+        ><button type="button" id="cancel" class="quiet">Cancel</button>
+      </div>
+    </dialog>
+  </body>
+</html>

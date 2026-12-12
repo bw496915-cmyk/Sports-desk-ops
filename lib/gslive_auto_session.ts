@@ -389,10 +389,11 @@ async function verifyMintedGsid(
   );
 }
 
-export async function mintGsid(
-  fetchImpl: typeof fetch = fetch,
-  credentials: GsliveCredentialReader = keychainCredentialReader,
-): Promise<string> {
+/** Authenticate without committing any Keychain changes. */
+export async function verifyManagerSignin(
+  fetchImpl: typeof fetch,
+  credentials: GsliveCredentialReader,
+) {
   const username = await credentials.get("GSLIVE_USERNAME");
   const password = await credentials.get("GSLIVE_PASSWORD");
   if (
@@ -450,6 +451,14 @@ export async function mintGsid(
     parsed.sessionGate,
     { signinEmptyBody: text.trim() === "" },
   );
+  return { verified, meta: parsed.meta };
+}
+
+export async function mintGsid(
+  fetchImpl: typeof fetch = fetch,
+  credentials: GsliveCredentialReader = keychainCredentialReader,
+): Promise<string> {
+  const { verified, meta } = await verifyManagerSignin(fetchImpl, credentials);
   const gsid = verified.gsid;
   // Persist only after verification, so a failed login never overwrites a usable session.
   sessionMachine.transition({ kind: "verified", gsid }, "mint_verified");
@@ -463,8 +472,8 @@ export async function mintGsid(
   } catch {
     // ignore: best-effort keychain write ignored in restricted sandboxes
   }
-  if (parsed.meta !== null) {
-    await writeGsliveSessionMeta(parsed.meta).catch(() => {
+  if (meta !== null) {
+    await writeGsliveSessionMeta(meta).catch(() => {
       /* observability only */
     });
   }
