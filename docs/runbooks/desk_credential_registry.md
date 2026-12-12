@@ -28,9 +28,16 @@ inbox can sign in to production. Never enter the Mac login password, PIN or
 a session token in the collector form. The page cannot display a stored
 password, change accounts, rotate a provider password or edit the browser vault.
 
+Wait for the connection check before entering the current password twice.
+Select **Save replacement on Mac** and wait for the result. If the connection
+drops, reconnect and check the latest save before retrying. The owner page
+keeps the collector name, result code and time in memory for up to 15 minutes
+or until the service restarts. It never stores the password in the receipt.
+
 - GSLive uses the existing Keychain username and tests report access before
-  persisting a verified session and then the supplied password. The next
-  five-minute check detects recovery and publishes eligible reports. Check
+  persisting a verified session and then the supplied password. After a
+  confirmed save the service requests an immediate check from the dedicated
+  GSLive LaunchAgent. Its five-minute schedule remains the fallback. Check
   the report status separately. A failed Keychain write can leave a verified
   session in place with the previous password.
 - Fantasy402 uses the current LaunchAgent's private 0600 materialized

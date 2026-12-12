@@ -3,6 +3,17 @@ import { webcrypto } from "node:crypto";
 import { isRecord, sha256Hex } from "./shared_primitives.ts";
 
 type Collector = "f402" | "gslive";
+const updateOutcomes = [
+  "saved",
+  "unsupported",
+  "unavailable",
+  "rejected",
+  "keychain_read",
+  "keychain_write",
+  "signin_failed",
+  "report_failed",
+] as const;
+type UpdateOutcome = (typeof updateOutcomes)[number];
 export interface CollectorAccess {
   hostname: string;
   staging: boolean;
@@ -12,10 +23,7 @@ export interface CollectorAccess {
     f402: { state: string; checkedAt: string | null };
   }>;
   assets: Readonly<Record<string, string>>;
-  update: (
-    collector: Collector,
-    password: string,
-  ) => Promise<"saved" | "unsupported" | "unavailable" | "rejected">;
+  update: (collector: Collector, password: string) => Promise<UpdateOutcome>;
   now?: () => number;
 }
 const responseHeaders = {
@@ -47,6 +55,9 @@ const sessionWindow = 15 * 60000;
 export function createCollectorAccess(options: CollectorAccess) {
   const now = options.now ?? Date.now;
   const attempts: Record<Collector, number[]> = { gslive: [], f402: [] };
+  // An owner can check the outcome after a lost response. Never store inputs or errors.
+  let lastUpdate:
+    { collector: Collector; at: number; outcome: UpdateOutcome } | undefined;
   let pending:
     | {
         nonce: string;
@@ -146,11 +157,22 @@ export function createCollectorAccess(options: CollectorAccess) {
       );
       if (recent.length >= 3) return deny("rate_limit", 429);
       attempts[collector] = [...recent, now()];
-      const outcome = await options.update(collector, data.password);
+      let outcome: UpdateOutcome = "unavailable";
+      try {
+        const value = await options.update(collector, data.password);
+        if (updateOutcomes.includes(value)) outcome = value;
+      } finally {
+        lastUpdate = { collector, at: now(), outcome };
+      }
       if (outcome === "saved") return json({ ok: true });
-      if (outcome === "rejected" || outcome === "unsupported")
+      if (
+        outcome === "rejected" ||
+        outcome === "unsupported" ||
+        outcome === "signin_failed" ||
+        outcome === "report_failed"
+      )
         return deny(outcome, 422);
-      return deny("unavailable", 503);
+      return deny(outcome, 503);
     } finally {
       busy = false;
     }
@@ -170,7 +192,18 @@ export function createCollectorAccess(options: CollectorAccess) {
       if (request.method === "GET") {
         if (url.pathname === "/api/status") {
           const { gslive, f402 } = await options.status();
-          return json({ staging: options.staging, gslive, f402 });
+          const recent =
+            lastUpdate &&
+            now() >= lastUpdate.at &&
+            now() - lastUpdate.at < sessionWindow
+              ? { ...lastUpdate, at: new Date(lastUpdate.at).toISOString() }
+              : null;
+          return json({
+            staging: options.staging,
+            gslive,
+            f402,
+            lastUpdate: recent,
+          });
         }
         if (!Object.hasOwn(routes, url.pathname))
           return deny("unsupported", 404);
@@ -191,16 +224,19 @@ export function createCollectorAccess(options: CollectorAccess) {
         headers.has("content-encoding")
       )
         return deny();
-      if (!["/api/challenge", "/api/update"].includes(url.pathname))
+      if (
+        !["/api/check", "/api/challenge", "/api/update"].includes(url.pathname)
+      )
         return deny("unsupported", 404);
       const body = await request.text();
       if (body.length > 2048) return deny("rejected", 413);
       const input: unknown = JSON.parse(body);
       if (!isRecord(input)) return deny("rejected", 400);
       const session = sha256Hex(token);
-      if (url.pathname === "/api/challenge") {
+      if (url.pathname === "/api/check" || url.pathname === "/api/challenge") {
         if (Object.keys(input).length !== 1 || !isCollector(input.collector))
           return deny("rejected", 400);
+        if (url.pathname === "/api/check") return json({ ok: true });
         return await issueChallenge(input.collector, session);
       }
       if (Object.keys(input).length !== 2) return deny("rejected", 400);

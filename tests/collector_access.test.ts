@@ -1,13 +1,20 @@
 import { expect, test } from "bun:test";
 import { webcrypto } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCollectorAccess } from "../lib/collector_access.ts";
-import { readCollectorStatus } from "../scripts/serve_collector_access.ts";
+import {
+  readCollectorAssets,
+  readCollectorStatus,
+} from "../scripts/serve_collector_access.ts";
 import { updateGsliveCollectorPassword } from "../lib/gslive_collector_password.ts";
 
-function setup(staging = false) {
+function setup(
+  staging = false,
+  assets: Readonly<Record<string, string>> = { "/": "synthetic" },
+) {
   let now = Date.now();
   const writes: string[] = [];
   const hostname = "keys.example.invalid";
@@ -20,7 +27,7 @@ function setup(staging = false) {
       gslive: { state: "unknown", checkedAt: null, feeds: "pending" },
       f402: { state: "unknown", checkedAt: null },
     }),
-    assets: { "/": "synthetic" },
+    assets,
     update: async (name, value) => {
       if (value !== "fake-value") throw new Error("bad input");
       writes.push(name);
@@ -48,6 +55,8 @@ function setup(staging = false) {
       }),
     );
   return {
+    serve,
+    hostname,
     writes,
     request,
     tick(ms: number) {
@@ -85,6 +94,23 @@ test("owner and origin checks precede the update path and staging always denies 
       ).status,
     ).toBe(403);
   }
+  const check = { collector: "gslive" };
+  expect(await (await request("/api/check", check)).json()).toEqual({
+    ok: true,
+  });
+  expect((await request("/api/check", check, { origin: "null" })).status).toBe(
+    403,
+  );
+  expect(
+    (
+      await request("/api/check", check, {
+        "cf-access-jwt-assertion": "service",
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (await request("/api/check", { ...check, password: "fake" })).status,
+  ).toBe(400);
   expect((await request("/api/challenge", { collector: "other" })).status).toBe(
     400,
   );
@@ -94,6 +120,7 @@ test("owner and origin checks precede the update path and staging always denies 
   );
   expect(writes).toEqual([]);
   const stage = setup(true);
+  expect((await stage.request("/api/check", check)).status).toBe(403);
   expect(
     (await stage.request("/api/challenge", { collector: "f402" })).status,
   ).toBe(403);
@@ -130,6 +157,7 @@ test("encrypted update is bound to collector, signed session and single-use nonc
     return { nonce, ciphertext: Buffer.from(cipher).toString("base64") };
   }
   const input = await prepare(collector);
+  expect((await request("/api/check", { collector })).status).toBe(200);
   expect(
     (
       await request("/api/update", input, {
@@ -141,6 +169,12 @@ test("encrypted update is bound to collector, signed session and single-use nonc
     ok: true,
   });
   expect((await request("/api/update", input)).status).toBe(409);
+  expect(await (await request("/api/status")).json()).toMatchObject({
+    lastUpdate: { collector, outcome: "saved", at: expect.any(String) },
+  });
+  expect(await (await request("/api/status")).text()).not.toContain(
+    "fake-value",
+  );
   expect((await request("/api/challenge", { collector })).status).toBe(429);
   tick(3500);
   expect((await request("/api/update", await prepare("f402"))).status).toBe(
@@ -151,6 +185,10 @@ test("encrypted update is bound to collector, signed session and single-use nonc
   tick(61000);
   expect((await request("/api/update", expired)).status).toBe(409);
   expect(writes).toEqual(["gslive"]);
+  tick(15 * 60_000);
+  expect(await (await request("/api/status")).json()).toMatchObject({
+    lastUpdate: null,
+  });
 }, 30000);
 
 test("GSLive password persists last and only after a successful live report", async () => {
@@ -179,16 +217,124 @@ test("GSLive password persists last and only after a successful live report", as
     },
   };
   expect(await updateGsliveCollectorPassword("fake-value", store)).toBe(
-    "rejected",
+    "report_failed",
   );
+  expect(
+    await updateGsliveCollectorPassword("fake-value", {
+      ...store,
+      read: async () => null,
+    }),
+  ).toBe("keychain_read");
+  expect(
+    await updateGsliveCollectorPassword("fake-value", {
+      ...store,
+      request: Object.assign(async () => Response.json({}, { status: 401 }), {
+        preconnect: fetch.preconnect,
+      }),
+    }),
+  ).toBe("signin_failed");
   expect(entries.size).toBe(1);
   fail = false;
+  expect(
+    await updateGsliveCollectorPassword("fake-value", {
+      ...store,
+      save: async () => {},
+    }),
+  ).toBe("keychain_write");
+  expect(entries.size).toBe(1);
   expect(await updateGsliveCollectorPassword("fake-value", store)).toBe(
     "saved",
   );
   expect(Array.from(entries.keys()).at(-1)).toBe("GSLIVE_PASSWORD");
   expect(entries.size).toBe(4);
 });
+
+test.skipIf(
+  process.env.REQUIRE_CHROME_WEBVIEW !== "1" &&
+    (!!process.env.CI ||
+      !existsSync(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      )),
+)(
+  "collector form validates on submit even when autofill emits no input events",
+  async () => {
+    const { serve, hostname, writes } = setup(
+      false,
+      await readCollectorAssets(),
+    );
+    const posts: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const headers = new Headers(req.headers);
+        headers.set("host", hostname);
+        headers.set("cf-access-jwt-assertion", "owner");
+        if (req.method === "POST") {
+          posts.push(url.pathname);
+          if (headers.get("origin") === url.origin)
+            headers.set("origin", "https://" + hostname);
+        }
+        return serve(
+          new Request("https://" + hostname + url.pathname, {
+            headers,
+            method: req.method,
+            ...(req.method === "POST" ? { body: await req.text() } : {}),
+          }),
+        );
+      },
+    });
+    try {
+      await using view = new Bun.WebView({
+        backend: "chrome",
+        width: 390,
+        height: 844,
+      });
+      const until = async (condition: string) => {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          if (await view.evaluate(condition)) return;
+          await Bun.sleep(75);
+        }
+        throw new Error("Collector form did not reach " + condition);
+      };
+      await view.navigate(server.url.href);
+      await until('!document.querySelector("#open-gslive").disabled');
+      await view.evaluate('document.querySelector("#open-gslive").click()');
+      await until('!document.querySelector("#save").disabled');
+      await view.evaluate('document.querySelector("#save").click()');
+      const message = () =>
+        view.evaluate('document.querySelector("#update-result").textContent');
+      expect(await message()).toContain("Enter the current");
+      await view.evaluate(`(() => {
+        document.querySelector("#replacement").value="fake-value";
+        document.querySelector("#confirmation").value="different";
+        document.querySelector("#save").click();
+      })()`);
+      expect(await message()).toContain("do not match");
+      expect(posts).toEqual(["/api/check"]);
+      await view.evaluate(`(() => {
+        document.querySelector("#confirmation").value="fake-value";
+        document.querySelector("#save").click();
+        document.querySelector("#save").click();
+      })()`);
+      await until(
+        'document.querySelector("#update-result").classList.contains("success")',
+      );
+      expect(await message()).toContain("saved in Mac Keychain");
+      expect(
+        await view.evaluate(
+          '!document.querySelector("#replacement").value && !document.querySelector("#confirmation").value',
+        ),
+      ).toBe(true);
+      expect(posts).toEqual(["/api/check", "/api/challenge", "/api/update"]);
+      expect(writes).toEqual(["gslive"]);
+    } finally {
+      await server.stop(true);
+    }
+  },
+  30000,
+);
 
 test("status only projects current permitted receipt fields", async () => {
   const base = await mkdtemp(join(tmpdir(), "collector-status-"));

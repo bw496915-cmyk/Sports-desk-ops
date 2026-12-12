@@ -39,12 +39,17 @@ export async function updateGsliveCollectorPassword(
     )
   )
     return "rejected";
+  let failure:
+    "keychain_read" | "signin_failed" | "report_failed" | "keychain_write" =
+    "keychain_read";
   try {
     const username = await access.read("GSLIVE_USERNAME");
-    if (!username) return "unavailable";
+    if (!username) return failure;
+    failure = "signin_failed";
     const { verified } = await verifyManagerSignin(access.request, {
       get: async (name) => (name === "GSLIVE_USERNAME" ? username : password),
     });
+    failure = "report_failed";
     const to = Math.floor(Date.now() / 1000);
     await fetchBetReportRowsFromPayload({
       cookieHeader: "GSID=" + verified.gsid,
@@ -57,8 +62,9 @@ export async function updateGsliveCollectorPassword(
       }),
       timeoutMs: 15000,
     });
-    if ((await access.read("GSLIVE_USERNAME")) !== username)
-      return "unavailable";
+    failure = "keychain_read";
+    if ((await access.read("GSLIVE_USERNAME")) !== username) return failure;
+    failure = "keychain_write";
     // The verified session is usable even if a later Keychain write fails.
     const commit = async (name: string, value: string) => {
       await access.save(name, value);
@@ -70,14 +76,7 @@ export async function updateGsliveCollectorPassword(
     await commit(GSID_SECRET.name, verified.gsid);
     await commit("GSLIVE_PASSWORD", password);
     return "saved";
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      /rejected the keychain credentials|HTTP 401|did not verify/.test(
-        error.message,
-      )
-    )
-      return "rejected";
-    return "unavailable";
+  } catch {
+    return failure;
   }
 }

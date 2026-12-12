@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { open, readFile, lstat, unlink, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -141,7 +142,18 @@ async function serveAccess() {
     async update(collector, password) {
       if (staging) return "unsupported";
       if (collector === "f402") return updateF402CollectorPassword(password);
-      return updateGsliveCollectorPassword(password);
+      const outcome = await updateGsliveCollectorPassword(password);
+      const uid = process.getuid?.();
+      if (outcome === "saved" && uid != null) {
+        // Wake only the dedicated session checker. Its normal timer remains the fallback.
+        execFile(
+          "/bin/launchctl",
+          ["kickstart", `gui/${uid}/com.sportsdesk.gslive-session-refresh`],
+          { timeout: 5000 },
+          () => {},
+        );
+      }
+      return outcome;
     },
   });
   const unix = join(directory, mode + ".sock");

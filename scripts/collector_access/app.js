@@ -10,11 +10,15 @@
   const toggleButton = element("toggle-password");
   const refreshButton = element("refresh");
   const result = element("update-result");
+  const reconnectButton = element("reconnect");
+  const lastUpdate = element("last-update");
   const pageStatus = element("page-status");
   const encoder = new TextEncoder();
   let productionReady = false;
   let selectedCollector = null;
   let busy = false;
+  let saved = false;
+  let reconnect = false;
   let statusPending = false;
 
   const names = { gslive: "GSLive", f402: "Fantasy402" };
@@ -28,7 +32,30 @@
     rate_limit: "Too many update attempts. Wait before trying again.",
     unsupported:
       "This update method is unavailable. Use the local collector settings.",
+    keychain_read:
+      "The Mac could not read the configured GSLive account. Check Keychain access on the Mac.",
+    keychain_write:
+      "GSLive report access worked, but the Mac could not confirm the Keychain update. Check Keychain access before retrying.",
+    signin_failed:
+      "GSLive did not confirm the sign-in. The password was not saved.",
+    report_failed:
+      "GSLive did not grant report access. The password was not saved.",
   };
+
+  function showResult(message, tone = "") {
+    showMessage(result, message, tone);
+    result.scrollIntoView({ block: "nearest" });
+  }
+
+  function requireReconnect(uncertain = false) {
+    reconnect = true;
+    showResult(
+      uncertain
+        ? "The Mac did not confirm the result. Reconnect and check the latest save before retrying."
+        : "The secure connection to your Mac is unavailable. No password was sent. Reconnect and sign in if asked.",
+      "error",
+    );
+  }
 
   function showMessage(target, message, tone = "") {
     target.textContent = message;
@@ -62,14 +89,17 @@
     element("open-gslive").disabled = locked;
     element("open-f402").disabled = locked;
     refreshButton.disabled = busy || statusPending;
-    passwordInput.disabled = locked || !selectedCollector;
-    confirmationInput.disabled = locked || !selectedCollector;
-    toggleButton.disabled = locked || !selectedCollector;
-    saveButton.disabled =
-      locked ||
-      !selectedCollector ||
-      !validPassword(passwordInput.value) ||
-      passwordInput.value !== confirmationInput.value;
+    const editing = !locked && selectedCollector && !saved && !reconnect;
+    passwordInput.disabled = !editing;
+    confirmationInput.disabled = !editing;
+    toggleButton.disabled = !editing;
+    // Autofill may change both values without firing input. Validate on submit.
+    saveButton.disabled = !editing;
+    saveButton.hidden = saved || reconnect;
+    element("password-fields").hidden = saved || reconnect;
+    reconnectButton.hidden = !reconnect;
+    saveButton.textContent = busy ? "Working…" : "Save replacement on Mac";
+    cancelButton.textContent = saved ? "Done" : "Cancel";
     cancelButton.disabled = busy;
     dialog.setAttribute("aria-busy", String(busy));
   }
@@ -81,7 +111,7 @@
       credentials: "same-origin",
       redirect: "error",
       cache: "no-store",
-      referrerPolicy: "no-referrer",
+      referrerPolicy: body === undefined ? "no-referrer" : "same-origin",
       headers:
         body === undefined
           ? { Accept: "application/json" }
@@ -91,7 +121,7 @@
               "X-Collector-Action": "change",
             },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(url === "/api/update" ? 90_000 : 15_000),
     });
     if (
       !(response.headers.get("content-type") ?? "")
@@ -102,7 +132,29 @@
     const payload = await response.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload))
       throw new Error("invalid response");
-    return { ok: response.ok, payload };
+    return { ok: response.ok, status: response.status, payload };
+  }
+
+  function renderLastUpdate(receipt) {
+    lastUpdate.hidden = true;
+    if (
+      !receipt ||
+      !Object.hasOwn(names, receipt.collector) ||
+      !receipt.at ||
+      !validCheckedAt(receipt.at)
+    )
+      return;
+    const time = new Date(receipt.at).toLocaleTimeString();
+    const success = receipt.outcome === "saved";
+    const detail = success
+      ? "Saved and verified on the Mac."
+      : (failureMessages[receipt.outcome] ?? "Save unconfirmed.");
+    showMessage(
+      lastUpdate,
+      `${names[receipt.collector]} · ${time} · ${detail}`,
+      success ? "success" : "error",
+    );
+    lastUpdate.hidden = false;
   }
 
   function validCheckedAt(value) {
@@ -173,6 +225,7 @@
         throw new Error("invalid status");
       renderCollector("gslive", payload.gslive);
       renderCollector("f402", payload.f402);
+      renderLastUpdate(payload.lastUpdate);
       element("mode").textContent = payload.staging
         ? "Test only"
         : "Private owner access";
@@ -208,9 +261,12 @@
     }
   }
 
-  function openReplacement(collector) {
+  async function openReplacement(collector) {
     if (!productionReady || busy || statusPending) return;
     selectedCollector = collector;
+    saved = false;
+    reconnect = false;
+    busy = true;
     clearPasswords();
     element("update-title").textContent =
       `Replace ${names[collector]} password`;
@@ -218,33 +274,71 @@
       collector === "gslive"
         ? "Replace only the fixed GSLive account password in this Mac’s Keychain."
         : "Replace only the fixed Fantasy402 account password in this Mac’s local runtime configuration.";
-    showMessage(
-      result,
-      "Nothing has been changed. Save only when you are ready.",
-    );
+    showMessage(result, "Checking the secure connection to your Mac…");
     updateControls();
     dialog.showModal();
-    passwordInput.focus();
+    try {
+      const check = await requestJson("/api/check", { collector });
+      if (!check.ok || check.payload.ok !== true) throw new Error("access");
+      showMessage(
+        result,
+        "Connected to your Mac. Enter the current password twice.",
+      );
+    } catch {
+      requireReconnect();
+    } finally {
+      busy = false;
+      updateControls();
+      if (!reconnect) passwordInput.focus();
+    }
   }
 
   async function saveReplacement() {
-    if (saveButton.disabled || busy || !productionReady || !selectedCollector)
+    if (
+      busy ||
+      statusPending ||
+      !productionReady ||
+      !selectedCollector ||
+      saved ||
+      reconnect
+    )
       return;
     const collector = selectedCollector;
     let password = passwordInput.value;
-    if (!validPassword(password) || password !== confirmationInput.value)
+    if (!password || !validPassword(password)) {
+      passwordInput.focus();
+      showResult(
+        !password
+          ? "Enter the current collector password."
+          : "Use up to 128 UTF-8 bytes with no control characters.",
+        "error",
+      );
       return;
+    }
+    if (password !== confirmationInput.value) {
+      confirmationInput.focus();
+      showResult(
+        !confirmationInput.value
+          ? "Enter the same password a second time."
+          : "The passwords do not match. Check both entries, including spaces.",
+        "error",
+      );
+      return;
+    }
     busy = true;
     clearPasswords();
     updateControls();
-    showMessage(result, "Preparing an encrypted update. Keep this page open.");
+    showResult("Preparing an encrypted update. Keep this page open.");
     let plaintext;
     let updateAttempted = false;
     try {
       const challenge = await requestJson("/api/challenge", { collector });
+      if (challenge.status === 403 || challenge.status === 401) {
+        requireReconnect();
+        return;
+      }
       if (!challenge.ok) {
-        showMessage(
-          result,
+        showResult(
           failureMessages[challenge.payload.code] ??
             "Could not authorize this update. No replacement was sent.",
           "error",
@@ -284,39 +378,38 @@
         String.fromCharCode(...new Uint8Array(encrypted)),
       );
       updateAttempted = true;
-      showMessage(result, "Saving the encrypted replacement on your Mac…");
+      showResult(
+        collector === "gslive"
+          ? "Verifying GSLive sign-in and report access…"
+          : "Saving on your Mac…",
+      );
       const updated = await requestJson("/api/update", { nonce, ciphertext });
       if (updated.ok && updated.payload.ok === true) {
-        showMessage(
-          result,
+        saved = true;
+        showResult(
           collector === "gslive"
-            ? "Report access verified and password saved in Mac Keychain. Refresh status in five minutes to check both feeds."
+            ? "Report access verified and password saved in Mac Keychain. The collector will check both feeds."
             : "Saved on the Mac for the next Fantasy402 login. The current session and external password vault are unchanged.",
           "success",
         );
-        cancelButton.textContent = "Done";
+      } else if (updated.status === 401 || updated.status === 403) {
+        requireReconnect(true);
       } else {
-        showMessage(
-          result,
+        showResult(
           failureMessages[updated.payload.code] ??
             "The save could not be confirmed. Check collector status before trying again.",
           "error",
         );
       }
     } catch {
-      showMessage(
-        result,
-        updateAttempted
-          ? "The save result could not be confirmed. It may have reached your Mac. Check collector status before trying again."
-          : "The encrypted update could not be prepared. No replacement was sent. Check owner access and browser support.",
-        "error",
-      );
+      requireReconnect(updateAttempted);
     } finally {
       password = "";
       plaintext?.fill(0);
       clearPasswords();
       busy = false;
       updateControls();
+      result.focus();
     }
   }
 
@@ -327,11 +420,14 @@
   refreshButton.addEventListener("click", () => {
     void refreshStatus();
   });
-  saveButton.addEventListener("click", () => {
+  element("password-form").addEventListener("submit", (event) => {
+    event.preventDefault();
     void saveReplacement();
   });
-  for (const input of [passwordInput, confirmationInput])
-    input.addEventListener("input", updateControls);
+  reconnectButton.addEventListener("click", () => {
+    clearPasswords();
+    window.location.replace("/");
+  });
   toggleButton.addEventListener("click", () => {
     if (toggleButton.disabled) return;
     const show = passwordInput.type === "password";
@@ -349,8 +445,11 @@
   dialog.addEventListener("close", () => {
     clearPasswords();
     selectedCollector = null;
-    cancelButton.textContent = "Cancel";
+    const refresh = saved;
+    saved = false;
+    reconnect = false;
     updateControls();
+    if (refresh) void refreshStatus();
   });
   window.addEventListener("pagehide", () => {
     productionReady = false;

@@ -29,8 +29,8 @@
       <div class="note">
         <span aria-hidden="true">◇</span>
         <p>
-          Only the collector password belongs here. Email codes and device
-          verification stay in the access screen.
+          Use the current collector password here. Enter your email PIN only on
+          the Cloudflare sign-in page.
         </p>
       </div>
       <noscript
@@ -41,6 +41,7 @@
       <p id="page-status" class="notice" role="status" aria-live="polite">
         Loading collector status. Updates are locked until this check completes.
       </p>
+      <p id="last-update" class="notice" role="status" hidden></p>
       <article aria-labelledby="gslive-title">
         <div class="head">
           <h2 id="gslive-title">GSLive</h2>
@@ -110,50 +111,65 @@
       <p id="update-description" class="detail">
         Enter the current password for the fixed collector account.
       </p>
-      <div id="password-fields">
-        <label for="replacement">Replacement password</label>
-        <div class="password-row">
+      <form id="password-form" method="dialog" novalidate autocomplete="off">
+        <div id="password-fields">
+          <label for="replacement">Current collector password</label>
+          <div class="password-row">
+            <input
+              id="replacement"
+              type="password"
+              required
+              enterkeyhint="next"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              disabled
+              aria-describedby="password-help"
+            /><button
+              type="button"
+              id="toggle-password"
+              class="quiet"
+              disabled
+              aria-controls="replacement confirmation"
+              aria-pressed="false"
+            >
+              Show
+            </button>
+          </div>
+          <label for="confirmation">Confirm password</label>
           <input
-            id="replacement"
+            id="confirmation"
             type="password"
+            required
+            enterkeyhint="done"
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
             disabled
             aria-describedby="password-help"
-          /><button
-            type="button"
-            id="toggle-password"
-            class="quiet"
-            disabled
-            aria-controls="replacement confirmation"
-            aria-pressed="false"
-          >
-            Show
-          </button>
+          />
+          <p id="password-help" class="hint">
+            Enter the same password twice. Spaces are preserved. Maximum 128
+            UTF-8 bytes. Line breaks are not allowed.
+          </p>
         </div>
-        <label for="confirmation">Confirm password</label>
-        <input
-          id="confirmation"
-          type="password"
-          autocomplete="off"
-          autocapitalize="none"
-          spellcheck="false"
-          disabled
-          aria-describedby="password-help"
-        />
-        <p id="password-help" class="hint">
-          Enter the same password twice. Spaces are preserved. Maximum 128 UTF-8
-          bytes. Line breaks are not allowed.
+        <p
+          id="update-result"
+          class="notice"
+          role="status"
+          aria-live="polite"
+          tabindex="-1"
+        >
+          Checking access to your Mac…
         </p>
-      </div>
-      <p id="update-result" class="notice" role="status" aria-live="polite">
-        Nothing has been changed.
-      </p>
-      <div class="actions dialog-actions">
-        <button type="button" id="save" disabled>Save replacement on Mac</button
-        ><button type="button" id="cancel" class="quiet">Cancel</button>
-      </div>
+        <div class="actions dialog-actions">
+          <button type="submit" id="save" disabled>
+            Save replacement on Mac
+          </button>
+          <button type="button" id="reconnect" hidden>Reconnect to Mac</button>
+          <button type="button" id="cancel" class="quiet">Cancel</button>
+        </div>
+      </form>
     </dialog>
   </body>
 </html>
