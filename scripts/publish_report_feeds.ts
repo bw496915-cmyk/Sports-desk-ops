@@ -4,6 +4,18 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { buildAgentDirectoryFeed } from "../lib/agent_directory_feed.ts";
+import {
+  assertSanitizedTickerArtifact,
+  buildF402TickerSnapshot,
+  F402_BET_TICKER_R2_KEY,
+  projectF402TickerDeltaWithDiagnostics,
+} from "../lib/f402_bet_ticker_delta.ts";
+import {
+  drainF402BetTicker,
+  type F402TickerDrainOptions,
+} from "../lib/f402_bet_ticker_drain.ts";
+import { probeF402BetTicker } from "../lib/f402_ingest.ts";
+import { readF402Session } from "../lib/f402_session.ts";
 import { PROBE_HOST } from "../lib/f402_hierarchy_config.ts";
 import { buildListAgentsReplayPlan } from "../lib/f402_hierarchy_replay.ts";
 import {
@@ -21,6 +33,7 @@ import { isRecord, sha256Hex } from "../lib/shared_primitives.ts";
 
 const bucket = "sportsdesk-ops-reports";
 const feedKeys = {
+  ticker: F402_BET_TICKER_R2_KEY,
   pending: "f402-pending/latest.json",
   tree: "agent-tree/latest.json",
   index: "agent-index/latest.json",
@@ -106,7 +119,12 @@ async function replaceSnapshot(
     byteLength: bytes.byteLength,
   };
   if (!publish) return { ...receipt, verified: false };
-  const pending = prior.key === feedKeys.pending;
+  const reportSource =
+    prior.key === feedKeys.pending
+      ? "f402-pending"
+      : prior.key === feedKeys.ticker
+        ? "f402-bet-ticker"
+        : null;
   const data = JSON.parse(body);
   await store.writeWithMetadata(prior.key, bytes, {
     type: "application/json",
@@ -120,8 +138,8 @@ async function replaceSnapshot(
       "generated-at": data.generatedAt,
       "schema-version": "1",
       sha256,
-      source: pending ? "f402-pending" : "getListAgenstByAgent",
-      ...(pending ? { "desk-date": data.deskDate, pii: "none" } : {}),
+      source: reportSource ?? "getListAgenstByAgent",
+      ...(reportSource ? { "desk-date": data.deskDate, pii: "none" } : {}),
     },
   });
   const check = await store.getObject(prior.key, { fetchImpl: boundedFetch });
@@ -164,6 +182,84 @@ export async function refreshPendingReport(
     writeId,
     rowCount: result.rowCount,
     ticketCount: result.ticketCount,
+    object,
+  };
+}
+
+/** Publish a complete, sanitized baseline only. Never advance the streaming poller's cursor. */
+export async function refreshTickerReport(
+  store: Store,
+  probe: F402TickerDrainOptions["probe"],
+  publish: boolean,
+) {
+  const prior = await readSnapshot(store, feedKeys.ticker);
+  const previousWindow = prior.data.data_window_max_epoch_ms;
+  if (
+    prior.data.kind !== "f402-bet-ticker" ||
+    typeof previousWindow !== "number" ||
+    !Number.isSafeInteger(previousWindow)
+  )
+    fail("TICKER_SCHEMA");
+  const drain = await drainF402BetTicker({
+    probe: async (cursor) => {
+      const page = await probe(cursor);
+      if (
+        page.httpStatus !== 200 ||
+        page.error !== null ||
+        page.ticks.length !== page.rows
+      )
+        fail("TICKER_PAGE");
+      return page;
+    },
+  });
+  if (drain.status !== "ok") fail("TICKER_DRAIN");
+  const observedAt = new Date().toISOString();
+  const { event, diagnostics } = projectF402TickerDeltaWithDiagnostics(
+    [],
+    drain.rows,
+    observedAt,
+  );
+  if (diagnostics.overflowRejectionCount) fail("TICKER_OVERFLOW");
+  const snapshot = buildF402TickerSnapshot(event, drain.rows.length);
+  const windowEnd = snapshot.data_window_max_epoch_ms;
+  const slaSeconds = 900;
+  if (
+    windowEnd == null ||
+    windowEnd <= previousWindow ||
+    windowEnd > Date.now() ||
+    Date.now() - windowEnd > slaSeconds * 1000 ||
+    !snapshot.ticketCount
+  )
+    fail("TICKER_WINDOW");
+  const report = {
+    _meta: {
+      version: Date.parse(observedAt),
+      asOf: new Date(windowEnd).toISOString(),
+      slaSeconds,
+      live: true,
+      complete: true,
+      totalCount: snapshot.rowCount,
+      returnedCount: snapshot.rowCount,
+      producer: "publish_report_feeds",
+      source: snapshot.kind,
+    },
+    ...snapshot,
+  };
+  assertSanitizedTickerArtifact(report);
+  const writeId = crypto.randomUUID();
+  const object = await replaceSnapshot(
+    store,
+    prior,
+    JSON.stringify(report),
+    observedAt,
+    writeId,
+    publish,
+  );
+  return {
+    writeId,
+    rowCount: snapshot.rowCount,
+    ticketCount: snapshot.ticketCount,
+    asOf: report._meta.asOf,
     object,
   };
 }
@@ -278,7 +374,7 @@ async function main() {
   const scope = args[1] ?? "both";
   if (
     args.length > 2 ||
-    !["pending", "directory", "both"].includes(scope) ||
+    !["pending", "directory", "both", "ticker"].includes(scope) ||
     (mode !== "--dry-run" && mode !== "--publish" && mode !== "--scheduled")
   )
     fail("ARGUMENTS");
@@ -288,26 +384,51 @@ async function main() {
     transport.fetch(url, options);
   const publish = mode !== "--dry-run";
   try {
-    for (const feed of ["pending", "directory"]) {
-      if (scope !== "both" && scope !== feed) continue;
+    const feeds =
+      scope === "both"
+        ? mode === "--scheduled" && args[1] === undefined
+          ? ["pending", "directory", "ticker"]
+          : ["pending", "directory"]
+        : [scope];
+    for (const feed of feeds) {
       try {
-        const receipt =
-          feed === "pending"
-            ? await refreshPendingReport(
-                store,
-                request,
-                (await readSecretCanonicalThenLegacy(
-                  F402_KEYCHAIN_NAMES.agentId,
-                )) ?? fail("AGENT"),
-                publish,
-              )
-            : await refreshDirectoryReports(
-                store,
-                request,
-                await readDirectoryScope(),
-                publish,
-                mode === "--scheduled",
-              );
+        let receipt;
+        if (feed === "directory") {
+          receipt = await refreshDirectoryReports(
+            store,
+            request,
+            await readDirectoryScope(),
+            publish,
+            mode === "--scheduled",
+          );
+        } else {
+          const agentId =
+            (await readSecretCanonicalThenLegacy(
+              F402_KEYCHAIN_NAMES.agentId,
+            )) ?? fail("AGENT");
+          if (feed === "pending") {
+            receipt = await refreshPendingReport(
+              store,
+              request,
+              agentId,
+              publish,
+            );
+          } else {
+            const session = readF402Session() ?? fail("TICKER_SESSION");
+            receipt = await refreshTickerReport(
+              store,
+              (wagerNumber) =>
+                probeF402BetTicker(session, {
+                  agentId,
+                  wagerNumber,
+                  maxTicks: 5000,
+                  fetchImpl: (input, init) =>
+                    request(input, { ...init, redirect: "error" }),
+                }),
+              publish,
+            );
+          }
+        }
         console.log(JSON.stringify({ feed, mode, ...receipt }));
       } catch (error) {
         reportFailure(feed, error);

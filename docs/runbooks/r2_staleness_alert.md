@@ -36,15 +36,22 @@ subtree, including the same root IDs. Never commit the file or print its content
 Run `bun --no-env-file run scripts/publish_report_feeds.ts --dry-run` first. Compare
 the counts with the existing reports. The dry run fetches fresh inputs and validates
 the prior objects without writing R2. Append `pending` or `directory` to restrict
-the target. Use `--publish` for a manual refresh or `--scheduled` for normal operation.
+the target. Check the ticker separately with `--dry-run ticker`. Use `--publish ticker`
+to update only that report. The default manual scope remains pending and directory.
 
 Render the four placeholders in `infra/launchd/com.sportsdesk.report-feed-publish.plist`
 with the home directory, checkout, Bun binary and its directory. Validate with
-`plutil -lint` before loading the user agent. It publishes `f402-pending/latest.json`
-every 15 minutes. It refreshes `agent-index/latest.json` and `agent-tree/latest.json`
+`plutil -lint` before loading the user agent. Unscoped `--scheduled` polls pending and
+the F402 bet ticker every 15 minutes. It refreshes `agent-index/latest.json` and `agent-tree/latest.json`
 together after six hours or when observation times differ. Each write requires the
 previous ETag and verifies the byte count and SHA-256 on readback. The two directory
 writes are separate. If one fails, the next tick detects the incomplete pair.
+
+The ticker uses the cached F402 session and reads the complete ticker from cursor zero.
+It publishes only the sanitized aggregate at `f402-bet-ticker/latest.json`. It leaves the
+streaming cursor, WebSocket and Telegram jobs alone. A partial page, empty capture,
+unchanged or regressing event time, or event older than 15 minutes preserves the last
+object. Compare the receipt's `asOf` with the event time in the dashboard R2 tab.
 
 Check `launchctl print gui/$(id -u)/com.sportsdesk.report-feed-publish` and the
 receipts in `~/.local/state/sportsdesk/report-feeds.stdout.log`. Verify both directory
