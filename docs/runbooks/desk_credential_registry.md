@@ -22,10 +22,11 @@ rest comes from name scans of each repo and can miss names (see "Known gaps").
 
 The owner page at `keys.bookdeskops.com` accepts a replacement password for
 one of the two configured collectors. Only the owner can submit an update.
-Use the Access email PIN and an enrolled biometric authenticator. Never enter
-the Mac login password, PIN or a session token in the collector form. The
-page cannot display a stored password, change accounts, rotate a provider
-password or edit the browser vault.
+Sign in with the one-time PIN sent to the approved email address. Enter the
+PIN only on the Cloudflare Access sign-in page. Anyone with access to that
+inbox can sign in to production. Never enter the Mac login password, PIN or
+a session token in the collector form. The page cannot display a stored
+password, change accounts, rotate a provider password or edit the browser vault.
 
 - GSLive uses the existing Keychain username and tests report access before
   persisting a verified session and then the supplied password. The next
@@ -41,8 +42,11 @@ password or edit the browser vault.
 
 The dedicated local service uses a private Unix socket in
 `~/.local/state/sportsdesk/collector-access` and a separate Cloudflare Tunnel.
-Configure separate staging and production Access applications. Use one owner,
-one-time PIN, biometric MFA, a 15-minute session and no service tokens.
+Configure separate staging and production Access applications. Both allow
+one owner email, use only the one-time PIN identity provider, enforce a
+15-minute session and reject service tokens. Keep biometric MFA on staging.
+Disable independent MFA only on the production Access application for
+`keys.bookdeskops.com`. Leave organization settings unchanged.
 Each mode's private JSON configuration holds `hostname`, `issuer`, `audience`,
 `owner`, `staging` and the absolute `f402Journal` path. Install the launchd
 template once for each mode. Configure tunnel ingress per hostname with
