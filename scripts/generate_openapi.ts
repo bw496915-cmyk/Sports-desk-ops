@@ -47,6 +47,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { countLines } from "../lib/text_count.ts";
+import { LoopbackAddress } from "../lib/loopback.ts";
 
 import { captureRecordDigest } from "./apply_captures.ts";
 import { listCaptureFiles } from "./apply_captures.ts";
@@ -1426,7 +1427,7 @@ function healthOperation(operation: LedgerOperation): JsonObject {
     tags: [TAG_DAEMON],
     summary: "Daemon health and telemetry probe",
     description:
-      "Handler-defined contract: services/sportsdesk_webview_server.ts returns the daemon's status, bound port/hostname, Bun-reported URL, timestamp, uptime, runtime and NODE_ENV. Verified against the handler source, not an HTTP capture. The daemon binds 0.0.0.0 by default (services/sportsdesk_webview_server.ts,1622-1625), so the example hostname is 0.0.0.0; the http://127.0.0.1:4020 server target is a loopback client view of that bind.",
+      "Handler-defined contract: services/sportsdesk_webview_server.ts returns the daemon's status, bound port/hostname, Bun-reported URL, timestamp, uptime, runtime and NODE_ENV. Verified against the handler source, not an HTTP capture. The daemon binds the loopback address by default (HOST or the `hostname` option overrides it; set HOST to the unspecified IPv4 address to listen on all interfaces), so the example hostname is the loopback address and the loopback server target is the matching client view.",
     operationId: operationIdFor(operation.method, operation.path),
     responses: {
       "200": daemonSuccessResponse("Healthy daemon status", {
@@ -1452,14 +1453,14 @@ function healthOperation(operation: LedgerOperation): JsonObject {
           hostname: {
             type: "string",
             description:
-              "Bound hostname. Bun serves on all interfaces by default (0.0.0.0).",
-            example: "0.0.0.0",
+              "Bound hostname. Defaults to the loopback address (loopback only); HOST overrides it.",
+            example: LoopbackAddress.IPV4,
           },
           url: {
             type: "string",
             description:
-              "server.url as reported by Bun; with hostname 0.0.0.0 the daemon is reachable on all interfaces.",
-            example: "http://0.0.0.0:4020/",
+              "server.url as reported by Bun; with the default loopback hostname the daemon is reachable from this machine only.",
+            example: `http://${LoopbackAddress.IPV4}:4020/`,
           },
           timestamp: {
             type: "string",
@@ -2895,7 +2896,7 @@ function surfaceOperationSpecs(
       summary:
         "Daemon status and process telemetry (GET /api/status, GET /status.json)",
       description:
-        "Answers {ok, status, checks, health, telegram, timestamp} from the running process instead of fetching itself over the loopback (services/sportsdesk_webview_server.ts#/api/status); a self-fetch had no port at all under a unix socket. `ok` and `status` are derived from `checks`, so the degraded branch is reachable, and `cpuUsageSinceStartMicros` is cumulative CPU time rather than utilisation. HEAD is answered like GET. Public by the table's `operational` classification — it carries uptime, memory, pid and bind address, not customer data. Surface: surface.daemon-dashboard (tier D).",
+        "Detail (checks, health, telegram, live) is returned to loopback peers and to callers presenting SPORTSDESK_ADMIN_TOKEN; any other peer (a proxied request without the token) gets only {ok, status, restricted, timestamp} so monitors keep working. The Telegram probe behind it is cached for SPORTSDESK_STATUS_TELEGRAM_TTL_MS (default 60000). Answers {ok, status, checks, health, telegram, timestamp} from the running process instead of fetching itself over the loopback (services/sportsdesk_webview_server.ts#/api/status); a self-fetch had no port at all under a unix socket. `ok` and `status` are derived from `checks`, so the degraded branch is reachable, and `cpuUsageSinceStartMicros` is cumulative CPU time rather than utilisation. HEAD is answered like GET. Public by the table's `operational` classification — it carries uptime, memory, pid and bind address, not customer data. Surface: surface.daemon-dashboard (tier D).",
       requiredCapture:
         "HTTP capture of GET /api/status (the route is handler-verified only; no HTTP response was captured).",
       responses: {
@@ -4677,7 +4678,7 @@ function buildServers(ledger: Ledger): readonly JsonObject[] {
     {
       url: "http://127.0.0.1:4020",
       description:
-        "SportsDesk local daemon (Bun.serve; binds 0.0.0.0 by default, PORT=4020).",
+        "SportsDesk local daemon (Bun.serve; binds the loopback address by default, HOST overrides, PORT=4020).",
     },
   ];
 }
