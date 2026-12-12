@@ -441,4 +441,78 @@ describe("tp-driven line-keyed decoding (event 210767261 probe & Phase 3 invaria
       [PPM_MARKET_SHAPE_METRIC_NAMES.tpMissing]: 2,
     });
   });
+
+  test("decodes legacy & hardcoded-override line-keyed markets via resolvePpmMarketCodec", () => {
+    const wagerTypes = parsePpmWagerTypeCatalog({
+      "10": { n: "Exact Total" },
+      "33": { n: "To Qualify", tp: 30 },
+      "71": { n: "Set Spread" },
+      "72": { n: "Set Total" },
+      "93": { n: "Total Touchdowns" },
+      "97": { n: "Longest Field Goal", tp: 3 },
+      "98": { n: "Longest Touchdown", tp: 3 },
+      "101": { n: "Total Corners" },
+      "103": { n: "Spread Corners" },
+      "104": { n: "Total Kills" },
+      "108": { n: "Spread Kills" },
+      "152": { n: "Total Cards" },
+      "173": { n: "T1 Total Touchdowns" },
+      "174": { n: "T2 Total Touchdowns" },
+      "2204": { n: "Total Hits Runs And Rbis", tp: 121 },
+      "2819": { n: "Stolen Bases Team Total 1", tp: 109 },
+      "2820": { n: "Stolen Bases Team Total 2", tp: 110 },
+    });
+
+    const parsed = parsePpmEventPrices(
+      "evt-legacy",
+      {
+        c: {
+          m: {
+            "10": { o: { "4": [3.48, 1.269542] } },
+            "33": { o: { "1": 1.85, "2": 1.95 } },
+            "71": { o: { "-1.5": [1.62, 2.29] } },
+            "72": { o: { "3.5": [1.61, 2.31] } },
+            "93": { o: { "1.5": [1.39, 2.74] } },
+            "97": { o: { "49.5": [1.88, 1.88] } },
+            "98": { o: { "38.5": [1.87, 1.87] } },
+            "101": { o: { "8.5": [1.85, 1.95] }, r: 8.5 },
+            "103": { o: { "-0.5": [1.83, 1.88] }, r: -0.5 },
+            "104": { o: { "53.5": [1.79, 1.92] } },
+            "108": { o: { "-7.5": [1.78, 1.93] } },
+            "152": { o: { "1.5": [2.14, 1.67] } },
+            "173": { o: { "0.5": [1.7, 2.07] } },
+            "174": { o: { "1.5": [2.12, 1.66] } },
+            "2204": { o: { "24.5": [1.85, 1.95] } },
+            "2819": { o: { "1.5": [1.9, 1.9] } },
+            "2820": { o: { "0.5": [1.75, 2.05] } },
+          },
+        },
+      },
+      { wagerTypes, onShapeLog: SILENT_LOG },
+    );
+
+    const byId = new Map(parsed.markets.map((m) => [m.marketId, m]));
+    for (const totalId of [
+      72, 93, 97, 98, 101, 104, 152, 173, 174, 2204, 2819, 2820,
+    ]) {
+      const m = byId.get(totalId)!;
+      expect(m.keyKind).toBe("line");
+      expect(m.points.map((p) => p.role)).toEqual(["over", "under"]);
+    }
+    for (const spreadId of [71, 103, 108]) {
+      const m = byId.get(spreadId)!;
+      expect(m.keyKind).toBe("line");
+      expect(m.points.map((p) => p.role)).toEqual(["quoted", "other"]);
+    }
+    expect(byId.get(10)!.keyKind).toBe("outcome");
+    expect(byId.get(33)!.keyKind).toBe("outcome");
+
+    // Empty catalog remains fail-closed even for legacy market 101
+    const uncataloged = parsePpmEventPrices(
+      "evt-empty",
+      { c: { m: { "101": { o: { "8.5": [1.85, 1.95] }, r: 8.5 } } } },
+      { wagerTypes: new Map(), onShapeLog: SILENT_LOG },
+    );
+    expect(uncataloged.markets[0]!.keyKind).toBe("outcome");
+  });
 });

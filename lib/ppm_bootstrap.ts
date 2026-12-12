@@ -42,6 +42,10 @@
  */
 
 import {
+  resolvePpmMarketCodec,
+  type PpmResolvedMarketCodec,
+} from "./ppm_market_codec.ts";
+import {
   PpmMarketShapeTracker,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogger,
@@ -146,11 +150,14 @@ function pairPricesLikeBook(a: number | null, b: number | null): boolean {
 
 function sideRole(
   wagerType: PpmWagerTypeEntry | undefined,
+  codec: PpmResolvedMarketCodec | null,
   side: number,
   lineKeyed: boolean,
 ): PpmSideRole | null {
   if (!lineKeyed) return null;
-  if (wagerType?.tp === 6) return side === 0 ? "quoted" : "other";
+  if (codec?.lineSubtype === "spread" || wagerType?.tp === 6) {
+    return side === 0 ? "quoted" : "other";
+  }
   return side === 0 ? "over" : "under";
 }
 
@@ -172,7 +179,10 @@ function parseMarketNode(
 ): PpmMarketPrices | null {
   const shape = eventTracker.classify(marketId, wagerType);
   snapshotTracker?.classify(marketId, wagerType);
-  const lineKeyed = shape.kind === "line-keyed";
+  const codec =
+    wagerType !== undefined ? resolvePpmMarketCodec(marketId, wagerType) : null;
+  const lineKeyed =
+    shape.kind === "line-keyed" || (codec?.isStandardLineMarket ?? false);
   const refLine =
     isRecord(node) && typeof node.r === "number" && Number.isFinite(node.r)
       ? node.r
@@ -212,7 +222,7 @@ function parseMarketNode(
             key,
             line: lineKeyed && numeric ? numericKey : null,
             side,
-            role: sideRole(wagerType, side, lineKeyed),
+            role: sideRole(wagerType, codec, side, lineKeyed),
             decimal,
           });
         });
@@ -228,7 +238,7 @@ function parseMarketNode(
               key,
               line: numeric ? numericKey : null,
               side,
-              role: sideRole(wagerType, side, true),
+              role: sideRole(wagerType, codec, side, true),
               decimal,
             });
           }
