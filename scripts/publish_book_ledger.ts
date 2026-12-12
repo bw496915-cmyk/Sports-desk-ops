@@ -144,10 +144,21 @@ function normalizePlacedAt(value: string | null): string | null {
 
 export function sportOfWagerDescription(desc: string | null): string | null {
   if (desc === null) return null;
-  const m = desc.match(
-    /(Basketball|Football|Hockey|Soccer|Baseball|Tennis|MMA|Boxing|Golf)/i,
-  );
-  return m ? m[1]![0]!.toUpperCase() + m[1]!.slice(1).toLowerCase() : null;
+  if (/\bmma\b/i.test(desc)) return "Martial Arts";
+  const categories = [...SPORT_CATEGORIES]
+    .filter((c) => c !== "Other")
+    .sort((a, b) => b.length - a.length);
+  for (const cat of categories) {
+    if (
+      new RegExp(
+        `\\b${cat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        "i",
+      ).test(desc)
+    ) {
+      return cat;
+    }
+  }
+  return null;
 }
 
 /**
@@ -197,6 +208,8 @@ export function parseTicketFields(
   readonly legCount: number | null;
   readonly isLive: number | null;
   readonly rotNum: number | null;
+  /** Canonical parser sport category, or null when unrecognised/multi-leg. */
+  readonly sport: string | null;
 } {
   const legs = descriptionRaw === null ? [] : splitWireLegs(descriptionRaw);
   // Strip HTML entities first: "&#189;" would otherwise count as rotation #189.
@@ -218,6 +231,7 @@ export function parseTicketFields(
       legCount,
       isLive: null,
       rotNum: null,
+      sport: null,
     };
   }
   const isParlayType = (wagerType ?? "").trim().toUpperCase() === "P";
@@ -229,6 +243,7 @@ export function parseTicketFields(
       legCount,
       isLive: writerIsLive,
       rotNum: null,
+      sport: null,
     };
   }
   const firstRotation = rotations[0] ? Number(rotations[0].slice(1)) : null;
@@ -247,6 +262,7 @@ export function parseTicketFields(
       legCount,
       isLive: writerIsLive,
       rotNum: firstRotation,
+      sport: null,
     };
   }
   const explicitPeriod =
@@ -270,6 +286,7 @@ export function parseTicketFields(
     legCount,
     isLive: writerIsLive === 1 || parsed.isLive ? 1 : 0,
     rotNum: parsed.rotationNumber ?? firstRotation,
+    sport: parsed.sport === "" ? null : parsed.sport,
   };
 }
 
@@ -406,6 +423,12 @@ export function classifyWagerMarket(
       : parsed.side !== null
         ? "pick"
         : null;
+  // Segment leakage (tennis doubles slashes shift the parser's segments)
+  // produces labels containing the segment separator; those are not names.
+  const eventLabel =
+    parsed.eventLabel !== "" && !parsed.eventLabel.includes(" / ")
+      ? parsed.eventLabel
+      : null;
 
   const clean = cleanDescription(descriptionRaw) ?? "";
   // Structured segments are joined with " / "; a bare "/" also appears inside
@@ -418,8 +441,22 @@ export function classifyWagerMarket(
 
   let statLabel: string | null = null;
   if (structured) {
-    const marketSeg = segments[2]!;
-    const selectionSeg = segments.slice(3).join(" / ");
+    // Mirror the parser: the period segment is not always at index 1
+    // (tennis doubles names contain slashes that shift segments, and some
+    // rows carry no period segment at all). Anchor on the period segment;
+    // without one, the market segment directly follows the head.
+    const isPeriodSeg = (s: string): boolean =>
+      /^(?:1st|2nd|3rd|4th)\s+(?:half|quarter|period|inning|set)\b/i.test(s) ||
+      /^(?:game|match(?:\s*\(.*?\))?|reg(?:ulation)?\s*time|overtime)\b/i.test(
+        s,
+      );
+    const periodIdx = segments.findIndex((s, i) => i >= 1 && isPeriodSeg(s));
+    const marketSeg =
+      periodIdx >= 1 ? (segments[periodIdx + 1] ?? segments[2]!) : segments[1]!;
+    const selectionSeg =
+      periodIdx >= 1
+        ? segments.slice(periodIdx + 2).join(" / ")
+        : segments.slice(2).join(" / ");
     const marketLower = marketSeg.toLowerCase();
     const genericMarket =
       /spread|handicap|winner|money\s*line|run\s*line|puck\s*line/.test(
@@ -484,7 +521,7 @@ export function classifyWagerMarket(
       subjectKind,
       statLabel,
       sideKind,
-      eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
+      eventLabel,
     };
   }
 
@@ -504,7 +541,14 @@ export function classifyWagerMarket(
           .replace(/\s+/g, " ")
           .trim()
           .toLowerCase();
-        statLabel = s === "" || s === "total" ? null : s;
+        // Matchup text leaking through the slash (doubles names) is not a stat.
+        statLabel =
+          s === "" ||
+          s === "total" ||
+          /\bvs\.?\b/.test(s) ||
+          s.split(" ").length > 4
+            ? null
+            : s;
       }
     }
   }
@@ -513,7 +557,7 @@ export function classifyWagerMarket(
     subjectKind: subjectKindForMarketType(parsed.marketType),
     statLabel,
     sideKind,
-    eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
+    eventLabel,
   };
 }
 
@@ -590,7 +634,7 @@ export function mapStreamWager(
     customerId: str(row["CustomerID"] ?? row["customerId"]),
     agentId: str(row["AgentID"] ?? row["agentId"]),
     source: "live",
-    sport: sportOfWagerDescription(description),
+    sport: ticketFields.sport ?? sportOfWagerDescription(description),
     subSport:
       segments.length >= 2 &&
       segments[0] !== description &&
@@ -674,7 +718,7 @@ export function mapPendingWagerRow(
     ),
     agentId: str(row["AgentID"] ?? row["agentId"]),
     source: "pending",
-    sport: str(row["sport"]),
+    sport: str(row["sport"]) ?? ticketFields.sport,
     subSport: str(row["subSport"]),
     market: str(row["wagerType"] ?? row["market"]),
     description: cleanDescription(row["description"] ?? row["ShortDesc"]),

@@ -15,6 +15,7 @@ import {
   parseLedgerWindowDays,
   selectionKeyFromDescription,
   classifyWagerMarket,
+  sportOfWagerDescription,
   leagueLabelFromDescription,
   parseTicketFields,
   postLedgerBatch,
@@ -602,6 +603,72 @@ describe("period/line/price extraction", () => {
     ).toBeNull();
     expect(leagueLabelFromDescription("")).toBeNull();
     expect(leagueLabelFromDescription(null)).toBeNull();
+  });
+
+  test("polish: canonical sport for minor sports and MMA; segment-aligned classifier", () => {
+    expect(
+      sportOfWagerDescription("C:MARTIAL ARTS - #UFC Fight Night Props"),
+    ).toBe("Martial Arts");
+    expect(
+      sportOfWagerDescription(
+        "MMA - Ciryl Gane vs Josh Hokit / Match / Winner / Gane -200",
+      ),
+    ).toBe("Martial Arts");
+    expect(
+      sportOfWagerDescription(
+        "Cricket - India vs West Indies / Match / Winner / India -150",
+      ),
+    ).toBe("Cricket");
+    expect(
+      sportOfWagerDescription(
+        "Top Soccer - France vs Italy / Match / Total / Over 2.5 -110",
+      ),
+    ).toBe("Soccer");
+
+    // Structured minor-sport row carries parser sport through the mapper.
+    const cricket = mapStreamWager({
+      WagerNumber: 9101,
+      AgentID: "AG1",
+      CustomerID: "C1",
+      WagerType: "M",
+      AmountWagered: 10000,
+      ToWinAmount: 9000,
+      InsertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "GSLIVE",
+      ShortDesc:
+        "M.G1 Cricket - India vs West Indies / Match / Winner (2 way) / West Indies +290",
+    });
+    expect(cricket?.sport).toBe("Cricket");
+
+    // Tennis doubles slashes shift segments: period-anchored alignment keeps
+    // market/stat honest and drops the leaked event label.
+    expect(
+      classifyWagerMarket(
+        "M.G314860552 Tennis - Anastasia Tikhonova / Elena Pridankina vs Lara Salden / Dalila Jakupovic / Match / Total / Over 17.5 -160",
+        "M",
+        1,
+      ),
+    ).toEqual({
+      marketType: "total",
+      subjectKind: "event",
+      statLabel: null,
+      sideKind: "over",
+      eventLabel: null,
+    });
+    // No-period structured rows: market segment follows the head directly.
+    expect(
+      classifyWagerMarket(
+        "S.Hockey - Uta Mammoth vs St. Louis Blues / Winner (2 way) / Uta Mammoth +111",
+        "S",
+        1,
+      ),
+    ).toEqual({
+      marketType: "moneyline",
+      subjectKind: "team",
+      statLabel: null,
+      sideKind: "pick",
+      eventLabel: "Uta Mammoth vs St. Louis Blues",
+    });
   });
 
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
