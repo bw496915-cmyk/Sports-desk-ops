@@ -84,10 +84,9 @@
     <key>StandardErrorPath</key>
     <string>__OPERATOR_HOME__/.local/state/sportsdesk/book-ledger.stderr.log</string>
 
+    <!-- Retain lower CPU priority. Standard I/O scheduling lets private archive
+         transfers finish within the bounded request deadline on a busy host. -->
     <key>Nice</key>
     <integer>5</integer>
-
-    <key>ProcessType</key>
-    <string>Background</string>
   </dict>
 </plist>
