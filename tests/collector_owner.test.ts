@@ -88,6 +88,27 @@ describe("collector owner verifier", () => {
     expect(await verify(await token({}, {}, otherPair.privateKey))).toBe(false);
     expect(await verify(valid + "x")).toBe(false);
   });
+  test("accepts a signed Access assertion without typ only for the owner and application", async () => {
+    const verify = createCollectorOwnerVerifier(config, {
+      now: () => baseTime,
+      fetchKeys: async () => document(),
+    });
+    const header = { typ: undefined };
+    expect(await verify(await token({}, header))).toBe(true);
+    expect(await verify(await token({}, header, otherPair.privateKey))).toBe(
+      false,
+    );
+    for (const payload of [
+      { type: "org" },
+      { type: undefined },
+      { aud: ["another-app"] },
+      { email: "another@example.test" },
+      { sub: "" },
+      { service_token_id: "service" },
+      { exp: baseTime / 1000 },
+    ])
+      expect(await verify(await token(payload, header))).toBe(false);
+  });
   test("rejects wrong ownership, scope, nonhuman identities and token algorithms before fetching", async () => {
     let requests = 0;
     const verify = createCollectorOwnerVerifier(config, {
@@ -118,6 +139,9 @@ describe("collector owner verifier", () => {
     for (const header of [
       { alg: "none" },
       { alg: "HS256" },
+      { typ: "other" },
+      { typ: null },
+      { typ: "" },
       { crit: [] },
       { b64: false },
       { kid: "" },

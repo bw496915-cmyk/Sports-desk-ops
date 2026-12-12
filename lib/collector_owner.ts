@@ -201,7 +201,8 @@ export function createCollectorOwnerVerifier(
       const signature = decodeTokenPart(parts[2]!);
       if (
         header.alg !== "RS256" ||
-        header.typ !== "JWT" ||
+        // Access can omit typ (RFC 7519 §5.1). The app claim below is required.
+        (Object.hasOwn(header, "typ") && header.typ !== "JWT") ||
         typeof header.kid !== "string" ||
         !header.kid ||
         header.kid.length > 256 ||
