@@ -17,6 +17,7 @@ import {
   classifyWagerMarket,
   sportOfWagerDescription,
   leagueLabelFromDescription,
+  parseStructuredSegments,
   parseTicketFields,
   postLedgerBatch,
   type LedgerWagerRow,
@@ -669,6 +670,101 @@ describe("period/line/price extraction", () => {
       sideKind: "pick",
       eventLabel: "Uta Mammoth vs St. Louis Blues",
     });
+  });
+
+  test("enhance: shifted doubles segments drop event label; MMA league stays verbatim", () => {
+    // Tennis doubles names shift segments (period lands at index 3): the
+    // parser event label is a single player, not the matchup — must be null.
+    expect(
+      classifyWagerMarket(
+        "M.G321499004\r\nTennis - Erik Grevelius / Adam Heinonen vs Constantin Frantzen / Bart Stevens / Match / Winner (2 way) / Erik Grevelius / Adam Heinonen -280&#x0D;\n",
+        "M",
+        1,
+      ),
+    ).toEqual({
+      marketType: "moneyline",
+      subjectKind: "team",
+      statLabel: null,
+      sideKind: "pick",
+      eventLabel: null,
+    });
+    // Board-verbatim league labels: MMA is its own wire prefix (like Top
+    // Soccer vs Soccer); sport canonicalizes to Martial Arts separately.
+    expect(
+      leagueLabelFromDescription(
+        "M.G1 MMA - Ciryl Gane vs Josh Hokit / Match / Winner (2 way) / Ciryl Gane -200",
+      ),
+    ).toBe("MMA");
+    expect(
+      sportOfWagerDescription(
+        "MMA - Ciryl Gane vs Josh Hokit / Match / Winner / Gane -200",
+      ),
+    ).toBe("Martial Arts");
+  });
+
+  test("mapper stores anchored market/period segments (slash-named teams)", () => {
+    const mapped = mapStreamWager({
+      WagerNumber: 772170612,
+      AgentID: "TESTACCT",
+      CustomerID: "AF12",
+      WagerType: "M",
+      AmountWagered: 30000,
+      ToWinAmount: 30300,
+      InsertDateTime: "2026-12-08 22:16:31.157",
+      TicketWriter: "GSBUILDER",
+      ShortDesc:
+        "M.G16892946 Top Soccer - Lens vs Bodo/Glimt / Match / Lens total throw-ins / Over 17.5 +101",
+    });
+    expect(mapped?.market).toBe("Lens total throw-ins");
+    expect(mapped?.subSport).toBe("Match");
+    expect(mapped?.leagueLabel).toBe("Top Soccer");
+    expect(mapped?.eventLabel).toBe("Lens vs Bodo/Glimt");
+  });
+
+  test("parseStructuredSegments anchors on the period segment", () => {
+    expect(
+      parseStructuredSegments(
+        "M.G16892946 Top Soccer - Lens vs Bodo/Glimt / Match / Lens total throw-ins / Over 17.5 +101",
+      ),
+    ).toEqual({
+      sportPrefix: "Top Soccer",
+      eventText: "Lens vs Bodo/Glimt",
+      periodSegment: "Match",
+      marketSegment: "Lens total throw-ins",
+      selectionSegment: "Over 17.5 +101",
+      periodIdx: 1,
+    });
+    // Doubles: extra " / " name pieces live in the head; period anchors at 3.
+    const doubles = parseStructuredSegments(
+      "M.G321499004\r\nTennis - Erik Grevelius / Adam Heinonen vs Constantin Frantzen / Bart Stevens / Match / Winner (2 way) / Erik Grevelius / Adam Heinonen -280&#x0D;\n",
+    );
+    expect(doubles?.sportPrefix).toBe("Tennis");
+    expect(doubles?.eventText).toBe(
+      "Erik Grevelius / Adam Heinonen vs Constantin Frantzen / Bart Stevens",
+    );
+    expect(doubles?.periodSegment).toBe("Match");
+    expect(doubles?.marketSegment).toBe("Winner (2 way)");
+    expect(doubles?.periodIdx).toBe(3);
+    // No period segment: market directly follows the head.
+    const noPeriod = parseStructuredSegments(
+      "S.Hockey - Uta Mammoth vs St. Louis Blues / Winner (2 way) / Uta Mammoth +111",
+    );
+    expect(noPeriod?.periodSegment).toBeNull();
+    expect(noPeriod?.marketSegment).toBe("Winner (2 way)");
+    expect(noPeriod?.periodIdx).toBe(-1);
+    // Period last: market segment empty, selection empty.
+    const periodLast = parseStructuredSegments(
+      "M.G1 Tennis - Player A vs Player B / Something / Match",
+    );
+    expect(periodLast?.periodSegment).toBe("Match");
+    expect(periodLast?.marketSegment).toBe("");
+    // Compact rows and junk are not structured.
+    expect(
+      parseStructuredSegments(
+        "S.Football #190 Mississippi St +6 -110 - For Game",
+      ),
+    ).toBeNull();
+    expect(parseStructuredSegments(null)).toBeNull();
   });
 
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
