@@ -30,6 +30,24 @@ Use a verified Manager Tools session from the operator Keychain. When the sessio
 expires, renew it with `bun --no-env-file run gslive:login`. Stop on an interactive
 sign-in requirement. Never send credentials or session values in messages.
 
+The dedicated Mac LaunchAgent `com.sportsdesk.gslive-session-refresh` checks a
+one-hour Manager Tools report every five minutes. It runs
+`bun --no-env-file run scripts/refresh_gslive_session.ts --scheduled`. Use
+`--dry-run` for a read-only access check. A recognized session expiry first
+tries the existing session exchange. If that also confirms expiry, the agent
+reserves one Keychain sign-in. A failed sign-in stays paused across launches.
+Use `--pause-login` after a known rejection to record that pause before loading
+the agent. A successful report clears the pause. Challenges, ambiguous errors
+and timeouts do not trigger a password attempt.
+
+Authenticated dashboard health reads only the private receipt at
+`~/.local/state/sportsdesk/gslive-session-health.json`. Check the report status
+and the publication time separately. The collector publishes both reports on
+the first verified run and approximately every 15 minutes thereafter. A
+publication counts only after all three objects pass byte and SHA-256 checks.
+The agent never starts the shared scheduler or sends a digest. To stop only
+this job, run `launchctl bootout gui/$(id -u)/com.sportsdesk.gslive-session-refresh`.
+
 Run `bun --no-env-file run scripts/refresh_gslive_rollups.ts --dry-run` to validate the
 24-hour open tally and seven-day state summary. Both use the full requested window.
 An authentication error, an empty response or old source data leaves R2 unchanged.

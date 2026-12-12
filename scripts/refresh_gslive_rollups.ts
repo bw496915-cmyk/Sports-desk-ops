@@ -7,6 +7,7 @@ import { parseGsliveTimestampMs } from "../lib/gslive_bet_event_log.ts";
 import {
   assertSanitizedGsliveTallyArtifact,
   buildGsliveTallyRollup,
+  DodGateFailureError,
 } from "../lib/gslive_tally_rollup.ts";
 import {
   GSLIVE_TALLY_POINTER_KEY,
@@ -46,6 +47,13 @@ function rejectRollup(reason: string): never {
 }
 const encode = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value, null, 2) + "\n");
+
+// Preserve string spelling for the tally's width and leading-zero checks.
+function normalizeReportInteger(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? String(value)
+    : value;
+}
 
 async function readPredecessor(
   store: Reports,
@@ -119,7 +127,13 @@ export async function refreshGsliveRollups(
   const recent = await capture(1);
   const open: Record<string, unknown>[] = recent
     .filter((row) => isOpenState(row.state))
-    .map((row) => ({ ...row, state: "0" }));
+    .map((row) => ({
+      ...row,
+      state: "0",
+      betGroupId: normalizeReportInteger(row.betGroupId),
+      ticketNumber: normalizeReportInteger(row.ticketNumber),
+      type: normalizeReportInteger(row.type),
+    }));
   if (
     !open.length ||
     !open.some((row) => {
@@ -294,11 +308,14 @@ if (import.meta.main) {
     console.log(JSON.stringify({ mode, ...result }));
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    const code = /^ERR_GSLIVE_ROLLUP_[A-Z_]+$/.test(message)
-      ? message
-      : /HTTP (401|403)|login|session expired|No manager session/i.test(message)
-        ? "ERR_GSLIVE_SESSION"
-        : "ERR_GSLIVE_ROLLUP_REQUEST";
+    const code =
+      error instanceof DodGateFailureError
+        ? "ERR_GSLIVE_ROLLUP_GATE_" + error.gate.gate
+        : /^ERR_GSLIVE_ROLLUP_[A-Z_]+$/.test(message)
+          ? message
+          : /HTTP (401|403)|No manager session/i.test(message)
+            ? "ERR_GSLIVE_SESSION"
+            : "ERR_GSLIVE_ROLLUP_REQUEST";
     console.error(JSON.stringify({ code }));
     process.exitCode = 1;
   }

@@ -58,6 +58,7 @@ function wagers(logTime = Date.now() - 60000) {
     displaySportId: "8",
     period: "m",
     bet: "100",
+    betGroupToWin: "50",
     result: "0",
     betGroupResult: "0.000",
     betDetails: JSON.stringify({ f: "2.86" }),
@@ -85,6 +86,32 @@ test("recovery validates both full windows before publishing verified aggregates
   const daily = JSON.parse(new TextDecoder().decode(store.get(pointer))).key;
   expect(writes).toEqual([daily, pointer, states]);
   expect(receipt.openRows).toBe(6);
+  const summary = JSON.parse(new TextDecoder().decode(store.get(states)));
+  expect(summary.totals).toMatchObject({ wagerRisk: 600, legToWin: 300 });
+});
+
+test("same-day refresh accepts safe numeric wire fields without weakening key checks", async () => {
+  const { client, writes } = reports();
+  const numeric = wagers().map((row) => ({
+    ...row,
+    betGroupId: Number(row.betGroupId),
+    ticketNumber: Number(row.ticketNumber),
+    type: 0,
+  }));
+  await refreshGsliveRollups(client, async () => numeric, true);
+  await Bun.sleep(4);
+  await refreshGsliveRollups(client, async () => numeric, true);
+  expect(writes).toHaveLength(6);
+  await Bun.sleep(4);
+  await expect(
+    refreshGsliveRollups(
+      client,
+      async () =>
+        numeric.map((row, i) => (i === 0 ? { ...row, betGroupId: 1.5 } : row)),
+      true,
+    ),
+  ).rejects.toThrow();
+  expect(writes).toHaveLength(6);
 });
 
 test("expired session, missing data or stale events leave both reports intact", async () => {
