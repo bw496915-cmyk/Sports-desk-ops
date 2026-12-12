@@ -9,17 +9,22 @@ import {
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
+  formatLiveBetAlertHtml,
+  liveBetCallbackData,
   SportsDeskTelegramService,
   TelegramTestAlertInputError,
+  type LiveBetAlertPayload,
   type TelegramSendMessageOptions,
   type TelegramUpdate,
 } from "../services/sportsdesk_telegram_bot.ts";
 import { ReportingSchedulerService } from "../services/reporting_scheduler_service.ts";
 
 interface ApiCallBody extends TelegramSendMessageOptions {
-  readonly chat_id?: string;
+  readonly chat_id?: string | number;
+  readonly message_id?: number;
   readonly callback_query_id?: string;
-  readonly text: string;
+  readonly text?: string;
+  readonly show_alert?: boolean;
 }
 
 interface ApiCall {
@@ -165,6 +170,171 @@ describe("Telegram callback buttons", () => {
       },
     });
     expect(calls[0]!.body.text).toContain("Apply 6s delay to RF2003: recorded");
+  });
+});
+
+function liveBetPayload(): LiveBetAlertPayload {
+  return {
+    leg: {
+      sport: "Hockey",
+      rotation: 63,
+      periodLabel: "Game",
+      selection: "Penguins",
+      priceAmerican: 120,
+      leg: {
+        gameId: "HOCKEY:OPP_VS_PENGUINS",
+        period: "game",
+        subject: "PENGUINS",
+        marketKind: "moneyline",
+        side: "UNKNOWN",
+        lineHundredths: null,
+        productClass: "straight",
+      },
+    },
+    agentId: "FAKEMONEY",
+    customerId: "CC109_1",
+    channel: "Internet",
+    riskUSD: 10_000_000,
+    toWinUSD: 12_000_000,
+    ticketNumber: "772465758",
+    wagerNumber: "1",
+    acceptedAt: "2026-12-12 15:21:18.553",
+    vip: 0,
+  };
+}
+
+// Golden fixture: reproduced from the external bot's message; hashes verified
+// against computeComboIdentityHashes for the leg above.
+const LIVE_BET_GOLDEN = [
+  "<b>Sport</b> Hockey",
+  "<b>Rotation</b> 63",
+  "<b>Period</b> Game",
+  "<b>Selection</b> Penguins",
+  "<b>Price</b> +120",
+  "<b>Decimal</b> 2.2",
+  "<b>Implied</b> 45.5%",
+  "<b>Identity key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|NONE|straight",
+  "<b>Identity</b>",
+  "b4f20374a9408f792591386fe54e6891f4b4b930488cdb58c881304556ec2512",
+  "<b>Shape key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|straight",
+  "<b>Shape</b>",
+  "d7d255e50fd62de958b968b0a8dcd70476a71e552f8175c96e7d2ff17d9a5f59",
+  "<b>Pick key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN",
+  "<b>Pick shape</b>",
+  "45faa5ed4005cc4a21aa47b556a072b996c8ff12bff196eea86c29bbfb246c98",
+  "<b>Agent</b> FAKEMONEY",
+  "<b>Customer</b> CC109_1",
+  "<b>Channel</b> Internet",
+  "<b>Risk</b> $10,000,000 · To win $12,000,000",
+  "CC109 · #772465758 · 2026-12-12 15:21:18.553",
+  "<b>VIP</b> 0",
+].join("\n");
+
+describe("Live bet alert formatter", () => {
+  test("test_assert_formatter_matches_golden_fixture", () => {
+    expect(formatLiveBetAlertHtml(liveBetPayload())).toBe(LIVE_BET_GOLDEN);
+  });
+
+  test("test_assert_callback_data_byte_guard", () => {
+    const data = liveBetCallbackData("rebet", "772465758", "1");
+    expect(new TextEncoder().encode(data).byteLength).toBeLessThanOrEqual(64);
+    expect(() => liveBetCallbackData("rebet", "9".repeat(60), "1")).toThrow(
+      /64 bytes/,
+    );
+  });
+
+  test("test_assert_dispatch_sends_golden_text_and_keyboard", async () => {
+    await makeBot().dispatchLiveBetAlert(liveBetPayload());
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.method).toBe("sendMessage");
+    expect(calls[0]!.body.text).toBe(LIVE_BET_GOLDEN);
+    expect(calls[0]!.body.reply_markup).toEqual({
+      inline_keyboard: [
+        [
+          {
+            text: "Rebet",
+            style: "success",
+            callback_data: "rebet:772465758:1",
+          },
+          {
+            text: "Pass",
+            style: "danger",
+            callback_data: "pass:772465758:1",
+          },
+        ],
+      ],
+    });
+  });
+});
+
+function liveBetCallback(
+  id: string,
+  data: string,
+  chatId = Number(AUTHORIZED),
+  messageId: number | null = 42,
+): TelegramUpdate {
+  return {
+    update_id: 10,
+    callback_query: {
+      id,
+      data,
+      from: { id: 7, username: "ops" },
+      message: {
+        ...(messageId === null ? {} : { message_id: messageId }),
+        chat: { id: chatId, type: "private" },
+      },
+    },
+  };
+}
+
+describe("Live bet callback lifecycle", () => {
+  test("test_assert_answer_first_then_terminal_edit", async () => {
+    const bot = makeBot();
+    await bot.handleUpdate(liveBetCallback("live1", "rebet:772465758:1"));
+    expect(calls.map((c) => c.method)).toEqual([
+      "answerCallbackQuery",
+      "editMessageReplyMarkup",
+    ]);
+    expect(calls[0]!.body.callback_query_id).toBe("live1");
+    expect(calls[0]!.body.text).toBeUndefined();
+    expect(Number(calls[1]!.body.chat_id)).toBe(100);
+    expect(calls[1]!.body.message_id).toBe(42);
+    expect(calls[1]!.body.reply_markup).toEqual({
+      inline_keyboard: [
+        [
+          { text: "✓ Rebet", disabled: {} },
+          { text: "Pass", disabled: {} },
+        ],
+      ],
+    });
+  });
+
+  test("test_assert_second_decision_is_alert_only_no_edit", async () => {
+    const bot = makeBot();
+    await bot.handleUpdate(liveBetCallback("live2", "rebet:772465758:1"));
+    await bot.handleUpdate(liveBetCallback("live3", "pass:772465758:1"));
+    const edits = calls.filter((c) => c.method === "editMessageReplyMarkup");
+    const answers = calls.filter((c) => c.method === "answerCallbackQuery");
+    expect(edits).toHaveLength(1);
+    expect(answers).toHaveLength(2);
+    expect(answers[1]!.body.show_alert).toBe(true);
+    expect(answers[1]!.body.text).toContain("Already decided: rebet");
+  });
+
+  test("test_assert_inaccessible_message_answers_without_edit", async () => {
+    const bot = makeBot();
+    await bot.handleUpdate(
+      liveBetCallback("live4", "pass:772465758:1", Number(AUTHORIZED), null),
+    );
+    expect(calls.map((c) => c.method)).toEqual(["answerCallbackQuery"]);
+  });
+
+  test("test_assert_unauthorized_rebet_is_refused_without_edit", async () => {
+    const bot = makeBot();
+    await bot.handleUpdate(liveBetCallback("live5", "rebet:772465758:1", 999));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.method).toBe("answerCallbackQuery");
+    expect(calls[0]!.body.text).toBe("Not authorized");
   });
 });
 

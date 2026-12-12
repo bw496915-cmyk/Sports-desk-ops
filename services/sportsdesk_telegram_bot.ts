@@ -17,6 +17,18 @@
 import crypto from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import {
+  computeComboIdentityHashes,
+  formatExactLegString,
+  formatPickShapeLegString,
+  formatShapeLegString,
+  type CanonicalLeg,
+} from "../lib/combo_identity.ts";
+import {
+  decodeHtmlEntitiesForLog,
+  formatOpsLogLine,
+} from "../lib/ops_console_log.ts";
+import { decimalFromAmerican, impliedFromAmerican } from "../lib/wager_card.ts";
 
 export interface WatchListAccount {
   readonly customerId: string;
@@ -50,11 +62,142 @@ export interface WagerAlertPayload {
   readonly watchAccount?: WatchListAccount;
 }
 
+/** One leg of a live-bet alert, with the canonical leg its keys/hashes derive from. */
+export interface LiveBetLeg {
+  readonly sport: string;
+  readonly rotation: number;
+  readonly periodLabel: string;
+  readonly selection: string;
+  readonly priceAmerican: number;
+  readonly leg: CanonicalLeg;
+}
+
+export interface LiveBetAlertPayload {
+  readonly leg: LiveBetLeg;
+  readonly agentId: string;
+  readonly customerId: string;
+  readonly channel: string;
+  readonly riskUSD: number;
+  readonly toWinUSD: number;
+  readonly ticketNumber: string;
+  readonly wagerNumber: string;
+  readonly acceptedAt: string;
+  /** Caller-supplied; the formatter never invents it. */
+  readonly vip: number;
+}
+
+/**
+ * Builds `callback_data` for the live-bet keyboard. Telegram limits this field to
+ * 1-64 UTF-8 *bytes*; an over-limit value makes the API reject the whole message,
+ * so the guard throws at construction instead.
+ */
+export function liveBetCallbackData(
+  action: "rebet" | "pass",
+  ticketNumber: string,
+  wagerNumber: string,
+): string {
+  const data = `${action}:${ticketNumber}:${wagerNumber}`;
+  if (new TextEncoder().encode(data).byteLength > 64) {
+    throw new Error(`callback_data exceeds 64 bytes: ${data}`);
+  }
+  return data;
+}
+
+export function liveBetKeyboard(
+  ticketNumber: string,
+  wagerNumber: string,
+): {
+  readonly inline_keyboard: readonly (readonly TelegramInlineKeyboardButton[])[];
+} {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: "Rebet",
+          style: "success",
+          callback_data: liveBetCallbackData(
+            "rebet",
+            ticketNumber,
+            wagerNumber,
+          ),
+        },
+        {
+          text: "Pass",
+          style: "danger",
+          callback_data: liveBetCallbackData("pass", ticketNumber, wagerNumber),
+        },
+      ],
+    ],
+  };
+}
+
+/** Terminal keyboard after a decision: both buttons disabled, the choice marked. */
+export function decidedLiveBetKeyboard(choice: "rebet" | "pass"): {
+  readonly inline_keyboard: readonly (readonly TelegramInlineKeyboardButton[])[];
+} {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: choice === "rebet" ? "✓ Rebet" : "Rebet",
+          disabled: {},
+        },
+        {
+          text: choice === "pass" ? "✓ Pass" : "Pass",
+          disabled: {},
+        },
+      ],
+    ],
+  };
+}
+
+/**
+ * Formats one live-bet alert as Telegram HTML. Golden layout is pinned by
+ * `tests/telegram_bot.test.ts`; keys/hashes come from `combo_identity.ts`,
+ * decimal/implied from `wager_card.ts`. User-controlled values are escaped.
+ */
+export function formatLiveBetAlertHtml(p: LiveBetAlertPayload): string {
+  const esc = Bun.escapeHTML;
+  const { leg } = p;
+  const hashes = computeComboIdentityHashes([leg.leg]);
+  const decimal = decimalFromAmerican(leg.priceAmerican);
+  const implied = impliedFromAmerican(leg.priceAmerican);
+  const usd = (v: number) =>
+    `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const lines: string[] = [
+    `<b>Sport</b> ${esc(leg.sport)}`,
+    `<b>Rotation</b> ${leg.rotation}`,
+    `<b>Period</b> ${esc(leg.periodLabel)}`,
+    `<b>Selection</b> ${esc(leg.selection)}`,
+    `<b>Price</b> ${leg.priceAmerican > 0 ? `+${leg.priceAmerican}` : `${leg.priceAmerican}`}`,
+    `<b>Decimal</b> ${decimal === null ? "—" : `${Number(decimal.toFixed(4))}`}`,
+    `<b>Implied</b> ${implied === null ? "—" : `${(implied * 100).toFixed(1)}%`}`,
+    `<b>Identity key</b> ${esc(formatExactLegString(leg.leg))}`,
+    `<b>Identity</b>`,
+    hashes.identitySha256,
+    `<b>Shape key</b> ${esc(formatShapeLegString(leg.leg))}`,
+    `<b>Shape</b>`,
+    hashes.shapeSha256,
+    `<b>Pick key</b> ${esc(formatPickShapeLegString(leg.leg))}`,
+    `<b>Pick shape</b>`,
+    hashes.pickShapeSha256,
+    `<b>Agent</b> ${esc(p.agentId)}`,
+    `<b>Customer</b> ${esc(p.customerId)}`,
+    `<b>Channel</b> ${esc(p.channel)}`,
+    `<b>Risk</b> ${usd(p.riskUSD)} · To win ${usd(p.toWinUSD)}`,
+    `${esc(p.customerId.split("_")[0] ?? "")} · #${esc(p.ticketNumber)} · ${esc(p.acceptedAt)}`,
+    `<b>VIP</b> ${p.vip}`,
+  ];
+  return lines.join("\n");
+}
+
 export interface TelegramInlineKeyboardButton {
   readonly text: string;
   readonly url?: string;
   readonly callback_data?: string;
   readonly web_app?: { readonly url: string };
+  readonly style?: "danger" | "success" | "primary";
+  readonly disabled?: Record<string, never>;
 }
 export interface TelegramSendMessageOptions {
   readonly parse_mode?: "HTML" | "Markdown" | "MarkdownV2";
@@ -112,7 +255,11 @@ export interface TelegramUpdate {
     readonly id: string;
     readonly data?: string;
     readonly from: { readonly id: number; readonly username?: string };
-    readonly message?: { readonly chat: TelegramChat };
+    /** `message_id` is absent when the originating message is inaccessible. */
+    readonly message?: {
+      readonly message_id?: number;
+      readonly chat: TelegramChat;
+    };
   };
 }
 
@@ -176,6 +323,10 @@ export class SportsDeskTelegramService {
   private reportGenerator: ReportGenerator | null = null;
   private pollingAbort: AbortController | null = null;
   private readonly activityLogPath: string | null;
+  /** First live-bet decision per `ticket:wager` wins; repeats are answered, not re-applied. */
+  private readonly liveBetDecisions: Map<string, "rebet" | "pass"> = new Map();
+  /** Callback query ids already answered, so redeliveries never re-run a decision. */
+  private readonly answeredCallbackIds: Set<string> = new Set();
 
   /**
    * `activityLogPath` is shared by the polling daemon and the web server (separate processes),
@@ -1475,6 +1626,16 @@ export class SportsDeskTelegramService {
       });
       return;
     }
+    const [liveAction, liveTicket, liveWager] = (query.data ?? "").split(":");
+    if (liveAction === "rebet" || liveAction === "pass") {
+      await this.handleLiveBetCallback(
+        query,
+        liveAction,
+        liveTicket,
+        liveWager,
+      );
+      return;
+    }
     const [action, customerId, value] = (query.data ?? "").split(":");
     const label =
       action === "slash"
@@ -1490,6 +1651,84 @@ export class SportsDeskTelegramService {
       text: `${label}: recorded. Apply it in Fantasy402; the bot does not change accounts.`,
       show_alert: true,
     });
+  }
+
+  /**
+   * Live-bet Rebet/Pass callback. Telegram clients show a progress bar until the
+   * query is answered, so an authorized, first-time decision is answered
+   * immediately (empty text) before any edit is attempted. The decision is
+   * recorded only — the bot never places bets or changes accounts.
+   */
+  private async handleLiveBetCallback(
+    query: NonNullable<TelegramUpdate["callback_query"]>,
+    action: "rebet" | "pass",
+    ticketNumber: string | undefined,
+    wagerNumber: string | undefined,
+  ): Promise<void> {
+    const valid =
+      ticketNumber !== undefined &&
+      wagerNumber !== undefined &&
+      /^\d+$/.test(ticketNumber) &&
+      /^\d+$/.test(wagerNumber);
+    if (!valid) {
+      await this.api("answerCallbackQuery", {
+        callback_query_id: query.id,
+        text: "Invalid callback data",
+        show_alert: true,
+      });
+      return;
+    }
+    if (this.answeredCallbackIds.has(query.id)) {
+      await this.api("answerCallbackQuery", { callback_query_id: query.id });
+      return;
+    }
+    const decisionKey = `${ticketNumber}:${wagerNumber}`;
+    const prior = this.liveBetDecisions.get(decisionKey);
+    if (prior !== undefined) {
+      this.answeredCallbackIds.add(query.id);
+      await this.api("answerCallbackQuery", {
+        callback_query_id: query.id,
+        text: `Already decided: ${prior} for #${ticketNumber}`,
+        show_alert: true,
+      });
+      return;
+    }
+    if (this.answeredCallbackIds.size >= 10_000) {
+      this.answeredCallbackIds.clear();
+    }
+    this.answeredCallbackIds.add(query.id);
+    // Answer first: this clears the client progress bar even if the edit fails.
+    await this.api("answerCallbackQuery", { callback_query_id: query.id });
+    this.liveBetDecisions.set(decisionKey, action);
+    console.log(
+      formatOpsLogLine(
+        "INFO",
+        "telegram",
+        `${action} #${ticketNumber} requested by ${query.from.username ?? query.from.id}`,
+      ),
+    );
+    const messageId = query.message?.message_id;
+    const editChatId = query.message?.chat.id;
+    if (messageId === undefined || editChatId === undefined) {
+      return;
+    }
+    const res = await this.api("editMessageReplyMarkup", {
+      chat_id: editChatId,
+      message_id: messageId,
+      reply_markup: decidedLiveBetKeyboard(action),
+    });
+    if (
+      !res.ok &&
+      !(res.description ?? "").includes("message is not modified")
+    ) {
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "telegram",
+          `editMessageReplyMarkup failed: ${res.description ?? "unknown error"}`,
+        ),
+      );
+    }
   }
 
   /** `web_app` buttons are rejected outside private chats (negative chat IDs), so groups get a plain link. */
@@ -1562,6 +1801,27 @@ ${action}
       reply_markup: { inline_keyboard: inlineKeyboard },
     });
 
+    return result.ok;
+  }
+
+  /** Send one live-bet alert in the `formatLiveBetAlertHtml` layout with the Rebet/Pass keyboard. */
+  public async dispatchLiveBetAlert(
+    payload: LiveBetAlertPayload,
+    targetChatId?: string,
+  ): Promise<boolean> {
+    const chatId = targetChatId || this.defaultChatId;
+    const result = await this.sendMessage(
+      chatId,
+      formatLiveBetAlertHtml(payload),
+      {
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: liveBetKeyboard(
+          payload.ticketNumber,
+          payload.wagerNumber,
+        ),
+      },
+    );
     return result.ok;
   }
 
