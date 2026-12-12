@@ -13,10 +13,7 @@ import {
   type GradedPair,
 } from "./graded_archive.ts";
 import { normalizeGradingReport } from "./ledger_grading.ts";
-import {
-  F402_KEYCHAIN_NAMES,
-  readSecretCanonicalThenLegacy,
-} from "./secrets.ts";
+import { readReportAgentId } from "./f402_report_agent.ts";
 import { isRecord } from "./shared_primitives.ts";
 
 const reportFields = [
@@ -124,7 +121,9 @@ export async function captureLedgerReports(
 export async function refreshLedgerReports() {
   const agent =
     Bun.env.F402_AGENT_ID?.trim() ||
-    (await readSecretCanonicalThenLegacy(F402_KEYCHAIN_NAMES.agentId));
+    (await readReportAgentId().catch(() => {
+      throw new Error("ERR_LEDGER_GRADING_KEYCHAIN");
+    }));
   if (!agent) throw new Error("ERR_LEDGER_GRADING_AGENT");
   // The existing session agent owns renewals. Never open an interactive login in launchd.
   const transport = await createF402ReplayTransport({ remintOn401: false });

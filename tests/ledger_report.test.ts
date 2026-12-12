@@ -3,6 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ledgerCustomerId } from "../lib/ledger_ids.ts";
+import { readReportAgentId } from "../lib/f402_report_agent.ts";
+import {
+  CANONICAL_SECRETS_SERVICE,
+  LEGACY_SECRETS_SERVICE,
+} from "../lib/secrets.ts";
 import {
   buildGradingReceipt,
   captureLedgerReports,
@@ -15,6 +20,42 @@ import {
   indexRosterAgents,
   publishGradedTickets,
 } from "../scripts/publish_book_ledger.ts";
+
+test("background report agents tolerate a delayed canonical lookup before legacy fallback", async () => {
+  const calls: string[] = [];
+  const id = await readReportAgentId({
+    async get({ service }) {
+      calls.push(service);
+      if (service === CANONICAL_SECRETS_SERVICE) {
+        await Bun.sleep(550);
+        return null;
+      }
+      return " 00123 ";
+    },
+  });
+  expect(id).toBe("00123");
+  expect(calls).toEqual([CANONICAL_SECRETS_SERVICE, LEGACY_SECRETS_SERVICE]);
+});
+
+test("a failed agent lookup never falls through to another scope", async () => {
+  let calls = 0;
+  await expect(
+    readReportAgentId({
+      async get() {
+        calls++;
+        throw new Error("locked");
+      },
+    }),
+  ).rejects.toThrow("locked");
+  expect(calls).toBe(1);
+  expect(
+    await readReportAgentId({
+      async get() {
+        return null;
+      },
+    }),
+  ).toBeNull();
+});
 
 test("agent attribution preserves leading zeroes and the last matching roster entry", () => {
   const agents = indexRosterAgents([

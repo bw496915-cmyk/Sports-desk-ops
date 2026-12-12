@@ -24,11 +24,8 @@ import {
 } from "../lib/f402_replay_transport.ts";
 import { capturePendingFeed } from "../lib/pending_feed.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
-import {
-  F402_KEYCHAIN_NAMES,
-  readSecretCanonicalThenLegacy,
-  SecretsService,
-} from "../lib/secrets.ts";
+import { SecretsService } from "../lib/secrets.ts";
+import { readReportAgentId } from "../lib/f402_report_agent.ts";
 import { isRecord, sha256Hex } from "../lib/shared_primitives.ts";
 
 const bucket = "sportsdesk-ops-reports";
@@ -403,9 +400,8 @@ async function main() {
           );
         } else {
           const agentId =
-            (await readSecretCanonicalThenLegacy(
-              F402_KEYCHAIN_NAMES.agentId,
-            )) ?? fail("AGENT");
+            (await readReportAgentId().catch(() => fail("KEYCHAIN"))) ??
+            fail("AGENT");
           if (feed === "pending") {
             receipt = await refreshPendingReport(
               store,
