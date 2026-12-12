@@ -24,6 +24,21 @@ key's age is unknown, and the alert must not blame a key for the probe's own aut
 The alert target list lives in `BRIDGE_STALENESS_TARGETS` in `lib/r2_staleness.ts`.
 BookDeskOps checks its required private R2 objects separately with `r2_feed_freshness`.
 
+## Recover the two GSLive reports
+
+Use a verified Manager Tools session from the operator Keychain. When the session
+expires, renew it with `bun --no-env-file run gslive:login`. Stop on an interactive
+sign-in requirement. Never send credentials or session values in messages.
+
+Run `bun --no-env-file run scripts/refresh_gslive_rollups.ts --dry-run` to validate the
+24-hour open tally and seven-day state summary. Both use the full requested window.
+An authentication error, an empty response or old source data leaves R2 unchanged.
+After checking the event time and counts, run with `--publish` to capture again and
+verify the daily tally, its pointer and the state summary in that order. These are
+three separate conditional writes. Inspect any partial write before retrying.
+Check both publication age and event age on the dashboard. This command runs once
+and does not start the digest scheduler or send Telegram messages.
+
 ## Recover the private pending and directory reports
 
 Use `scripts/publish_report_feeds.ts` for the `sportsdesk-ops-reports` bucket. It runs
