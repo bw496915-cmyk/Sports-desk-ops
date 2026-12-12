@@ -431,6 +431,11 @@ export interface WagerMarketBreakdown {
   readonly eventLabel: string | null;
 }
 
+/** Fail-closed bound on raw description text handed to the shared parser. */
+export const MAX_DESCRIPTION_PARSE_CHARS = 8192;
+/** Event labels longer than this are not trustworthy matchup names. */
+export const MAX_EVENT_LABEL_CHARS = 160;
+
 const EMPTY_BREAKDOWN: WagerMarketBreakdown = {
   marketType: null,
   subjectKind: null,
@@ -482,6 +487,12 @@ export function classifyWagerMarket(
   ) {
     return { ...EMPTY_BREAKDOWN, marketType: "multi" };
   }
+  // Fail-closed input bound: the shared parser runs on the raw description
+  // (callers may pass uncapped capture text); oversized input is untrusted
+  // garbage for segmentation purposes and classifies as unknown.
+  if (descriptionRaw.length > MAX_DESCRIPTION_PARSE_CHARS) {
+    return EMPTY_BREAKDOWN;
+  }
   let parsed: ReturnType<typeof parseBetMarket>;
   try {
     parsed = parseBetMarket(descriptionRaw);
@@ -498,8 +509,11 @@ export function classifyWagerMarket(
         : null;
   // Segment leakage (tennis doubles slashes shift the parser's segments)
   // produces labels containing the segment separator; those are not names.
+  // Oversized labels are likewise not matchup names we can group on.
   const eventLabel =
-    parsed.eventLabel !== "" && !parsed.eventLabel.includes(" / ")
+    parsed.eventLabel !== "" &&
+    parsed.eventLabel.length <= MAX_EVENT_LABEL_CHARS &&
+    !parsed.eventLabel.includes(" / ")
       ? parsed.eventLabel
       : null;
 
@@ -620,6 +634,44 @@ export function classifyWagerMarket(
     statLabel,
     sideKind,
     eventLabel,
+  };
+}
+
+export interface BreakdownFields {
+  readonly period: string | null;
+  readonly marketType: string | null;
+  readonly subjectKind: string | null;
+  readonly statLabel: string | null;
+  readonly sideKind: string | null;
+  readonly leagueLabel: string | null;
+  readonly eventLabel: string | null;
+}
+
+/**
+ * Non-null fill rates for period + breakdown fields, for publisher summary
+ * observability. Empty input reports 0 rates (same convention as fillRates).
+ */
+export function computeBreakdownFillRates(rows: readonly BreakdownFields[]): {
+  readonly period: number;
+  readonly marketType: number;
+  readonly subjectKind: number;
+  readonly statLabel: number;
+  readonly sideKind: number;
+  readonly leagueLabel: number;
+  readonly eventLabel: number;
+} {
+  const rate = (pick: (r: BreakdownFields) => string | null): number =>
+    rows.length === 0
+      ? 0
+      : rows.filter((r) => pick(r) !== null).length / rows.length;
+  return {
+    period: rate((r) => r.period),
+    marketType: rate((r) => r.marketType),
+    subjectKind: rate((r) => r.subjectKind),
+    statLabel: rate((r) => r.statLabel),
+    sideKind: rate((r) => r.sideKind),
+    leagueLabel: rate((r) => r.leagueLabel),
+    eventLabel: rate((r) => r.eventLabel),
   };
 }
 
@@ -1687,6 +1739,8 @@ async function main(): Promise<void> {
             : payload.wagers.filter((w) => w.price !== null).length /
               payload.wagers.length,
       },
+      breakdownFillRates: computeBreakdownFillRates(payload.wagers),
+      gradedBreakdownFillRates: computeBreakdownFillRates(payload.gradedWagers),
     };
     if (dryRun) {
       console.log(JSON.stringify(summary, null, 2));
