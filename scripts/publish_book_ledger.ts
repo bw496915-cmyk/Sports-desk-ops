@@ -142,21 +142,25 @@ function normalizePlacedAt(value: string | null): string | null {
     : value;
 }
 
+const SPORT_CATEGORY_PATTERNS: ReadonlyArray<{
+  readonly category: string;
+  readonly pattern: RegExp;
+}> = [...SPORT_CATEGORIES]
+  .filter((c) => c !== "Other")
+  .sort((a, b) => b.length - a.length)
+  .map((cat) => ({
+    category: cat,
+    pattern: new RegExp(
+      `\\b${cat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+      "i",
+    ),
+  }));
+
 export function sportOfWagerDescription(desc: string | null): string | null {
   if (desc === null) return null;
   if (/\bmma\b/i.test(desc)) return "Martial Arts";
-  const categories = [...SPORT_CATEGORIES]
-    .filter((c) => c !== "Other")
-    .sort((a, b) => b.length - a.length);
-  for (const cat of categories) {
-    if (
-      new RegExp(
-        `\\b${cat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-        "i",
-      ).test(desc)
-    ) {
-      return cat;
-    }
+  for (const { category, pattern } of SPORT_CATEGORY_PATTERNS) {
+    if (pattern.test(desc)) return category;
   }
   return null;
 }
@@ -319,6 +323,75 @@ function cleanDescription(raw: unknown): string | null {
   return cleaned === "" ? null : cleaned;
 }
 
+export interface StructuredSegments {
+  /** Sport prefix before " - " in the head segment, code token stripped. */
+  readonly sportPrefix: string | null;
+  /** Event text after " - "; may contain " / " player pairs (doubles). */
+  readonly eventText: string;
+  /** Period segment text ("Match", "1st Half", …) or null when absent. */
+  readonly periodSegment: string | null;
+  /** Market segment (segment after the period, or after the head). */
+  readonly marketSegment: string;
+  /** Selection segment remainder (pick, side, line, price). */
+  readonly selectionSegment: string;
+  /** Index of the period segment: -1 none, 1 normal, >1 shifted (doubles). */
+  readonly periodIdx: number;
+}
+
+const PERIOD_SEGMENT_RE =
+  /^(?:1st|2nd|3rd|4th)\s+(?:half|quarter|period|inning|set)\b|^(?:game|full\s+game|match(?:\s*\(.*?\))?|reg(?:ulation)?\s*time|regular\s*time|overtime|tournament|race)\b|^(?:f5|first\s+5)\b/i;
+
+/**
+ * The single segmentation grammar for structured descriptions
+ * ("<code> <Sport> - <Event> / <Period?> / <Market> / <Selection>").
+ * Segments are located by anchoring on the period segment's vocabulary,
+ * never by blind index: bare "/" appears inside names (Bodo/Glimt) and
+ * doubles pairs carry extra " / " pieces in the head, both of which shift
+ * naive indexing. Returns null for non-structured descriptions (compact
+ * rotation rows, no " - " head, fewer than 3 parts).
+ */
+export function parseStructuredSegments(
+  descriptionRaw: string | null,
+): StructuredSegments | null {
+  if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
+  const clean = cleanDescription(descriptionRaw) ?? "";
+  const parts = clean
+    .split(" / ")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  if (parts.length < 3) return null;
+  const head = (parts[0] ?? "")
+    .replace(/^[A-Z]\.(?:G?\d+)?\s+/i, "")
+    .replace(/^[A-Z]:/i, "")
+    .replace(/^G\d+\s+/i, "")
+    .trim();
+  const dash = head.indexOf(" - ");
+  if (dash <= 0) return null;
+  const sportPrefix = head.slice(0, dash).trim();
+  const eventHead = head.slice(dash + 3).trim();
+  const periodIdx = parts.findIndex(
+    (s, i) => i >= 1 && PERIOD_SEGMENT_RE.test(s),
+  );
+  if (periodIdx >= 1) {
+    return {
+      sportPrefix: sportPrefix === "" ? null : sportPrefix,
+      eventText: [eventHead, ...parts.slice(1, periodIdx)].join(" / "),
+      periodSegment: parts[periodIdx]!,
+      marketSegment: parts[periodIdx + 1] ?? "",
+      selectionSegment: parts.slice(periodIdx + 2).join(" / "),
+      periodIdx,
+    };
+  }
+  return {
+    sportPrefix: sportPrefix === "" ? null : sportPrefix,
+    eventText: eventHead,
+    periodSegment: null,
+    marketSegment: parts[1] ?? "",
+    selectionSegment: parts.slice(2).join(" / "),
+    periodIdx: -1,
+  };
+}
+
 /**
  * Normalized selection identity shared by copy-detection: structured rows
  * key on the trailing market/selection segments, compact rows on the text
@@ -431,32 +504,13 @@ export function classifyWagerMarket(
       : null;
 
   const clean = cleanDescription(descriptionRaw) ?? "";
-  // Structured segments are joined with " / "; a bare "/" also appears inside
-  // team names ("Bodo/Glimt"), so split on the spaced separator only.
-  const segments = clean
-    .split(" / ")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  const structured = segments.length >= 3;
+  const parsedSeg = parseStructuredSegments(descriptionRaw);
 
   let statLabel: string | null = null;
-  if (structured) {
-    // Mirror the parser: the period segment is not always at index 1
-    // (tennis doubles names contain slashes that shift segments, and some
-    // rows carry no period segment at all). Anchor on the period segment;
-    // without one, the market segment directly follows the head.
-    const isPeriodSeg = (s: string): boolean =>
-      /^(?:1st|2nd|3rd|4th)\s+(?:half|quarter|period|inning|set)\b/i.test(s) ||
-      /^(?:game|match(?:\s*\(.*?\))?|reg(?:ulation)?\s*time|overtime)\b/i.test(
-        s,
-      );
-    const periodIdx = segments.findIndex((s, i) => i >= 1 && isPeriodSeg(s));
-    const marketSeg =
-      periodIdx >= 1 ? (segments[periodIdx + 1] ?? segments[2]!) : segments[1]!;
-    const selectionSeg =
-      periodIdx >= 1
-        ? segments.slice(periodIdx + 2).join(" / ")
-        : segments.slice(2).join(" / ");
+  if (parsedSeg !== null) {
+    const periodIdx = parsedSeg.periodIdx;
+    const marketSeg = parsedSeg.marketSegment;
+    const selectionSeg = parsedSeg.selectionSegment;
     const marketLower = marketSeg.toLowerCase();
     const genericMarket =
       /spread|handicap|winner|money\s*line|run\s*line|puck\s*line/.test(
@@ -478,7 +532,12 @@ export function classifyWagerMarket(
     if (teamWord) statRaw = statRaw.replace(/^team\s+/i, "");
     statRaw = statRaw.replace(/\s+/g, " ").trim().toLowerCase();
     statLabel =
-      statRaw === "" || statRaw === "total" || genericMarket ? null : statRaw;
+      statRaw === "" ||
+      statRaw === "total" ||
+      genericMarket ||
+      statRaw.length > 48
+        ? null
+        : statRaw;
 
     const selSubject = selectionSeg
       .replace(/^(?:over|under)\s+.*$/i, "")
@@ -521,7 +580,9 @@ export function classifyWagerMarket(
       subjectKind,
       statLabel,
       sideKind,
-      eventLabel,
+      // Shifted segments (period past index 1, e.g. tennis doubles names)
+      // make the parser event label a single player, not the matchup.
+      eventLabel: periodIdx > 1 ? null : eventLabel,
     };
   }
 
@@ -545,6 +606,7 @@ export function classifyWagerMarket(
         statLabel =
           s === "" ||
           s === "total" ||
+          s.length > 48 ||
           /\bvs\.?\b/.test(s) ||
           s.split(" ").length > 4
             ? null
@@ -575,17 +637,10 @@ export function leagueLabelFromDescription(
   descriptionRaw: string | null,
 ): string | null {
   if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
-  const clean = cleanDescription(descriptionRaw) ?? "";
-  const firstSeg = clean.split(" / ")[0] ?? "";
-  if (!/\s+vs\.?\s+/i.test(firstSeg)) return null;
-  const dash = firstSeg.indexOf(" - ");
-  if (dash <= 0) return null;
-  let head = firstSeg.slice(0, dash).trim();
-  head = head
-    .replace(/^[A-Z]\.(?:[A-Z]?\d+)?\s+/i, "")
-    .replace(/^[A-Z]:/i, "")
-    .replace(/^G\d+\s+/i, "")
-    .trim();
+  const parsedSeg = parseStructuredSegments(descriptionRaw);
+  if (parsedSeg === null) return null;
+  if (!/\s+vs\.?\s+/i.test(parsedSeg.eventText)) return null;
+  const head = parsedSeg.sportPrefix ?? "";
   if (head === "" || head.length > 40) return null;
   if (/[#\d()+]/.test(head)) return null;
   if (!/^[\p{L}][\p{L} '\-.]*$/u.test(head)) return null;
@@ -618,11 +673,10 @@ export function mapStreamWager(
     str(row["WagerType"] ?? row["wagerType"]),
     ticketFields.legCount,
   );
-  const segments = (description ?? "")
-    .split("/")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  const marketSegment = segments.length >= 3 ? segments[2]! : null;
+  const parsedSeg = parseStructuredSegments(
+    str(row["ShortDesc"] ?? row["shortDesc"]),
+  );
+  const marketSegment = parsedSeg?.marketSegment ?? null;
   const cents = (v: unknown): number | null => {
     const n = num(v);
     return n === null ? null : Math.round(n) / 100;
@@ -636,13 +690,13 @@ export function mapStreamWager(
     source: "live",
     sport: ticketFields.sport ?? sportOfWagerDescription(description),
     subSport:
-      segments.length >= 2 &&
-      segments[0] !== description &&
-      segments[1]!.length <= 40
-        ? segments[1]!
+      parsedSeg !== null && parsedSeg.periodSegment !== null
+        ? parsedSeg.periodSegment
         : null,
     market:
-      marketSegment !== null && marketSegment.length <= 40
+      marketSegment !== null &&
+      marketSegment !== "" &&
+      marketSegment.length <= 40
         ? marketSegment
         : str(row["WagerType"] ?? row["wagerType"]),
     description,
@@ -707,6 +761,9 @@ export function mapPendingWagerRow(
     str(row["wagerType"] ?? row["WagerType"]),
     ticketFields.legCount,
   );
+  const parsedSeg = parseStructuredSegments(
+    str(row["description"] ?? row["ShortDesc"]),
+  );
   const stakeUsd =
     usd(row["riskUsd"]) ?? cents(row["wagered"] ?? row["AmountWagered"]);
   const toWinUsd =
@@ -719,8 +776,13 @@ export function mapPendingWagerRow(
     agentId: str(row["AgentID"] ?? row["agentId"]),
     source: "pending",
     sport: str(row["sport"]) ?? ticketFields.sport,
-    subSport: str(row["subSport"]),
-    market: str(row["wagerType"] ?? row["market"]),
+    subSport: str(row["subSport"]) ?? parsedSeg?.periodSegment ?? null,
+    market:
+      parsedSeg !== null &&
+      parsedSeg.marketSegment !== "" &&
+      parsedSeg.marketSegment.length <= 40
+        ? parsedSeg.marketSegment
+        : str(row["wagerType"] ?? row["market"]),
     description: cleanDescription(row["description"] ?? row["ShortDesc"]),
     stakeUsd,
     toWinUsd,
@@ -919,10 +981,7 @@ export function buildGradedWagers(
       }
     }
     if (parsedSport !== null) sport = parsedSport;
-    const segments = cleanDescription(descRaw ?? null)
-      ?.split("/")
-      .map((s) => s.trim())
-      .filter((s) => s !== "");
+    const parsedSeg = parseStructuredSegments(descRaw);
     const breakdown = classifyWagerMarket(descRaw, wagerType, legs.length);
     const outcome = outcomes.get(ticket);
     const stakeCents = legs.reduce(
@@ -940,13 +999,13 @@ export function buildGradedWagers(
       customerId,
       agentId: agentByCustomerId.get(customerId.toUpperCase()) ?? null,
       sport,
-      subSport:
-        segments !== undefined &&
-        segments.length >= 2 &&
-        segments[1]!.length <= 40
-          ? segments[1]!
-          : null,
-      market: wagerType,
+      subSport: parsedSeg?.periodSegment ?? null,
+      market:
+        parsedSeg !== null &&
+        parsedSeg.marketSegment !== "" &&
+        parsedSeg.marketSegment.length <= 40
+          ? parsedSeg.marketSegment
+          : wagerType,
       marketType: breakdown.marketType,
       subjectKind: breakdown.subjectKind,
       statLabel: breakdown.statLabel,
