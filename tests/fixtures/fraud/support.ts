@@ -6,7 +6,15 @@
  * `model fit --write` can never touch the real `reports/security/`.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,6 +45,31 @@ export function readFixtureJson(name: string): unknown {
 
 export function fixtureText(name: string): string {
   return readFileSync(fixturePath(name), "utf8");
+}
+
+/**
+ * Pin every file mtime in a fixture root so staleness is measured against the
+ * pinned test clock (`FIXED_NOW_ISO`), not the host's wall clock. Without this,
+ * a corpus written during the test can look newer than a `now` of
+ * `2026-12-01T00:00:00.000Z` once that instant has passed, and
+ * `gslive_bet_report` (mtime-based) silently drops out of the stale set.
+ */
+export function pinFixtureMtimes(
+  root: string,
+  when: Date = new Date(FIXED_NOW_ISO),
+): void {
+  const visit = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const absolute = join(dir, name);
+      const info = statSync(absolute);
+      if (info.isDirectory()) {
+        visit(absolute);
+        continue;
+      }
+      utimesSync(absolute, when, when);
+    }
+  };
+  visit(root);
 }
 
 /** Fresh temp root; the caller removes it in afterEach/afterAll. */
@@ -208,6 +241,7 @@ export function buildFixtureRoot(options: FixtureRootOptions = {}): string {
     },
   };
   writeAt(root, "config/fraud-model.json", config);
+  pinFixtureMtimes(root);
   return root;
 }
 
@@ -331,5 +365,6 @@ export function buildSyntheticRoot(
     "Scratch/security/corpus/sha256.txt",
     `${sha256Of(`${JSON.stringify(syntheticDocument(corpus), null, 2)}\n`)}  ${CORPUS_PRIMARY_REL}\n`,
   );
+  pinFixtureMtimes(root);
   return { root, corpus };
 }
