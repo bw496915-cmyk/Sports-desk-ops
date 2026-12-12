@@ -9,6 +9,22 @@
  */
 
 import {
+  PPM_BINARY_PACKED_CODECS,
+  PPM_HARDCODED_MARKET_CODECS,
+  PPM_LINE_KEYED_CODECS,
+  PPM_MARKET_CATEGORY_NAMES,
+  decodePpmBinaryKey,
+  ppmPlayerPropScaleFactor,
+  resolvePpmMarketCodec,
+  unpackPpmBinaryKey,
+  type PpmCodecResolutionSource,
+  type PpmDecodedBinaryKey,
+  type PpmLineKeyedSubtype,
+  type PpmMarketCategoryName,
+  type PpmMarketCodec,
+  type PpmResolvedMarketCodec,
+} from "../../../lib/ppm_market_codec.ts";
+import {
   classifyPpmMarket,
   PPM_MARKET_SHAPE_METRIC_NAMES,
   PpmMarketShapeTracker,
@@ -26,15 +42,29 @@ import {
 
 export {
   classifyPpmMarket,
+  decodePpmBinaryKey,
+  PPM_BINARY_PACKED_CODECS,
+  PPM_HARDCODED_MARKET_CODECS,
+  PPM_LINE_KEYED_CODECS,
+  PPM_MARKET_CATEGORY_NAMES,
   PPM_MARKET_SHAPE_METRIC_NAMES,
   PpmMarketShapeTracker,
   PpmTopicWagerTypeStore,
   parsePpmWagerTypeCatalog,
+  ppmPlayerPropScaleFactor,
+  resolvePpmMarketCodec,
   topicFlavorFromPpmTopic,
+  unpackPpmBinaryKey,
+  type PpmCodecResolutionSource,
+  type PpmDecodedBinaryKey,
+  type PpmLineKeyedSubtype,
+  type PpmMarketCategoryName,
+  type PpmMarketCodec,
   type PpmMarketShape,
   type PpmMarketShapeCounters,
   type PpmMarketShapeLogEvent,
   type PpmMarketShapeLogger,
+  type PpmResolvedMarketCodec,
   type PpmWagerTypeCatalog,
   type PpmWagerTypeEntry,
   type PpmWagerTypeRef,
@@ -461,15 +491,27 @@ function pairPricesLikeBook(a: number | null, b: number | null): boolean {
 }
 
 /**
- * Map a Pandora wagerType template parent (`tp` 5=TOTAL, 6=SPREAD, 7/8=TEAM_TOTAL)
- * to canonical market kind while preserving `MONEYLINE` strictly for root
- * `marketId ∈ {1, 2, 3}` (never widening to derivative `tp ∈ {1, 2, 3}` markets).
- * Never falls back to a `marketId` allowlist for line-keyed markets.
+ * Map a Pandora market entry to canonical market kind via the 9-codec resolver
+ * (covering `tp ∈ {5, 6, 7, 8}` plus all 36 legacy/override O/U & Spread
+ * markets such as `97/98/101/103/104/108/152/173/174`) while preserving
+ * `MONEYLINE` strictly for root `marketId ∈ {1, 2, 3}`. Never falls back to a
+ * `marketId` allowlist for line-keyed markets when the catalog omits an entry.
  */
 export function mapPpmMarketKind(
   marketId: number,
   wagerType?: PpmWagerTypeRef | null,
 ): PpmMarketKind {
+  if (wagerType !== null && wagerType !== undefined) {
+    const resolved = resolvePpmMarketCodec(marketId, wagerType);
+    if (resolved.lineSubtype === "spread") return "SPREAD";
+    if (resolved.lineSubtype === "total") return "TOTAL";
+    if (
+      resolved.lineSubtype === "team-total-1" ||
+      resolved.lineSubtype === "team-total-2"
+    ) {
+      return "TEAM_TOTAL";
+    }
+  }
   const tp =
     wagerType !== null &&
     wagerType !== undefined &&
@@ -541,7 +583,13 @@ export function extractMarketLinesFromCoefficients(
       }
       const wagerType = wagerTypes.get(marketId);
       const shape = tracker.classify(marketId, wagerType);
-      const lineKeyed = shape.kind === "line-keyed";
+      const resolvedCodec =
+        wagerType !== undefined
+          ? resolvePpmMarketCodec(marketId, wagerType)
+          : null;
+      const lineKeyed =
+        shape.kind === "line-keyed" ||
+        (resolvedCodec?.isStandardLineMarket ?? false);
       const marketKind = mapPpmMarketKind(marketId, wagerType);
       const refLine =
         isRecord(node) && typeof node.r === "number" && Number.isFinite(node.r)

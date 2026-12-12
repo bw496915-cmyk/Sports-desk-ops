@@ -622,6 +622,139 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
     });
   });
 
+  test("extractMarketLinesFromCoefficients and mapPpmMarketKind decode legacy and override O/U/Spread markets", () => {
+    const wagerTypes = parsePpmWagerTypeCatalog({
+      "10": { n: "Exact Total" },
+      "33": { n: "To Qualify", tp: 30 },
+      "71": { n: "Set Spread" },
+      "72": { n: "Set Total" },
+      "93": { n: "Total Touchdowns" },
+      "97": { n: "Longest Field Goal", tp: 3 },
+      "98": { n: "Longest Touchdown", tp: 3 },
+      "101": { n: "Total Corners" },
+      "103": { n: "Spread Corners" },
+      "104": { n: "Total Kills" },
+      "108": { n: "Spread Kills" },
+      "111": { n: "Yellow Cards Spread" },
+      "152": { n: "Total Cards" },
+      "173": { n: "T1 Total Touchdowns" },
+      "174": { n: "T2 Total Touchdowns" },
+      "2204": { n: "Total Hits Runs And Rbis", tp: 121 },
+      "2819": { n: "Stolen Bases Team Total 1", tp: 109 },
+      "2820": { n: "Stolen Bases Team Total 2", tp: 110 },
+    });
+
+    expect(mapPpmMarketKind(10, wagerTypes.get(10))).toBe("OTHER");
+    expect(mapPpmMarketKind(33, wagerTypes.get(33))).toBe("OTHER");
+    expect(mapPpmMarketKind(71, wagerTypes.get(71))).toBe("SPREAD");
+    expect(mapPpmMarketKind(103, wagerTypes.get(103))).toBe("SPREAD");
+    expect(mapPpmMarketKind(108, wagerTypes.get(108))).toBe("SPREAD");
+    expect(mapPpmMarketKind(111, wagerTypes.get(111))).toBe("SPREAD");
+    expect(mapPpmMarketKind(72, wagerTypes.get(72))).toBe("TOTAL");
+    expect(mapPpmMarketKind(93, wagerTypes.get(93))).toBe("TOTAL");
+    expect(mapPpmMarketKind(97, wagerTypes.get(97))).toBe("TOTAL");
+    expect(mapPpmMarketKind(98, wagerTypes.get(98))).toBe("TOTAL");
+    expect(mapPpmMarketKind(101, wagerTypes.get(101))).toBe("TOTAL");
+    expect(mapPpmMarketKind(104, wagerTypes.get(104))).toBe("TOTAL");
+    expect(mapPpmMarketKind(152, wagerTypes.get(152))).toBe("TOTAL");
+    expect(mapPpmMarketKind(2204, wagerTypes.get(2204))).toBe("TOTAL");
+    expect(mapPpmMarketKind(173, wagerTypes.get(173))).toBe("TEAM_TOTAL");
+    expect(mapPpmMarketKind(174, wagerTypes.get(174))).toBe("TEAM_TOTAL");
+    expect(mapPpmMarketKind(2819, wagerTypes.get(2819))).toBe("TEAM_TOTAL");
+    expect(mapPpmMarketKind(2820, wagerTypes.get(2820))).toBe("TEAM_TOTAL");
+
+    const lines = extractMarketLinesFromCoefficients(
+      {
+        c: {
+          m: {
+            "10": { o: { "4": [3.48, 1.269542] } },
+            "71": { o: { "-1.5": [1.621118, 2.29] } },
+            "97": { o: { "49.5": [1.884956, 1.884956] } },
+            "101": { o: { "8.5": [1.85, 1.95] }, r: 8.5 },
+            "103": { o: { "-0.5": [1.833333, 1.877193] }, r: -0.5 },
+            "173": { o: { "0.5": [1.699301, 2.07] } },
+            "2204": { o: { "24.5": [1.85, 1.95] } },
+            "2820": { o: { "0.5": [1.75, 2.05] } },
+          },
+        },
+      },
+      wagerTypes,
+    );
+
+    expect(lines).toEqual([
+      {
+        marketId: 71,
+        marketKind: "SPREAD",
+        periodKey: "m",
+        periodKind: "FG",
+        line: -1.5,
+        oddsA: 1.621118,
+        oddsB: 2.29,
+        twoSided: true,
+      },
+      {
+        marketId: 97,
+        marketKind: "TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 49.5,
+        oddsA: 1.884956,
+        oddsB: 1.884956,
+        twoSided: true,
+      },
+      {
+        marketId: 101,
+        marketKind: "TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 8.5,
+        oddsA: 1.85,
+        oddsB: 1.95,
+        twoSided: true,
+      },
+      {
+        marketId: 103,
+        marketKind: "SPREAD",
+        periodKey: "m",
+        periodKind: "FG",
+        line: -0.5,
+        oddsA: 1.833333,
+        oddsB: 1.877193,
+        twoSided: true,
+      },
+      {
+        marketId: 173,
+        marketKind: "TEAM_TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 0.5,
+        oddsA: 1.699301,
+        oddsB: 2.07,
+        twoSided: true,
+      },
+      {
+        marketId: 2204,
+        marketKind: "TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 24.5,
+        oddsA: 1.85,
+        oddsB: 1.95,
+        twoSided: true,
+      },
+      {
+        marketId: 2820,
+        marketKind: "TEAM_TOTAL",
+        periodKey: "m",
+        periodKind: "FG",
+        line: 0.5,
+        oddsA: 1.75,
+        oddsB: 2.05,
+        twoSided: true,
+      },
+    ]);
+  });
+
   test("extractMarketLinesFromCoefficients enforces Phase 3 invariants, per-topic tp resolution, and observability counters", () => {
     const wagerTypes = parsePpmWagerTypeCatalog({
       "5": { n: "Overridden Total", tp: 30 },
@@ -704,23 +837,36 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
       [PPM_MARKET_SHAPE_METRIC_NAMES.tpMissing]: 2,
     });
 
-    // Per-topic prematch vs live resolution (market 240 Total Tie Breaks)
+    // Per-topic prematch vs live resolution:
+    //  - Legacy market 240 (Total Tie Breaks) still logs topic tp divergence in
+    //    PpmTopicWagerTypeStore, and resolvePpmMarketCodec rescues live 240 to TOTAL
+    //    because 240 is hardcoded as figureTotal in Ganchrow's marketsService.
+    //  - Dynamic market 9950 (>287) resolves strictly per topic (TOTAL vs []).
     const store = new PpmTopicWagerTypeStore();
     const divLogs: PpmMarketShapeLogEvent[] = [];
     store.updateTopic(
       "prematch",
       parsePpmWagerTypeCatalog({
         "240": { n: "Total Tie Breaks", tp: 5, mcId: 2 },
+        "9950": { n: "Dynamic Stat Total", tp: 5, mcId: 3 },
       }),
       (e) => divLogs.push(e),
     );
     store.updateTopic(
       "live",
-      parsePpmWagerTypeCatalog({ "240": { n: "Total Tie Breaks" } }),
+      parsePpmWagerTypeCatalog({
+        "240": { n: "Total Tie Breaks" },
+        "9950": { n: "Dynamic Stat Total" },
+      }),
       (e) => divLogs.push(e),
     );
     const sampleDoc = {
-      c: { m: { "240": { o: { "0.5": [2.2, 1.65] }, r: 0.5 } } },
+      c: {
+        m: {
+          "240": { o: { "0.5": [2.2, 1.65] }, r: 0.5 },
+          "9950": { o: { "12.5": [1.85, 1.95] }, r: 12.5 },
+        },
+      },
     };
     const pmLines = extractMarketLinesFromCoefficients(
       sampleDoc,
@@ -732,11 +878,16 @@ describe("R2 content-addressed NDJSON chunk + strong-ETag CAS manifest flush", (
       sampleDoc,
       store.catalogForTopic("live.main.U0VWU1NWUkJSMFU9.eventCoefficients.1"),
     );
-    expect(pmLines).toHaveLength(1);
-    expect(pmLines[0]?.marketKind).toBe("TOTAL");
-    expect(lvLines).toEqual([]);
-    expect(divLogs).toHaveLength(1);
+    expect(pmLines.map((l) => [l.marketId, l.marketKind])).toEqual([
+      [240, "TOTAL"],
+      [9950, "TOTAL"],
+    ]);
+    expect(lvLines.map((l) => [l.marketId, l.marketKind])).toEqual([
+      [240, "TOTAL"],
+    ]);
+    expect(divLogs).toHaveLength(2);
     expect(divLogs[0]?.marketId).toBe(240);
+    expect(divLogs[1]?.marketId).toBe(9950);
   });
 
   test("extractMarketLinesFromCoefficients reproduces offline against event 210767261 (Leeds vs Liverpool) probe fixture", () => {
