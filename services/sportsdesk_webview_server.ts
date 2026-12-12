@@ -102,6 +102,7 @@ import {
 import { buildDeskEnhancedHealth } from "../lib/desk_enhanced_health.ts";
 import { probeR2PipelineKpis } from "../lib/r2_pipeline_kpis.ts";
 import { probeCanonicalManifestKpis } from "../lib/r2_canonical_manifests.ts";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import { ReportingSchedulerService } from "./reporting_scheduler_service.ts";
 import {
   describeSource,
