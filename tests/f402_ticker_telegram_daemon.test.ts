@@ -340,12 +340,14 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("would send (wager 9101)");
-    expect(result.stdout).toContain("<b>Sport</b> Basketball");
-    expect(result.stdout).toContain("<b>Rotation</b> 540");
-    expect(result.stdout).toContain("<b>Market</b> Spread");
-    expect(result.stdout).toContain("<b>Selection</b> Lakers");
-    expect(result.stdout).toContain("<b>Line</b> -5.5");
-    expect(result.stdout).toContain("WATCH1 · #9101");
+    // The renderer folds the grouping fields into one coordinate line and labels
+    // with a colon (base branch, 87a9bdc3); this test still expected the
+    // pre-fold "<b>Sport</b> Basketball" shape.
+    expect(result.stdout).toContain("<b>WATCH1 · #9101</b>");
+    expect(result.stdout).toContain("<b>Type:</b> Parlay");
+    expect(result.stdout).toContain("Basketball · #540 · Home · Game · Spread");
+    expect(result.stdout).toContain("<b>Selection:</b> Lakers");
+    expect(result.stdout).toContain("<b>Line:</b> -5.5");
     expect(result.stdout).not.toContain("<blockquote");
     expect(result.stdout).not.toContain("OTHER9");
     expect(result.stderr).toContain("baseline watched=1 rows=2");
