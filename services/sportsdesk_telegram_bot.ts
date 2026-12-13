@@ -1312,7 +1312,13 @@ export class SportsDeskTelegramService {
       options?.timeoutMs,
     );
     if (!res.ok) {
-      console.error("[Telegram API Error] sendMessage:", res.description);
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "telegram",
+          `sendMessage failed: ${res.description ?? "unknown error"}`,
+        ),
+      );
     }
     await this.record({
       direction: "out",
@@ -1674,7 +1680,9 @@ export class SportsDeskTelegramService {
     chatId?: string,
   ): Promise<boolean> {
     if (!this.reportGenerator) {
-      console.error("[Telegram] no report generator registered");
+      console.error(
+        formatOpsLogLine("ERROR", "telegram", "no report generator registered"),
+      );
       return false;
     }
     const res = await this.sendMessage(
@@ -1720,7 +1728,11 @@ export class SportsDeskTelegramService {
           ? `Apply ${value}s delay to ${customerId}`
           : `Unknown action ${query.data}`;
     console.log(
-      `[Telegram] ${label} requested by ${query.from.username ?? query.from.id}`,
+      formatOpsLogLine(
+        "INFO",
+        "telegram",
+        `${label} requested by ${query.from.username ?? query.from.id}`,
+      ),
     );
     await this.api("answerCallbackQuery", {
       callback_query_id: query.id,

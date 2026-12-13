@@ -246,7 +246,11 @@ export class ReportingSchedulerService {
             } else if (s.reportType === "SHELL_CAPTURE") {
               if (s.shellJob === undefined) {
                 console.warn(
-                  `[Reporting Scheduler] ${s.id}: SHELL_CAPTURE without shellJob is a no-op`,
+                  formatOpsLogLine(
+                    "WARN",
+                    "scheduler",
+                    `${s.id}: SHELL_CAPTURE without shellJob is a no-op`,
+                  ),
                 );
               } else {
                 await shellCaptureRunner(s.shellJob);
@@ -259,7 +263,11 @@ export class ReportingSchedulerService {
         );
       });
     console.log(
-      `[Reporting Scheduler] ${jobs.length} schedule(s) active: ${started.join(", ")}`,
+      formatOpsLogLine(
+        "INFO",
+        "scheduler",
+        `${jobs.length} schedule(s) active: ${started.join(", ")}`,
+      ),
     );
     return () => {
       for (const job of jobs) job.stop();
@@ -635,7 +643,7 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
     }
     const rep = this.generateReport(type);
     console.log(
-      `[Reporting Scheduler] Dispatching ${rep.title} to Telegram...`,
+      formatOpsLogLine("INFO", "scheduler", `dispatching report=${rep.title}`),
     );
     const res = await this.telegramService.sendMessage(
       chatId || "",
@@ -659,10 +667,16 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
     chatId?: string,
   ): Promise<boolean> {
     const result = await bridgeCycleRunner(jobs);
+    const jobSummary = result.jobs
+      .map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`)
+      .join(",");
     if (result.alerts.length === 0) {
       console.log(
-        `[Reporting Scheduler] Bridge digest ${result.updatedAt}: no changes, digest suppressed ` +
-          `(jobs=${result.jobs.map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`).join(",")})`,
+        formatOpsLogLine(
+          "INFO",
+          "scheduler",
+          `bridge-digest suppressed (no changes) jobs=${jobSummary}`,
+        ),
       );
       return true;
     }
@@ -672,8 +686,11 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
       { parse_mode: "HTML" },
     );
     console.log(
-      `[Reporting Scheduler] Bridge digest ${result.updatedAt}: ${result.alerts.length} alert(s), ` +
-        `jobs=${result.jobs.map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`).join(",")} delivery=${res.ok}`,
+      formatOpsLogLine(
+        "INFO",
+        "scheduler",
+        `bridge-digest alerts=${result.alerts.length} jobs=${jobSummary} delivery=${res.ok}`,
+      ),
     );
     return res.ok;
   }
@@ -893,11 +910,23 @@ export async function startBotDaemon(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   const status = await bot.getStatus();
-  console.log(`[Telegram] ${status.mode}: ${status.modeReason}`);
-  if (status.error) console.error(`[Telegram] ${status.error}`);
+  console.log(
+    formatOpsLogLine(
+      "INFO",
+      "telegram",
+      `${status.mode}: ${status.modeReason}`,
+    ),
+  );
+  if (status.error) {
+    console.error(formatOpsLogLine("ERROR", "telegram", status.error));
+  }
   if (status.webhook?.url) {
     console.log(
-      `[Telegram] Webhook set to ${status.webhook.url}; updates arrive at the webview server, not here.`,
+      formatOpsLogLine(
+        "INFO",
+        "telegram",
+        `webhook=${status.webhook.url} (updates arrive at webview server)`,
+      ),
     );
     return;
   }
