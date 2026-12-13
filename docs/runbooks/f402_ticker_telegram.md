@@ -33,6 +33,16 @@ secrets pointed back at it.
 | LaunchAgent installer                                                         | `scripts/install_f402_ticker_telegram_agent.sh` (`bun run telegram:ticker:install`) |
 | Plist template                                                                | `infra/launchd/com.bookdeskops.sportsdesk.f402-ticker-telegram.plist`               |
 
+## State files
+
+The daemon keeps three maps (`open-cards`, `confirmed-cards`, `confirm-intents`) under
+`~/.local/state/sportsdesk/` — `F402_TICKER_STATE_DIR` overrides the directory. They are
+per-user rather than checkout-relative on purpose: reinstalling the agent against another
+tree must not orphan the cards still waiting on a tap (2026-12-13). Writes are
+temp-then-rename, an unparseable file is renamed to `<name>.corrupt-<epoch>` instead of
+being silently emptied, and a pre-2026-12-13 install's `scratch/` files are adopted once,
+on first start, while the new path is still empty.
+
 ## One-time setup
 
 ### 1. Create the bot (@BotFather)

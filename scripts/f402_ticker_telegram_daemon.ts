@@ -58,6 +58,12 @@ import {
   type OpenTickerCard,
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
+import {
+  adoptLegacyStateFile,
+  readTickerStateFile,
+  resolveTickerStatePath,
+  writeTickerStateFile,
+} from "../lib/f402_ticker_state.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
   parseF402TickerRow,
@@ -121,55 +127,66 @@ function parseBareOrigin(raw: string): URL {
   return parsed;
 }
 
+/** Reads one state map, quarantining a corrupt file instead of silently starting empty. */
+async function readStateMap<T>(
+  path: string,
+  parse: (text: string) => T,
+  label: string,
+): Promise<T | null> {
+  const { value, quarantinedPath } = await readTickerStateFile(path, parse);
+  if (quarantinedPath !== null) {
+    console.error(
+      `[f402-ticker-telegram] ${label} state was unparseable; moved to ${quarantinedPath}`,
+    );
+  }
+  return value;
+}
+
 async function readOpenTickerCards(
   path: string,
 ): Promise<Map<string, OpenTickerCard>> {
-  try {
-    return parseOpenTickerCards(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseOpenTickerCards, "open-card")) ?? new Map()
+  );
 }
 
 async function writeOpenTickerCards(
   path: string,
   cards: ReadonlyMap<string, OpenTickerCard>,
 ): Promise<void> {
-  await Bun.write(path, serializeOpenTickerCards(cards));
+  await writeTickerStateFile(path, serializeOpenTickerCards(cards));
 }
 
 async function readConfirmedCards(
   path: string,
 ): Promise<Map<string, ConfirmedTickerCard>> {
-  try {
-    return parseConfirmedTickerCards(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseConfirmedTickerCards, "confirmed-card")) ??
+    new Map()
+  );
 }
 
 async function writeConfirmedCards(
   path: string,
   cards: ReadonlyMap<string, ConfirmedTickerCard>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmedTickerCards(cards));
+  await writeTickerStateFile(path, serializeConfirmedTickerCards(cards));
 }
 
 async function readConfirmIntents(
   path: string,
 ): Promise<Map<string, ConfirmIntent>> {
-  try {
-    return parseConfirmIntents(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseConfirmIntents, "confirm-intent")) ??
+    new Map()
+  );
 }
 
 async function writeConfirmIntents(
   path: string,
   intents: ReadonlyMap<string, ConfirmIntent>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmIntents(intents));
+  await writeTickerStateFile(path, serializeConfirmIntents(intents));
 }
 
 const { values } = (() => {
@@ -457,24 +474,31 @@ async function main(): Promise<number> {
   const boardIndex = new MatchupBoardIndex();
   const intentFailures = new Map<string, number>();
 
-  const openCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
-    "f402-ticker-open-cards.json",
-  );
-  const confirmedCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
+  // Per-user state: a reinstall that points the agent at another checkout must not
+  // orphan the cards waiting on an operator tap (2026-12-13).
+  const openCardsPath = resolveTickerStatePath("f402-ticker-open-cards.json");
+  const confirmedCardsPath = resolveTickerStatePath(
     "f402-ticker-confirmed-cards.json",
   );
-  const confirmIntentsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
+  const confirmIntentsPath = resolveTickerStatePath(
     "f402-ticker-confirm-intents.json",
   );
+  for (const [path, fileName] of [
+    [openCardsPath, "f402-ticker-open-cards.json"],
+    [confirmedCardsPath, "f402-ticker-confirmed-cards.json"],
+    [confirmIntentsPath, "f402-ticker-confirm-intents.json"],
+  ] as const) {
+    if (
+      adoptLegacyStateFile(
+        path,
+        join(import.meta.dir, "..", "scratch", fileName),
+      )
+    ) {
+      console.error(
+        `[f402-ticker-telegram] state: adopted legacy ${fileName} from scratch/`,
+      );
+    }
+  }
   const openCards = new Map<string, OpenTickerCard>();
   const confirmedCards = new Map<string, ConfirmedTickerCard>();
   if (!dryRun) {
