@@ -1964,6 +1964,68 @@ describe("sendTickerTelegramMessage", () => {
       failureClass: "content",
     });
   });
+
+  test("token-shaped text is scrubbed from thrown and described send errors", async () => {
+    const token = "123456789:AAsecretsecretsecretsecret1";
+    const thrown = await sendTickerTelegramMessage("x", {
+      botToken: token,
+      chatId: "123",
+      fetchFn: (async () => {
+        throw new Error(
+          `fetch failed POST https://api.telegram.org/bot${token}/sendMessage`,
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect(thrown.ok).toBe(false);
+    expect(thrown.failureClass).toBe("transport");
+    expect(thrown.error).toContain("<redacted>");
+    expect(thrown.error).not.toContain(token);
+    expect(thrown.error).not.toContain("AAsecretsecretsecretsecret1");
+
+    const described = await sendTickerTelegramMessage("x", {
+      botToken: token,
+      chatId: "123",
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            description: `Bad Request: bot${token} denied`,
+          }),
+          { status: 400 },
+        )) as unknown as typeof fetch,
+    });
+    expect(described.ok).toBe(false);
+    expect(described.error).toContain("<redacted>");
+    expect(described.error).not.toContain(token);
+  });
+
+  test("a returned sender error carrying a token URL is scrubbed in the poll outcome", async () => {
+    const token = "123456789:AAsecretsecretsecretsecret1";
+    const tracker = new WatchedTickerTracker(["WATCH01"]);
+    const okSend = async (): Promise<TelegramSendResult> => ({ ok: true });
+    await pollWatchedTickerOnce({
+      probe: probeReturning([row()]),
+      tracker,
+      send: okSend,
+    });
+    const leakySend = async (): Promise<TelegramSendResult> => ({
+      ok: false,
+      error: `fetch failed https://api.telegram.org/bot${token}/sendMessage`,
+      failureClass: "transport",
+    });
+    const outcome = await pollWatchedTickerOnce({
+      probe: probeReturning([row({ wagerNumber: "9102" })]),
+      tracker,
+      watermark: 9101,
+      send: leakySend,
+    });
+    expect(outcome.status).toBe("send_failed");
+    if (outcome.status !== "send_failed")
+      throw new Error("expected send_failed");
+    expect(outcome.error).toContain("<redacted>");
+    expect(outcome.error).not.toContain(token);
+    expect(outcome.error).not.toContain("AAsecretsecretsecretsecret1");
+  });
 });
 
 describe("SessionBackoffProbe", () => {

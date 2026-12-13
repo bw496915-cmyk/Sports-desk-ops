@@ -2312,7 +2312,11 @@ export async function sendTickerTelegramMessage(
       } catch {
         // ignore: unreadable error body keeps the HTTP-status description above
       }
-      return { ok: false, error: description, failureClass: "content" };
+      return {
+        ok: false,
+        error: scrubSenderError(description),
+        failureClass: "content",
+      };
     }
     const body = (await res.json()) as {
       ok?: boolean;
@@ -2322,7 +2326,7 @@ export async function sendTickerTelegramMessage(
     if (!body.ok) {
       return {
         ok: false,
-        error: body.description ?? "telegram_send_failed",
+        error: scrubSenderError(body.description ?? "telegram_send_failed"),
         failureClass: "content",
       };
     }
@@ -2335,7 +2339,11 @@ export async function sendTickerTelegramMessage(
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      // Scrubbed: a fetch error may embed the token-bearing request URL, and
+      // this string reaches daemon logs (see TelegramSendResult contract).
+      error: scrubSenderError(
+        error instanceof Error ? error.message : String(error),
+      ),
       failureClass: "transport",
     };
   }
@@ -2893,6 +2901,7 @@ export interface PollWatchedTickerOptions {
  */
 function scrubSenderError(message: string): string {
   return message
+    .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}/g, "<redacted>")
     .replace(/\bbot\d+:[A-Za-z0-9_-]+/g, "bot<redacted>")
     .replace(/\bBearer\s+\S+/gi, "Bearer <redacted>")
     .replace(
@@ -2997,7 +3006,9 @@ export async function pollWatchedTickerOnce(
       }
       firstFailure ??= {
         wagerNumber: row.wagerNumber,
-        error: result.error ?? "telegram_send_failed",
+        // Returned errors bypass the throw-scrub above; scrub here too so no
+        // sender (injected or future) can put a token-bearing URL in logs.
+        error: scrubSenderError(result.error ?? "telegram_send_failed"),
       };
       // Transport-class failures doom every remaining send identically; stop here.
       // Content-class failures (e.g. a Telegram 400 on one card) skip only this row.
