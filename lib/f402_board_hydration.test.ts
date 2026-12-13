@@ -13,6 +13,7 @@ import {
   extractBoardEntriesFromManagerPending,
   hydrateBoardFromR2Snapshot,
   hydrateMatchupBoardIndex,
+  sigV4R2Fetch,
 } from "./f402_board_hydration.ts";
 
 const FIXED_NOW_MS = Date.parse("2026-12-13T21:10:00.000Z");
@@ -398,5 +399,301 @@ describe("f402_board_hydration", () => {
 
     // Existing board remains intact after all failed hydrations
     expect(existingBoard.lookupByRotation(101)).toBe("Team A / Team B");
+  });
+
+  test("sigV4R2Fetch signs PUT bodies, session tokens, RFC 3986 keys, and rejects invalid clocks", async () => {
+    const cfg = new SealedR2Config({
+      accountId: "acct_test_123",
+      bucket: "sportsdesk-ops-reports",
+      accessKeyId: "AKIA_TEST_KEY",
+      secretAccessKey: "secret_signing_key",
+      sessionToken: "temp_sts_token_abc",
+    });
+
+    await expect(
+      sigV4R2Fetch(cfg, "GET", "chunks/ok.bin", { nowMs: () => 0 }),
+    ).rejects.toThrow("Invalid WallClock.nowMs()");
+    await expect(
+      sigV4R2Fetch(cfg, "GET", "chunks/ok.bin", { nowMs: () => Number.NaN }),
+    ).rejects.toThrow("Invalid WallClock.nowMs()");
+
+    const payload = new TextEncoder().encode("hello-r2");
+    const expectedHash = sha256Hex(payload);
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedToken = "";
+    let capturedPayloadHash = "";
+    let capturedMethod = "";
+
+    const resp = await sigV4R2Fetch(
+      cfg,
+      "PUT",
+      "chunks/team a!b(c).bin",
+      FIXED_WALL_CLOCK,
+      {
+        body: payload,
+        extraHeaders: { "x-custom-meta": "42" },
+        fetchImpl: async (input, init) => {
+          capturedUrl = String(input);
+          capturedMethod = init?.method ?? "";
+          const h = new Headers(init?.headers);
+          capturedAuth = h.get("authorization") ?? "";
+          capturedToken = h.get("x-amz-security-token") ?? "";
+          capturedPayloadHash = h.get("x-amz-content-sha256") ?? "";
+          expect(h.get("x-custom-meta")).toBe("42");
+          return new Response("ok", { status: 200 });
+        },
+      },
+    );
+
+    expect(resp.status).toBe(200);
+    expect(capturedMethod).toBe("PUT");
+    expect(capturedUrl).toBe(
+      "https://acct_test_123.r2.cloudflarestorage.com/sportsdesk-ops-reports/chunks/team%20a%21b%28c%29.bin",
+    );
+    expect(capturedToken).toBe("temp_sts_token_abc");
+    expect(capturedPayloadHash).toBe(expectedHash);
+    expect(capturedAuth).toContain(
+      "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token;x-custom-meta",
+    );
+  });
+
+  test("rejects invalid manifest fields, chunk shapes, and HTTP errors fail-closed", async () => {
+    const cfg = makeConfig();
+    const board = new MatchupBoardIndex();
+
+    const makeManifestResp = (overrides: Record<string, unknown>) =>
+      new Response(
+        JSON.stringify({
+          schema_version: 1,
+          generation_u32: 4,
+          r2PublishedAtEpochMs: FIXED_NOW_MS - 1_000,
+          dataWindowMaxEpochMs: FIXED_NOW_MS - 1_000,
+          poison_bit: 0,
+          circuit_state: "CLOSED",
+          chunkKey: `chunks/${"a".repeat(64)}.bin`,
+          chunkSha256: "a".repeat(64),
+          entryCount: 0,
+          ...overrides,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    for (const [label, overrides, expectedError] of [
+      ["schema_version", { schema_version: 2 }, "schema_version=2"],
+      ["generation_u32", { generation_u32: 0 }, "generation_u32"],
+      ["circuit_state", { circuit_state: "OPEN" }, "circuit_state=OPEN"],
+      ["chunkKey prefix", { chunkKey: "other/abc.bin" }, "chunks/"],
+      ["chunkSha256 hex", { chunkSha256: "not-hex" }, "chunkSha256"],
+      ["entryCount cap", { entryCount: 9999 }, "exceeds maxEntries"],
+    ] as const) {
+      await expect(
+        hydrateBoardFromR2Snapshot(
+          cfg,
+          board,
+          FIXED_WALL_CLOCK,
+          FIXED_MONO_CLOCK,
+          {
+            maxEntries: 50,
+            fetchImpl: async () => makeManifestResp(overrides),
+          },
+        ),
+      ).rejects.toThrow(expectedError);
+      expect(label.length).toBeGreaterThan(0);
+    }
+
+    // HTML content-type trap on manifest response
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async () =>
+            new Response("{}", {
+              status: 200,
+              headers: { "content-type": "text/html; charset=utf-8" },
+            }),
+        },
+      ),
+    ).rejects.toThrow("HTML Content-Type");
+
+    // Non-2xx manifest response & empty/malformed JSON
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async () => new Response("nope", { status: 503 }),
+        },
+      ),
+    ).rejects.toThrow("HTTP 503");
+
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async () =>
+            new Response(new Uint8Array(0), { status: 200 }),
+        },
+      ),
+    ).rejects.toThrow("empty payload");
+
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async () => new Response("{bad", { status: 200 }),
+        },
+      ),
+    ).rejects.toThrow("malformed JSON");
+
+    // Chunk array payload, entryCount mismatch, and invalid entry fields
+    const badEntryChunk = new TextEncoder().encode(
+      JSON.stringify([{ awayTeam: "Rams", homeTeam: "" }]),
+    );
+    const badEntrySha = sha256Hex(badEntryChunk);
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async (input) => {
+            if (String(input).endsWith("/manifests/board-matchups/latest")) {
+              return makeManifestResp({
+                chunkKey: `chunks/${badEntrySha}.bin`,
+                chunkSha256: badEntrySha,
+                entryCount: 1,
+              });
+            }
+            return new Response(badEntryChunk, { status: 200 });
+          },
+        },
+      ),
+    ).rejects.toThrow("non-empty awayTeam and homeTeam");
+
+    const mismatchChunk = new TextEncoder().encode(
+      JSON.stringify([
+        { awayTeam: "Bears", homeTeam: "Packers", awayRot: 301 },
+      ]),
+    );
+    const mismatchSha = sha256Hex(mismatchChunk);
+    await expect(
+      hydrateBoardFromR2Snapshot(
+        cfg,
+        board,
+        FIXED_WALL_CLOCK,
+        FIXED_MONO_CLOCK,
+        {
+          fetchImpl: async (input) => {
+            if (String(input).endsWith("/manifests/board-matchups/latest")) {
+              return makeManifestResp({
+                chunkKey: `chunks/${mismatchSha}.bin`,
+                chunkSha256: mismatchSha,
+                entryCount: 2,
+              });
+            }
+            return new Response(mismatchChunk, { status: 200 });
+          },
+        },
+      ),
+    ).rejects.toThrow("entry count");
+  });
+
+  test("extractBoardEntriesFromManagerPending handles aliases, caps, and HTTP 304 + overlay commits", async () => {
+    const entries = extractBoardEntriesFromManagerPending(
+      ENDPOINT_CONTRACTS.F402_MANAGER_PENDING,
+      [
+        {
+          wagerType: "S",
+          sport: "BASKETBALL",
+          subSport: "NBA",
+          team1: "Boston Celtics",
+          team2: "New York Knicks",
+          awayRot: "5501",
+        },
+        {
+          wagerType: "S",
+          matchup: "Colorado Avalanche / Dallas Stars",
+          selection: "NHL - 51 Game Total",
+        },
+        // Non-delimited Game strings ignored safely without failing batch
+        {
+          wagerType: "S",
+          game: "SingleTeamWithoutSlash",
+        },
+      ],
+    );
+    expect(entries).toEqual([
+      {
+        awayTeam: "Boston Celtics",
+        homeTeam: "New York Knicks",
+        awayRot: 501,
+        subSport: "NBA",
+      },
+      {
+        awayTeam: "Colorado Avalanche",
+        homeTeam: "Dallas Stars",
+        awayRot: 51,
+        subSport: "NHL",
+      },
+    ]);
+
+    expect(() =>
+      extractBoardEntriesFromManagerPending(
+        ENDPOINT_CONTRACTS.F402_MANAGER_PENDING,
+        [{}, {}],
+        1,
+      ),
+    ).toThrow("exceeds maxRows");
+
+    // HTTP 304 with live pending overlay still registers the new overlay
+    const cfg = makeConfig();
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 101,
+      awayTeam: "Buffalo Bills",
+      homeTeam: "Miami Dolphins",
+    });
+
+    const combined = await hydrateMatchupBoardIndex(
+      cfg,
+      board,
+      FIXED_WALL_CLOCK,
+      FIXED_MONO_CLOCK,
+      {
+        prevETag: '"gen-14"',
+        pendingContract: ENDPOINT_CONTRACTS.F402_MANAGER_PENDING,
+        pendingRows: [
+          {
+            WagerType: "S",
+            Team1Name: "Boston Celtics",
+            Team2Name: "New York Knicks",
+            Team1RotNum: 5501,
+          },
+        ],
+        fetchImpl: async () =>
+          new Response(null, { status: 304, headers: { etag: '"gen-14"' } }),
+      },
+    );
+    expect(combined.unchanged).toBe(true);
+    expect(combined.pendingOverlayCount).toBe(1);
+    expect(combined.boardIndex.lookupByRotation(501)).toBe(
+      "Boston Celtics / New York Knicks",
+    );
+    expect(combined.boardIndex.lookupByRotation(101)).toBe(
+      "Buffalo Bills / Miami Dolphins",
+    );
   });
 });
