@@ -1210,9 +1210,300 @@ export function parlayComboLadder(
   };
 }
 
+/** Trimmed, whitespace-collapsed, upper-case key for a team name. */
+export function normalizeTeamLookupKey(raw: string): string {
+  return raw.trim().replace(/\s+/gu, " ").toUpperCase();
+}
+
+/**
+ * Team name headed by a compact single summary line, e.g. `Los Angeles RamsML +200`
+ * or `Mavericks O 107.5 -115`. Trailing odds, moneyline marker, spread, and a
+ * standalone total side are stripped in that order; `null` when nothing remains.
+ */
+export function extractTeamFromCompactSingle(
+  summaryLine: string,
+): string | null {
+  let out = summaryLine.trim();
+  if (out === "") return null;
+  out = out.replace(/\s+([+-]\d+|EV|EVEN)$/iu, "").trim();
+  out = out.replace(/(?:\s+|(?=[A-Z]{2}$))ML$/iu, "").trim();
+  out = out.replace(/\s+[+-]?\d+(?:\.\d+|½|¼|¾)?$/u, "").trim();
+  out = out.replace(/\s+[OU]$/iu, "").trim();
+  return out === "" ? null : out;
+}
+
+export interface F402SelectionField {
+  readonly subSport: string;
+  readonly rotNum: number;
+  readonly periodAndMarket: string;
+}
+
+/** Expanded graded-wager selection field, e.g. `NBA - 540 Game Spread`. */
+export function parseF402SelectionField(
+  raw: string,
+): F402SelectionField | null {
+  const match = /^([A-Za-z0-9_]+)\s+-\s+(\d+)\s+(.+)$/u.exec(raw.trim());
+  if (match === null) return null;
+  const subSport = match[1];
+  const rotText = match[2];
+  const periodAndMarket = match[3];
+  if (
+    subSport === undefined ||
+    rotText === undefined ||
+    periodAndMarket === undefined
+  ) {
+    return null;
+  }
+  const rotNum = Number(rotText);
+  if (!Number.isSafeInteger(rotNum)) return null;
+  const tail = periodAndMarket.trim();
+  if (tail === "") return null;
+  return { subSport: subSport.toUpperCase(), rotNum, periodAndMarket: tail };
+}
+
+export interface GsliveSlashPayload {
+  readonly betGroupId: string;
+  readonly sport: string;
+  readonly away: string;
+  readonly home: string;
+  readonly awayTeam: string;
+  readonly homeTeam: string;
+  readonly event: string;
+  readonly period: string;
+  readonly market: string;
+  readonly selection: string;
+  readonly selectionWithOdds: string;
+  readonly odds: string | null;
+}
+
+/**
+ * Slash-grammar payload, e.g.
+ * `NBA - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140`.
+ */
+export function parseGsliveSlashPayload(
+  betGroupId: string,
+  slashLine: string,
+): GsliveSlashPayload | null {
+  const parts = slashLine.split(" / ");
+  if (parts.length < 4) return null;
+  const head = parts[0];
+  const period = parts[1];
+  const market = parts[2];
+  if (head === undefined || period === undefined || market === undefined) {
+    return null;
+  }
+  const sep = head.indexOf(" - ");
+  if (sep < 0) return null;
+  const sport = head.slice(0, sep).trim();
+  const matchup = head.slice(sep + 3).trim();
+  if (sport === "" || matchup === "") return null;
+  const sides = matchup.split(/\s+vs\s+/iu);
+  if (sides.length !== 2) return null;
+  const away = sides[0]?.trim() ?? "";
+  const home = sides[1]?.trim() ?? "";
+  if (away === "" || home === "") return null;
+  const periodText = period.trim();
+  const marketText = market.trim();
+  if (periodText === "" || marketText === "") return null;
+  const selectionWithOdds = parts.slice(3).join(" / ").trim();
+  if (selectionWithOdds === "") return null;
+  const oddsMatch = /\s+([+-]\d+|EV|EVEN)$/iu.exec(selectionWithOdds);
+  const odds = oddsMatch?.[1] ?? null;
+  const selection =
+    oddsMatch === null
+      ? selectionWithOdds
+      : selectionWithOdds.slice(0, oddsMatch.index).trim();
+  if (selection === "") return null;
+  return {
+    betGroupId,
+    sport,
+    away,
+    home,
+    awayTeam: away,
+    homeTeam: home,
+    event: `${away} vs ${home}`,
+    period: periodText,
+    market: marketText,
+    selection,
+    selectionWithOdds,
+    odds,
+  };
+}
+
+export interface BoardMatchupEntry {
+  awayRot?: number | string;
+  homeRot?: number | string;
+  awayTeam: string;
+  homeTeam: string;
+  subSport?: string;
+}
+
+function splitMatchupPair(
+  label: string,
+): { readonly awayTeam: string; readonly homeTeam: string } | null {
+  const text = label.trim();
+  if (text === "") return null;
+  const vsParts = text.split(/\s+vs\s+/iu);
+  const parts =
+    vsParts.length === 2
+      ? vsParts
+      : text.includes(" @ ")
+        ? text.split(/\s@\s/u)
+        : text.split(" / ");
+  if (parts.length !== 2) return null;
+  const awayTeam = parts[0]?.trim() ?? "";
+  const homeTeam = parts[1]?.trim() ?? "";
+  if (awayTeam === "" || homeTeam === "") return null;
+  return { awayTeam, homeTeam };
+}
+
+/**
+ * Process-lifetime map from rotation numbers and team names to matchup labels
+ * (`Away vs Home`), learned from rows that name both sides. It only supplies
+ * the Event field compact singles lack; it never persists across restarts.
+ */
+export class MatchupBoardIndex {
+  private readonly byRotation = new Map<number, string>();
+  private readonly byTeam = new Map<string, string>();
+
+  /** Canonical parent rotation (100–999) for a board-series number, else `null`. */
+  canonicalRot(raw: unknown): number | null {
+    let n: number | null = null;
+    if (typeof raw === "number") {
+      n = raw;
+    } else if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (!/^[+-]?\d+$/u.test(trimmed)) return null;
+      n = Number(trimmed);
+    } else {
+      return null;
+    }
+    if (!Number.isSafeInteger(n)) return null;
+    const norm = normalizeRotationNumber(n);
+    if (norm.rotationKind === "CUSTOM_PROPOSITION") return null;
+    if (norm.parentRotation < 100 || norm.parentRotation > 999) return null;
+    return norm.parentRotation;
+  }
+
+  upsert(entry: BoardMatchupEntry): string | null {
+    const awayTeam = entry.awayTeam.trim();
+    const homeTeam = entry.homeTeam.trim();
+    if (awayTeam === "" || homeTeam === "") return null;
+    const label = `${awayTeam} vs ${homeTeam}`;
+    this.byTeam.set(normalizeTeamLookupKey(awayTeam), label);
+    this.byTeam.set(normalizeTeamLookupKey(homeTeam), label);
+    const awayCanon = this.canonicalRot(entry.awayRot);
+    const homeCanon =
+      this.canonicalRot(entry.homeRot) ??
+      (awayCanon !== null && awayCanon % 2 === 1 && awayCanon + 1 <= 999
+        ? awayCanon + 1
+        : null);
+    if (awayCanon !== null) this.byRotation.set(awayCanon, label);
+    if (homeCanon !== null) this.byRotation.set(homeCanon, label);
+    return label;
+  }
+
+  learnFromExpandedF402(
+    gameField: string,
+    selectionField?: string,
+  ): string | null {
+    const parts = gameField.split(" / ");
+    if (parts.length !== 2) return null;
+    const awayTeam = parts[0]?.trim() ?? "";
+    const homeTeam = parts[1]?.trim() ?? "";
+    if (awayTeam === "" || homeTeam === "") return null;
+    const parsed =
+      selectionField === undefined
+        ? null
+        : parseF402SelectionField(selectionField);
+    return this.upsert({
+      awayTeam,
+      homeTeam,
+      ...(parsed === null
+        ? {}
+        : { awayRot: parsed.rotNum, subSport: parsed.subSport }),
+    });
+  }
+
+  learnFromGsliveRow(
+    parsed: Pick<GsliveSlashPayload, "awayTeam" | "homeTeam">,
+  ): string | null {
+    return this.upsert({
+      awayTeam: parsed.awayTeam,
+      homeTeam: parsed.homeTeam,
+    });
+  }
+
+  lookupByRotation(raw: unknown): string | undefined {
+    const canon = this.canonicalRot(raw);
+    if (canon === null) return undefined;
+    const direct = this.byRotation.get(canon);
+    if (direct !== undefined) return direct;
+    const sibling = canon % 2 === 1 ? canon + 1 : canon - 1;
+    if (sibling < 100 || sibling > 999) return undefined;
+    return this.byRotation.get(sibling);
+  }
+
+  lookupByTeam(team: string): string | undefined {
+    const key = normalizeTeamLookupKey(team);
+    if (key === "") return undefined;
+    return this.byTeam.get(key);
+  }
+
+  resolveForLeg(leg: LiveWagerLeg): string | undefined {
+    const rotation = rotationNumber(leg);
+    if (rotation !== null) {
+      const byRotation = this.lookupByRotation(rotation);
+      if (byRotation !== undefined) return byRotation;
+    }
+    const pick = leg.pick.trim();
+    if (pick !== "") {
+      const selection = splitPickSelection(pick).selection.trim();
+      const candidate = selection.split("/")[0]?.trim() ?? "";
+      if (candidate !== "") {
+        const byTeam = this.lookupByTeam(candidate);
+        if (byTeam !== undefined) return byTeam;
+      }
+      const extracted = extractTeamFromCompactSingle(pick);
+      if (extracted !== null) return this.lookupByTeam(extracted);
+    }
+    return undefined;
+  }
+
+  learnFromRows(rows: readonly F402TickerRow[]): void {
+    for (const row of rows) {
+      const decoded = decodePickText(row.shortDesc);
+      const peeled = peelPointMoves(decoded);
+      const { legs } = parseShortDesc(peeled.text);
+      for (const leg of legs) {
+        let pair: {
+          readonly awayTeam: string;
+          readonly homeTeam: string;
+        } | null = null;
+        const game = leg.game.trim();
+        if (game !== "" && isMatchup(game)) {
+          pair = splitMatchupPair(game);
+        }
+        if (pair === null) {
+          const event = compactRead(leg).event;
+          if (event !== null) pair = splitMatchupPair(event);
+        }
+        if (pair === null) continue;
+        const rotation = rotationNumber(leg);
+        this.upsert({
+          awayTeam: pair.awayTeam,
+          homeTeam: pair.homeTeam,
+          ...(rotation === null ? {} : { awayRot: rotation }),
+        });
+      }
+    }
+  }
+}
+
 function ticketCardLines(
   row: F402TickerRow,
   confirmation?: TickerConfirmation,
+  boardIndex?: MatchupBoardIndex,
 ): readonly string[] {
   const decoded = decodePickText(row.shortDesc);
   const peeled = peelPointMoves(decoded);
@@ -1227,7 +1518,26 @@ function ticketCardLines(
         if (index > 0) lines.push("");
         lines.push(`<b>${index + 1}</b>`);
       }
-      for (const field of tickerLegFields(leg, typeLabel)) {
+      const fields: TickerLegField[] = [...tickerLegFields(leg, typeLabel)];
+      if (
+        boardIndex !== undefined &&
+        !fields.some((field) => field.label === "Event")
+      ) {
+        const resolved = boardIndex.resolveForLeg(leg);
+        if (resolved !== undefined) {
+          let insertAt = 0;
+          while (insertAt < fields.length) {
+            const label = fields[insertAt]?.label;
+            if (label === "Sport" || label === "Sub sport") {
+              insertAt += 1;
+            } else {
+              break;
+            }
+          }
+          fields.splice(insertAt, 0, { label: "Event", value: resolved });
+        }
+      }
+      for (const field of fields) {
         lines.push(fieldLine(field.label, field.value));
       }
       const placed = movesOnLeg(peeled.text, leg.raw, cursor, peeled.moves);
@@ -1314,9 +1624,10 @@ function ticketCardLines(
 export function tickerWidgetRows(
   row: F402TickerRow,
   confirmation?: TickerConfirmation,
+  boardIndex?: MatchupBoardIndex,
 ): readonly string[] {
   const rows: string[] = [];
-  for (const line of ticketCardLines(row, confirmation)) {
+  for (const line of ticketCardLines(row, confirmation, boardIndex)) {
     if (line === "") {
       rows.push("");
       continue;
@@ -1352,6 +1663,7 @@ export function tickerWidgetRows(
 function telegramCardLines(
   row: F402TickerRow,
   confirmation?: TickerConfirmation,
+  boardIndex?: MatchupBoardIndex,
 ): readonly string[] {
   const dropped = new Set([
     "Identity key",
@@ -1370,7 +1682,7 @@ function telegramCardLines(
   let vipLine: string | null = null;
   let confirmationLine: string | null = null;
   const identityPrefix = `${Bun.escapeHTML(row.login)} · #${Bun.escapeHTML(row.wagerNumber)}`;
-  for (const line of ticketCardLines(row, confirmation)) {
+  for (const line of ticketCardLines(row, confirmation, boardIndex)) {
     if (
       line === "<b>Confirmed REBET</b>" ||
       line === "<b>Confirmed PASSED</b>"
@@ -1440,8 +1752,11 @@ function telegramCardLines(
 export function formatTickerRowHtml(
   row: F402TickerRow,
   confirmation?: TickerConfirmation,
+  boardIndex?: MatchupBoardIndex,
 ): string {
-  return clipTickerHtml(telegramCardLines(row, confirmation).join("\n"));
+  return clipTickerHtml(
+    telegramCardLines(row, confirmation, boardIndex).join("\n"),
+  );
 }
 
 /**
@@ -1454,10 +1769,15 @@ export function formatParlayTicketCard(
   options?: {
     readonly confirmation?: TickerConfirmation;
     readonly env?: Record<string, string | undefined>;
+    readonly boardIndex?: MatchupBoardIndex;
   },
 ): string {
   const env = options?.env ?? Bun.env;
-  const lines = ticketCardLines(row, options?.confirmation).map((line) => {
+  const lines = ticketCardLines(
+    row,
+    options?.confirmation,
+    options?.boardIndex,
+  ).map((line) => {
     const match = /^<b>Channel<\/b> (.+)$/u.exec(line);
     if (match === null) return line;
     const label = match[1] ?? "";
@@ -2130,6 +2450,7 @@ export async function applyTickerConfirmations(options: {
   readonly botToken: string;
   readonly chatId: string;
   readonly cards: Map<string, OpenTickerCard>;
+  readonly boardIndex?: MatchupBoardIndex;
   readonly offset?: number | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly apiBaseUrl?: string | undefined;
@@ -2199,7 +2520,11 @@ export async function applyTickerConfirmations(options: {
       {
         chat_id: chatId,
         message_id: messageId,
-        text: formatTickerRowHtml(card.row, parsed.confirmation),
+        text: formatTickerRowHtml(
+          card.row,
+          parsed.confirmation,
+          options.boardIndex,
+        ),
         parse_mode: "HTML",
         disable_web_page_preview: true,
         reply_markup: { inline_keyboard: [] },
@@ -2250,6 +2575,7 @@ export async function applyTickerConfirmIntents(options: {
   readonly cards: Map<string, OpenTickerCard>;
   readonly confirmed: Map<string, ConfirmedTickerCard>;
   readonly intents: Map<string, ConfirmIntent>;
+  readonly boardIndex?: MatchupBoardIndex;
   readonly fetchFn?: typeof fetch;
   readonly apiBaseUrl?: string;
   readonly now?: () => Date;
@@ -2286,7 +2612,11 @@ export async function applyTickerConfirmIntents(options: {
       {
         chat_id: chatId,
         message_id: card.messageId,
-        text: formatTickerRowHtml(card.row, intent.decision),
+        text: formatTickerRowHtml(
+          card.row,
+          intent.decision,
+          options.boardIndex,
+        ),
         parse_mode: "HTML",
         disable_web_page_preview: true,
         reply_markup: { inline_keyboard: [] },
@@ -2433,6 +2763,7 @@ export interface PollWatchedTickerOptions {
   /** One `getBetTicker` request by wager-number cursor (the drain's probe). */
   readonly probe: (wagerNumber: string) => Promise<F402Probe>;
   readonly tracker: WatchedTickerTracker;
+  readonly boardIndex?: MatchupBoardIndex;
   /** Resume cursor; `0` on a cold start. */
   readonly watermark?: number;
   /** Sends one formatted card; injected in tests, Telegram in production. */
@@ -2509,6 +2840,7 @@ export async function pollWatchedTickerOnce(
     return { status: "noop", rows: 0, watermark: drain.watermark };
   }
 
+  options.boardIndex?.learnFromRows(drain.rows);
   const wasBaseline = !options.tracker.baselineEstablished;
   const fresh = options.tracker.newWatchedRows(drain.rows);
   if (wasBaseline && fresh.length === 0) {

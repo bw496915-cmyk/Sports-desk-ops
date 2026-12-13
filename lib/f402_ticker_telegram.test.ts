@@ -42,6 +42,12 @@ import {
   sendTickerTelegramMessage,
   sessionRefreshBackoffMs,
   watchedRowKey,
+  MatchupBoardIndex,
+  extractTeamFromCompactSingle,
+  normalizeTeamLookupKey,
+  parseF402SelectionField,
+  parseGsliveSlashPayload,
+  type BoardMatchupEntry,
   type ConfirmedTickerCard,
   type TelegramSendResult,
 } from "./f402_ticker_telegram.ts";
@@ -2378,5 +2384,286 @@ describe("discoverTelegramChats", () => {
     });
     // Only id + type survive: sender/message fields are deliberately dropped.
     expect(chats).toEqual([{ chatId: "555", chatType: "private" }]);
+  });
+});
+
+describe("extractTeamFromCompactSingle", () => {
+  test.each([
+    ["Los Angeles RamsML +200", "Los Angeles Rams"],
+    ["New York Jets +3 -105", "New York Jets"],
+    ["New York Giants +9½ -105", "New York Giants"],
+    ["Mavericks O 107.5 -115", "Mavericks"],
+    ["Bruins ML", "Bruins"],
+    ["", null],
+  ] as const)("%j -> %j", (input, expected) => {
+    expect(extractTeamFromCompactSingle(input)).toBe(expected);
+  });
+
+  test("normalizeTeamLookupKey trims, collapses whitespace, and upper-cases", () => {
+    expect(normalizeTeamLookupKey("  los   angeles\trams ")).toBe(
+      "LOS ANGELES RAMS",
+    );
+    expect(normalizeTeamLookupKey("")).toBe("");
+  });
+});
+
+describe("parseF402SelectionField", () => {
+  test("parses sub-sport, rotation, and period/market", () => {
+    expect(
+      parseF402SelectionField("NFL                  - 123 Game Spread"),
+    ).toEqual({
+      subSport: "NFL",
+      rotNum: 123,
+      periodAndMarket: "Game Spread",
+    });
+  });
+
+  test("garbage returns null", () => {
+    expect(parseF402SelectionField("garbage")).toBeNull();
+    expect(parseF402SelectionField("")).toBeNull();
+    expect(parseF402SelectionField("NFL Game Spread")).toBeNull();
+  });
+});
+
+describe("parseGsliveSlashPayload", () => {
+  test("G17102639 hockey example parses to the exact object", () => {
+    expect(
+      parseGsliveSlashPayload(
+        "G17102639",
+        "Hockey - Anaheim Ducks vs Toronto Maple Leafs / Match (Including OT) / Total Goals / Ryan Poehling Over 1.5 +5500",
+      ),
+    ).toEqual({
+      betGroupId: "G17102639",
+      sport: "Hockey",
+      away: "Anaheim Ducks",
+      home: "Toronto Maple Leafs",
+      awayTeam: "Anaheim Ducks",
+      homeTeam: "Toronto Maple Leafs",
+      event: "Anaheim Ducks vs Toronto Maple Leafs",
+      period: "Match (Including OT)",
+      market: "Total Goals",
+      selection: "Ryan Poehling Over 1.5",
+      selectionWithOdds: "Ryan Poehling Over 1.5 +5500",
+      odds: "+5500",
+    });
+  });
+
+  test("G17086758 football example: market, selection, and odds", () => {
+    // Teams are fixture filler here; only market/selection/odds are pinned.
+    const parsed = parseGsliveSlashPayload(
+      "G17086758",
+      "Football - Away Team vs Home Team / Game / total player touchdowns / Ja'tavion Sanders Over 0.5 +1100",
+    );
+    if (parsed === null) throw new Error("expected a parsed gslive payload");
+    expect(parsed.betGroupId).toBe("G17086758");
+    expect(parsed.sport).toBe("Football");
+    expect(parsed.market).toBe("total player touchdowns");
+    expect(parsed.selection).toBe("Ja'tavion Sanders Over 0.5");
+    expect(parsed.selectionWithOdds).toBe("Ja'tavion Sanders Over 0.5 +1100");
+    expect(parsed.odds).toBe("+1100");
+  });
+
+  test("malformed payloads return null", () => {
+    expect(parseGsliveSlashPayload("G1", "only / three / parts")).toBeNull();
+    expect(parseGsliveSlashPayload("G1", "")).toBeNull();
+    expect(
+      parseGsliveSlashPayload(
+        "G1",
+        "Hockey - Anaheim Ducks Toronto Maple Leafs / Game / Total Goals / Pick +100",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("MatchupBoardIndex", () => {
+  test("upsert + lookupByRotation hits away and derived sibling/home rotations", () => {
+    const board = new MatchupBoardIndex();
+    const entry: BoardMatchupEntry = {
+      awayRot: 123,
+      awayTeam: "New York Giants",
+      homeTeam: "Seattle Seahawks",
+    };
+    expect(board.upsert(entry)).toBe("New York Giants vs Seattle Seahawks");
+    expect(board.lookupByRotation(123)).toBe(
+      "New York Giants vs Seattle Seahawks",
+    );
+    expect(board.lookupByRotation(124)).toBe(
+      "New York Giants vs Seattle Seahawks",
+    );
+    expect(board.lookupByTeam("Seattle Seahawks")).toBe(
+      "New York Giants vs Seattle Seahawks",
+    );
+  });
+
+  test("canonicalization: alt/1H rotations hit the pair, custom props miss", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 123,
+      awayTeam: "New York Giants",
+      homeTeam: "Seattle Seahawks",
+    });
+    expect(board.lookupByRotation(5124)).toBe(
+      "New York Giants vs Seattle Seahawks",
+    );
+    expect(board.lookupByRotation(1123)).toBe(
+      "New York Giants vs Seattle Seahawks",
+    );
+    expect(board.lookupByRotation(12)).toBeUndefined();
+  });
+
+  test("learnFromExpandedF402 teaches team and rotation lookups", () => {
+    const board = new MatchupBoardIndex();
+    expect(
+      board.learnFromExpandedF402(
+        "Los Angeles Rams / San Francisco 49ers",
+        "NFL - 125 Game Spread",
+      ),
+    ).toBe("Los Angeles Rams vs San Francisco 49ers");
+    expect(board.lookupByTeam("los angeles rams")).toBe(
+      "Los Angeles Rams vs San Francisco 49ers",
+    );
+    expect(board.lookupByRotation(125)).toBe(
+      "Los Angeles Rams vs San Francisco 49ers",
+    );
+    const team = extractTeamFromCompactSingle("Los Angeles RamsML +200");
+    expect(team).toBe("Los Angeles Rams");
+    if (team === null) throw new Error("expected a team");
+    expect(board.lookupByTeam(team)).toBe(
+      "Los Angeles Rams vs San Francisco 49ers",
+    );
+  });
+
+  test("learnFromRows learns from a slash row and a compact total row", () => {
+    // Verified by running: the bare slash form parses via parseShortDesc and
+    // teaches by team (it carries no rotation); the compact total row carries
+    // #523, so lookupByRotation(523) comes from that row.
+    const slash = row({
+      wagerType: "P",
+      shortDesc:
+        "Football - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140",
+    });
+    const compact = row({
+      wagerNumber: "9102",
+      wagerType: "L",
+      shortDesc: "L.Basketball #523 Mavericks/Lakers O 107.5 -115 - For Game",
+    });
+    const board = new MatchupBoardIndex();
+    board.learnFromRows([slash, compact]);
+    expect(board.lookupByRotation(523)).toBe("Mavericks vs Lakers");
+    expect(board.lookupByRotation(524)).toBe("Mavericks vs Lakers");
+    expect(board.lookupByTeam("Los Angeles Rams")).toBe(
+      "Los Angeles Rams vs Los Angeles Chargers",
+    );
+    expect(board.lookupByTeam("Mavericks")).toBe("Mavericks vs Lakers");
+  });
+});
+
+describe("formatTickerRowHtml board Event injection", () => {
+  const compactSingle = () =>
+    row({
+      wagerType: "S",
+      shortDesc: "S.Basketball #524 Mavericks -5.5 -110 - For Game",
+    });
+
+  test("with a seeded board, Event sits after Sport and before Rotation", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 524,
+      awayTeam: "Mavericks",
+      homeTeam: "Lakers",
+    });
+    const html = formatTickerRowHtml(compactSingle(), undefined, board);
+    expect(html).toContain("<b>Event</b> Mavericks vs Lakers");
+    const sportAt = html.indexOf("<b>Sport</b> Basketball");
+    const eventAt = html.indexOf("<b>Event</b> Mavericks vs Lakers");
+    const rotationAt = html.indexOf("<b>Rotation</b> 524");
+    expect(sportAt).toBeGreaterThan(-1);
+    expect(eventAt).toBeGreaterThan(sportAt);
+    expect(rotationAt).toBeGreaterThan(eventAt);
+  });
+
+  test("without a board there is no Event line (unchanged card)", () => {
+    expect(formatTickerRowHtml(compactSingle())).not.toContain("<b>Event</b>");
+    expect(
+      formatTickerRowHtml(compactSingle(), undefined, new MatchupBoardIndex()),
+    ).not.toContain("<b>Event</b>");
+  });
+
+  test("a slash row that already has Event gets no duplicate Event label", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 524,
+      awayTeam: "Mavericks",
+      homeTeam: "Lakers",
+    });
+    const slash = row({
+      wagerType: "P",
+      shortDesc:
+        "Football - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140",
+    });
+    const html = formatTickerRowHtml(slash, undefined, board);
+    expect(html.match(/<b>Event<\/b>/gu)).toHaveLength(1);
+    expect(html).toContain(
+      "<b>Event</b> Los Angeles Rams vs Los Angeles Chargers",
+    );
+  });
+
+  test("confirmed render contains both Event and Confirmed REBET", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 524,
+      awayTeam: "Mavericks",
+      homeTeam: "Lakers",
+    });
+    const html = formatTickerRowHtml(compactSingle(), "rebet", board);
+    expect(html).toContain("<b>Event</b> Mavericks vs Lakers");
+    expect(html).toContain("<b>Confirmed REBET</b>");
+  });
+});
+
+describe("pollWatchedTickerOnce board learning", () => {
+  test("boardIndex passed via options is populated after one poll", async () => {
+    const board = new MatchupBoardIndex();
+    const tracker = new WatchedTickerTracker(["WATCH01"]);
+    const sentTexts: string[] = [];
+    const send = async (r: F402TickerRow): Promise<TelegramSendResult> => {
+      sentTexts.push(formatTickerRowHtml(r, undefined, board));
+      return { ok: true };
+    };
+    await pollWatchedTickerOnce({
+      probe: probeReturning([row()]),
+      tracker,
+      boardIndex: board,
+      send,
+    });
+    const slash = row({
+      wagerNumber: "9200",
+      wagerType: "P",
+      shortDesc:
+        "Football - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140",
+    });
+    const compact = row({
+      wagerNumber: "9201",
+      wagerType: "L",
+      shortDesc: "L.Basketball #523 Mavericks/Lakers O 107.5 -115 - For Game",
+    });
+    const outcome = await pollWatchedTickerOnce({
+      probe: probeReturning([slash, compact]),
+      tracker,
+      boardIndex: board,
+      watermark: 9101,
+      send,
+    });
+    expect(outcome.status).toBe("sent");
+    expect(board.lookupByRotation(523)).toBe("Mavericks vs Lakers");
+    expect(board.lookupByTeam("Los Angeles Rams")).toBe(
+      "Los Angeles Rams vs Los Angeles Chargers",
+    );
+    // The compact single's card, formatted with the learned board, shows Event.
+    expect(
+      sentTexts.some((text) =>
+        text.includes("<b>Event</b> Mavericks vs Lakers"),
+      ),
+    ).toBe(true);
   });
 });

@@ -33,6 +33,7 @@ import {
   TELEGRAM_TICKER_INTERVAL_MS_ENV,
   TELEGRAM_TICKER_MIN_INTERVAL_MS,
   TELEGRAM_TICKER_WATCH_LOGINS_ENV,
+  MatchupBoardIndex,
   RepeatedLogCoalescer,
   SessionBackoffProbe,
   WatchedTickerTracker,
@@ -452,6 +453,7 @@ async function main(): Promise<number> {
     // A dry run previews the cards it would send, baseline included (as Bridge 3a does).
     publishBaseline: dryRun || values["publish-baseline"],
   });
+  const boardIndex = new MatchupBoardIndex();
 
   const openCardsPath = join(
     import.meta.dir,
@@ -488,7 +490,7 @@ async function main(): Promise<number> {
   let updateOffset: number | undefined;
 
   const send = async (row: F402TickerRow): Promise<TelegramSendResult> => {
-    const html = formatTickerRowHtml(row);
+    const html = formatTickerRowHtml(row, undefined, boardIndex);
     if (dryRun) {
       console.log(`--- would send (wager ${row.wagerNumber}) ---\n${html}`);
       return { ok: true };
@@ -552,6 +554,7 @@ async function main(): Promise<number> {
           tracker,
           watermark,
           send,
+          boardIndex,
         });
       } catch (error) {
         // A fault escaping the outcome union (transport creation, an
@@ -625,6 +628,7 @@ async function main(): Promise<number> {
             botToken,
             chatId,
             cards: openCards,
+            boardIndex,
             ...(updateOffset === undefined ? {} : { offset: updateOffset }),
             onConfirmed: async ({ wagerNumber, messageId, decision, row }) => {
               confirmedCards.set(wagerNumber, {
@@ -679,6 +683,7 @@ async function main(): Promise<number> {
               cards: openCards,
               confirmed: confirmedCards,
               intents,
+              boardIndex,
             });
             // Close the write-back race: a desk intent POSTed between the
             // read above and this write would otherwise be overwritten.
