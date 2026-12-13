@@ -126,6 +126,11 @@ export async function buildEnhancedDashboard(
   mkdirSync(outdir, { recursive: true });
 
   const start = performance.now();
+  // Deliberately no `conditions: ["bun"]`: it would also change resolution for
+  // every third-party package in this browser bundle, and a library's "bun"
+  // condition may reach for `node:` APIs. Workspace packages carry a "browser"
+  // condition pointing at their source instead, so this bundle does not depend on
+  // any built `dist/`.
   const result = await runBunBuild({
     entrypoints: [DASHBOARD_HTML_ENTRY],
     outdir,

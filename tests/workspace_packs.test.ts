@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { hasGlobMeta } from "../lib/pm_policy.ts";
@@ -13,6 +13,19 @@ import {
 import { buildWorkspaceRunPlan } from "../scripts/dx_workspaces.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
+
+beforeAll(() => {
+  // These checks read each package's export map and expect the built `dist` to be
+  // there. A fresh worktree has none — `bun install` never runs the build here (the
+  // machine's bunfig sets `ignoreScripts`, and the package only declares `prepack`) —
+  // so say which command fixes it instead of failing one export at a time.
+  const built = path.join(ROOT, "packages", "contracts", "dist", "index.js");
+  if (!existsSync(built)) {
+    throw new Error(
+      `${built} is missing: run \`bun run --filter '@sportsdesk-ops/contracts' build\` before this suite`,
+    );
+  }
+});
 
 function exportTargets(value: unknown, out: string[] = []): string[] {
   if (typeof value === "string") {
