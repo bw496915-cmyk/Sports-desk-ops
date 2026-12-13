@@ -947,7 +947,12 @@ function atPriceAmount(
 }
 
 function fieldLine(label: TickerFieldLabel, value: string): string {
-  return `<b>${label}</b> ${Bun.escapeHTML(value)}`;
+  return `<b>${label}:</b> ${Bun.escapeHTML(value)}`;
+}
+
+/** Colons live inside the bold label (`<b>Sport:</b>`); parsers strip it via this one helper. */
+function fieldLabelText(raw: string): string {
+  return raw.replace(/:$/u, "");
 }
 
 /**
@@ -1437,6 +1442,12 @@ function splitMatchupPair(
 /** Intake bound for board team names: real team names are far shorter; longer wire text is garbage. */
 export const MAX_BOARD_TEAM_CHARS = 64;
 
+/** Distinct team keys across scoped+unscoped buckets; legit boards need a few hundred. */
+export const MAX_BOARD_TEAM_KEYS = 8192;
+
+/** Rows longer than this teach nothing: legit legs are far shorter; parsing them is wasted work. */
+export const MAX_BOARD_LEARN_DESC_CHARS = 4096;
+
 /**
  * Rotation keys are packed integers internally: `(scopeId << 10) | parentRotation`.
  * Parent rotations are 100–999 (<1024), scope ids are interned from taxonomy
@@ -1454,19 +1465,35 @@ export class MatchupBoardIndex {
   private readonly scopeIds = new Map<string, number>();
   private nextScopeId = 1;
 
-  private scopeId(scopeKey: string): number {
+  /** Interns a scope for writing; `null` when the registry is full (never aliases unscoped 0). */
+  private scopeIdForStore(scopeKey: string): number | null {
     if (scopeKey === "") return 0;
     const existing = this.scopeIds.get(scopeKey);
     if (existing !== undefined) return existing;
-    if (this.nextScopeId > MAX_BOARD_SCOPES) return 0;
+    if (this.nextScopeId > MAX_BOARD_SCOPES) return null;
     const id = this.nextScopeId;
     this.nextScopeId += 1;
     this.scopeIds.set(scopeKey, id);
     return id;
   }
 
-  private packRotation(scopeKey: string, canon: number): number {
-    return (this.scopeId(scopeKey) << BOARD_ROT_BITS) | canon;
+  /** Resolves an interned scope for reading; never interns on lookup. */
+  private scopeIdForLookup(scopeKey: string): number | undefined {
+    if (scopeKey === "") return 0;
+    return this.scopeIds.get(scopeKey);
+  }
+
+  private packRotationForStore(scopeKey: string, canon: number): number | null {
+    const id = this.scopeIdForStore(scopeKey);
+    return id === null ? null : (id << BOARD_ROT_BITS) | canon;
+  }
+
+  private packRotationForLookup(
+    scopeKey: string,
+    canon: number,
+  ): number | undefined {
+    const id = this.scopeIdForLookup(scopeKey);
+    return id === undefined ? undefined : (id << BOARD_ROT_BITS) | canon;
   }
 
   /** Canonical parent rotation (100–999) for a board-series number, else `null`. */
@@ -1531,7 +1558,10 @@ export class MatchupBoardIndex {
     const rotKeys: number[] = [];
     for (const canon of [awayCanon, homeCanon]) {
       if (canon === null) continue;
-      for (const scope of scopes) rotKeys.push(this.packRotation(scope, canon));
+      for (const scope of scopes) {
+        const packed = this.packRotationForStore(scope, canon);
+        if (packed !== null) rotKeys.push(packed);
+      }
     }
     for (const key of rotKeys) this.byRotation.set(key, label);
     return label;
@@ -1587,14 +1617,18 @@ export class MatchupBoardIndex {
       // the unscoped bucket would resurrect cross-sport collisions.
       for (const scope of scopes) {
         for (const rot of rotations) {
-          const hit = this.byRotation.get(this.packRotation(scope, rot));
+          const packed = this.packRotationForLookup(scope, rot);
+          if (packed === undefined) continue;
+          const hit = this.byRotation.get(packed);
           if (hit !== undefined) return hit;
         }
       }
       return undefined;
     }
     for (const rot of rotations) {
-      const hit = this.byRotation.get(this.packRotation("", rot));
+      const packed = this.packRotationForLookup("", rot);
+      if (packed === undefined) continue;
+      const hit = this.byRotation.get(packed);
       if (hit !== undefined) return hit;
     }
     // Sport-less lookup: any scoped bucket for this rotation (first learned wins).
@@ -1645,17 +1679,19 @@ export class MatchupBoardIndex {
       const selection = splitPickSelection(pick).selection.trim();
       const candidate = selection.split("/")[0]?.trim() ?? "";
       if (candidate !== "") {
-        const byTeam = this.lookupByTeam(candidate);
+        const byTeam = this.lookupByTeam(candidate, sport);
         if (byTeam !== undefined) return byTeam;
       }
       const extracted = extractTeamFromCompactSingle(pick);
-      if (extracted !== null) return this.lookupByTeam(extracted);
+      if (extracted !== null) return this.lookupByTeam(extracted, sport);
     }
     return undefined;
   }
 
   learnFromRows(rows: readonly F402TickerRow[]): void {
     for (const row of rows) {
+      // Parse-cost bound: oversized wire text teaches nothing, skip before decoding.
+      if (row.shortDesc.length > MAX_BOARD_LEARN_DESC_CHARS) continue;
       const decoded = decodePickText(row.shortDesc);
       const peeled = peelPointMoves(decoded);
       const { legs } = parseShortDesc(peeled.text);
@@ -1790,7 +1826,7 @@ function ticketCardLines(
     lines.push(fieldLine("At price", usd(priced)));
   }
   lines.push(
-    `<b>Risk</b> ${usd(row.amountWagered)} · <b>To win</b> ${usd(row.toWinAmount)}`,
+    `<b>Risk:</b> ${usd(row.amountWagered)} · <b>To win:</b> ${usd(row.toWinAmount)}`,
   );
   const identity = [
     row.login,
@@ -1831,7 +1867,8 @@ export function tickerWidgetRows(
       parts
         .map((part) => {
           const value = (part[2] ?? "").replace(/\s*·\s*$/u, "").trim();
-          return `${part[1] ?? ""} · ${value}`;
+          const label = fieldLabelText(part[1] ?? "");
+          return `${label} · ${value}`;
         })
         .join(" · "),
     );
@@ -1859,7 +1896,7 @@ const TELEGRAM_CARD_GROUPING_SET: ReadonlySet<string> = new Set(
 );
 
 const TELEGRAM_CARD_FIELD = /^<b>([^<]+)<\/b> (.*)$/u;
-const TELEGRAM_CARD_TYPE_FIELD = /^<b>Type<\/b> /u;
+const TELEGRAM_CARD_TYPE_FIELD = /^<b>Type:<\/b> /u;
 const TELEGRAM_CARD_LEG_MARKER = /^<b>Leg \d+<\/b>$/u;
 
 function telegramLegBlock(
@@ -1870,7 +1907,8 @@ function telegramLegBlock(
   const rest: string[] = [];
   for (const line of lines) {
     const field = TELEGRAM_CARD_FIELD.exec(line);
-    const label = field?.[1];
+    const label =
+      field?.[1] === undefined ? undefined : fieldLabelText(field[1]);
     if (
       field !== null &&
       label !== undefined &&
@@ -1985,7 +2023,7 @@ function telegramCardLines(
     }
     const field = /^<b>([^<]+)<\/b> (.*)$/u.exec(line);
     if (field !== null) {
-      const label = field[1] ?? "";
+      const label = fieldLabelText(field[1] ?? "");
       const value = field[2] ?? "";
       if (dropped.has(label)) continue;
       if (label === "Risk") {
@@ -2066,7 +2104,7 @@ export function formatParlayTicketCard(
     options?.confirmation,
     options?.boardIndex,
   ).map((line) => {
-    const match = /^<b>Channel<\/b> (.+)$/u.exec(line);
+    const match = /^<b>Channel:<\/b> (.+)$/u.exec(line);
     if (match === null) return line;
     const label = match[1] ?? "";
     return fieldLine("Channel", paintChannel(label, env));
@@ -2859,11 +2897,51 @@ export async function applyTickerConfirmations(options: {
 }
 
 /**
+ * Consecutive edit failures after which a desk intent is dropped instead of
+ * retried every poll forever (e.g. its Telegram message was deleted).
+ */
+export const MAX_INTENT_EDIT_FAILURES = 3;
+
+/**
+ * Write-back merge for one intent drain: `fresh` (re-read from disk) minus
+ * wagers removed by this drain — except a wager whose fresh intent carries a
+ * NEWER `requestedAt` than the snapshot (a desk re-post after the drop),
+ * which survives. Failed intents still in `current` but missing from `fresh`
+ * are restored. Pure; the daemon owns all file I/O around it.
+ */
+export function mergeConfirmIntents(
+  snapshot: ReadonlyMap<string, ConfirmIntent>,
+  fresh: ReadonlyMap<string, ConfirmIntent>,
+  current: ReadonlyMap<string, ConfirmIntent>,
+): Map<string, ConfirmIntent> {
+  const removed = new Set(
+    [...snapshot.keys()].filter((wagerNumber) => !current.has(wagerNumber)),
+  );
+  const merged = new Map<string, ConfirmIntent>();
+  for (const [wagerNumber, intent] of fresh) {
+    if (
+      removed.has(wagerNumber) &&
+      snapshot.get(wagerNumber)?.requestedAt === intent.requestedAt
+    ) {
+      continue;
+    }
+    merged.set(wagerNumber, intent);
+  }
+  for (const [wagerNumber, intent] of current) {
+    if (!merged.has(wagerNumber)) merged.set(wagerNumber, intent);
+  }
+  return merged;
+}
+
+/**
  * Drains web-desk confirm intents identically to a Telegram tap: edits the card,
  * drops the buttons, and records the confirmed ledger with `source: "desk"`.
  * First confirmation wins: an intent for an already-confirmed wager, or for a
  * card that is no longer open, is dropped. A failed edit keeps its intent for
- * the next loop. Invalid credentials/base return zeros without mutating.
+ * the next loop until `MAX_INTENT_EDIT_FAILURES` consecutive failures, then it
+ * is dropped. Callers that drain repeatedly should pass a persistent
+ * `intentFailures` map; without one each call starts a fresh counter.
+ * Invalid credentials/base return zeros without mutating.
  */
 export async function applyTickerConfirmIntents(options: {
   readonly botToken: string;
@@ -2871,6 +2949,7 @@ export async function applyTickerConfirmIntents(options: {
   readonly cards: Map<string, OpenTickerCard>;
   readonly confirmed: Map<string, ConfirmedTickerCard>;
   readonly intents: Map<string, ConfirmIntent>;
+  readonly intentFailures?: Map<string, number>;
   readonly boardIndex?: MatchupBoardIndex;
   readonly fetchFn?: typeof fetch;
   readonly apiBaseUrl?: string;
@@ -2885,18 +2964,21 @@ export async function applyTickerConfirmIntents(options: {
   if (base === null) return { applied: 0, dropped: 0, failed: 0 };
   const fetcher = options.fetchFn ?? fetch;
   const now = options.now ?? ((): Date => new Date());
+  const failures = options.intentFailures ?? new Map<string, number>();
   let applied = 0;
   let dropped = 0;
   let failed = 0;
   for (const [wagerNumber, intent] of [...options.intents.entries()]) {
     if (options.confirmed.has(wagerNumber)) {
       options.intents.delete(wagerNumber);
+      failures.delete(wagerNumber);
       dropped += 1;
       continue;
     }
     const card = options.cards.get(wagerNumber);
     if (card === undefined) {
       options.intents.delete(wagerNumber);
+      failures.delete(wagerNumber);
       dropped += 1;
       continue;
     }
@@ -2919,9 +3001,27 @@ export async function applyTickerConfirmIntents(options: {
       },
     );
     if (!edited.ok) {
-      failed += 1;
+      // Retryable failures (rate limit / transport) never count toward the
+      // drop cap: only content failures (e.g. message deleted) can drop.
+      if (
+        edited.failureClass === "rate_limited" ||
+        edited.failureClass === "transport"
+      ) {
+        failed += 1;
+        continue;
+      }
+      const attempts = (failures.get(wagerNumber) ?? 0) + 1;
+      if (attempts >= MAX_INTENT_EDIT_FAILURES) {
+        options.intents.delete(wagerNumber);
+        failures.delete(wagerNumber);
+        dropped += 1;
+      } else {
+        failures.set(wagerNumber, attempts);
+        failed += 1;
+      }
       continue;
     }
+    failures.delete(wagerNumber);
     options.cards.delete(wagerNumber);
     options.confirmed.set(wagerNumber, {
       messageId: card.messageId,
@@ -2942,7 +3042,11 @@ async function postTelegram(
   botToken: string,
   method: string,
   body: Record<string, unknown>,
-): Promise<{ readonly ok: boolean; readonly result?: unknown }> {
+): Promise<{
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly failureClass?: "rate_limited" | "transport" | "content";
+}> {
   try {
     const res = await fetcher(`${base}/bot${botToken}/${method}`, {
       method: "POST",
@@ -2951,10 +3055,15 @@ async function postTelegram(
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
     const payload: unknown = await res.json().catch(() => null);
-    if (!isRecord(payload) || payload.ok !== true) return { ok: false };
+    if (!isRecord(payload) || payload.ok !== true) {
+      return {
+        ok: false,
+        failureClass: res.status === 429 ? "rate_limited" : "content",
+      };
+    }
     return { ok: true, result: payload.result };
   } catch {
-    return { ok: false };
+    return { ok: false, failureClass: "transport" };
   }
 }
 

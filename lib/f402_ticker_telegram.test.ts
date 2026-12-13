@@ -1,5 +1,7 @@
 import { color } from "bun";
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 import {
   parseF402TickerRow,
@@ -16,6 +18,7 @@ import {
   discoverTelegramChats,
   applyTickerConfirmations,
   applyTickerConfirmIntents,
+  mergeConfirmIntents,
   colorNumber,
   colorRgb,
   colorRgba,
@@ -46,6 +49,8 @@ import {
   boardSportKey,
   boardScopeKey,
   MAX_BOARD_TEAM_CHARS,
+  MAX_BOARD_TEAM_KEYS,
+  MAX_BOARD_LEARN_DESC_CHARS,
   extractTeamFromCompactSingle,
   normalizeTeamLookupKey,
   parseF402SelectionField,
@@ -54,6 +59,7 @@ import {
   type ConfirmedTickerCard,
   type TelegramSendResult,
 } from "./f402_ticker_telegram.ts";
+import { TELEGRAM_CARD_SEPARATOR } from "./f402_ticker_telegram.ts";
 
 function row(overrides: Partial<F402TickerRow> = {}): F402TickerRow {
   return {
@@ -179,26 +185,28 @@ describe("formatTickerRowHtml", () => {
     const html = formatTickerRowHtml(row());
     expect(
       html.startsWith(
-        "<b>WATCH01 · #9101</b>\n\n<b>Type</b> Parlay\n<b>Leg 1</b>\n<b>Sport</b> Basketball",
+        `<b>WATCH01 · #9101</b>\n\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1</b>`,
       ),
     ).toBe(true);
     expect(html).not.toContain("<blockquote");
     expect(html).not.toContain("rebet or pass");
-    expect(html).toContain("<b>Rotation</b> 540");
-    expect(html).toContain("<b>Market</b> Spread");
-    expect(html).toContain("<b>Selection</b> Lakers");
-    expect(html).toContain("<b>Line</b> -5.5");
+    expect(html).toContain("Basketball · #540 · Home · Game · Spread");
+    expect(html).toContain("Hockey · #12 · Game · Moneyline");
+    expect(html).toContain("<b>Selection:</b> Lakers");
+    expect(html).toContain("<b>Line:</b> -5.5");
     expect(html).toContain("<b>Leg 1</b>");
     expect(html).toContain("<b>Leg 2</b>");
-    expect(html).toContain("<b>Sport</b> Hockey");
-    expect(html.indexOf("<b>Selection</b> Lakers")).toBeLessThan(
-      html.indexOf("<b>Risk</b>"),
+    expect(html.indexOf("<b>Selection:</b> Lakers")).toBeLessThan(
+      html.indexOf("<b>Risk:</b>"),
     );
     expect(html.indexOf("WATCH01")).toBeLessThan(html.indexOf("Lakers"));
     expect(html).toContain("2026-12-09 14:32:11");
-    expect(html).toContain("<b>Risk</b> $3,500 · <b>To win</b> $2,188");
-    // Regression guard: a Spread single shows both Type and Market; Market
-    // is not suppressed when Type already names it.
+    expect(html).toContain("<b>Risk:</b> $3,500 · <b>To win:</b> $2,188");
+    // Colon-inside-bold guard: field labels carry the colon inside <b>.
+    expect(html).toContain("<b>Selection:</b>");
+    expect(html).toContain("<b>Risk:</b>");
+    // Regression guard: a Spread single shows both Type and its coordinate
+    // Market; Market is not suppressed when Type already names it.
     const single = formatTickerRowHtml(
       row({
         wagerType: "S",
@@ -206,13 +214,13 @@ describe("formatTickerRowHtml", () => {
           "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
       }),
     );
-    expect(single).toContain("<b>Type</b> Spread");
-    expect(single).toContain("<b>Market</b> Spread");
-    expect(single.indexOf("<b>Period</b> 1H")).toBeLessThan(
-      single.indexOf("<b>Market</b> Spread"),
+    expect(single).toContain("<b>Type:</b> Spread");
+    expect(single).toContain("Football · #1101 · 101 · Away · 1H · Spread");
+    expect(single.indexOf("1H · Spread")).toBeLessThan(
+      single.indexOf("<b>Selection:</b> Chiefs"),
     );
-    expect(single.indexOf("<b>Market</b> Spread")).toBeLessThan(
-      single.indexOf("<b>Selection</b> Chiefs"),
+    expect(single.indexOf("Football · #1101")).toBeLessThan(
+      single.indexOf("<b>Selection:</b> Chiefs"),
     );
   });
 
@@ -232,16 +240,18 @@ describe("formatTickerRowHtml", () => {
     if (parsed === null) throw new Error("expected a ticker row");
     const html = formatTickerRowHtml(parsed);
     expect(html).not.toContain("<blockquote");
-    expect(html).toContain("<b>Sport</b> Football");
     expect(html).toContain(
-      "<b>Event</b> Los Angeles Rams vs Los Angeles Chargers",
+      "G319747616Football · Los Angeles Rams vs Los Angeles Chargers · Game · Winner (2 way)",
     );
-    expect(html).toContain("<b>Market</b> Winner (2 way)");
-    expect(html).toContain("<b>Selection</b> Los Angeles Rams");
-    expect(html).toContain("<b>Price</b> -140");
-    expect(html).toContain("<b>Selection</b> New England Patriots");
-    expect(html).toContain("<b>Price</b> -252");
-    expect(html).not.toContain("<b>Rotation</b>");
+    expect(html).toContain(
+      "Football · Miami Dolphins vs New England Patriots · Game · Winner (2 way)",
+    );
+    expect(html).not.toContain("<b>Event</b>");
+    expect(html).toContain("<b>Selection:</b> Los Angeles Rams");
+    expect(html).toContain("<b>Price:</b> -140");
+    expect(html).toContain("<b>Selection:</b> New England Patriots");
+    expect(html).toContain("<b>Price:</b> -252");
+    expect(html).not.toContain("<b>Rotation:</b>");
     expect(html.indexOf("WATCH01")).toBeLessThan(
       html.indexOf("Los Angeles Rams"),
     );
@@ -256,13 +266,13 @@ describe("formatTickerRowHtml", () => {
     );
     expect(
       html.startsWith(
-        "<b>WATCH01 · #9101</b>\n\n<b>Type</b> Parlay\n<b>Leg 1</b>\n<b>Sport</b>",
+        `<b>WATCH01 · #9101</b>\n\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1</b>`,
       ),
     ).toBe(true);
     expect(html).not.toContain("<blockquote");
     expect(html).toContain("<b>Leg 1</b>");
     expect(html).toContain("<b>Leg 2</b>");
-    expect(html).toContain("<b>Risk</b> —");
+    expect(html).toContain("<b>Risk:</b> —");
   });
 
   test.each([
@@ -270,17 +280,15 @@ describe("formatTickerRowHtml", () => {
       name: "live 9000-series moneyline keeps the price and has no board parent",
       wagerType: "M",
       shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
-      atPrice: "<b>At price</b> $7,350",
+      atPrice: "<b>At price:</b> $7,350",
       card: [
-        "<b>Type</b> Moneyline",
-        "<b>Rotation</b> 9038",
-        "<b>Kind</b> Live",
-        "<b>Period</b> Game",
-        "<b>Market</b> Moneyline",
-        "<b>Selection</b> Sabres (Live)",
-        "<b>Price</b> +210",
-        "<b>Decimal</b> 3.1",
-        "<b>Implied</b> 32.3%",
+        "<b>Type:</b> Moneyline",
+        TELEGRAM_CARD_SEPARATOR,
+        "#9038 · Live · Game · Moneyline",
+        "<b>Selection:</b> Sabres (Live)",
+        "<b>Price:</b> +210",
+        "<b>Decimal:</b> 3.1",
+        "<b>Implied:</b> 32.3%",
       ],
     },
     {
@@ -288,145 +296,118 @@ describe("formatTickerRowHtml", () => {
       wagerType: "L",
       shortDesc:
         "L.Football #1101151 Rhamondre Stevenson/Rushing Yards O 56&#189; -125 - buying &#189; For Game",
-      atPrice: "<b>At price</b> $2,800",
+      atPrice: "<b>At price:</b> $2,800",
       card: [
-        "<b>Type</b> Total",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 1101151",
-        "<b>Kind</b> Prop",
-        "<b>Period</b> Game",
-        "<b>Market</b> Total",
-        "<b>Selection</b> Rhamondre Stevenson",
-        "<b>Stat</b> Rushing Yards",
-        "<b>Line</b> O 56.5",
-        "<b>Price</b> -125",
-        "<b>Decimal</b> 1.8",
-        "<b>Implied</b> 55.6%",
-        "<b>Buy</b> .5",
+        "<b>Type:</b> Total",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #1101151 · Prop · Game · Total",
+        "<b>Selection:</b> Rhamondre Stevenson",
+        "<b>Stat:</b> Rushing Yards",
+        "<b>Line:</b> O 56.5",
+        "<b>Price:</b> -125",
+        "<b>Decimal:</b> 1.8",
+        "<b>Implied:</b> 55.6%",
+        "<b>Buy:</b> .5",
       ],
     },
     {
       name: "1H rotation, Asian quarter, and the board line before the buy",
       wagerType: "S",
       shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
-      atPrice: "<b>At price</b> $3,181.82",
+      atPrice: "<b>At price:</b> $3,181.82",
       card: [
-        "<b>Type</b> Spread",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 1101",
-        "<b>Board</b> 101",
-        "<b>Side</b> Away",
-        "<b>Period</b> 1H",
-        "<b>Market</b> Spread",
-        "<b>Selection</b> Chiefs",
-        "<b>Line</b> -2.25",
-        "<b>Asian</b> -2,-2.5",
-        "<b>Price</b> -110",
-        "<b>Decimal</b> 1.909",
-        "<b>Implied</b> 52.4%",
-        "<b>Buy</b> .5",
-        "<b>Board line</b> -2.75",
+        "<b>Type:</b> Spread",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #1101 · 101 · Away · 1H · Spread",
+        "<b>Selection:</b> Chiefs",
+        "<b>Line:</b> -2.25",
+        "<b>Asian:</b> -2,-2.5",
+        "<b>Price:</b> -110",
+        "<b>Decimal:</b> 1.909",
+        "<b>Implied:</b> 52.4%",
+        "<b>Buy:</b> .5",
+        "<b>Board line:</b> -2.75",
       ],
     },
     {
       name: "alt series keeps the quarter split and the home board number",
       wagerType: "S",
       shortDesc: "S.Football #5102 Eagles +2.75 -115 - For Game",
-      atPrice: "<b>At price</b> $3,043.48",
+      atPrice: "<b>At price:</b> $3,043.48",
       card: [
-        "<b>Type</b> Spread",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 5102",
-        "<b>Kind</b> Alt",
-        "<b>Board</b> 102",
-        "<b>Side</b> Home",
-        "<b>Period</b> Game",
-        "<b>Market</b> Spread",
-        "<b>Selection</b> Eagles",
-        "<b>Line</b> +2.75",
-        "<b>Asian</b> +2.5,+3",
-        "<b>Price</b> -115",
-        "<b>Decimal</b> 1.87",
-        "<b>Implied</b> 53.5%",
+        "<b>Type:</b> Spread",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #5102 · Alt · 102 · Home · Game · Spread",
+        "<b>Selection:</b> Eagles",
+        "<b>Line:</b> +2.75",
+        "<b>Asian:</b> +2.5,+3",
+        "<b>Price:</b> -115",
+        "<b>Decimal:</b> 1.87",
+        "<b>Implied:</b> 53.5%",
       ],
     },
     {
       name: "a written comma split stays the pair the book sent",
       wagerType: "L",
       shortDesc: "L.Soccer #22 Fulham/Brentford O 2½,3 -130 - For Game",
-      atPrice: "<b>At price</b> $2,692.31",
+      atPrice: "<b>At price:</b> $2,692.31",
       card: [
-        "<b>Type</b> Total",
-        "<b>Sport</b> Soccer",
-        "<b>Event</b> Fulham vs Brentford",
-        "<b>Rotation</b> 22",
-        "<b>Period</b> Game",
-        "<b>Market</b> Total",
-        "<b>Line</b> O 2.5,3",
-        "<b>Price</b> -130",
-        "<b>Decimal</b> 1.769",
-        "<b>Implied</b> 56.5%",
+        "<b>Type:</b> Total",
+        TELEGRAM_CARD_SEPARATOR,
+        "Soccer · Fulham vs Brentford · #22 · Game · Total",
+        "<b>Line:</b> O 2.5,3",
+        "<b>Price:</b> -130",
+        "<b>Decimal:</b> 1.769",
+        "<b>Implied:</b> 56.5%",
       ],
     },
     {
       name: "pick'em is PK and an even main-board rotation is home",
       wagerType: "S",
       shortDesc: "S.Football #540 Eagles PK -105 - For Game",
-      atPrice: "<b>At price</b> $3,333.33",
+      atPrice: "<b>At price:</b> $3,333.33",
       card: [
-        "<b>Type</b> Spread",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 540",
-        "<b>Side</b> Home",
-        "<b>Period</b> Game",
-        "<b>Market</b> Spread",
-        "<b>Selection</b> Eagles",
-        "<b>Line</b> PK",
-        "<b>Price</b> -105",
-        "<b>Decimal</b> 1.952",
-        "<b>Implied</b> 51.2%",
+        "<b>Type:</b> Spread",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #540 · Home · Game · Spread",
+        "<b>Selection:</b> Eagles",
+        "<b>Line:</b> PK",
+        "<b>Price:</b> -105",
+        "<b>Decimal:</b> 1.952",
+        "<b>Implied:</b> 51.2%",
       ],
     },
     {
       name: "2H number whose text already says 2H shows the board, and a sell",
       wagerType: "S",
       shortDesc: "S.Football #2102 Chiefs -3 -110 - selling .5 For 2nd Half",
-      atPrice: "<b>At price</b> $3,181.82",
+      atPrice: "<b>At price:</b> $3,181.82",
       card: [
-        "<b>Type</b> Spread",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 2102",
-        "<b>Board</b> 102",
-        "<b>Side</b> Home",
-        "<b>Period</b> 2H",
-        "<b>Market</b> Spread",
-        "<b>Selection</b> Chiefs",
-        "<b>Line</b> -3",
-        "<b>Price</b> -110",
-        "<b>Decimal</b> 1.909",
-        "<b>Implied</b> 52.4%",
-        "<b>Sell</b> .5",
+        "<b>Type:</b> Spread",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #2102 · 102 · Home · 2H · Spread",
+        "<b>Selection:</b> Chiefs",
+        "<b>Line:</b> -3",
+        "<b>Price:</b> -110",
+        "<b>Decimal:</b> 1.909",
+        "<b>Implied:</b> 52.4%",
+        "<b>Sell:</b> .5",
       ],
     },
     {
       name: "2H number on a Game period surfaces Kind 2H",
       wagerType: "S",
       shortDesc: "S.Football #2102 Chiefs -3 -110 - For Game",
-      atPrice: "<b>At price</b> $3,181.82",
+      atPrice: "<b>At price:</b> $3,181.82",
       card: [
-        "<b>Type</b> Spread",
-        "<b>Sport</b> Football",
-        "<b>Rotation</b> 2102",
-        "<b>Kind</b> 2H",
-        "<b>Board</b> 102",
-        "<b>Side</b> Home",
-        "<b>Period</b> Game",
-        "<b>Market</b> Spread",
-        "<b>Selection</b> Chiefs",
-        "<b>Line</b> -3",
-        "<b>Price</b> -110",
-        "<b>Decimal</b> 1.909",
-        "<b>Implied</b> 52.4%",
+        "<b>Type:</b> Spread",
+        TELEGRAM_CARD_SEPARATOR,
+        "Football · #2102 · 2H · 102 · Home · Game · Spread",
+        "<b>Selection:</b> Chiefs",
+        "<b>Line:</b> -3",
+        "<b>Price:</b> -110",
+        "<b>Decimal:</b> 1.909",
+        "<b>Implied:</b> 52.4%",
       ],
     },
   ])("$name", ({ wagerType, shortDesc, card, atPrice }) => {
@@ -437,8 +418,8 @@ describe("formatTickerRowHtml", () => {
       "",
       ...card,
       atPrice,
-      "",
-      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      TELEGRAM_CARD_SEPARATOR,
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
       "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ];
     expect(lines).toStrictEqual(expected);
@@ -460,24 +441,22 @@ describe("formatTickerRowHtml", () => {
     const expected = [
       "<b>WATCH01 · #9101</b>",
       "",
-      "<b>Type</b> Moneyline",
-      "<b>Rotation</b> 9038",
-      "<b>Kind</b> Live",
-      "<b>Period</b> Game",
-      "<b>Market</b> Moneyline",
-      "<b>Selection</b> Sabres (Live)",
-      "<b>Price</b> +210",
-      "<b>Decimal</b> 3.1",
-      "<b>Implied</b> 32.3%",
-      "",
-      "<b>Risk</b> $3,500 · <b>To win</b> $7,350",
+      "<b>Type:</b> Moneyline",
+      TELEGRAM_CARD_SEPARATOR,
+      "#9038 · Live · Game · Moneyline",
+      "<b>Selection:</b> Sabres (Live)",
+      "<b>Price:</b> +210",
+      "<b>Decimal:</b> 3.1",
+      "<b>Implied:</b> 32.3%",
+      TELEGRAM_CARD_SEPARATOR,
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $7,350",
       "2026-12-09 14:32:11",
     ];
     const lines = html.split("\n");
     expect(lines).toStrictEqual(expected);
     expect(Bun.deepEquals(lines, expected, true)).toBe(true);
-    expect(html).not.toContain("<b>Customer</b>");
-    expect(html).not.toContain("<b>Volume</b>");
+    expect(html).not.toContain("<b>Customer:</b>");
+    expect(html).not.toContain("<b>Volume:</b>");
     expect(html).not.toContain("CUST9");
     expect(html).not.toContain("$9,000");
   });
@@ -505,82 +484,79 @@ describe("formatTickerRowHtml", () => {
     expect(team.split("\n")).toStrictEqual([
       "<b>WATCH01 · #9101</b>",
       "",
-      "<b>Type</b> Total",
-      "<b>Sport</b> Basketball",
-      "<b>Rotation</b> 523",
-      "<b>Side</b> Away",
-      "<b>Period</b> Game",
-      "<b>Market</b> Team Total",
-      "<b>Selection</b> Mavericks",
-      "<b>Line</b> O 107.5",
-      "<b>Price</b> -115",
-      "<b>Decimal</b> 1.87",
-      "<b>Implied</b> 53.5%",
-      "<b>At price</b> $3,043.48",
-      "",
-      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "<b>Type:</b> Total",
+      TELEGRAM_CARD_SEPARATOR,
+      "Basketball · #523 · Away · Game · Team Total",
+      "<b>Selection:</b> Mavericks",
+      "<b>Line:</b> O 107.5",
+      "<b>Price:</b> -115",
+      "<b>Decimal:</b> 1.87",
+      "<b>Implied:</b> 53.5%",
+      "<b>At price:</b> $3,043.48",
+      TELEGRAM_CARD_SEPARATOR,
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
       "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ]);
     expect(steals.split("\n")).toStrictEqual([
       "<b>WATCH01 · #9101</b>",
       "",
-      "<b>Type</b> Total",
-      "<b>Sport</b> Basketball",
-      "<b>Rotation</b> 88",
-      "<b>Period</b> Game",
-      "<b>Market</b> Total",
-      "<b>Selection</b> Jalen Duren",
-      "<b>Stat</b> Steals",
-      "<b>Line</b> O 1.5",
-      "<b>Price</b> -130",
-      "<b>Decimal</b> 1.769",
-      "<b>Implied</b> 56.5%",
-      "<b>At price</b> $2,692.31",
-      "",
-      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "<b>Type:</b> Total",
+      TELEGRAM_CARD_SEPARATOR,
+      "Basketball · #88 · Game · Total",
+      "<b>Selection:</b> Jalen Duren",
+      "<b>Stat:</b> Steals",
+      "<b>Line:</b> O 1.5",
+      "<b>Price:</b> -130",
+      "<b>Decimal:</b> 1.769",
+      "<b>Implied:</b> 56.5%",
+      "<b>At price:</b> $2,692.31",
+      TELEGRAM_CARD_SEPARATOR,
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
       "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ]);
     const parlayExpected = [
       "<b>WATCH01 · #9101</b>",
       "",
-      "<b>Type</b> Parlay",
+      "<b>Type:</b> Parlay",
+      TELEGRAM_CARD_SEPARATOR,
+      "Football · #1101 · 101 · Away · 1H · Spread",
       "<b>Leg 1</b>",
-      "<b>Sport</b> Football",
-      "<b>Rotation</b> 1101",
-      "<b>Board</b> 101",
-      "<b>Side</b> Away",
-      "<b>Period</b> 1H",
-      "<b>Market</b> Spread",
-      "<b>Selection</b> Chiefs",
-      "<b>Line</b> -2.25",
-      "<b>Asian</b> -2,-2.5",
-      "<b>Price</b> -110",
-      "<b>Decimal</b> 1.909",
-      "<b>Implied</b> 52.4%",
-      "<b>Buy</b> .5",
-      "<b>Board line</b> -2.75",
-      "",
+      "<b>Selection:</b> Chiefs",
+      "<b>Line:</b> -2.25",
+      "<b>Asian:</b> -2,-2.5",
+      "<b>Price:</b> -110",
+      "<b>Decimal:</b> 1.909",
+      "<b>Implied:</b> 52.4%",
+      "<b>Buy:</b> .5",
+      "<b>Board line:</b> -2.75",
+      TELEGRAM_CARD_SEPARATOR,
+      "Basketball · #523 · Away · Game · Team Total",
       "<b>Leg 2</b>",
-      "<b>Sport</b> Basketball",
-      "<b>Rotation</b> 523",
-      "<b>Side</b> Away",
-      "<b>Period</b> Game",
-      "<b>Market</b> Team Total",
-      "<b>Selection</b> Mavericks",
-      "<b>Line</b> O 107.5",
-      "<b>Price</b> -115",
-      "<b>Decimal</b> 1.87",
-      "<b>Implied</b> 53.5%",
-      "<b>Combined</b> 3.569",
-      "<b>Combined implied</b> 28.0%",
-      "<b>At price</b> $8,992.09",
-      "",
-      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "<b>Selection:</b> Mavericks",
+      "<b>Line:</b> O 107.5",
+      "<b>Price:</b> -115",
+      "<b>Decimal:</b> 1.87",
+      "<b>Implied:</b> 53.5%",
+      "<b>Combined:</b> 3.569",
+      "<b>Combined implied:</b> 28.0%",
+      "<b>At price:</b> $8,992.09",
+      TELEGRAM_CARD_SEPARATOR,
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
       "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ];
     const parlayLines = parlay.split("\n");
     expect(parlayLines).toStrictEqual(parlayExpected);
     expect(Bun.deepEquals(parlayLines, parlayExpected, true)).toBe(true);
+    // Separator guard: a single carries it at least twice (leg + risk); a
+    // parlay carries it once per leg plus risk. Grouping fields are folded
+    // into the coordinate line, never <b> labels, on the telegram card.
+    const separatorCount = (card: string) =>
+      card.split(TELEGRAM_CARD_SEPARATOR).length - 1;
+    expect(separatorCount(team)).toBeGreaterThanOrEqual(2);
+    expect(separatorCount(parlay)).toBe(3);
+    expect(team).not.toContain("<b>Sport:</b>");
+    expect(team).not.toContain("<b>Rotation:</b>");
+    expect(team).not.toContain("<b>Market:</b>");
   });
 
   test("the combo ladder keeps shape when only the line moves, and NO_COLOR drops the channel color", () => {
@@ -665,9 +641,9 @@ describe("formatTickerRowHtml", () => {
       env: { NO_COLOR: "1", FORCE_COLOR: "1" },
     });
     expect(plain).not.toContain("\u001b");
-    expect(plain).toContain("<b>Channel</b> Internet");
+    expect(plain).toContain("<b>Channel:</b> Internet");
     expect(plain).toContain(
-      `<b>Identity</b> ${parlayComboLadder(sample)?.identity}`,
+      `<b>Identity:</b> ${parlayComboLadder(sample)?.identity}`,
     );
 
     const previousForce = process.env.FORCE_COLOR;
@@ -746,8 +722,8 @@ describe("formatTickerRowHtml", () => {
     });
     const html = formatTickerRowHtml(sample);
     const widget = tickerWidgetRows(sample);
-    const labels = [...html.matchAll(/<b>([^<]+)<\/b>/gu)].map(
-      (match) => match[1] ?? "",
+    const labels = [...html.matchAll(/<b>([^<]+)<\/b>/gu)].map((match) =>
+      (match[1] ?? "").replace(/:$/u, ""),
     );
     for (const [index, label] of labels.entries()) {
       if (index === 0) continue;
@@ -851,7 +827,7 @@ describe("formatTickerRowHtml", () => {
     expect(passed).toContain("<b>Confirmed PASSED</b>");
     expect(rebet).not.toContain("rebet or pass");
     expect(passed).not.toContain("rebet or pass");
-    expect(rebet.indexOf("<b>Selection</b> Lakers")).toBeLessThan(
+    expect(rebet.indexOf("<b>Selection:</b> Lakers")).toBeLessThan(
       rebet.indexOf("<b>Confirmed REBET</b>"),
     );
     expect(tickerConfirmationKeyboard("9101")).toEqual({
@@ -966,8 +942,8 @@ describe("ticker confirmation cards", () => {
     expect(cards.size).toBe(0);
     const edit = calls.find((call) => call.url.endsWith("/editMessageText"));
     expect(edit?.body.text).toContain("<b>Confirmed REBET</b>");
-    expect(edit?.body.text).toContain("<b>Selection</b> Lakers");
-    expect(edit?.body.text).toContain("<b>Line</b> -5.5");
+    expect(edit?.body.text).toContain("<b>Selection:</b> Lakers");
+    expect(edit?.body.text).toContain("<b>Line:</b> -5.5");
     expect(edit?.body.reply_markup).toEqual({ inline_keyboard: [] });
     const answer = calls.find((call) =>
       call.url.endsWith("/answerCallbackQuery"),
@@ -1260,6 +1236,207 @@ describe("desk confirm intents + confirmed ledger", () => {
     expect(cards.size).toBe(1);
     expect(confirmed.size).toBe(0);
     expect(calls).toHaveLength(1);
+  });
+
+  test("a permanently failing intent is dropped after bounded retries, and success resets the counter", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const confirmed = new Map<string, ConfirmedTickerCard>();
+    const intents = new Map([
+      [
+        "9101",
+        {
+          decision: "passed" as const,
+          requestedAt: "2026-12-13T11:00:00.000Z",
+        },
+      ],
+    ]);
+    const failures = new Map<string, number>();
+    const failing = {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      intentFailures: failures,
+      fetchFn: editFetch(calls, false),
+      now: intentNow,
+    };
+    // Attempts 1-2: kept, counter climbs.
+    expect(await applyTickerConfirmIntents(failing)).toEqual({
+      applied: 0,
+      dropped: 0,
+      failed: 1,
+    });
+    expect(intents.has("9101")).toBe(true);
+    expect(await applyTickerConfirmIntents(failing)).toEqual({
+      applied: 0,
+      dropped: 0,
+      failed: 1,
+    });
+    expect(intents.has("9101")).toBe(true);
+    // Attempt 3 (cap): dropped terminally, counter cleared.
+    expect(await applyTickerConfirmIntents(failing)).toEqual({
+      applied: 0,
+      dropped: 1,
+      failed: 0,
+    });
+    expect(intents.has("9101")).toBe(false);
+    expect(failures.size).toBe(0);
+    expect(cards.size).toBe(1);
+    expect(confirmed.size).toBe(0);
+
+    // Success clears a partially accumulated counter.
+    const cards2 = new Map([["9101", { messageId: 32, row: row() }]]);
+    const confirmed2 = new Map<string, ConfirmedTickerCard>();
+    const intents2 = new Map([
+      [
+        "9101",
+        {
+          decision: "rebet" as const,
+          requestedAt: "2026-12-13T11:00:00.000Z",
+        },
+      ],
+    ]);
+    const failures2 = new Map<string, number>([["9101", 2]]);
+    const recovered = await applyTickerConfirmIntents({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards: cards2,
+      confirmed: confirmed2,
+      intents: intents2,
+      intentFailures: failures2,
+      fetchFn: editFetch(calls, true),
+      now: intentNow,
+    });
+    expect(recovered).toEqual({ applied: 1, dropped: 0, failed: 0 });
+    expect(failures2.size).toBe(0);
+  });
+
+  test("rate-limit and transport failures do not count toward the intent drop cap", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const confirmed = new Map<string, ConfirmedTickerCard>();
+    const intents = new Map([
+      [
+        "9101",
+        {
+          decision: "passed" as const,
+          requestedAt: "2026-12-13T11:00:00.000Z",
+        },
+      ],
+    ]);
+    const failures = new Map<string, number>();
+    const base = {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      intentFailures: failures,
+      now: intentNow,
+    };
+    const rateLimited = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error_code: 429,
+          parameters: { retry_after: 7 },
+        }),
+        { status: 429 },
+      );
+    }) as unknown as typeof fetch;
+    const throwing = (async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+    // Branch: 429 twice — kept, counter untouched.
+    for (let i = 0; i < 2; i++) {
+      expect(
+        await applyTickerConfirmIntents({ ...base, fetchFn: rateLimited }),
+      ).toEqual({
+        applied: 0,
+        dropped: 0,
+        failed: 1,
+      });
+    }
+    expect(intents.has("9101")).toBe(true);
+    expect(failures.size).toBe(0);
+    // Branch: transport throw — kept, counter untouched.
+    expect(
+      await applyTickerConfirmIntents({ ...base, fetchFn: throwing }),
+    ).toEqual({
+      applied: 0,
+      dropped: 0,
+      failed: 1,
+    });
+    expect(intents.has("9101")).toBe(true);
+    expect(failures.size).toBe(0);
+    // Branch: content failures still cap-drop on the third.
+    const content = { ...base, fetchFn: editFetch(calls, false) };
+    expect(await applyTickerConfirmIntents(content)).toEqual({
+      applied: 0,
+      dropped: 0,
+      failed: 1,
+    });
+    expect(await applyTickerConfirmIntents(content)).toEqual({
+      applied: 0,
+      dropped: 0,
+      failed: 1,
+    });
+    expect(await applyTickerConfirmIntents(content)).toEqual({
+      applied: 0,
+      dropped: 1,
+      failed: 0,
+    });
+    expect(intents.has("9101")).toBe(false);
+  });
+
+  test("mergeConfirmIntents keeps a re-posted intent but excludes the applied/dropped original", () => {
+    const intent = (decision: "rebet" | "passed", requestedAt: string) => ({
+      decision,
+      requestedAt,
+    });
+    // Branch: re-post (newer requestedAt) after cap-drop survives the merge.
+    const reposted = mergeConfirmIntents(
+      new Map([["9101", intent("passed", "2026-12-13T11:00:00.000Z")]]),
+      new Map([["9101", intent("rebet", "2026-12-13T12:00:00.000Z")]]),
+      new Map(),
+    );
+    expect(reposted.get("9101")).toEqual(
+      intent("rebet", "2026-12-13T12:00:00.000Z"),
+    );
+    // Branch: same requestedAt as snapshot (not a re-post) stays excluded.
+    const applied = mergeConfirmIntents(
+      new Map([["9101", intent("passed", "2026-12-13T11:00:00.000Z")]]),
+      new Map([["9101", intent("passed", "2026-12-13T11:00:00.000Z")]]),
+      new Map(),
+    );
+    expect(applied.has("9101")).toBe(false);
+    // Branch: failed intent still in current but missing from fresh is restored.
+    const restored = mergeConfirmIntents(
+      new Map([["9101", intent("passed", "2026-12-13T11:00:00.000Z")]]),
+      new Map(),
+      new Map([["9101", intent("passed", "2026-12-13T11:00:00.000Z")]]),
+    );
+    expect(restored.get("9101")).toEqual(
+      intent("passed", "2026-12-13T11:00:00.000Z"),
+    );
+    // Branch: fresh-only wager (never in snapshot) is kept.
+    const freshOnly = mergeConfirmIntents(
+      new Map(),
+      new Map([["9102", intent("rebet", "2026-12-13T12:00:00.000Z")]]),
+      new Map(),
+    );
+    expect(freshOnly.get("9102")).toEqual(
+      intent("rebet", "2026-12-13T12:00:00.000Z"),
+    );
   });
 
   test("applyTickerConfirmIntents with invalid token or chat returns zeros and touches nothing", async () => {
@@ -2578,6 +2755,7 @@ describe("MatchupBoardIndex", () => {
     expect(board.lookupByRotation(1123)).toBe(
       "New York Giants vs Seattle Seahawks",
     );
+    // Invalid-input probe: 12 is outside the 100–999 board, so it must miss.
     expect(board.lookupByRotation(12)).toBeUndefined();
   });
 
@@ -2791,9 +2969,11 @@ describe("MatchupBoardIndex", () => {
 
   test("learnFromRows scopes both sports at the same rotation and resolves each single", () => {
     // Real feed rotations: Football #124 Giants/Seahawks (live open card,
-    // teaches 123/124) vs Basketball #540 Lakers/Celtics (existing fixture
-    // rotation; teaching total uses the compact A/B form proven by the
-    // existing learnFromRows test). Scoped resolution must not cross sports.
+    // teaches 123/124), Football #125 Rams/49ers (the NFL-125 pair from the
+    // learnFromExpandedF402 fixture, in the same compact-total form), and
+    // Basketball #540 Lakers/Celtics (existing fixture rotation; teaching
+    // total uses the compact A/B form proven by the existing learnFromRows
+    // test). Scoped resolution must not cross sports.
     const board = new MatchupBoardIndex();
     board.learnFromRows([
       row({
@@ -2801,14 +2981,26 @@ describe("MatchupBoardIndex", () => {
         shortDesc: "L.Football #124 Giants/Seahawks U 40½ -110 - For Game",
       }),
       row({
+        wagerNumber: "9105",
+        wagerType: "L",
+        shortDesc: "L.Football #125 Rams/49ers O 47.5 -110 - For Game",
+      }),
+      row({
         wagerNumber: "9102",
         wagerType: "L",
         shortDesc: "L.Basketball #540 Lakers/Celtics O 220.5 -110 - For Game",
       }),
     ]);
-    expect(board.lookupByRotation(123, "Football")).toBe("Giants vs Seahawks");
+    // Totals teach only their own leg's rotation (124, 125) — the adjacent
+    // team rotations (123, 126) are separate keys and miss by rotation;
+    // singles at those numbers resolve via team lookup in resolveForLeg.
+    expect(board.lookupByRotation(124, "Football")).toBe("Giants vs Seahawks");
+    expect(board.lookupByRotation(123, "Football")).toBeUndefined();
+    expect(board.lookupByRotation(125, "Football")).toBe("Rams vs 49ers");
+    expect(board.lookupByRotation(126, "Football")).toBeUndefined();
     expect(board.lookupByRotation(540, "Basketball")).toBe("Lakers vs Celtics");
     expect(board.lookupByRotation(540, "Football")).toBeUndefined();
+    expect(board.lookupByRotation(125, "Basketball")).toBeUndefined();
 
     const footballSingle = row({
       wagerNumber: "9103",
@@ -2818,7 +3010,7 @@ describe("MatchupBoardIndex", () => {
     const basketballSingle = row({
       wagerNumber: "9104",
       wagerType: "S",
-      shortDesc: "S.Basketball #541 Celtics -5.5 -110 - For Game",
+      shortDesc: "S.Basketball #540 Lakers -5.5 -110 - For Game",
     });
     const footballLeg = parseShortDesc(footballSingle.shortDesc).legs[0];
     const basketballLeg = parseShortDesc(basketballSingle.shortDesc).legs[0];
@@ -2839,7 +3031,7 @@ describe("MatchupBoardIndex", () => {
     );
     expect(footballHtml).not.toContain("Lakers vs Celtics");
     expect(basketballHtml).toContain(
-      "Basketball · Lakers vs Celtics · #541 · Away · Game · Spread",
+      "Basketball · Lakers vs Celtics · #540 · Home · Game · Spread",
     );
     expect(basketballHtml).not.toContain("Giants vs Seahawks");
   });
@@ -2858,6 +3050,75 @@ describe("MatchupBoardIndex", () => {
     expect(board.lookupByRotation(523, "Basketball")).toBeUndefined();
     expect(board.lookupByTeam("Mavericks", "Basketball")).toBeUndefined();
   });
+
+  test("learnFromRows skips oversized descriptions instead of parsing them", () => {
+    // Negative case (pre-fix probe learned this row): a valid total padded
+    // past the cap must teach nothing — neither rotation nor team keys.
+    const board = new MatchupBoardIndex();
+    board.learnFromRows([
+      row({
+        wagerType: "L",
+        shortDesc:
+          "L.Football #124 Giants/Seahawks U 40.5 -110 - For Game" +
+          " ".repeat(MAX_BOARD_LEARN_DESC_CHARS),
+      }),
+    ]);
+    expect(board.lookupByRotation(124)).toBeUndefined();
+    expect(board.lookupByTeam("Giants")).toBeUndefined();
+    // Same row at normal length teaches as before.
+    board.learnFromRows([
+      row({
+        wagerType: "L",
+        shortDesc: "L.Football #124 Giants/Seahawks U 40.5 -110 - For Game",
+      }),
+    ]);
+    expect(board.lookupByRotation(124)).toBe("Giants vs Seahawks");
+  });
+
+  test("distinct team-key cap rejects new entries with no partial writes", () => {
+    const board = new MatchupBoardIndex();
+    // Each sport-less upsert adds 2 team keys; fill exactly to the cap.
+    for (let i = 0; i < MAX_BOARD_TEAM_KEYS / 2; i++) {
+      expect(
+        board.upsert({
+          awayTeam: `Team${i}`,
+          homeTeam: `Opp${i}`,
+          awayRot: 123,
+        }),
+      ).not.toBeNull();
+    }
+    // Negative case (pre-fix probe stored 5000 distinct teams): the next
+    // new pair is rejected whole — no team or rotation writes.
+    expect(
+      board.upsert({ awayTeam: "Overflow", homeTeam: "Extra", awayRot: 124 }),
+    ).toBeNull();
+    expect(board.lookupByTeam("Overflow")).toBeUndefined();
+    expect(board.lookupByRotation(124)).toBeUndefined();
+    // Existing entries still resolve.
+    expect(board.lookupByTeam("Team0")).toBe("Team0 vs Opp0");
+  });
+
+  test("unknown sport spellings resolve as sport-less (unscoped fallback)", () => {
+    // Characterization: boardScopeKey only recognizes league codes via the
+    // taxonomy hint table; an unrecognized sport string scopes to "" and the
+    // lookup behaves sport-less (unscoped bucket). The 4096-scope cap branch
+    // is unreachable via the public API because the 8192 team-key cap binds
+    // first (4096 scopes need >=8192 league team keys alone), so the
+    // fail-closed store/lookup split is pinned here only at this level.
+    const board = new MatchupBoardIndex();
+    board.upsert({ awayTeam: "UnewA", homeTeam: "UnewB", awayRot: 540 });
+    expect(board.lookupByRotation(540, "OVERFLOW")).toBe("UnewA vs UnewB");
+    // A hint-known league lookup misses scoped-only (no unscoped borrowing).
+    expect(board.lookupByRotation(540, "NFL")).toBeUndefined();
+    board.upsert({
+      awayTeam: "NewA",
+      homeTeam: "NewB",
+      awayRot: 540,
+      subSport: "NFL",
+    });
+    expect(board.lookupByRotation(540, "NFL")).toBe("NewA vs NewB");
+    expect(board.lookupByRotation(540)).toBe("NewA vs NewB");
+  });
 });
 
 describe("formatTickerRowHtml board Event injection", () => {
@@ -2867,36 +3128,50 @@ describe("formatTickerRowHtml board Event injection", () => {
       shortDesc: "S.Basketball #524 Mavericks -5.5 -110 - For Game",
     });
 
-  test("with a seeded board, Event sits after Sport and before Rotation", () => {
+  test("with a seeded board, the matchup folds into the coordinate line after Sport", () => {
     const board = new MatchupBoardIndex();
     board.upsert({
       awayRot: 524,
       awayTeam: "Mavericks",
       homeTeam: "Lakers",
+      sport: "Basketball",
     });
     const html = formatTickerRowHtml(compactSingle(), undefined, board);
-    expect(html).toContain("<b>Event</b> Mavericks vs Lakers");
-    const sportAt = html.indexOf("<b>Sport</b> Basketball");
-    const eventAt = html.indexOf("<b>Event</b> Mavericks vs Lakers");
-    const rotationAt = html.indexOf("<b>Rotation</b> 524");
-    expect(sportAt).toBeGreaterThan(-1);
-    expect(eventAt).toBeGreaterThan(sportAt);
-    expect(rotationAt).toBeGreaterThan(eventAt);
+    const coordinate =
+      "Basketball · Mavericks vs Lakers · #524 · Home · Game · Spread";
+    expect(html).toContain(coordinate);
+    expect(html).not.toContain("<b>Event</b>");
+    expect(html.indexOf(TELEGRAM_CARD_SEPARATOR)).toBeLessThan(
+      html.indexOf(coordinate),
+    );
+    expect(html.indexOf("Mavericks vs Lakers")).toBeGreaterThan(
+      html.indexOf("Basketball"),
+    );
+    expect(html.indexOf("Mavericks vs Lakers")).toBeLessThan(
+      html.indexOf("#524"),
+    );
   });
 
-  test("without a board there is no Event line (unchanged card)", () => {
+  test("without a board there is no matchup in the coordinate line (unchanged card)", () => {
     expect(formatTickerRowHtml(compactSingle())).not.toContain("<b>Event</b>");
+    expect(formatTickerRowHtml(compactSingle())).not.toContain(
+      "Mavericks vs Lakers",
+    );
     expect(
       formatTickerRowHtml(compactSingle(), undefined, new MatchupBoardIndex()),
     ).not.toContain("<b>Event</b>");
+    expect(
+      formatTickerRowHtml(compactSingle(), undefined, new MatchupBoardIndex()),
+    ).not.toContain("Mavericks vs Lakers");
   });
 
-  test("a slash row that already has Event gets no duplicate Event label", () => {
+  test("a slash row that already has a matchup gets no duplicate in its coordinate line", () => {
     const board = new MatchupBoardIndex();
     board.upsert({
       awayRot: 524,
       awayTeam: "Mavericks",
       homeTeam: "Lakers",
+      sport: "Basketball",
     });
     const slash = row({
       wagerType: "P",
@@ -2904,21 +3179,28 @@ describe("formatTickerRowHtml board Event injection", () => {
         "Football - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140",
     });
     const html = formatTickerRowHtml(slash, undefined, board);
-    expect(html.match(/<b>Event<\/b>/gu)).toHaveLength(1);
+    expect(
+      html.match(/Los Angeles Rams vs Los Angeles Chargers/gu),
+    ).toHaveLength(1);
     expect(html).toContain(
-      "<b>Event</b> Los Angeles Rams vs Los Angeles Chargers",
+      "Football · Los Angeles Rams vs Los Angeles Chargers · Game · Winner (2 way)",
     );
+    expect(html).not.toContain("<b>Event</b>");
   });
 
-  test("confirmed render contains both Event and Confirmed REBET", () => {
+  test("confirmed render contains both the coordinate matchup and Confirmed REBET", () => {
     const board = new MatchupBoardIndex();
     board.upsert({
       awayRot: 524,
       awayTeam: "Mavericks",
       homeTeam: "Lakers",
+      sport: "Basketball",
     });
     const html = formatTickerRowHtml(compactSingle(), "rebet", board);
-    expect(html).toContain("<b>Event</b> Mavericks vs Lakers");
+    expect(html).toContain(
+      "Basketball · Mavericks vs Lakers · #524 · Home · Game · Spread",
+    );
+    expect(html).not.toContain("<b>Event</b>");
     expect(html).toContain("<b>Confirmed REBET</b>");
   });
 });
@@ -2961,11 +3243,22 @@ describe("pollWatchedTickerOnce board learning", () => {
     expect(board.lookupByTeam("Los Angeles Rams")).toBe(
       "Los Angeles Rams vs Los Angeles Chargers",
     );
-    // The compact single's card, formatted with the learned board, shows Event.
+    // The poll also teaches the sport-scoped buckets (leg sport plumbed
+    // through learnFromRows), so sported lookups resolve without the
+    // sport-less fallback.
+    expect(board.lookupByRotation(523, "Basketball")).toBe(
+      "Mavericks vs Lakers",
+    );
+    expect(board.lookupByTeam("Los Angeles Rams", "Football")).toBe(
+      "Los Angeles Rams vs Los Angeles Chargers",
+    );
+    // The compact single's card, formatted with the learned board, shows
+    // the matchup folded into its coordinate line.
     expect(
       sentTexts.some((text) =>
-        text.includes("<b>Event</b> Mavericks vs Lakers"),
+        text.includes("Basketball · Mavericks vs Lakers · #523"),
       ),
     ).toBe(true);
+    expect(sentTexts.some((text) => text.includes("<b>Event</b>"))).toBe(false);
   });
 });

@@ -38,6 +38,7 @@ import {
   SessionBackoffProbe,
   WatchedTickerTracker,
   applyTickerConfirmIntents,
+  mergeConfirmIntents,
   applyTickerConfirmations,
   discoverTelegramChats,
   formatTickerRowHtml,
@@ -454,6 +455,7 @@ async function main(): Promise<number> {
     publishBaseline: dryRun || values["publish-baseline"],
   });
   const boardIndex = new MatchupBoardIndex();
+  const intentFailures = new Map<string, number>();
 
   const openCardsPath = join(
     import.meta.dir,
@@ -663,7 +665,7 @@ async function main(): Promise<number> {
         try {
           const intents = await readConfirmIntents(confirmIntentsPath);
           if (intents.size > 0) {
-            const snapshotWagers = new Set(intents.keys());
+            const snapshotIntents = new Map(intents);
             const before = new Map<
               string,
               { login: string; decision: ConfirmIntent["decision"] }
@@ -683,34 +685,22 @@ async function main(): Promise<number> {
               cards: openCards,
               confirmed: confirmedCards,
               intents,
+              intentFailures,
               boardIndex,
             });
             // Close the write-back race: a desk intent POSTed between the
             // read above and this write would otherwise be overwritten.
-            // Re-read fresh immediately before writing back, and merge:
-            // fresh intents minus the wagers applied/dropped in this drain
-            // (original snapshot keys no longer in `intents`). That keeps
-            // wagers new to the fresh file (never in the snapshot) and
-            // failed intents (still in `intents`); failed intents missing
-            // from the fresh file are restored from the snapshot. The
-            // in-memory map is then reset to the merged contents so the
-            // per-card logging diff below stays based on this drain.
-            const removedWagers = new Set(
-              [...snapshotWagers].filter(
-                (wagerNumber) => !intents.has(wagerNumber),
-              ),
-            );
+            // Re-read fresh immediately before writing back and merge (see
+            // mergeConfirmIntents: applied/dropped originals excluded, a
+            // re-posted intent with a newer requestedAt kept). The in-memory
+            // map is then reset to the merged contents so the per-card
+            // logging diff below stays based on this drain.
             const freshIntents = await readConfirmIntents(confirmIntentsPath);
-            const mergedIntents = new Map<string, ConfirmIntent>();
-            for (const [wagerNumber, intent] of freshIntents) {
-              if (removedWagers.has(wagerNumber)) continue;
-              mergedIntents.set(wagerNumber, intent);
-            }
-            for (const [wagerNumber, intent] of intents) {
-              if (!mergedIntents.has(wagerNumber)) {
-                mergedIntents.set(wagerNumber, intent);
-              }
-            }
+            const mergedIntents = mergeConfirmIntents(
+              snapshotIntents,
+              freshIntents,
+              intents,
+            );
             intents.clear();
             for (const [wagerNumber, intent] of mergedIntents) {
               intents.set(wagerNumber, intent);
