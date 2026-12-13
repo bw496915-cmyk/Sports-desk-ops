@@ -73,10 +73,13 @@ export interface LiveBetLeg {
   readonly leg: CanonicalLeg;
 }
 
+export type LiveBetAgentId = string;
+export type LiveBetCustomerId = string;
+
 export interface LiveBetAlertPayload {
   readonly leg: LiveBetLeg;
-  readonly agentId: string;
-  readonly customerId: string;
+  readonly agentId: LiveBetAgentId;
+  readonly customerId: LiveBetCustomerId;
   readonly channel: string;
   readonly riskUSD: number;
   readonly toWinUSD: number;
