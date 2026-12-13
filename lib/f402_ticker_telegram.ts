@@ -294,16 +294,19 @@ export function parseTickerConfirmationCallback(data: string): {
   };
 }
 
-export interface TickerConfirmationButton {
-  readonly text: string;
-  readonly callback_data: string;
-}
+export type TickerConfirmationButton =
+  | { readonly text: string; readonly callback_data: string }
+  | { readonly text: string; readonly copy_text: { readonly text: string } };
 
 export interface TickerReplyMarkup {
   readonly inline_keyboard: readonly (readonly TickerConfirmationButton[])[];
 }
 
-/** Rebet / Pass buttons. `null` when this wager id cannot be confirmed from a tap. */
+/**
+ * Rebet / Pass buttons plus a copy-text button carrying the wager number for
+ * manual placement (Rebet here is mark-only). `null` when this wager id
+ * cannot be confirmed from a tap.
+ */
 export function tickerConfirmationKeyboard(
   wagerNumber: string,
 ): TickerReplyMarkup | null {
@@ -314,6 +317,7 @@ export function tickerConfirmationKeyboard(
         { text: "Rebet", callback_data: `c:r:${wagerNumber}` },
         { text: "Pass", callback_data: `c:p:${wagerNumber}` },
       ],
+      [{ text: `Copy #${wagerNumber}`, copy_text: { text: wagerNumber } }],
     ],
   };
 }

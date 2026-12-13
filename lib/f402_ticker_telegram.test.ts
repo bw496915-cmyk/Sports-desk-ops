@@ -857,6 +857,7 @@ describe("formatTickerRowHtml", () => {
           { text: "Rebet", callback_data: "c:r:9101" },
           { text: "Pass", callback_data: "c:p:9101" },
         ],
+        [{ text: "Copy #9101", copy_text: { text: "9101" } }],
       ],
     });
     expect(tickerConfirmationKeyboard("ABC")).toBeNull();
