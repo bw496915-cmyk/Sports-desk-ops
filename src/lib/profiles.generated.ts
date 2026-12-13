@@ -1,5 +1,7 @@
-// GENERATED FILE — do not edit. Sources: design/profiles.f402.toml,
-// design/profiles.gslive.toml, design/profiles.pm.toml.
+// GENERATED FILE — do not edit. Sources:
+// design/profiles.f402.toml,
+// design/profiles.gslive.toml,
+// design/profiles.pm.toml.
 // Regenerate with: bun run profiles:gen
 //
 // Domain-partitioned CSR layout. Domain d owns the contiguous slice
@@ -12,17 +14,18 @@
 export const PROFILES_SCHEMA_VERSION = 2 as const;
 export const PROFILE_COUNT = 6;
 
-/** Domain codes: 1=F402, 2=GSLIVE, 3=PM. Index 0 is unused on purpose. */
+/** Domain codes from the brand registry; index 0 is unused on purpose. */
 export const PROFILE_DOMAIN_CODES = { f402: 1, gslive: 2, pm: 3 } as const;
 export type ProfileDomainKey = keyof typeof PROFILE_DOMAIN_CODES;
-export type ProfileDomainCode = 1 | 2 | 3;
+export type ProfileDomainCode =
+  (typeof PROFILE_DOMAIN_CODES)[ProfileDomainKey];
 export const PROFILE_DOMAIN_NAMES = ["(unused)", "f402", "gslive", "pm"] as const;
 
 /** Channel bit order (vendor/bridge layer). A channel's bit is 1 << index. */
 export const PROFILE_CHANNELS = ["Internet", "ALERT", "BLOCKED", "GATEWAY", "CSLEVEL2", "GSBUILDER", "GSLIVE"] as const;
 export const PROFILE_ACTION_FLAGS = ["EXCLUDE_VOLUME", "EXCLUDE_CLV", "SORT_BOTTOM", "TAG_HIGH_TAIL_LIABILITY", "ASSIGN_TIER1_12S", "CAP_MICRO_TO_WIN", "AUDIT_STALE_GRADING", "PIN_TRIAGE_TOP", "FLAG_ARB_EXIT", "LINK_COUNTERPARTY_BOOK", "ENFORCE_SGP_CORRELATION_TAX", "ENABLE_BROADCAST_SURGE_FILTER", "VERIFY_COMBO_HASH_LADDER", "SCAN_OPPOSITE_SIDE_BUYBACK"] as const;
 
-// Index 0 is unused: domain codes are 1=F402, 2=GSLIVE, 3=PM.
+// Index 0 is unused: domain codes start at 1.
 export const DOMAIN_PROFILE_OFFSET_COL = new Int32Array([0, 0, 2, 6]);
 export const DOMAIN_PROFILE_LEN_COL = new Int32Array([0, 2, 4, 0]);
 export const DOMAIN_PROFILE_ACTIVE_WINDOW_DAYS_COL = new Int32Array([0, 14, 14, 14]);

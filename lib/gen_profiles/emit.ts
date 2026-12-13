@@ -2,19 +2,17 @@
  * @file lib/gen_profiles/emit.ts
  * @description Render the compiled profile tables as `src/lib/profiles.generated.ts`.
  *
+ * Generic: the domain keys, codes, names, channels and action flags all come from
+ * the brand layer's registry and vocabulary. This module names no brand.
+ *
  * The output is the CSR-sliced SoA the hot path reads: one contiguous run of
  * column arrays per domain, ordered by priority, plus `DOMAIN_PROFILE_OFFSET_COL`
  * / `DOMAIN_PROFILE_LEN_COL` so an evaluator jumps to `[start, end)` instead of
  * scanning every profile and masking the domain out of each row.
- *
- * `PROFILE_REQUIRED_MARKET_MASK_COL` / `PROFILE_FORBIDDEN_MARKET_MASK_COL` are the
- * `MarketClassMask8` half; `PROFILE_CHANNEL_MASK_COL` is the vendor/bridge half.
- * They are never combined into one decision at build time — the evaluator tests
- * both, and a profile that needs "pregame micro-markets" writes it in the market
- * mask rather than inferring it from GSBUILDER.
  */
 
-import { ACTION_FLAGS, CHANNELS, type CompiledProfiles } from "./schema.ts";
+import type { CompiledProfiles } from "./schema.ts";
+import type { ProfileDomainRegistry, ProfileVocabulary } from "./registry.ts";
 
 export const PROFILES_GENERATED_PATH = "src/lib/profiles.generated.ts";
 
@@ -30,13 +28,54 @@ function stringMatrix(values: readonly (readonly string[])[]): string {
   return values.map((row) => `[${strings(row)}]`).join(", ");
 }
 
-export function renderProfilesModule(compiled: CompiledProfiles): string {
-  const { profiles, domains } = compiled;
-  const counts = (["f402", "gslive", "pm"] as const)
-    .map((key) => `${key}=${domains[key].length}`)
+function offsetList(
+  registry: ProfileDomainRegistry,
+  compiled: CompiledProfiles,
+): number[] {
+  const out: number[] = [];
+  for (const spec of registry.specs)
+    out.push(compiled.domains[spec.key]?.offset ?? 0);
+  return out;
+}
+
+function lengthList(
+  registry: ProfileDomainRegistry,
+  compiled: CompiledProfiles,
+): number[] {
+  const out: number[] = [];
+  for (const spec of registry.specs)
+    out.push(compiled.domains[spec.key]?.length ?? 0);
+  return out;
+}
+
+function windowList(
+  registry: ProfileDomainRegistry,
+  compiled: CompiledProfiles,
+): number[] {
+  const out: number[] = [];
+  for (const spec of registry.specs) {
+    out.push(compiled.domains[spec.key]?.activeWindowDays ?? 0);
+  }
+  return out;
+}
+
+export function renderProfilesModule(
+  compiled: CompiledProfiles,
+  registry: ProfileDomainRegistry,
+  vocabulary: ProfileVocabulary,
+): string {
+  const { profiles } = compiled;
+  const sourceList = registry.specs
+    .map((spec) => spec.sourceFile)
+    .join(",\n// ");
+  const counts = registry.specs
+    .map((spec) => `${spec.key}=${compiled.domains[spec.key]?.length ?? 0}`)
     .join(" ");
-  return `// GENERATED FILE — do not edit. Sources: design/profiles.f402.toml,
-// design/profiles.gslive.toml, design/profiles.pm.toml.
+  const codes = registry.specs
+    .map((spec) => `${spec.key}: ${spec.code}`)
+    .join(", ");
+  return `// GENERATED FILE — do not edit. Sources:
+// ${sourceList}.
 // Regenerate with: bun run profiles:gen
 //
 // Domain-partitioned CSR layout. Domain d owns the contiguous slice
@@ -49,20 +88,21 @@ export function renderProfilesModule(compiled: CompiledProfiles): string {
 export const PROFILES_SCHEMA_VERSION = ${compiled.schemaVersion} as const;
 export const PROFILE_COUNT = ${profiles.length};
 
-/** Domain codes: 1=F402, 2=GSLIVE, 3=PM. Index 0 is unused on purpose. */
-export const PROFILE_DOMAIN_CODES = { f402: 1, gslive: 2, pm: 3 } as const;
+/** Domain codes from the brand registry; index 0 is unused on purpose. */
+export const PROFILE_DOMAIN_CODES = { ${codes} } as const;
 export type ProfileDomainKey = keyof typeof PROFILE_DOMAIN_CODES;
-export type ProfileDomainCode = 1 | 2 | 3;
-export const PROFILE_DOMAIN_NAMES = ["(unused)", "f402", "gslive", "pm"] as const;
+export type ProfileDomainCode =
+  (typeof PROFILE_DOMAIN_CODES)[ProfileDomainKey];
+export const PROFILE_DOMAIN_NAMES = [${strings(registry.names)}] as const;
 
 /** Channel bit order (vendor/bridge layer). A channel's bit is 1 << index. */
-export const PROFILE_CHANNELS = [${strings(CHANNELS)}] as const;
-export const PROFILE_ACTION_FLAGS = [${strings(ACTION_FLAGS)}] as const;
+export const PROFILE_CHANNELS = [${strings(vocabulary.channels)}] as const;
+export const PROFILE_ACTION_FLAGS = [${strings(vocabulary.actionFlags)}] as const;
 
-// Index 0 is unused: domain codes are 1=F402, 2=GSLIVE, 3=PM.
-export const DOMAIN_PROFILE_OFFSET_COL = new Int32Array([0, ${domains.f402.offset}, ${domains.gslive.offset}, ${domains.pm.offset}]);
-export const DOMAIN_PROFILE_LEN_COL = new Int32Array([0, ${domains.f402.length}, ${domains.gslive.length}, ${domains.pm.length}]);
-export const DOMAIN_PROFILE_ACTIVE_WINDOW_DAYS_COL = new Int32Array([0, ${domains.f402.activeWindowDays}, ${domains.gslive.activeWindowDays}, ${domains.pm.activeWindowDays}]);
+// Index 0 is unused: domain codes start at 1.
+export const DOMAIN_PROFILE_OFFSET_COL = new Int32Array([0, ${numbers(offsetList(registry, compiled))}]);
+export const DOMAIN_PROFILE_LEN_COL = new Int32Array([0, ${numbers(lengthList(registry, compiled))}]);
+export const DOMAIN_PROFILE_ACTIVE_WINDOW_DAYS_COL = new Int32Array([0, ${numbers(windowList(registry, compiled))}]);
 
 export const PROFILE_ID_COL = new Int32Array([${numbers(profiles.map((p) => p.id))}]);
 export const PROFILE_DOMAIN_COL = new Int32Array([${numbers(profiles.map((p) => p.domainCode))}]);

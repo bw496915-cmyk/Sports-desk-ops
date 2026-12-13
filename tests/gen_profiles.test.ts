@@ -2,7 +2,8 @@
  * @file tests/gen_profiles.test.ts
  * @description The build-time profile gate: the domain is the file, `domain = "BOTH"`
  * cannot compile, a cross-domain channel is a leak, and the committed generated
- * module is byte-for-byte what the TOMLs produce.
+ * module is byte-for-byte what the TOMLs produce. The compiler is brand-generic:
+ * these tests drive it through the SportsDesk registry.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -10,30 +11,43 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import {
+  SPORTSDESK_PROFILE_DOMAINS,
+  SPORTSDESK_PROFILE_VOCABULARY,
+} from "../lib/gen_profiles/brands/sportsdesk.ts";
+import {
   PROFILES_GENERATED_PATH,
   renderProfilesModule,
 } from "../lib/gen_profiles/emit.ts";
 import {
-  PROFILE_SOURCES,
+  createProfileDomainRegistry,
+  type ProfileDomainRegistry,
+} from "../lib/gen_profiles/registry.ts";
+import {
   ProfileBuildError,
   compileProfileDocs,
   parseDomainDoc,
-  type DomainKey,
 } from "../lib/gen_profiles/schema.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
+const REGISTRY: ProfileDomainRegistry = createProfileDomainRegistry(
+  SPORTSDESK_PROFILE_DOMAINS,
+);
 
-function sourceText(key: DomainKey): string {
-  const entry = PROFILE_SOURCES.find(([candidate]) => candidate === key);
-  if (entry === undefined) throw new Error(`no source for ${key}`);
-  return readFileSync(resolve(ROOT, entry[1]), "utf8");
+function sourceText(key: string): string {
+  const spec = REGISTRY.byKey(key);
+  if (spec === null) throw new Error(`no source for ${key}`);
+  return readFileSync(resolve(ROOT, spec.sourceFile), "utf8");
 }
 
-function compileWith(overrides: Partial<Record<DomainKey, string>> = {}) {
-  const docs = PROFILE_SOURCES.map(([key, file]) =>
-    parseDomainDoc(key, file, overrides[key] ?? sourceText(key)),
+function compileWith(overrides: Record<string, string> = {}) {
+  const docs = REGISTRY.specs.map((spec) =>
+    parseDomainDoc(
+      spec,
+      overrides[spec.key] ?? sourceText(spec.key),
+      SPORTSDESK_PROFILE_VOCABULARY,
+    ),
   );
-  return compileProfileDocs(docs);
+  return compileProfileDocs(docs, SPORTSDESK_PROFILE_VOCABULARY);
 }
 
 function buildError(run: () => unknown): string {
@@ -48,12 +62,11 @@ function buildError(run: () => unknown): string {
 
 describe("profile sources", () => {
   test("one domain per file, and no row carries a domain field", () => {
-    for (const [key, file] of PROFILE_SOURCES) {
-      const text = sourceText(key);
-      expect(text).toContain(`[${key}]`);
+    for (const spec of REGISTRY.specs) {
+      const text = sourceText(spec.key);
+      expect(text).toContain(`[${spec.key}]`);
       expect(text).not.toMatch(/^\s*domain\s*=/m);
-      expect(file.startsWith("design/")).toBe(true);
-      expect(file).toContain(`profiles.${key}.toml`);
+      expect(spec.sourceFile).toBe(`design/profiles.${spec.key}.toml`);
     }
   });
 
@@ -63,13 +76,16 @@ describe("profile sources", () => {
     expect(compiled.domains.f402).toMatchObject({ offset: 0, length: 2 });
     expect(compiled.domains.gslive).toMatchObject({ offset: 2, length: 4 });
     expect(compiled.domains.pm).toMatchObject({ offset: 6, length: 0 });
-    // Within a domain, priority order is the match order.
     const gslive = compiled.profiles.slice(2, 6).map((p) => p.priority);
     expect(gslive).toEqual([...gslive].sort((a, b) => a - b));
   });
 
   test("the committed module matches the TOMLs", () => {
-    const rendered = renderProfilesModule(compileWith());
+    const rendered = renderProfilesModule(
+      compileWith(),
+      REGISTRY,
+      SPORTSDESK_PROFILE_VOCABULARY,
+    );
     const committed = readFileSync(
       resolve(ROOT, PROFILES_GENERATED_PATH),
       "utf8",
@@ -223,5 +239,52 @@ describe("profile rows", () => {
     expect(buildError(() => compileWith({ f402: text }))).toBe(
       "ERR_PROFILE_TOO_MANY",
     );
+  });
+});
+
+describe("registry", () => {
+  test("rejects duplicate keys and codes, and non-design paths", () => {
+    expect(() =>
+      createProfileDomainRegistry([
+        {
+          key: "a",
+          code: 1,
+          sourceFile: "design/profiles.a.toml",
+          channelAllowlist: ["X"],
+        },
+        {
+          key: "a",
+          code: 2,
+          sourceFile: "design/profiles.a.toml",
+          channelAllowlist: ["X"],
+        },
+      ]),
+    ).toThrow("duplicate domain key");
+    expect(() =>
+      createProfileDomainRegistry([
+        {
+          key: "a",
+          code: 1,
+          sourceFile: "design/profiles.a.toml",
+          channelAllowlist: ["X"],
+        },
+        {
+          key: "b",
+          code: 1,
+          sourceFile: "design/profiles.b.toml",
+          channelAllowlist: ["X"],
+        },
+      ]),
+    ).toThrow("duplicate domain code");
+    expect(() =>
+      createProfileDomainRegistry([
+        {
+          key: "a",
+          code: 1,
+          sourceFile: "profiles.a.toml",
+          channelAllowlist: ["X"],
+        },
+      ]),
+    ).toThrow("must live under design/");
   });
 });
