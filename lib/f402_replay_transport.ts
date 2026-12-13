@@ -67,6 +67,8 @@ export async function createF402ReplayTransport(
       async fetch(url: string, init: RequestInit): Promise<Response> {
         const target = new URL(url);
         const proxyUrl = `${proxy}${target.pathname}${target.search}`;
+        const headers = new Headers(init.headers);
+        headers.set("x-f402-upstream", url);
         return fetch(proxyUrl, {
           ...init,
           headers,
@@ -109,8 +111,6 @@ export async function createF402ReplayTransport(
     if (options?.refreshSession !== undefined) {
       await options.refreshSession();
       return;
-        const headers = new Headers(init.headers);
-        headers.set("x-f402-upstream", url);
     }
     const fresh = await refreshF402Session({ env });
     writeF402Session(fresh);
