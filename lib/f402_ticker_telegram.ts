@@ -1347,11 +1347,105 @@ export function tickerWidgetRows(
   return rows;
 }
 
+/**
+ * Operator-facing Telegram layout over {@link ticketCardLines}: account header first, legs as
+ * blocks, then stake and a one-line meta footer, confirmation last. The combo-ladder hashes,
+ * customer, and volume lines stay in the shared lines (loom widget) but not in the chat card —
+ * an operator deciding Rebet/Pass needs who/what/how much, not identity digests.
+ */
+function telegramCardLines(
+  row: F402TickerRow,
+  confirmation?: TickerConfirmation,
+): readonly string[] {
+  const dropped = new Set([
+    "Identity key",
+    "Identity",
+    "Shape key",
+    "Shape",
+    "Pick key",
+    "Pick shape",
+    "Volume",
+    "Customer",
+  ]);
+  const body: string[] = [];
+  let riskLine: string | null = null;
+  let agentLine: string | null = null;
+  let channelLine: string | null = null;
+  let vipLine: string | null = null;
+  let confirmationLine: string | null = null;
+  const identityPrefix = `${Bun.escapeHTML(row.login)} · #${Bun.escapeHTML(row.wagerNumber)}`;
+  for (const line of ticketCardLines(row, confirmation)) {
+    if (
+      line === "<b>Confirmed REBET</b>" ||
+      line === "<b>Confirmed PASSED</b>"
+    ) {
+      confirmationLine = line;
+      continue;
+    }
+    const leg = /^<b>(\d+)<\/b>$/u.exec(line);
+    if (leg !== null) {
+      body.push(`<b>Leg ${leg[1]}</b>`);
+      continue;
+    }
+    const field = /^<b>([^<]+)<\/b> (.*)$/u.exec(line);
+    if (field !== null) {
+      const label = field[1] ?? "";
+      const value = field[2] ?? "";
+      if (dropped.has(label)) continue;
+      if (label === "Risk") {
+        riskLine = line;
+        continue;
+      }
+      if (label === "Agent") {
+        agentLine = value;
+        continue;
+      }
+      if (label === "Channel") {
+        channelLine = value;
+        continue;
+      }
+      body.push(line);
+      continue;
+    }
+    if (line.startsWith(identityPrefix)) continue;
+    if (line.startsWith("VIP ")) {
+      const vip = line.slice(4);
+      if (vip !== "" && vip !== "0") vipLine = vip;
+      continue;
+    }
+    body.push(line);
+  }
+  while (body[0] === "") body.shift();
+  while (body[body.length - 1] === "") body.pop();
+  const headerParts = [
+    Bun.escapeHTML(row.login),
+    row.wagerNumber === "" ? "" : `#${Bun.escapeHTML(row.wagerNumber)}`,
+    row.ticketNumber !== "" && row.ticketNumber !== row.wagerNumber
+      ? `ticket ${Bun.escapeHTML(row.ticketNumber)}`
+      : "",
+  ].filter((part) => part !== "");
+  const placedAt = Bun.escapeHTML(row.insertedAt).replace(/\.\d+$/, "");
+  const footer = [
+    placedAt,
+    channelLine ?? "",
+    agentLine === null ? "" : `Agent ${agentLine}`,
+    vipLine === null ? "" : `VIP ${vipLine}`,
+  ].filter((part) => part !== "");
+  const lines: string[] = [];
+  if (headerParts.length > 0)
+    lines.push(`<b>${headerParts.join(" · ")}</b>`, "");
+  lines.push(...body);
+  if (riskLine !== null) lines.push("", riskLine);
+  if (footer.length > 0) lines.push(footer.join(" · "));
+  if (confirmationLine !== null) lines.push("", confirmationLine);
+  return lines;
+}
+
 export function formatTickerRowHtml(
   row: F402TickerRow,
   confirmation?: TickerConfirmation,
 ): string {
-  return clipTickerHtml(ticketCardLines(row, confirmation).join("\n"));
+  return clipTickerHtml(telegramCardLines(row, confirmation).join("\n"));
 }
 
 /**
@@ -1833,6 +1927,31 @@ export interface OpenTickerCard {
   readonly row: F402TickerRow;
 }
 
+export type TickerConfirmationSource = "telegram" | "desk";
+
+export interface ConfirmedTickerCard {
+  readonly messageId: number;
+  readonly decision: TickerConfirmation;
+  readonly confirmedAt: string;
+  readonly source: TickerConfirmationSource;
+  readonly row: F402TickerRow;
+}
+
+export interface ConfirmIntent {
+  readonly decision: TickerConfirmation;
+  readonly requestedAt: string;
+}
+
+function isTickerConfirmation(value: unknown): value is TickerConfirmation {
+  return value === "rebet" || value === "passed";
+}
+
+function isTickerConfirmationSource(
+  value: unknown,
+): value is TickerConfirmationSource {
+  return value === "telegram" || value === "desk";
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -1897,6 +2016,109 @@ export function parseOpenTickerCards(
   return cards;
 }
 
+/** JSON for the confirmed-card ledger. Invalid entries are dropped; newest 500 kept. */
+export function serializeConfirmedTickerCards(
+  cards: ReadonlyMap<string, ConfirmedTickerCard>,
+): string {
+  const valid: [string, ConfirmedTickerCard][] = [];
+  for (const [wagerNumber, card] of cards) {
+    if (!canConfirmTickerWager(wagerNumber)) continue;
+    if (!Number.isSafeInteger(card.messageId)) continue;
+    if (!isTickerConfirmation(card.decision)) continue;
+    if (!isTickerConfirmationSource(card.source)) continue;
+    if (typeof card.confirmedAt !== "string") continue;
+    if (!isTickerRow(card.row)) continue;
+    valid.push([wagerNumber, card]);
+  }
+  let kept = valid;
+  if (valid.length > 500) {
+    const keep = new Set(
+      [...valid]
+        .sort((a, b) => {
+          const aTime = Date.parse(a[1].confirmedAt);
+          const bTime = Date.parse(b[1].confirmedAt);
+          return (
+            (Number.isNaN(bTime) ? 0 : bTime) -
+            (Number.isNaN(aTime) ? 0 : aTime)
+          );
+        })
+        .slice(0, 500)
+        .map(([wagerNumber]) => wagerNumber),
+    );
+    kept = valid.filter(([wagerNumber]) => keep.has(wagerNumber));
+  }
+  const payload: Record<string, ConfirmedTickerCard> = {};
+  for (const [wagerNumber, card] of kept) {
+    payload[wagerNumber] = card;
+  }
+  return `${JSON.stringify(payload)}\n`;
+}
+
+export function parseConfirmedTickerCards(
+  text: string,
+): Map<string, ConfirmedTickerCard> {
+  const cards = new Map<string, ConfirmedTickerCard>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return cards;
+  }
+  if (!isRecord(parsed)) return cards;
+  for (const [wagerNumber, value] of Object.entries(parsed)) {
+    if (!canConfirmTickerWager(wagerNumber) || !isRecord(value)) continue;
+    const messageId = value.messageId;
+    if (typeof messageId !== "number" || !Number.isSafeInteger(messageId))
+      continue;
+    if (!isTickerConfirmation(value.decision)) continue;
+    if (!isTickerConfirmationSource(value.source)) continue;
+    if (typeof value.confirmedAt !== "string") continue;
+    if (!isTickerRow(value.row)) continue;
+    cards.set(wagerNumber, {
+      messageId,
+      decision: value.decision,
+      confirmedAt: value.confirmedAt,
+      source: value.source,
+      row: value.row,
+    });
+  }
+  return cards;
+}
+
+export function parseConfirmIntents(text: string): Map<string, ConfirmIntent> {
+  const intents = new Map<string, ConfirmIntent>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return intents;
+  }
+  if (!isRecord(parsed)) return intents;
+  for (const [wagerNumber, value] of Object.entries(parsed)) {
+    if (!canConfirmTickerWager(wagerNumber) || !isRecord(value)) continue;
+    if (!isTickerConfirmation(value.decision)) continue;
+    if (typeof value.requestedAt !== "string") continue;
+    intents.set(wagerNumber, {
+      decision: value.decision,
+      requestedAt: value.requestedAt,
+    });
+  }
+  return intents;
+}
+
+export function serializeConfirmIntents(
+  intents: ReadonlyMap<string, ConfirmIntent>,
+): string {
+  const payload: Record<string, ConfirmIntent> = {};
+  for (const [wagerNumber, intent] of intents) {
+    if (!canConfirmTickerWager(wagerNumber)) continue;
+    if (!isTickerConfirmation(intent.decision)) continue;
+    if (typeof intent.requestedAt !== "string") continue;
+    payload[wagerNumber] = intent;
+  }
+  return `${JSON.stringify(payload)}\n`;
+}
+
 export interface ApplyTickerConfirmationsResult {
   readonly offset: number | undefined;
   readonly confirmed: number;
@@ -1915,6 +2137,12 @@ export async function applyTickerConfirmations(options: {
   readonly offset?: number | undefined;
   readonly fetchFn?: typeof fetch | undefined;
   readonly apiBaseUrl?: string | undefined;
+  readonly onConfirmed?: (entry: {
+    readonly wagerNumber: string;
+    readonly messageId: number;
+    readonly decision: TickerConfirmation;
+    readonly row: F402TickerRow;
+  }) => void | Promise<void>;
 }): Promise<ApplyTickerConfirmationsResult> {
   const botToken = options.botToken.trim();
   const chatId = options.chatId.trim();
@@ -1989,6 +2217,18 @@ export async function applyTickerConfirmations(options: {
       continue;
     }
     options.cards.delete(parsed.wagerNumber);
+    if (options.onConfirmed !== undefined) {
+      try {
+        await options.onConfirmed({
+          wagerNumber: parsed.wagerNumber,
+          messageId,
+          decision: parsed.confirmation,
+          row: card.row,
+        });
+      } catch {
+        // ignore: a throwing hook must never break the tap flow
+      }
+    }
     confirmed += 1;
     await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
       callback_query_id: queryId,
@@ -1999,6 +2239,79 @@ export async function applyTickerConfirmations(options: {
     });
   }
   return { offset, confirmed };
+}
+
+/**
+ * Drains web-desk confirm intents identically to a Telegram tap: edits the card,
+ * drops the buttons, and records the confirmed ledger with `source: "desk"`.
+ * First confirmation wins: an intent for an already-confirmed wager, or for a
+ * card that is no longer open, is dropped. A failed edit keeps its intent for
+ * the next loop. Invalid credentials/base return zeros without mutating.
+ */
+export async function applyTickerConfirmIntents(options: {
+  readonly botToken: string;
+  readonly chatId: string;
+  readonly cards: Map<string, OpenTickerCard>;
+  readonly confirmed: Map<string, ConfirmedTickerCard>;
+  readonly intents: Map<string, ConfirmIntent>;
+  readonly fetchFn?: typeof fetch;
+  readonly apiBaseUrl?: string;
+  readonly now?: () => Date;
+}): Promise<{ applied: number; dropped: number; failed: number }> {
+  const botToken = options.botToken.trim();
+  const chatId = options.chatId.trim();
+  if (botToken === "" || !isValidTelegramChatId(chatId)) {
+    return { applied: 0, dropped: 0, failed: 0 };
+  }
+  const base = resolveTelegramApiBase(options.apiBaseUrl);
+  if (base === null) return { applied: 0, dropped: 0, failed: 0 };
+  const fetcher = options.fetchFn ?? fetch;
+  const now = options.now ?? ((): Date => new Date());
+  let applied = 0;
+  let dropped = 0;
+  let failed = 0;
+  for (const [wagerNumber, intent] of [...options.intents.entries()]) {
+    if (options.confirmed.has(wagerNumber)) {
+      options.intents.delete(wagerNumber);
+      dropped += 1;
+      continue;
+    }
+    const card = options.cards.get(wagerNumber);
+    if (card === undefined) {
+      options.intents.delete(wagerNumber);
+      dropped += 1;
+      continue;
+    }
+    const edited = await postTelegram(
+      fetcher,
+      base,
+      botToken,
+      "editMessageText",
+      {
+        chat_id: chatId,
+        message_id: card.messageId,
+        text: formatTickerRowHtml(card.row, intent.decision),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [] },
+      },
+    );
+    if (!edited.ok) {
+      failed += 1;
+      continue;
+    }
+    options.cards.delete(wagerNumber);
+    options.confirmed.set(wagerNumber, {
+      messageId: card.messageId,
+      decision: intent.decision,
+      confirmedAt: now().toISOString(),
+      source: "desk",
+      row: card.row,
+    });
+    options.intents.delete(wagerNumber);
+    applied += 1;
+  }
+  return { applied, dropped, failed };
 }
 
 async function postTelegram(

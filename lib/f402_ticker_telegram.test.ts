@@ -15,6 +15,7 @@ import {
   clipTickerHtml,
   discoverTelegramChats,
   applyTickerConfirmations,
+  applyTickerConfirmIntents,
   colorNumber,
   colorRgb,
   colorRgba,
@@ -27,8 +28,12 @@ import {
   parlayComboLadder,
   tickerLegFields,
   isValidTelegramChatId,
+  parseConfirmIntents,
+  parseConfirmedTickerCards,
   parseOpenTickerCards,
   parseTickerConfirmationCallback,
+  serializeConfirmIntents,
+  serializeConfirmedTickerCards,
   serializeOpenTickerCards,
   tickerConfirmationKeyboard,
   parseWatchLogins,
@@ -37,21 +42,9 @@ import {
   sendTickerTelegramMessage,
   sessionRefreshBackoffMs,
   watchedRowKey,
+  type ConfirmedTickerCard,
   type TelegramSendResult,
 } from "./f402_ticker_telegram.ts";
-
-function ladderLines(sample: F402TickerRow): readonly string[] {
-  const ladder = parlayComboLadder(sample);
-  if (ladder === null) return [];
-  return [
-    `<b>Identity key</b> ${ladder.identityKey}`,
-    `<b>Identity</b> ${ladder.identity}`,
-    `<b>Shape key</b> ${ladder.shapeKey}`,
-    `<b>Shape</b> ${ladder.shape}`,
-    `<b>Pick key</b> ${ladder.pickKey}`,
-    `<b>Pick shape</b> ${ladder.pickShape}`,
-  ];
-}
 
 function row(overrides: Partial<F402TickerRow> = {}): F402TickerRow {
   return {
@@ -167,12 +160,18 @@ describe("formatTickerRowHtml", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("$3,500");
     expect(html).toContain("$2,188");
+    // The Telegram card carries no combo-ladder digest (loom-only): no
+    // Identity label and no 64-char hex hash.
+    expect(html).not.toContain("Identity");
+    expect(html).not.toMatch(/[a-f0-9]{64}/u);
   });
 
   test("leads with the legs in plain HTML so Telegram does not collapse the wager", () => {
     const html = formatTickerRowHtml(row());
     expect(
-      html.startsWith("<b>Type</b> Parlay\n<b>1</b>\n<b>Sport</b> Basketball"),
+      html.startsWith(
+        "<b>WATCH01 · #9101</b>\n\n<b>Type</b> Parlay\n<b>Leg 1</b>\n<b>Sport</b> Basketball",
+      ),
     ).toBe(true);
     expect(html).not.toContain("<blockquote");
     expect(html).not.toContain("rebet or pass");
@@ -180,12 +179,13 @@ describe("formatTickerRowHtml", () => {
     expect(html).toContain("<b>Market</b> Spread");
     expect(html).toContain("<b>Selection</b> Lakers");
     expect(html).toContain("<b>Line</b> -5.5");
-    expect(html).toContain("<b>2</b>");
+    expect(html).toContain("<b>Leg 1</b>");
+    expect(html).toContain("<b>Leg 2</b>");
     expect(html).toContain("<b>Sport</b> Hockey");
     expect(html.indexOf("<b>Selection</b> Lakers")).toBeLessThan(
       html.indexOf("<b>Risk</b>"),
     );
-    expect(html.indexOf("Lakers")).toBeLessThan(html.indexOf("WATCH01"));
+    expect(html.indexOf("WATCH01")).toBeLessThan(html.indexOf("Lakers"));
     expect(html).toContain("2026-12-09 14:32:11");
     expect(html).toContain("<b>Risk</b> $3,500 · <b>To win</b> $2,188");
   });
@@ -216,22 +216,26 @@ describe("formatTickerRowHtml", () => {
     expect(html).toContain("<b>Selection</b> New England Patriots");
     expect(html).toContain("<b>Price</b> -252");
     expect(html).not.toContain("<b>Rotation</b>");
-    expect(html.indexOf("Los Angeles Rams")).toBeLessThan(
-      html.indexOf("WATCH01"),
+    expect(html.indexOf("WATCH01")).toBeLessThan(
+      html.indexOf("Los Angeles Rams"),
     );
-    expect(html.indexOf("<b>2</b>")).toBeGreaterThan(html.indexOf("<b>1</b>"));
+    expect(html.indexOf("<b>Leg 2</b>")).toBeGreaterThan(
+      html.indexOf("<b>Leg 1</b>"),
+    );
   });
 
   test("numbers the legs and handles missing money", () => {
     const html = formatTickerRowHtml(
       row({ amountWagered: null, toWinAmount: null, volumeAmount: null }),
     );
-    expect(html.startsWith("<b>Type</b> Parlay\n<b>1</b>\n<b>Sport</b>")).toBe(
-      true,
-    );
+    expect(
+      html.startsWith(
+        "<b>WATCH01 · #9101</b>\n\n<b>Type</b> Parlay\n<b>Leg 1</b>\n<b>Sport</b>",
+      ),
+    ).toBe(true);
     expect(html).not.toContain("<blockquote");
-    expect(html).toContain("<b>1</b>");
-    expect(html).toContain("<b>2</b>");
+    expect(html).toContain("<b>Leg 1</b>");
+    expect(html).toContain("<b>Leg 2</b>");
     expect(html).toContain("<b>Risk</b> —");
   });
 
@@ -392,23 +396,22 @@ describe("formatTickerRowHtml", () => {
       ],
     },
   ])("$name", ({ wagerType, shortDesc, card, atPrice }) => {
-    const sample = row({ wagerType, shortDesc });
-    const html = formatTickerRowHtml(sample);
+    const html = formatTickerRowHtml(row({ wagerType, shortDesc }));
     const lines = html.split("\n");
     const expected = [
+      "<b>WATCH01 · #9101</b>",
+      "",
       ...card,
-      ...ladderLines(sample),
-      "<b>Agent</b> AGENT01",
-      "<b>Channel</b> Internet",
       atPrice,
+      "",
       "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
-      "WATCH01 · #9101 · 2026-12-09 14:32:11",
+      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ];
     expect(lines).toStrictEqual(expected);
     expect(Bun.deepEquals(lines, expected, true)).toBe(true);
   });
 
-  test("customer and volume appear only when they differ; a same-name agent and an unknown writer stay off", () => {
+  test("customer and volume stay off the telegram card; a same-name agent and an unknown writer stay off", () => {
     const html = formatTickerRowHtml(
       row({
         wagerType: "M",
@@ -421,6 +424,8 @@ describe("formatTickerRowHtml", () => {
       }),
     );
     const expected = [
+      "<b>WATCH01 · #9101</b>",
+      "",
       "<b>Type</b> Moneyline",
       "<b>Rotation</b> 9038",
       "<b>Kind</b> Live",
@@ -429,25 +434,17 @@ describe("formatTickerRowHtml", () => {
       "<b>Price</b> +210",
       "<b>Decimal</b> 3.1",
       "<b>Implied</b> 32.3%",
-      ...ladderLines(
-        row({
-          wagerType: "M",
-          shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
-          agentLogin: "WATCH01",
-          customerId: "CUST9",
-          ticketWriter: "not-a-channel",
-          volumeAmount: 9000,
-          toWinAmount: 7350,
-        }),
-      ),
-      "<b>Customer</b> CUST9",
-      "<b>Volume</b> $9,000",
+      "",
       "<b>Risk</b> $3,500 · <b>To win</b> $7,350",
-      "WATCH01 · #9101 · 2026-12-09 14:32:11",
+      "2026-12-09 14:32:11",
     ];
     const lines = html.split("\n");
     expect(lines).toStrictEqual(expected);
     expect(Bun.deepEquals(lines, expected, true)).toBe(true);
+    expect(html).not.toContain("<b>Customer</b>");
+    expect(html).not.toContain("<b>Volume</b>");
+    expect(html).not.toContain("CUST9");
+    expect(html).not.toContain("$9,000");
   });
 
   test("a one-team total, a stat outside the short list, and a parlay's combined price", () => {
@@ -470,13 +467,9 @@ describe("formatTickerRowHtml", () => {
           "P.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half Basketball #523 Mavericks O 107.5 -115 - For Game",
       }),
     );
-    const stake = [
-      "<b>Agent</b> AGENT01",
-      "<b>Channel</b> Internet",
-      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
-      "WATCH01 · #9101 · 2026-12-09 14:32:11",
-    ];
     expect(team.split("\n")).toStrictEqual([
+      "<b>WATCH01 · #9101</b>",
+      "",
       "<b>Type</b> Total",
       "<b>Sport</b> Basketball",
       "<b>Rotation</b> 523",
@@ -488,17 +481,14 @@ describe("formatTickerRowHtml", () => {
       "<b>Price</b> -115",
       "<b>Decimal</b> 1.87",
       "<b>Implied</b> 53.5%",
-      ...ladderLines(
-        row({
-          wagerType: "L",
-          shortDesc: "L.Basketball #523 Mavericks O 107.5 -115 - For Game",
-        }),
-      ),
-      ...stake.slice(0, 2),
       "<b>At price</b> $3,043.48",
-      ...stake.slice(2),
+      "",
+      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ]);
     expect(steals.split("\n")).toStrictEqual([
+      "<b>WATCH01 · #9101</b>",
+      "",
       "<b>Type</b> Total",
       "<b>Sport</b> Basketball",
       "<b>Rotation</b> 88",
@@ -509,20 +499,16 @@ describe("formatTickerRowHtml", () => {
       "<b>Price</b> -130",
       "<b>Decimal</b> 1.769",
       "<b>Implied</b> 56.5%",
-      ...ladderLines(
-        row({
-          wagerType: "L",
-          shortDesc:
-            "L.Basketball #88 Jalen Duren/Steals O 1.5 -130 - For Game",
-        }),
-      ),
-      ...stake.slice(0, 2),
       "<b>At price</b> $2,692.31",
-      ...stake.slice(2),
+      "",
+      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ]);
     const parlayExpected = [
+      "<b>WATCH01 · #9101</b>",
+      "",
       "<b>Type</b> Parlay",
-      "<b>1</b>",
+      "<b>Leg 1</b>",
       "<b>Sport</b> Football",
       "<b>Rotation</b> 1101",
       "<b>Board</b> 101",
@@ -538,7 +524,7 @@ describe("formatTickerRowHtml", () => {
       "<b>Buy</b> .5",
       "<b>Board line</b> -2.75",
       "",
-      "<b>2</b>",
+      "<b>Leg 2</b>",
       "<b>Sport</b> Basketball",
       "<b>Rotation</b> 523",
       "<b>Side</b> Away",
@@ -551,16 +537,10 @@ describe("formatTickerRowHtml", () => {
       "<b>Implied</b> 53.5%",
       "<b>Combined</b> 3.569",
       "<b>Combined implied</b> 28.0%",
-      ...ladderLines(
-        row({
-          wagerType: "P",
-          shortDesc:
-            "P.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half Basketball #523 Mavericks O 107.5 -115 - For Game",
-        }),
-      ),
-      ...stake.slice(0, 2),
       "<b>At price</b> $8,992.09",
-      ...stake.slice(2),
+      "",
+      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
     ];
     const parlayLines = parlay.split("\n");
     expect(parlayLines).toStrictEqual(parlayExpected);
@@ -733,8 +713,9 @@ describe("formatTickerRowHtml", () => {
     const labels = [...html.matchAll(/<b>([^<]+)<\/b>/gu)].map(
       (match) => match[1] ?? "",
     );
-    for (const label of labels) {
-      if (/^\d+$/u.test(label)) continue;
+    for (const [index, label] of labels.entries()) {
+      if (index === 0) continue;
+      if (/^Leg \d+$/u.test(label)) continue;
       expect(isTickerFieldLabel(label)).toBe(true);
       expect(widget.some((row) => row.includes(`${label} ·`))).toBe(true);
     }
@@ -989,6 +970,340 @@ describe("ticker confirmation cards", () => {
     expect(cards.size).toBe(1);
     expect(methods).not.toContain("editMessageText");
     expect(methods).toContain("answerCallbackQuery");
+  });
+});
+
+describe("desk confirm intents + confirmed ledger", () => {
+  function confirmedEntry(
+    overrides: Partial<ConfirmedTickerCard> = {},
+  ): ConfirmedTickerCard {
+    return {
+      messageId: 32,
+      decision: "rebet",
+      confirmedAt: "2026-12-13T10:00:00.000Z",
+      source: "desk",
+      row: row(),
+      ...overrides,
+    };
+  }
+
+  function tapFetch(calls: { url: string; body: Record<string, unknown> }[]) {
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      calls.push({ url: String(input), body });
+      if (String(input).endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 4,
+              callback_query: {
+                id: "q1",
+                data: "c:r:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+  }
+
+  test("confirmed cards round-trip and drop invalid entries", () => {
+    const cards = new Map<string, ConfirmedTickerCard>([
+      ["9101", confirmedEntry()],
+    ]);
+    const again = parseConfirmedTickerCards(
+      serializeConfirmedTickerCards(cards),
+    );
+    expect(again.get("9101")).toEqual(confirmedEntry());
+
+    const raw = JSON.stringify({
+      "9101": confirmedEntry(),
+      "9102": { ...confirmedEntry(), decision: "maybe" },
+      "9103": { ...confirmedEntry(), source: "elsewhere" },
+      "9104": { ...confirmedEntry(), messageId: 1.5 },
+      "9105": { ...confirmedEntry(), messageId: "32" },
+      "9106": { ...confirmedEntry(), row: { login: "WATCH01" } },
+      "9107": { ...confirmedEntry(), row: null },
+      abc: confirmedEntry(),
+    });
+    const parsed = parseConfirmedTickerCards(raw);
+    expect([...parsed.keys()]).toEqual(["9101"]);
+    expect(parseConfirmedTickerCards("not json").size).toBe(0);
+
+    const invalidMap = new Map<string, ConfirmedTickerCard>([
+      ["9101", confirmedEntry()],
+      [
+        "9102",
+        {
+          ...confirmedEntry(),
+          decision: "maybe",
+        } as unknown as ConfirmedTickerCard,
+      ],
+      ["9103", { ...confirmedEntry(), messageId: Number.NaN }],
+    ]);
+    expect([
+      ...parseConfirmedTickerCards(
+        serializeConfirmedTickerCards(invalidMap),
+      ).keys(),
+    ]).toEqual(["9101"]);
+  });
+
+  test("serializeConfirmedTickerCards keeps only the newest 500", () => {
+    const cards = new Map<string, ConfirmedTickerCard>();
+    const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+    for (let i = 0; i < 505; i += 1) {
+      const wagerNumber = String(1000 + i);
+      cards.set(wagerNumber, {
+        messageId: 1000 + i,
+        decision: i % 2 === 0 ? "rebet" : "passed",
+        confirmedAt: new Date(base + i * 1000).toISOString(),
+        source: "desk",
+        row: row({ wagerNumber }),
+      });
+    }
+    const parsed = parseConfirmedTickerCards(
+      serializeConfirmedTickerCards(cards),
+    );
+    expect(parsed.size).toBe(500);
+    expect(parsed.has("1504")).toBe(true);
+    expect(parsed.has("1005")).toBe(true);
+    expect(parsed.has("1004")).toBe(false);
+    expect(parsed.has("1000")).toBe(false);
+  });
+
+  test("confirm intents round-trip and drop invalid entries", () => {
+    const intents = new Map([
+      [
+        "9101",
+        {
+          decision: "passed" as const,
+          requestedAt: "2026-12-13T10:00:00.000Z",
+        },
+      ],
+    ]);
+    expect(parseConfirmIntents(serializeConfirmIntents(intents))).toEqual(
+      intents,
+    );
+    const parsed = parseConfirmIntents(
+      JSON.stringify({
+        "9101": { decision: "rebet", requestedAt: "2026-12-13T10:00:00.000Z" },
+        "9102": { decision: "maybe", requestedAt: "2026-12-13T10:00:00.000Z" },
+        "9103": { decision: "rebet", requestedAt: 42 },
+        "9104": { decision: "rebet" },
+        abc: { decision: "rebet", requestedAt: "2026-12-13T10:00:00.000Z" },
+      }),
+    );
+    expect([...parsed.entries()]).toEqual([
+      ["9101", { decision: "rebet", requestedAt: "2026-12-13T10:00:00.000Z" }],
+    ]);
+    expect(parseConfirmIntents("nope").size).toBe(0);
+  });
+
+  function editFetch(
+    calls: { url: string; body: Record<string, unknown> }[],
+    editOk: boolean,
+  ) {
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      calls.push({ url: String(input), body });
+      return Response.json(
+        editOk
+          ? { ok: true, result: true }
+          : { ok: false, description: "edit failed" },
+      );
+    }) as unknown as typeof fetch;
+  }
+
+  const intentNow = () => new Date("2026-12-13T12:00:00.000Z");
+
+  test("applyTickerConfirmIntents applies a desk intent and edits the card", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const confirmed = new Map<string, ConfirmedTickerCard>();
+    const intents = new Map([
+      [
+        "9101",
+        { decision: "rebet" as const, requestedAt: "2026-12-13T11:00:00.000Z" },
+      ],
+    ]);
+    const result = await applyTickerConfirmIntents({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      fetchFn: editFetch(calls, true),
+      now: intentNow,
+    });
+    expect(result).toEqual({ applied: 1, dropped: 0, failed: 0 });
+    expect(cards.size).toBe(0);
+    expect(intents.size).toBe(0);
+    expect(confirmed.get("9101")).toEqual({
+      messageId: 32,
+      decision: "rebet",
+      confirmedAt: "2026-12-13T12:00:00.000Z",
+      source: "desk",
+      row: row(),
+    });
+    const edits = calls.filter((call) => call.url.endsWith("/editMessageText"));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.body.text).toContain("Confirmed REBET");
+    expect(edits[0]?.body.reply_markup).toEqual({ inline_keyboard: [] });
+    expect(edits[0]?.body.chat_id).toBe("123");
+    expect(edits[0]?.body.message_id).toBe(32);
+  });
+
+  test("applyTickerConfirmIntents drops already-confirmed and missing cards without editing", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchFn = editFetch(calls, true);
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const existing = confirmedEntry({ decision: "passed", source: "telegram" });
+    const confirmed = new Map<string, ConfirmedTickerCard>([
+      ["9101", existing],
+    ]);
+    const intents = new Map([
+      [
+        "9101",
+        { decision: "rebet" as const, requestedAt: "2026-12-13T11:00:00.000Z" },
+      ],
+      [
+        "9999",
+        { decision: "rebet" as const, requestedAt: "2026-12-13T11:00:00.000Z" },
+      ],
+    ]);
+    const result = await applyTickerConfirmIntents({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      fetchFn,
+      now: intentNow,
+    });
+    expect(result).toEqual({ applied: 0, dropped: 2, failed: 0 });
+    expect(intents.size).toBe(0);
+    expect(cards.size).toBe(1);
+    expect(confirmed.get("9101")).toEqual(existing);
+    expect(calls).toEqual([]);
+  });
+
+  test("applyTickerConfirmIntents keeps the intent when the edit fails", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const confirmed = new Map<string, ConfirmedTickerCard>();
+    const intents = new Map([
+      [
+        "9101",
+        {
+          decision: "passed" as const,
+          requestedAt: "2026-12-13T11:00:00.000Z",
+        },
+      ],
+    ]);
+    const result = await applyTickerConfirmIntents({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      fetchFn: editFetch(calls, false),
+      now: intentNow,
+    });
+    expect(result).toEqual({ applied: 0, dropped: 0, failed: 1 });
+    expect(intents.has("9101")).toBe(true);
+    expect(cards.size).toBe(1);
+    expect(confirmed.size).toBe(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("applyTickerConfirmIntents with invalid token or chat returns zeros and touches nothing", async () => {
+    for (const bad of [
+      { botToken: "", chatId: "123" },
+      { botToken: "TESTTOKEN", chatId: "not-a-chat" },
+    ]) {
+      const calls: { url: string; body: Record<string, unknown> }[] = [];
+      const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+      const confirmed = new Map<string, ConfirmedTickerCard>();
+      const intents = new Map([
+        [
+          "9101",
+          {
+            decision: "rebet" as const,
+            requestedAt: "2026-12-13T11:00:00.000Z",
+          },
+        ],
+      ]);
+      const result = await applyTickerConfirmIntents({
+        botToken: bad.botToken,
+        chatId: bad.chatId,
+        cards,
+        confirmed,
+        intents,
+        fetchFn: editFetch(calls, true),
+        now: intentNow,
+      });
+      expect(result).toEqual({ applied: 0, dropped: 0, failed: 0 });
+      expect(cards.size).toBe(1);
+      expect(confirmed.size).toBe(0);
+      expect(intents.size).toBe(1);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  test("applyTickerConfirmations calls onConfirmed once, and a throwing hook does not break it", async () => {
+    const seen: {
+      wagerNumber: string;
+      messageId: number;
+      decision: string;
+      rowLogin: string;
+    }[] = [];
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn: tapFetch([]),
+      onConfirmed: (entry) => {
+        seen.push({
+          wagerNumber: entry.wagerNumber,
+          messageId: entry.messageId,
+          decision: entry.decision,
+          rowLogin: entry.row.login,
+        });
+      },
+    });
+    expect(applied).toEqual({ offset: 5, confirmed: 1 });
+    expect(cards.size).toBe(0);
+    expect(seen).toEqual([
+      {
+        wagerNumber: "9101",
+        messageId: 32,
+        decision: "rebet",
+        rowLogin: "WATCH01",
+      },
+    ]);
+
+    const cards2 = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied2 = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards: cards2,
+      fetchFn: tapFetch([]),
+      onConfirmed: async () => {
+        throw new Error("hook exploded");
+      },
+    });
+    expect(applied2).toEqual({ offset: 5, confirmed: 1 });
+    expect(cards2.size).toBe(0);
   });
 });
 
