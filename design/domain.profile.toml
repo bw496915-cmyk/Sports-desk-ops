@@ -1,0 +1,71 @@
+# Orthogonal MarketClassMask8 behavioral profiles for Partner 118 (`gs.*`) routing channels.
+# Decouples upstream wire channel (GSLIVE / GSBUILDER) from market structure, leg topology,
+# and sharp-oracle visibility (`src/lib/market_class_bits.ts`).
+
+[meta]
+schema_version = 1
+
+# 1. Live In-Play (500ms SLA, 1,500ms reaction ceiling, broadcast pile-on filter)
+[[gslive.profile]]
+id = 1
+code = "GSLIVE_INPLAY_SHARP"
+priority = 5
+channel_allow = ["GSLIVE", "GSBUILDER"]
+required_market_mask = 1 # MKT_LIVE_IN_PLAY
+forbidden_market_mask = 0
+min_tickets = 3
+min_clv_bps = 150
+delay_tier = 1 # TIER_1_12S (or live dynamic ring)
+max_to_win_cents = 25000
+action_flags = [
+  "ENABLE_BROADCAST_SURGE_FILTER",
+  "ASSIGN_TIER1_12S",
+  "PIN_TRIAGE_TOP",
+]
+
+# 2. Niche Micro-Markets (Throw-Ins, Tackles, Corners, Cards)
+[[gslive.profile]]
+id = 2
+code = "GSLIVE_MICRO_MARKET_SNIPER"
+priority = 10
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 48 # MKT_MICRO_MARKET (16) | MKT_NO_SHARP_ORACLE (32)
+forbidden_market_mask = 1 # Pregame micro-markets separated from live in-play
+min_tickets = 5
+min_clv_bps = 250
+delay_tier = 1 # TIER_1_12S
+max_to_win_cents = 15000 # Cap at $150 to-win (down from $300)
+action_flags = [
+  "ASSIGN_TIER1_12S",
+  "CAP_MICRO_TO_WIN",
+  "AUDIT_STALE_GRADING",
+  "PIN_TRIAGE_TOP",
+]
+
+# 3. True Same-Game BetBuilder / SGP
+[[gslive.profile]]
+id = 3
+code = "GSLIVE_BETBUILDER_SGP"
+priority = 15
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 2 # MKT_BETBUILDER_SGP (canonicalLegs > 1 && distinctEventCount === 1)
+forbidden_market_mask = 0
+min_tickets = 1
+min_clv_bps = 0
+delay_tier = 2 # TIER_2_11S
+max_to_win_cents = 20000
+action_flags = ["ENFORCE_SGP_CORRELATION_TAX", "VERIFY_COMBO_HASH_LADDER"]
+
+# 4. Standard Player Props (NBA Pts/Combos, NFL TDs)
+[[gslive.profile]]
+id = 4
+code = "GSLIVE_STANDARD_PLAYER_PROP"
+priority = 25
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 8 # MKT_PLAYER_PROP
+forbidden_market_mask = 18 # Excludes MKT_BETBUILDER_SGP (2) & MKT_MICRO_MARKET (16)
+min_tickets = 2
+min_clv_bps = 0
+delay_tier = 3 # TIER_3_10S
+max_to_win_cents = 30000
+action_flags = ["SCAN_OPPOSITE_SIDE_BUYBACK"]
