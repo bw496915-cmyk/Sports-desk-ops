@@ -1363,6 +1363,36 @@ export function boardSportKey(input: {
   return hinted === "Other" ? "" : hinted.toUpperCase();
 }
 
+function normalizeLeagueCode(raw: string | undefined): string {
+  if (raw === undefined) return "";
+  const code = raw.trim().toUpperCase().replace(/\s+/gu, " ");
+  return code === "" || code.length > 24 ? "" : code;
+}
+
+/**
+ * League-level board scope when a league shortcode is known (`NFL`, `NCAAB`,
+ * …): finer than the sport category, so NFL and CFB rotations never share a
+ * bucket. Falls back to the category key (`FOOTBALL`), then `""` (unscoped).
+ * A `sport` spelling that only resolves via the subtype-hint table (e.g.
+ * `"NFL"` passed as sport) counts as a league code; a plain category
+ * spelling (`"Football"`) does not.
+ */
+export function boardScopeKey(input: {
+  readonly sport?: string | undefined;
+  readonly subSport?: string | undefined;
+}): string {
+  const league = normalizeLeagueCode(input.subSport);
+  if (league !== "") return league;
+  if (
+    input.sport !== undefined &&
+    sportCategoryFor({ sport: input.sport }) === "Other" &&
+    sportCategoryFor({ sportSubType: input.sport }) !== "Other"
+  ) {
+    return normalizeLeagueCode(input.sport);
+  }
+  return boardSportKey(input);
+}
+
 function legBoardSportInput(leg: LiveWagerLeg): {
   readonly sport?: string;
   readonly subSport?: string;
@@ -1442,18 +1472,29 @@ export class MatchupBoardIndex {
       return null;
     }
     const label = `${awayTeam} vs ${homeTeam}`;
-    // Keys are sport-scoped (`FOOTBALL|123`, `FOOTBALL|LOS ANGELES RAMS`) because
-    // rotation numbers and even team names repeat across sports; the unscoped
-    // bucket (`|123`) is the legacy fallback for sport-less entries/lookups.
-    const sportKey = boardSportKey({
+    // Keys are league-scoped (`NFL|540`), then category (`FOOTBALL|540`), then
+    // the unscoped legacy bucket (`|540`): rotation numbers and team names
+    // repeat across leagues and sports, and lookups prefer the finest scope
+    // they know. All known scopes are written; lookup falls league->category.
+    const leagueKey = boardScopeKey({
       sport: entry.sport,
       subSport: entry.subSport,
     });
-    const scopes = sportKey === "" ? [""] : [sportKey, ""];
+    const categoryKey = boardSportKey({
+      sport: entry.sport,
+      subSport: entry.subSport,
+    });
+    const scopes = [...new Set([leagueKey, categoryKey, ""])];
+    const teamKeys: string[] = [];
     for (const scope of scopes) {
-      this.byTeam.set(`${scope}|${normalizeTeamLookupKey(awayTeam)}`, label);
-      this.byTeam.set(`${scope}|${normalizeTeamLookupKey(homeTeam)}`, label);
+      teamKeys.push(`${scope}|${normalizeTeamLookupKey(awayTeam)}`);
+      teamKeys.push(`${scope}|${normalizeTeamLookupKey(homeTeam)}`);
     }
+    // Distinct-key bound, checked before any write so a rejected entry
+    // teaches nothing in either map.
+    const newKeys = teamKeys.filter((key) => !this.byTeam.has(key)).length;
+    if (this.byTeam.size + newKeys > MAX_BOARD_TEAM_KEYS) return null;
+    for (const key of teamKeys) this.byTeam.set(key, label);
     // Each team keeps its OWN rotation key: away and home rotations are
     // different numbers (539 vs 540), so no sibling is derived and a pair
     // learned at one rotation never answers for the adjacent one.
@@ -1507,13 +1548,21 @@ export class MatchupBoardIndex {
     // Exact rotation only: the adjacent rotation is the other team's own
     // number (and possibly another game's), never a fallback answer.
     const rotations = [canon];
-    const scoped = boardSportKey({ sport });
-    if (scoped !== "") {
-      // Scoped lookup is scoped-only: falling back to the unscoped bucket
-      // would resurrect cross-sport collisions (same rotation, other sport).
-      for (const rot of rotations) {
-        const hit = this.byRotation.get(`${scoped}|${rot}`);
-        if (hit !== undefined) return hit;
+    const scopes = [
+      ...new Set(
+        [boardScopeKey({ sport }), boardSportKey({ sport })].filter(
+          (scope) => scope !== "",
+        ),
+      ),
+    ];
+    if (scopes.length > 0) {
+      // Scoped lookup is scoped-only (league, then category): falling back to
+      // the unscoped bucket would resurrect cross-sport collisions.
+      for (const scope of scopes) {
+        for (const rot of rotations) {
+          const hit = this.byRotation.get(`${scope}|${rot}`);
+          if (hit !== undefined) return hit;
+        }
       }
       return undefined;
     }
@@ -1537,17 +1586,28 @@ export class MatchupBoardIndex {
     if (team.trim().length > MAX_BOARD_TEAM_CHARS) return undefined;
     const key = normalizeTeamLookupKey(team);
     if (key === "") return undefined;
-    const scoped = boardSportKey({ sport });
-    if (scoped !== "") {
-      // Scoped-only (see lookupByRotation): no unscoped fallback cross-sport.
-      return this.byTeam.get(`${scoped}|${key}`);
+    const scopes = [
+      ...new Set(
+        [boardScopeKey({ sport }), boardSportKey({ sport })].filter(
+          (scope) => scope !== "",
+        ),
+      ),
+    ];
+    if (scopes.length > 0) {
+      // Scoped-only league->category (see lookupByRotation).
+      for (const scope of scopes) {
+        const hit = this.byTeam.get(`${scope}|${key}`);
+        if (hit !== undefined) return hit;
+      }
+      return undefined;
     }
     return this.byTeam.get(`|${key}`);
   }
 
   resolveForLeg(leg: LiveWagerLeg): string | undefined {
     const sportInput = legBoardSportInput(leg);
-    const sport = sportInput.sport ?? sportInput.subSport;
+    // Prefer the league shortcode when the leg carries one (slash legs).
+    const sport = sportInput.subSport ?? sportInput.sport;
     const rotation = rotationNumber(leg);
     if (rotation !== null) {
       const byRotation = this.lookupByRotation(rotation, sport);

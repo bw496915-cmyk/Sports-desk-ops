@@ -44,6 +44,7 @@ import {
   watchedRowKey,
   MatchupBoardIndex,
   boardSportKey,
+  boardScopeKey,
   MAX_BOARD_TEAM_CHARS,
   extractTeamFromCompactSingle,
   normalizeTeamLookupKey,
@@ -2690,6 +2691,44 @@ describe("MatchupBoardIndex", () => {
     expect(boardSportKey({ sport: "Hockey" })).toBe("HOCKEY");
     expect(boardSportKey({})).toBe("");
     expect(boardSportKey({ sport: "Quidditch" })).toBe("");
+  });
+
+  test("boardScopeKey prefers league shortcodes over the sport category", () => {
+    expect(boardScopeKey({ subSport: "NFL" })).toBe("NFL");
+    expect(boardScopeKey({ sport: "NBA" })).toBe("NBA");
+    expect(boardScopeKey({ sport: "Football" })).toBe("FOOTBALL");
+    expect(boardScopeKey({ sport: "Hockey" })).toBe("HOCKEY");
+    expect(boardScopeKey({ sport: "Quidditch" })).toBe("");
+  });
+
+  test("league scoping: NFL and CFB entries at #540 coexist; category is the fallback", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 539,
+      homeRot: 540,
+      awayTeam: "Bills",
+      homeTeam: "Chiefs",
+      subSport: "NFL",
+    });
+    board.upsert({
+      awayRot: 539,
+      homeRot: 540,
+      awayTeam: "Texas",
+      homeTeam: "Oklahoma",
+      subSport: "CFB",
+    });
+    expect(board.lookupByRotation(540, "NFL")).toBe("Bills vs Chiefs");
+    expect(board.lookupByRotation(540, "CFB")).toBe("Texas vs Oklahoma");
+    expect(board.lookupByRotation(5540, "NFL")).toBe("Bills vs Chiefs");
+    // League-known lookup falls back league -> category (last learned there).
+    expect(board.lookupByRotation(539, "Football")).toBe("Texas vs Oklahoma");
+    // A different league in another category never borrows these buckets.
+    expect(board.lookupByRotation(540, "NBA")).toBeUndefined();
+    expect(board.lookupByTeam("Chiefs", "NBA")).toBeUndefined();
+    // Same-category fallback: a CFB team lookup reaches the FOOTBALL bucket
+    // (last learned there) when its own CFB bucket misses.
+    expect(board.lookupByTeam("Chiefs", "CFB")).toBe("Bills vs Chiefs");
+    expect(board.lookupByTeam("Chiefs", "NFL")).toBe("Bills vs Chiefs");
   });
 
   test("cross-sport rotation collision: Football #540 and Basketball #540 coexist", () => {
