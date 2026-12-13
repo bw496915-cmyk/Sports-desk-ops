@@ -1437,9 +1437,37 @@ function splitMatchupPair(
 /** Intake bound for board team names: real team names are far shorter; longer wire text is garbage. */
 export const MAX_BOARD_TEAM_CHARS = 64;
 
+/**
+ * Rotation keys are packed integers internally: `(scopeId << 10) | parentRotation`.
+ * Parent rotations are 100–999 (<1024), scope ids are interned from taxonomy
+ * scope strings (league/category, `0` = unscoped) and capped far below 2^21,
+ * so packed keys stay positive int32 and distinct scopes can never collide
+ * at the same rotation. String scopes remain the API at the boundaries.
+ */
+const BOARD_ROT_BITS = 10;
+const BOARD_ROT_MASK = (1 << BOARD_ROT_BITS) - 1;
+const MAX_BOARD_SCOPES = 4096;
+
 export class MatchupBoardIndex {
   private readonly byRotation = new Map<number, string>();
   private readonly byTeam = new Map<string, string>();
+  private readonly scopeIds = new Map<string, number>();
+  private nextScopeId = 1;
+
+  private scopeId(scopeKey: string): number {
+    if (scopeKey === "") return 0;
+    const existing = this.scopeIds.get(scopeKey);
+    if (existing !== undefined) return existing;
+    if (this.nextScopeId > MAX_BOARD_SCOPES) return 0;
+    const id = this.nextScopeId;
+    this.nextScopeId += 1;
+    this.scopeIds.set(scopeKey, id);
+    return id;
+  }
+
+  private packRotation(scopeKey: string, canon: number): number {
+    return (this.scopeId(scopeKey) << BOARD_ROT_BITS) | canon;
+  }
 
   /** Canonical parent rotation (100–999) for a board-series number, else `null`. */
   canonicalRot(raw: unknown): number | null {
@@ -1500,11 +1528,10 @@ export class MatchupBoardIndex {
     // learned at one rotation never answers for the adjacent one.
     const awayCanon = this.canonicalRot(entry.awayRot);
     const homeCanon = this.canonicalRot(entry.homeRot);
-    const rotKeys: string[] = [];
+    const rotKeys: number[] = [];
     for (const canon of [awayCanon, homeCanon]) {
       if (canon === null) continue;
-      if (sportKey !== "") rotKeys.push(`${sportKey}|${canon}`);
-      rotKeys.push(`|${canon}`);
+      for (const scope of scopes) rotKeys.push(this.packRotation(scope, canon));
     }
     for (const key of rotKeys) this.byRotation.set(key, label);
     return label;
@@ -1560,20 +1587,20 @@ export class MatchupBoardIndex {
       // the unscoped bucket would resurrect cross-sport collisions.
       for (const scope of scopes) {
         for (const rot of rotations) {
-          const hit = this.byRotation.get(`${scope}|${rot}`);
+          const hit = this.byRotation.get(this.packRotation(scope, rot));
           if (hit !== undefined) return hit;
         }
       }
       return undefined;
     }
     for (const rot of rotations) {
-      const hit = this.byRotation.get(`|${rot}`);
+      const hit = this.byRotation.get(this.packRotation("", rot));
       if (hit !== undefined) return hit;
     }
     // Sport-less lookup: any scoped bucket for this rotation (first learned wins).
     for (const rot of rotations) {
-      for (const [key, label] of this.byRotation) {
-        if (key.endsWith(`|${rot}`)) return label;
+      for (const [packed, label] of this.byRotation) {
+        if ((packed & BOARD_ROT_MASK) === rot) return label;
       }
     }
     return undefined;
