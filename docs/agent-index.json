@@ -4,7 +4,7 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 26,
-    "script": 419,
+    "script": 424,
     "skill": 11
   },
   "entries": [
@@ -9402,6 +9402,106 @@
       "summary": "bun-deps"
     },
     {
+      "id": "script:desk-mcp:build",
+      "keywords": [
+        "bin",
+        "build",
+        "bun",
+        "desk",
+        "desk-mcp",
+        "desk-mcp:build",
+        "mcp",
+        "run",
+        "script",
+        "ts",
+        "workers"
+      ],
+      "kind": "script",
+      "name": "desk-mcp:build",
+      "path": "package.json",
+      "summary": "bun run workers/desk-mcp/bin/desk-mcp.ts build"
+    },
+    {
+      "id": "script:desk-mcp:check",
+      "keywords": [
+        "bin",
+        "bun",
+        "check",
+        "desk",
+        "desk-mcp",
+        "desk-mcp:check",
+        "mcp",
+        "run",
+        "script",
+        "ts",
+        "workers"
+      ],
+      "kind": "script",
+      "name": "desk-mcp:check",
+      "path": "package.json",
+      "summary": "bun run workers/desk-mcp/bin/desk-mcp.ts check"
+    },
+    {
+      "id": "script:desk-mcp:deploy",
+      "keywords": [
+        "bin",
+        "bun",
+        "deploy",
+        "desk",
+        "desk-mcp",
+        "desk-mcp:deploy",
+        "mcp",
+        "run",
+        "script",
+        "ts",
+        "workers"
+      ],
+      "kind": "script",
+      "name": "desk-mcp:deploy",
+      "path": "package.json",
+      "summary": "bun run workers/desk-mcp/bin/desk-mcp.ts deploy"
+    },
+    {
+      "id": "script:desk-mcp:dev",
+      "keywords": [
+        "bin",
+        "bun",
+        "desk",
+        "desk-mcp",
+        "desk-mcp:dev",
+        "dev",
+        "mcp",
+        "run",
+        "script",
+        "ts",
+        "workers"
+      ],
+      "kind": "script",
+      "name": "desk-mcp:dev",
+      "path": "package.json",
+      "summary": "bun run workers/desk-mcp/bin/desk-mcp.ts dev"
+    },
+    {
+      "id": "script:desk-mcp:test",
+      "keywords": [
+        "bin",
+        "bun",
+        "desk",
+        "desk-mcp",
+        "desk-mcp:test",
+        "mcp",
+        "run",
+        "script",
+        "test",
+        "ts",
+        "workers"
+      ],
+      "kind": "script",
+      "name": "desk-mcp:test",
+      "path": "package.json",
+      "summary": "bun run workers/desk-mcp/bin/desk-mcp.ts test"
+    },
+    {
       "id": "script:desk:doctor",
       "keywords": [
         "bun",
@@ -15281,5 +15381,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 671
+  "totalEntries": 676
 }
