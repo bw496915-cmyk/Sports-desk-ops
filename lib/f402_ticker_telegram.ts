@@ -680,9 +680,6 @@ export function splitPickSelection(pick: string): {
   };
 }
 
-/** Ticket types whose label is already the leg's market, so the leg does not repeat it. */
-const TYPE_IS_MARKET = new Set(["Moneyline", "Spread", "Total", "Team Total"]);
-
 interface PointMove {
   readonly kind: "buy" | "sell";
   readonly points: string;
@@ -860,10 +857,9 @@ export function tickerLegFields(
     split === null ? null : inferredMarket(split.line, split.price);
   const teamTotal =
     paired.teamTotal && typeLabel !== "Team Total" ? "Team Total" : "";
-  const market =
-    explicitMarket ||
-    teamTotal ||
-    (TYPE_IS_MARKET.has(typeLabel) ? "" : (inferred ?? ""));
+  // Market is always shown when the leg has one, even when Type already names it
+  // (Spread/Moneyline/...): operators scan for Market, so it is never deduplicated away.
+  const market = explicitMarket || teamTotal || (inferred ?? "");
   if (market !== "") fields.push({ label: "Market", value: market });
   if (split !== null) {
     if (split.line === null && split.price === null) {

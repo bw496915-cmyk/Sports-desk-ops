@@ -188,6 +188,23 @@ describe("formatTickerRowHtml", () => {
     expect(html.indexOf("WATCH01")).toBeLessThan(html.indexOf("Lakers"));
     expect(html).toContain("2026-12-09 14:32:11");
     expect(html).toContain("<b>Risk</b> $3,500 · <b>To win</b> $2,188");
+    // Regression guard: a Spread single shows both Type and Market; Market
+    // is not suppressed when Type already names it.
+    const single = formatTickerRowHtml(
+      row({
+        wagerType: "S",
+        shortDesc:
+          "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+      }),
+    );
+    expect(single).toContain("<b>Type</b> Spread");
+    expect(single).toContain("<b>Market</b> Spread");
+    expect(single.indexOf("<b>Period</b> 1H")).toBeLessThan(
+      single.indexOf("<b>Market</b> Spread"),
+    );
+    expect(single.indexOf("<b>Market</b> Spread")).toBeLessThan(
+      single.indexOf("<b>Selection</b> Chiefs"),
+    );
   });
 
   test("a wire ShortDesc still shows every leg ahead of the account line", () => {
@@ -250,6 +267,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Rotation</b> 9038",
         "<b>Kind</b> Live",
         "<b>Period</b> Game",
+        "<b>Market</b> Moneyline",
         "<b>Selection</b> Sabres (Live)",
         "<b>Price</b> +210",
         "<b>Decimal</b> 3.1",
@@ -268,6 +286,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Rotation</b> 1101151",
         "<b>Kind</b> Prop",
         "<b>Period</b> Game",
+        "<b>Market</b> Total",
         "<b>Selection</b> Rhamondre Stevenson",
         "<b>Stat</b> Rushing Yards",
         "<b>Line</b> O 56.5",
@@ -289,6 +308,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Board</b> 101",
         "<b>Side</b> Away",
         "<b>Period</b> 1H",
+        "<b>Market</b> Spread",
         "<b>Selection</b> Chiefs",
         "<b>Line</b> -2.25",
         "<b>Asian</b> -2,-2.5",
@@ -312,6 +332,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Board</b> 102",
         "<b>Side</b> Home",
         "<b>Period</b> Game",
+        "<b>Market</b> Spread",
         "<b>Selection</b> Eagles",
         "<b>Line</b> +2.75",
         "<b>Asian</b> +2.5,+3",
@@ -331,6 +352,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Event</b> Fulham vs Brentford",
         "<b>Rotation</b> 22",
         "<b>Period</b> Game",
+        "<b>Market</b> Total",
         "<b>Line</b> O 2.5,3",
         "<b>Price</b> -130",
         "<b>Decimal</b> 1.769",
@@ -348,6 +370,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Rotation</b> 540",
         "<b>Side</b> Home",
         "<b>Period</b> Game",
+        "<b>Market</b> Spread",
         "<b>Selection</b> Eagles",
         "<b>Line</b> PK",
         "<b>Price</b> -105",
@@ -367,6 +390,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Board</b> 102",
         "<b>Side</b> Home",
         "<b>Period</b> 2H",
+        "<b>Market</b> Spread",
         "<b>Selection</b> Chiefs",
         "<b>Line</b> -3",
         "<b>Price</b> -110",
@@ -388,6 +412,7 @@ describe("formatTickerRowHtml", () => {
         "<b>Board</b> 102",
         "<b>Side</b> Home",
         "<b>Period</b> Game",
+        "<b>Market</b> Spread",
         "<b>Selection</b> Chiefs",
         "<b>Line</b> -3",
         "<b>Price</b> -110",
@@ -430,6 +455,7 @@ describe("formatTickerRowHtml", () => {
       "<b>Rotation</b> 9038",
       "<b>Kind</b> Live",
       "<b>Period</b> Game",
+      "<b>Market</b> Moneyline",
       "<b>Selection</b> Sabres (Live)",
       "<b>Price</b> +210",
       "<b>Decimal</b> 3.1",
@@ -493,6 +519,7 @@ describe("formatTickerRowHtml", () => {
       "<b>Sport</b> Basketball",
       "<b>Rotation</b> 88",
       "<b>Period</b> Game",
+      "<b>Market</b> Total",
       "<b>Selection</b> Jalen Duren",
       "<b>Stat</b> Steals",
       "<b>Line</b> O 1.5",

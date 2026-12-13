@@ -14,6 +14,7 @@ state rows = [
     "Board · 101",
     "Side · Away",
     "Period · 1H",
+    "Market · Spread",
     "Selection · Chiefs",
     "Line · -2.25",
     "Asian · -2,-2.5",
