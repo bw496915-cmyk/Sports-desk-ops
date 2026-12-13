@@ -5,7 +5,8 @@
  * by `lib/f402_ticker_telegram.test.ts`; this suite pins the daemon's own surface:
  * help, env-only configuration (no login-bearing argv flags), the refusal paths that
  * must exit 2 before any network call, and a fixture dry-run that prints the filtered
- * card. Hermetic: no F402 session, no Telegram credentials, no network.
+ * card. Hermetic: no F402 session, no Telegram credentials, no network, and a
+ * per-run state directory instead of the operator's ~/.local/state/sportsdesk.
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -43,6 +44,10 @@ function runDaemon(
       F402_AGENT_ID: "",
       F402_BASE_URL: "",
       BUN_CONFIG_VERBOSE_FETCH: "",
+      // The daemon reads and adopts state at startup; without this the suite
+      // would touch the operator's ~/.local/state/sportsdesk (and copy the
+      // checkout's scratch/ files into it). Cases that need their own dir pass one.
+      F402_TICKER_STATE_DIR: stateDir,
       ...env,
     },
   });
@@ -55,9 +60,11 @@ function runDaemon(
 
 let fixtureDir = "";
 let fixturePath = "";
+let stateDir = "";
 
 beforeAll(() => {
   fixtureDir = mkdtempSync(join(tmpdir(), "f402-ticker-daemon-test-"));
+  stateDir = join(fixtureDir, "state");
   fixturePath = join(fixtureDir, "ticker.json");
   writeFileSync(
     fixturePath,
@@ -114,17 +121,14 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
   });
 
   test("--status prints local state and needs no credentials or network", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ticker-status-"));
-    try {
-      const result = runDaemon(["--status"], { F402_TICKER_STATE_DIR: dir });
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain(`state dir: ${dir}`);
-      expect(result.stdout).toContain("open cards: 0");
-      expect(result.stdout).toContain("confirmed cards: 0");
-      expect(result.stdout).toContain("confirm intents: 0");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    // No explicit state dir: this pins the harness default, so the suite can
+    // never read the operator's real ~/.local/state/sportsdesk.
+    const result = runDaemon(["--status"], {});
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`state dir: ${stateDir}`);
+    expect(result.stdout).toContain("open cards: 0");
+    expect(result.stdout).toContain("confirmed cards: 0");
+    expect(result.stdout).toContain("confirm intents: 0");
   });
 
   test.each([{ flag: "--logins" }, { flag: "--agent" }])(
