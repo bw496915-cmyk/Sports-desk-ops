@@ -1366,6 +1366,9 @@ function splitMatchupPair(
  * (`Away vs Home`), learned from rows that name both sides. It only supplies
  * the Event field compact singles lack; it never persists across restarts.
  */
+/** Intake bound for board team names: real team names are far shorter; longer wire text is garbage. */
+export const MAX_BOARD_TEAM_CHARS = 64;
+
 export class MatchupBoardIndex {
   private readonly byRotation = new Map<number, string>();
   private readonly byTeam = new Map<string, string>();
@@ -1393,6 +1396,13 @@ export class MatchupBoardIndex {
     const awayTeam = entry.awayTeam.trim();
     const homeTeam = entry.homeTeam.trim();
     if (awayTeam === "" || homeTeam === "") return null;
+    // Intake bound, validated before any write so a rejected entry teaches nothing.
+    if (
+      awayTeam.length > MAX_BOARD_TEAM_CHARS ||
+      homeTeam.length > MAX_BOARD_TEAM_CHARS
+    ) {
+      return null;
+    }
     const label = `${awayTeam} vs ${homeTeam}`;
     this.byTeam.set(normalizeTeamLookupKey(awayTeam), label);
     this.byTeam.set(normalizeTeamLookupKey(homeTeam), label);
@@ -1449,6 +1459,10 @@ export class MatchupBoardIndex {
   }
 
   lookupByTeam(team: string): string | undefined {
+    // Lookup-side mirror of the intake bound: stored keys are <= MAX chars
+    // after trimming, so a longer candidate can never hit — reject before
+    // normalizing allocates a full copy of unbounded wire text.
+    if (team.trim().length > MAX_BOARD_TEAM_CHARS) return undefined;
     const key = normalizeTeamLookupKey(team);
     if (key === "") return undefined;
     return this.byTeam.get(key);

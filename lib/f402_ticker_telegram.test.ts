@@ -43,6 +43,7 @@ import {
   sessionRefreshBackoffMs,
   watchedRowKey,
   MatchupBoardIndex,
+  MAX_BOARD_TEAM_CHARS,
   extractTeamFromCompactSingle,
   normalizeTeamLookupKey,
   parseF402SelectionField,
@@ -2618,6 +2619,47 @@ describe("MatchupBoardIndex", () => {
       "Los Angeles Rams vs Los Angeles Chargers",
     );
     expect(board.lookupByTeam("Mavericks")).toBe("Mavericks vs Lakers");
+  });
+
+  test("intake bound: oversized teams are rejected with no partial writes", () => {
+    const board = new MatchupBoardIndex();
+    const big = "A".repeat(MAX_BOARD_TEAM_CHARS + 1);
+    // Negative case (pre-fix probe stored this and HIT): oversized away team
+    // must teach nothing — neither map may contain the entry.
+    expect(
+      board.upsert({ awayTeam: big, homeTeam: "Boston", awayRot: 123 }),
+    ).toBeNull();
+    expect(board.lookupByTeam(big)).toBeUndefined();
+    expect(board.lookupByTeam("Boston")).toBeUndefined();
+    expect(board.lookupByRotation(123)).toBeUndefined();
+    // Oversized home team: the valid away team is not half-learned either.
+    expect(
+      board.upsert({ awayTeam: "Boston", homeTeam: big, awayRot: 123 }),
+    ).toBeNull();
+    expect(board.lookupByTeam("Boston")).toBeUndefined();
+    expect(board.lookupByRotation(123)).toBeUndefined();
+    // Boundary: exactly MAX chars is accepted.
+    const exact = "C".repeat(MAX_BOARD_TEAM_CHARS);
+    expect(board.upsert({ awayTeam: exact, homeTeam: "Boston" })).toBe(
+      `${exact} vs Boston`,
+    );
+  });
+
+  test("lookup bound: oversized candidates miss without normalizing", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayTeam: "A B",
+      homeTeam: "Boston",
+      awayRot: 123,
+    });
+    // Pre-gate, this whitespace-padded candidate normalized to key "A B" and HIT.
+    expect(board.lookupByTeam(`A${" ".repeat(100)}B`)).toBeUndefined();
+    expect(
+      board.lookupByTeam("X".repeat(MAX_BOARD_TEAM_CHARS + 1)),
+    ).toBeUndefined();
+    // Normal candidates still resolve (trim + case-insensitive unchanged).
+    expect(board.lookupByTeam("  boston  ")).toBe("A B vs Boston");
+    expect(board.lookupByTeam("a b")).toBe("A B vs Boston");
   });
 });
 
