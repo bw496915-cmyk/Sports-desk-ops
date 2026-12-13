@@ -2541,10 +2541,11 @@ describe("parseGsliveSlashPayload", () => {
 });
 
 describe("MatchupBoardIndex", () => {
-  test("upsert + lookupByRotation hits away and derived sibling/home rotations", () => {
+  test("upsert + lookupByRotation hits each team's own rotation separately", () => {
     const board = new MatchupBoardIndex();
     const entry: BoardMatchupEntry = {
       awayRot: 123,
+      homeRot: 124,
       awayTeam: "New York Giants",
       homeTeam: "Seattle Seahawks",
     };
@@ -2555,6 +2556,8 @@ describe("MatchupBoardIndex", () => {
     expect(board.lookupByRotation(124)).toBe(
       "New York Giants vs Seattle Seahawks",
     );
+    // No derived sibling: rotations never learned miss, adjacent or not.
+    expect(board.lookupByRotation(125)).toBeUndefined();
     expect(board.lookupByTeam("Seattle Seahawks")).toBe(
       "New York Giants vs Seattle Seahawks",
     );
@@ -2564,6 +2567,7 @@ describe("MatchupBoardIndex", () => {
     const board = new MatchupBoardIndex();
     board.upsert({
       awayRot: 123,
+      homeRot: 124,
       awayTeam: "New York Giants",
       homeTeam: "Seattle Seahawks",
     });
@@ -2615,11 +2619,23 @@ describe("MatchupBoardIndex", () => {
     const board = new MatchupBoardIndex();
     board.learnFromRows([slash, compact]);
     expect(board.lookupByRotation(523)).toBe("Mavericks vs Lakers");
-    expect(board.lookupByRotation(524)).toBe("Mavericks vs Lakers");
+    // The pair was taught at the total leg's own rotation (#523) only; the
+    // adjacent home rotation is a different team's number and must miss here
+    // (it resolves via team lookup below, not rotation borrowing).
+    expect(board.lookupByRotation(524)).toBeUndefined();
     expect(board.lookupByTeam("Los Angeles Rams")).toBe(
       "Los Angeles Rams vs Los Angeles Chargers",
     );
     expect(board.lookupByTeam("Mavericks")).toBe("Mavericks vs Lakers");
+    // Scoped buckets are taught too (leg sport passes through learnFromRows);
+    // a sported lookup never borrows the other sport's bucket.
+    expect(board.lookupByRotation(523, "Basketball")).toBe(
+      "Mavericks vs Lakers",
+    );
+    expect(board.lookupByTeam("Los Angeles Rams", "Football")).toBe(
+      "Los Angeles Rams vs Los Angeles Chargers",
+    );
+    expect(board.lookupByRotation(523, "Football")).toBeUndefined();
   });
 
   test("intake bound: oversized teams are rejected with no partial writes", () => {
@@ -2681,15 +2697,17 @@ describe("MatchupBoardIndex", () => {
     // fixture) and Basketball #540 (default Lakers row) — same parent number.
     const board = new MatchupBoardIndex();
     // #540 is the home (even) rotation in both fixtures, so the away side is
-    // 539 and the home slot is derived from it.
+    // 539; each team's rotation is keyed separately (no derived sibling).
     board.upsert({
       awayRot: 539,
+      homeRot: 540,
       awayTeam: "Bills",
       homeTeam: "Chiefs",
       sport: "Football",
     });
     board.upsert({
       awayRot: 539,
+      homeRot: 540,
       awayTeam: "Celtics",
       homeTeam: "Lakers",
       sport: "Basketball",

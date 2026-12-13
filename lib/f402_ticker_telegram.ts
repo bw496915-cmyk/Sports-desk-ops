@@ -1454,12 +1454,11 @@ export class MatchupBoardIndex {
       this.byTeam.set(`${scope}|${normalizeTeamLookupKey(awayTeam)}`, label);
       this.byTeam.set(`${scope}|${normalizeTeamLookupKey(homeTeam)}`, label);
     }
+    // Each team keeps its OWN rotation key: away and home rotations are
+    // different numbers (539 vs 540), so no sibling is derived and a pair
+    // learned at one rotation never answers for the adjacent one.
     const awayCanon = this.canonicalRot(entry.awayRot);
-    const homeCanon =
-      this.canonicalRot(entry.homeRot) ??
-      (awayCanon !== null && awayCanon % 2 === 1 && awayCanon + 1 <= 999
-        ? awayCanon + 1
-        : null);
+    const homeCanon = this.canonicalRot(entry.homeRot);
     const rotKeys: string[] = [];
     for (const canon of [awayCanon, homeCanon]) {
       if (canon === null) continue;
@@ -1505,9 +1504,9 @@ export class MatchupBoardIndex {
   lookupByRotation(raw: unknown, sport?: string): string | undefined {
     const canon = this.canonicalRot(raw);
     if (canon === null) return undefined;
-    const sibling = canon % 2 === 1 ? canon + 1 : canon - 1;
-    const rotations =
-      sibling >= 100 && sibling <= 999 ? [canon, sibling] : [canon];
+    // Exact rotation only: the adjacent rotation is the other team's own
+    // number (and possibly another game's), never a fallback answer.
+    const rotations = [canon];
     const scoped = boardSportKey({ sport });
     if (scoped !== "") {
       // Scoped lookup is scoped-only: falling back to the unscoped bucket
