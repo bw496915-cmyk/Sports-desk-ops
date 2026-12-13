@@ -1,17 +1,22 @@
-# Orthogonal MarketClassMask8 behavioral profiles split by domain (`[[f402.profile]]` IDs 101..199,
-# `[[gslive.profile]]` IDs 201..299) and compiled into TypedArray bit-slice tables (`src/lib/market_class_bits.ts`).
+# Orthogonal MarketClassMask8 behavioral profiles split by domain:
+#   [[f402.profile]]:   100..199
+#   [[gslive.profile]]: 200..299
+#   [[pm.profile]]:     300..399
+# Compiled at cold startup with dual TOML + text SHA-256 verification (`src/lib/profile_loader.ts`).
 
 [meta]
 schema_version = 1
+max_profiles_per_domain = 32
 
-# --- Fantasy402 Domain (IDs 101..199) ---
+# --- Fantasy402 Domain (IDs 100..199) ---
 
 # 101. Recreational Cross-Game Round Robin / Multi-Game Parlay
 [[f402.profile]]
 id = 101
+profile_number = 101
 code = "F402_REC_ROUND_ROBIN"
 priority = 10
-channel_allow = ["INTERNET"]
+channel_allow = ["Internet"]
 required_market_mask = 4 # MKT_CROSS_GAME_PARLAY
 forbidden_market_mask = 0
 min_tickets = 1
@@ -23,6 +28,7 @@ action_flags = ["ISOLATE_F402_DOMAIN"]
 # 102. Sentinel ALERT / BLOCKED Zero-Volume Mirror
 [[f402.profile]]
 id = 102
+profile_number = 102
 code = "F402_SENTINEL_MIRROR"
 priority = 1
 channel_allow = ["ALERT", "BLOCKED"]
@@ -34,11 +40,12 @@ delay_tier = 0
 max_to_win_cents = 0
 action_flags = ["DROP_SENTINEL_VOLUME"]
 
-# --- Partner 118 GSLive Domain (IDs 201..299) ---
+# --- Partner 118 GSLive Domain (IDs 200..299) ---
 
 # 201. Live In-Play (500ms SLA, 1,500ms reaction ceiling, broadcast pile-on filter)
 [[gslive.profile]]
 id = 201
+profile_number = 201
 code = "GSLIVE_INPLAY_SHARP"
 priority = 5
 channel_allow = ["GSLIVE", "GSBUILDER"]
@@ -57,6 +64,7 @@ action_flags = [
 # 202. Niche Micro-Markets (Throw-Ins, Tackles, Corners, Cards)
 [[gslive.profile]]
 id = 202
+profile_number = 202
 code = "GSLIVE_MICRO_MARKET_SNIPER"
 priority = 10
 channel_allow = ["GSBUILDER", "GSLIVE"]
@@ -76,6 +84,7 @@ action_flags = [
 # 203. True Same-Game BetBuilder / SGP
 [[gslive.profile]]
 id = 203
+profile_number = 203
 code = "GSLIVE_BETBUILDER_SGP"
 priority = 15
 channel_allow = ["GSBUILDER", "GSLIVE"]
@@ -90,6 +99,7 @@ action_flags = ["ENFORCE_SGP_CORRELATION_TAX", "VERIFY_COMBO_HASH_LADDER"]
 # 204. Standard Player Props (NBA Pts/Combos, NFL TDs)
 [[gslive.profile]]
 id = 204
+profile_number = 204
 code = "GSLIVE_STANDARD_PLAYER_PROP"
 priority = 25
 channel_allow = ["GSBUILDER", "GSLIVE"]
@@ -100,3 +110,20 @@ min_clv_bps = 0
 delay_tier = 3 # TIER_3_10S
 max_to_win_cents = 30000
 action_flags = ["SCAN_OPPOSITE_SIDE_BUYBACK"]
+
+# --- Prediction Market Domain (IDs 300..399) ---
+
+# 301. Gateway Arbitrage / Exchange Bridge
+[[pm.profile]]
+id = 301
+profile_number = 301
+code = "PM_ARB_GATEWAY_BRIDGE"
+priority = 5
+channel_allow = ["GATEWAY"]
+required_market_mask = 0
+forbidden_market_mask = 0
+min_tickets = 1
+min_clv_bps = 0
+delay_tier = 1
+max_to_win_cents = 50000
+action_flags = ["ENFORCE_PM_BRIDGE_CAP"]
