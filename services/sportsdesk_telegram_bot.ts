@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import {
   computeComboIdentityHashes,
   formatExactLegString,
+  formatLineHundredths,
   formatPickShapeLegString,
   formatShapeLegString,
   type CanonicalLeg,
@@ -151,6 +152,9 @@ export function decidedLiveBetKeyboard(choice: "rebet" | "pass"): {
   };
 }
 
+/** Telegram rejects message text over 4096 characters; reject at the boundary instead. */
+const TELEGRAM_MESSAGE_LIMIT = 4096;
+
 /**
  * Formats one live-bet alert as Telegram HTML. Golden layout is pinned by
  * `tests/telegram_bot.test.ts`; keys/hashes come from `combo_identity.ts`,
@@ -191,31 +195,57 @@ export function formatLiveBetAlertHtml(p: LiveBetAlertPayload): string {
   const implied = impliedFromAmerican(leg.priceAmerican);
   const usd = (v: number) =>
     `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  const sportEmoji: Record<string, string> = {
+    Hockey: "🏒",
+    Football: "🏈",
+    Basketball: "🏀",
+    Baseball: "⚾",
+    Soccer: "⚽",
+    Tennis: "🎾",
+    Golf: "⛳",
+    MMA: "🥊",
+    Boxing: "🥊",
+    Rugby: "🏉",
+    Cricket: "🏏",
+  };
+  const marketLabel: Record<string, string> = {
+    moneyline: "Moneyline",
+    spread: "Spread",
+    total: "Total",
+    team_total: "Team Total",
+    prop: "Prop",
+    teaser: "Teaser",
+  };
+  const emoji = sportEmoji[leg.sport] ?? "🎲";
+  const market = marketLabel[leg.leg.marketKind] ?? "Unknown";
+  const linePart =
+    leg.leg.lineHundredths === null
+      ? ""
+      : ` ${formatLineHundredths(leg.leg.lineHundredths)}`;
+  const priceText =
+    leg.priceAmerican > 0 ? `+${leg.priceAmerican}` : `${leg.priceAmerican}`;
+  const decimalText = decimal === null ? "—" : `${Number(decimal.toFixed(4))}`;
+  const impliedText = implied === null ? "—" : `${(implied * 100).toFixed(1)}%`;
+  const short = (h: string) => `${h.slice(0, 8)}…${h.slice(-8)}`;
+  const spoiler = (h: string) => `<span class="tg-spoiler">${esc(h)}</span>`;
   const lines: string[] = [
-    `<b>Sport</b> ${esc(leg.sport)}`,
-    `<b>Rotation</b> ${leg.rotation}`,
-    `<b>Period</b> ${esc(leg.periodLabel)}`,
-    `<b>Selection</b> ${esc(leg.selection)}`,
-    `<b>Price</b> ${leg.priceAmerican > 0 ? `+${leg.priceAmerican}` : `${leg.priceAmerican}`}`,
-    `<b>Decimal</b> ${decimal === null ? "—" : `${Number(decimal.toFixed(4))}`}`,
-    `<b>Implied</b> ${implied === null ? "—" : `${(implied * 100).toFixed(1)}%`}`,
-    `<b>Identity key</b> ${esc(formatExactLegString(leg.leg))}`,
-    `<b>Identity</b>`,
-    hashes.identitySha256,
-    `<b>Shape key</b> ${esc(formatShapeLegString(leg.leg))}`,
-    `<b>Shape</b>`,
-    hashes.shapeSha256,
-    `<b>Pick key</b> ${esc(formatPickShapeLegString(leg.leg))}`,
-    `<b>Pick shape</b>`,
-    hashes.pickShapeSha256,
-    `<b>Agent</b> ${esc(p.agentId)}`,
-    `<b>Customer</b> ${esc(p.customerId)}`,
-    `<b>Channel</b> ${esc(p.channel)}`,
-    `<b>Risk</b> ${usd(p.riskUSD)} · To win ${usd(p.toWinUSD)}`,
-    `${esc(p.customerId.split("_")[0] ?? "")} · #${esc(p.ticketNumber)} · ${esc(p.acceptedAt)}`,
-    `<b>VIP</b> ${p.vip}`,
+    `${emoji} ${esc(leg.sport)} · #${leg.rotation} · ${esc(leg.periodLabel)}`,
+    `<b>${esc(leg.selection)}</b> — ${esc(market)}${esc(linePart)} · ${priceText} · ${decimalText} (${impliedText} implied)`,
+    ``,
+    `💰 Risk <b>${usd(p.riskUSD)}</b> → win <b>${usd(p.toWinUSD)}</b>`,
+    `👤 ${esc(p.customerId)} · ${esc(p.agentId)} · ${esc(p.channel)} · VIP ${p.vip}`,
+    `🎫 Ticket #${esc(p.ticketNumber)} · ${esc(p.acceptedAt)}`,
+    ``,
+    `🔑 Identity <code>${esc(formatExactLegString(leg.leg))}</code>`,
+    `   hash ${short(hashes.identitySha256)} ${spoiler(hashes.identitySha256)}`,
+    `   shape <code>${esc(formatShapeLegString(leg.leg))}</code> ${short(hashes.shapeSha256)} ${spoiler(hashes.shapeSha256)}`,
+    `   pick <code>${esc(formatPickShapeLegString(leg.leg))}</code> ${short(hashes.pickShapeSha256)} ${spoiler(hashes.pickShapeSha256)}`,
   ];
-  return lines.join("\n");
+  const text = lines.join("\n");
+  if (text.length > TELEGRAM_MESSAGE_LIMIT) {
+    reject("message", `${text.length} chars exceeds ${TELEGRAM_MESSAGE_LIMIT}`);
+  }
+  return text;
 }
 
 /** Bounds for the callback dedupe/decision caches on a long-lived bot process. */
@@ -1699,6 +1729,16 @@ export class SportsDeskTelegramService {
    * immediately (empty text) before any edit is attempted. The decision is
    * recorded only — the bot never places bets or changes accounts.
    */
+  /** Records an answered callback id, evicting oldest beyond the cache cap. */
+  private rememberAnsweredCallback(id: string): void {
+    this.answeredCallbackIds.add(id);
+    while (this.answeredCallbackIds.size > LIVE_BET_CALLBACK_CACHE_CAP) {
+      const oldest = this.answeredCallbackIds.values().next().value;
+      if (oldest === undefined) break;
+      this.answeredCallbackIds.delete(oldest);
+    }
+  }
+
   private async handleLiveBetCallback(
     query: NonNullable<TelegramUpdate["callback_query"]>,
     action: "rebet" | "pass",
@@ -1711,6 +1751,11 @@ export class SportsDeskTelegramService {
       /^\d+$/.test(ticketNumber) &&
       /^\d+$/.test(wagerNumber);
     if (!valid) {
+      if (this.answeredCallbackIds.has(query.id)) {
+        await this.api("answerCallbackQuery", { callback_query_id: query.id });
+        return;
+      }
+      this.rememberAnsweredCallback(query.id);
       await this.api("answerCallbackQuery", {
         callback_query_id: query.id,
         text: "Invalid callback data",
@@ -1725,7 +1770,7 @@ export class SportsDeskTelegramService {
     const decisionKey = `${ticketNumber}:${wagerNumber}`;
     const prior = this.liveBetDecisions.get(decisionKey);
     if (prior !== undefined) {
-      this.answeredCallbackIds.add(query.id);
+      this.rememberAnsweredCallback(query.id);
       await this.api("answerCallbackQuery", {
         callback_query_id: query.id,
         text: `Already decided: ${prior} for #${ticketNumber}`,
@@ -1733,12 +1778,7 @@ export class SportsDeskTelegramService {
       });
       return;
     }
-    this.answeredCallbackIds.add(query.id);
-    while (this.answeredCallbackIds.size > LIVE_BET_CALLBACK_CACHE_CAP) {
-      const oldest = this.answeredCallbackIds.values().next().value;
-      if (oldest === undefined) break;
-      this.answeredCallbackIds.delete(oldest);
-    }
+    this.rememberAnsweredCallback(query.id);
     // Record the decision before answering: it must stand even if the answer
     // call itself fails (expired query, timeout, 5xx).
     this.liveBetDecisions.set(decisionKey, action);

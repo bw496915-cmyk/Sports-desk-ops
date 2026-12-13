@@ -222,36 +222,44 @@ function liveBetPayload(): LiveBetAlertPayload {
   };
 }
 
-// Golden fixture: reproduced from the external bot's message; hashes verified
-// against computeComboIdentityHashes for the leg above.
+// Golden fixture: v2 readable layout over the external bot's message values;
+// full hashes (spoiler-hidden) verified against computeComboIdentityHashes.
 const LIVE_BET_GOLDEN = [
-  "<b>Sport</b> Hockey",
-  "<b>Rotation</b> 63",
-  "<b>Period</b> Game",
-  "<b>Selection</b> Penguins",
-  "<b>Price</b> +120",
-  "<b>Decimal</b> 2.2",
-  "<b>Implied</b> 45.5%",
-  "<b>Identity key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|NONE|straight",
-  "<b>Identity</b>",
-  "b4f20374a9408f792591386fe54e6891f4b4b930488cdb58c881304556ec2512",
-  "<b>Shape key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|straight",
-  "<b>Shape</b>",
-  "d7d255e50fd62de958b968b0a8dcd70476a71e552f8175c96e7d2ff17d9a5f59",
-  "<b>Pick key</b> HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN",
-  "<b>Pick shape</b>",
-  "45faa5ed4005cc4a21aa47b556a072b996c8ff12bff196eea86c29bbfb246c98",
-  "<b>Agent</b> FAKEMONEY",
-  "<b>Customer</b> CC109_1",
-  "<b>Channel</b> Internet",
-  "<b>Risk</b> $10,000,000 · To win $12,000,000",
-  "CC109 · #772465758 · 2026-12-12 15:21:18.553",
-  "<b>VIP</b> 0",
+  "🏒 Hockey · #63 · Game",
+  "<b>Penguins</b> — Moneyline · +120 · 2.2 (45.5% implied)",
+  ``,
+  `💰 Risk <b>$10,000,000</b> → win <b>$12,000,000</b>`,
+  `👤 CC109_1 · FAKEMONEY · Internet · VIP 0`,
+  `🎫 Ticket #772465758 · 2026-12-12 15:21:18.553`,
+  ``,
+  `🔑 Identity <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|NONE|straight</code>`,
+  `   hash b4f20374…56ec2512 <span class="tg-spoiler">b4f20374a9408f792591386fe54e6891f4b4b930488cdb58c881304556ec2512</span>`,
+  `   shape <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|straight</code> d7d255e5…7d9a5f59 <span class="tg-spoiler">d7d255e50fd62de958b968b0a8dcd70476a71e552f8175c96e7d2ff17d9a5f59</span>`,
+  `   pick <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN</code> 45faa5ed…fb246c98 <span class="tg-spoiler">45faa5ed4005cc4a21aa47b556a072b996c8ff12bff196eea86c29bbfb246c98</span>`,
 ].join("\n");
 
 describe("Live bet alert formatter", () => {
   test("test_assert_formatter_matches_golden_fixture", () => {
     expect(formatLiveBetAlertHtml(liveBetPayload())).toBe(LIVE_BET_GOLDEN);
+  });
+
+  test("test_assert_spread_line_and_unknown_sport_fallback", () => {
+    const base = liveBetPayload();
+    const spread = {
+      ...base,
+      leg: {
+        ...base.leg,
+        sport: "Quidditch",
+        leg: {
+          ...base.leg.leg,
+          marketKind: "spread" as const,
+          lineHundredths: -350 as never,
+        },
+      },
+    };
+    const text = formatLiveBetAlertHtml(spread);
+    expect(text).toContain("🎲 Quidditch");
+    expect(text).toContain("Spread -3.50");
   });
 
   test("test_assert_callback_data_byte_guard", () => {
@@ -478,6 +486,41 @@ describe("Live bet hardening", () => {
     expect(
       calls.some((c) => (c.body.text ?? "").includes("Already decided: rebet")),
     ).toBe(true);
+  });
+
+  test("test_assert_formatter_rejects_oversized_message", () => {
+    const base = liveBetPayload();
+    expect(() =>
+      formatLiveBetAlertHtml({
+        ...base,
+        leg: { ...base.leg, selection: "x".repeat(5000) },
+      }),
+    ).toThrow(/4096/);
+  });
+
+  test("test_assert_dispatch_oversized_returns_false_without_sending", async () => {
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const base = liveBetPayload();
+      const ok = await makeBot().dispatchLiveBetAlert({
+        ...base,
+        leg: { ...base.leg, selection: "x".repeat(5000) },
+      });
+      expect(ok).toBe(false);
+      expect(calls).toHaveLength(0);
+      expect(errSpy.mock.calls.flat().join(" ")).toContain("4096");
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  test("test_assert_invalid_callback_redelivery_answers_once", async () => {
+    const bot = makeBot();
+    await bot.handleUpdate(liveBetCallback("bad1", "rebet:notanumber:1"));
+    await bot.handleUpdate(liveBetCallback("bad1", "rebet:notanumber:1"));
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.body.text).toContain("Invalid callback data");
+    expect(calls[1]!.body.text).toBeUndefined();
   });
 
   test("test_assert_edit_failure_logged_decision_kept", async () => {
