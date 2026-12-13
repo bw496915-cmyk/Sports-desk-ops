@@ -43,6 +43,16 @@ temp-then-rename, an unparseable file is renamed to `<name>.corrupt-<epoch>` ins
 being silently emptied, and a pre-2026-12-13 install's `scratch/` files are adopted once,
 on first start, while the new path is still empty.
 
+The confirmed ledger is an audit trail, not a working set, so it is compacted on every
+write: entries older than **14 days** are dropped, then everything past the newest
+**500** is trimmed, and a `state: pruned confirmed=…` line records what went. `--status`
+prints what the daemon currently believes — state directory, the three map sizes, and the
+confirmed range — from local files only, with no bot token, session, or network call:
+
+```sh
+bun run scripts/f402_ticker_telegram_daemon.ts --status
+```
+
 ## One-time setup
 
 ### 1. Create the bot (@BotFather)
