@@ -19,10 +19,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  DEFAULT_CONFIRMED_RETENTION,
   adoptLegacyStateFile,
+  compactConfirmedCards,
   defaultTickerStateDir,
   readTickerStateFile,
   resolveTickerStatePath,
+  summarizeTickerState,
   writeTickerStateFile,
 } from "../lib/f402_ticker_state.ts";
 
@@ -50,14 +53,15 @@ describe("ticker state paths", () => {
   });
 
   test("a blank override means unset; an explicit one wins and is trimmed", () => {
+    const dir = join(tmpdir(), "ticker-state");
     expect(
       resolveTickerStatePath("cards.json", { F402_TICKER_STATE_DIR: "   " }),
     ).toBe(resolveTickerStatePath("cards.json", {}));
     expect(
       resolveTickerStatePath("cards.json", {
-        F402_TICKER_STATE_DIR: " /tmp/ticker-state ",
+        F402_TICKER_STATE_DIR: ` ${dir} `,
       }),
-    ).toBe("/tmp/ticker-state/cards.json");
+    ).toBe(join(dir, "cards.json"));
   });
 });
 
@@ -132,5 +136,86 @@ describe("readTickerStateFile", () => {
         "{not json",
       );
     });
+  });
+});
+
+describe("compactConfirmedCards", () => {
+  const card = (confirmedAt: string): { confirmedAt: string } => ({
+    confirmedAt,
+  });
+  const nowMs = Date.parse("2026-12-13T12:00:00Z");
+
+  test("drops entries past the age window and stamps it cannot parse", () => {
+    const cards = new Map([
+      ["old", card("2026-11-01T00:00:00Z")],
+      ["fresh", card("2026-12-13T11:00:00Z")],
+      ["junk", card("not-a-date")],
+    ]);
+    const result = compactConfirmedCards(cards, {
+      nowMs,
+      retention: { maxAgeMs: 7 * 24 * 60 * 60_000, maxEntries: 10 },
+    });
+    expect([...result.kept.keys()]).toEqual(["fresh"]);
+    expect(result.droppedForAge).toBe(1);
+    expect(result.droppedUnparseable).toBe(1);
+    expect(result.droppedForCount).toBe(0);
+  });
+
+  test("keeps the newest entries when the ledger exceeds maxEntries", () => {
+    const cards = new Map([
+      ["a", card("2026-12-13T09:00:00Z")],
+      ["b", card("2026-12-13T10:00:00Z")],
+      ["c", card("2026-12-13T11:00:00Z")],
+    ]);
+    const result = compactConfirmedCards(cards, {
+      nowMs,
+      retention: { maxAgeMs: 24 * 60 * 60_000, maxEntries: 2 },
+    });
+    expect([...result.kept.keys()]).toEqual(["c", "b"]);
+    expect(result.droppedForCount).toBe(1);
+    expect(result.droppedForAge).toBe(0);
+  });
+
+  test("default retention is a 14-day, 500-entry window", () => {
+    expect(DEFAULT_CONFIRMED_RETENTION.maxAgeMs).toBe(14 * 24 * 60 * 60_000);
+    expect(DEFAULT_CONFIRMED_RETENTION.maxEntries).toBe(500);
+  });
+});
+
+describe("summarizeTickerState", () => {
+  test("counts the maps and reports the confirmed range", () => {
+    const stateDir = join(tmpdir(), "state");
+    const summary = summarizeTickerState({
+      stateDir,
+      openCards: new Map([
+        ["1", {}],
+        ["2", {}],
+      ]),
+      confirmedCards: new Map([
+        ["1", { confirmedAt: "2026-12-13T10:00:00Z" }],
+        ["2", { confirmedAt: "2026-12-12T10:00:00Z" }],
+      ]),
+      confirmIntents: new Map(),
+    });
+    expect(summary).toEqual({
+      stateDir,
+      openCards: 2,
+      confirmedCards: 2,
+      confirmIntents: 0,
+      oldestConfirmedAt: "2026-12-12T10:00:00Z",
+      newestConfirmedAt: "2026-12-13T10:00:00Z",
+    });
+  });
+
+  test("an empty state has no confirmed range instead of a fake one", () => {
+    const summary = summarizeTickerState({
+      stateDir: join(tmpdir(), "state"),
+      openCards: new Map(),
+      confirmedCards: new Map(),
+      confirmIntents: new Map(),
+    });
+    expect(summary.oldestConfirmedAt).toBeNull();
+    expect(summary.newestConfirmedAt).toBeNull();
+    expect(summary.confirmedCards).toBe(0);
   });
 });

@@ -59,9 +59,13 @@ import {
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
 import {
+  TICKER_STATE_FILES,
   adoptLegacyStateFile,
+  compactConfirmedCards,
   readTickerStateFile,
+  resolveTickerStateDir,
   resolveTickerStatePath,
+  summarizeTickerState,
   writeTickerStateFile,
 } from "../lib/f402_ticker_state.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
@@ -94,6 +98,7 @@ const HELP = [
   "  --publish-baseline   alert the current watched rows on the first poll instead of a silent baseline",
   "  --discover-chat      list chats that messaged the bot (getUpdates) and exit; run /start on the bot first",
   "  --test-send          send one test card to the configured chat and exit",
+  "  --status             print the local state the daemon reads (no network) and exit",
   "",
   `Telegram env: ${TELEGRAM_TICKER_BOT_TOKEN_ENV}, ${TELEGRAM_TICKER_CHAT_ID_ENV} (0600 env file or dx exec --with telegram).`,
   "F402 auth: F402_BASE_URL (portal origin), a session file (bun run session:login), F402_SESSION_FILE or F402_REPLAY_PROXY_URL.",
@@ -166,10 +171,23 @@ async function readConfirmedCards(
   );
 }
 
+/** Writes the confirmed ledger, applying retention so it cannot grow without bound. */
 async function writeConfirmedCards(
   path: string,
-  cards: ReadonlyMap<string, ConfirmedTickerCard>,
+  cards: Map<string, ConfirmedTickerCard>,
 ): Promise<void> {
+  const { kept, droppedForAge, droppedUnparseable, droppedForCount } =
+    compactConfirmedCards(cards, { nowMs: Date.now() });
+  const pruned = droppedForAge + droppedForCount + droppedUnparseable;
+  if (pruned > 0) {
+    cards.clear();
+    for (const [wagerNumber, card] of kept) cards.set(wagerNumber, card);
+    console.error(
+      `[f402-ticker-telegram] state: pruned confirmed=${pruned} ` +
+        `(age=${droppedForAge} count=${droppedForCount} unparseable=${droppedUnparseable}) ` +
+        `kept=${kept.size}`,
+    );
+  }
   await writeTickerStateFile(path, serializeConfirmedTickerCards(cards));
 }
 
@@ -201,6 +219,7 @@ const { values } = (() => {
         "publish-baseline": { type: "boolean", default: false },
         "discover-chat": { type: "boolean", default: false },
         "test-send": { type: "boolean", default: false },
+        status: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -404,6 +423,34 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (values.status) {
+    // Local only: the maps the daemon believes right now, so "silent desk" and
+    // "empty state" are distinguishable without reading logs or the portal.
+    const stateDir = resolveTickerStateDir();
+    const summary = summarizeTickerState({
+      stateDir,
+      openCards: await readOpenTickerCards(
+        resolveTickerStatePath(TICKER_STATE_FILES.openCards),
+      ),
+      confirmedCards: await readConfirmedCards(
+        resolveTickerStatePath(TICKER_STATE_FILES.confirmedCards),
+      ),
+      confirmIntents: await readConfirmIntents(
+        resolveTickerStatePath(TICKER_STATE_FILES.confirmIntents),
+      ),
+    });
+    console.log(`state dir: ${summary.stateDir}`);
+    console.log(`open cards: ${summary.openCards}`);
+    console.log(
+      `confirmed cards: ${summary.confirmedCards}` +
+        (summary.oldestConfirmedAt === null
+          ? ""
+          : ` (${summary.oldestConfirmedAt} .. ${summary.newestConfirmedAt})`),
+    );
+    console.log(`confirm intents: ${summary.confirmIntents}`);
+    return 0;
+  }
+
   let watchLogins: readonly string[];
   try {
     watchLogins = parseWatchLogins(Bun.env[TELEGRAM_TICKER_WATCH_LOGINS_ENV]);
@@ -476,17 +523,17 @@ async function main(): Promise<number> {
 
   // Per-user state: a reinstall that points the agent at another checkout must not
   // orphan the cards waiting on an operator tap (2026-12-13).
-  const openCardsPath = resolveTickerStatePath("f402-ticker-open-cards.json");
+  const openCardsPath = resolveTickerStatePath(TICKER_STATE_FILES.openCards);
   const confirmedCardsPath = resolveTickerStatePath(
-    "f402-ticker-confirmed-cards.json",
+    TICKER_STATE_FILES.confirmedCards,
   );
   const confirmIntentsPath = resolveTickerStatePath(
-    "f402-ticker-confirm-intents.json",
+    TICKER_STATE_FILES.confirmIntents,
   );
   for (const [path, fileName] of [
-    [openCardsPath, "f402-ticker-open-cards.json"],
-    [confirmedCardsPath, "f402-ticker-confirmed-cards.json"],
-    [confirmIntentsPath, "f402-ticker-confirm-intents.json"],
+    [openCardsPath, TICKER_STATE_FILES.openCards],
+    [confirmedCardsPath, TICKER_STATE_FILES.confirmedCards],
+    [confirmIntentsPath, TICKER_STATE_FILES.confirmIntents],
   ] as const) {
     if (
       adoptLegacyStateFile(

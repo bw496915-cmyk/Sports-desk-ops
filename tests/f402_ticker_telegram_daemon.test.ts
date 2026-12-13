@@ -113,6 +113,20 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.stdout).toContain("TELEGRAM_TICKER_WATCH_LOGINS");
   });
 
+  test("--status prints local state and needs no credentials or network", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ticker-status-"));
+    try {
+      const result = runDaemon(["--status"], { F402_TICKER_STATE_DIR: dir });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(`state dir: ${dir}`);
+      expect(result.stdout).toContain("open cards: 0");
+      expect(result.stdout).toContain("confirmed cards: 0");
+      expect(result.stdout).toContain("confirm intents: 0");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test.each([{ flag: "--logins" }, { flag: "--agent" }])(
     "removed flag $flag is rejected (env-only by design)",
     ({ flag }) => {
