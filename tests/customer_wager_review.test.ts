@@ -66,6 +66,7 @@ function artifact(
     bytes: 100,
     mtimeIso: "2026-11-16T17:00:00.000Z",
     ageMinutes: 60,
+    futureMtime: false,
     records: 1,
     note: null,
     ...over,

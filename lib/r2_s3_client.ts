@@ -462,6 +462,7 @@ async function putObjectWithMetadata(
   type: string,
   metadata: Readonly<Record<string, string>>,
   retryOptions: {
+    readonly cacheControl?: string;
     readonly ifMatch?: string;
     readonly ifNoneMatch?: string;
     readonly retry?: number;
@@ -489,6 +490,9 @@ async function putObjectWithMetadata(
     ),
   );
   const doFetch = retryOptions.fetchImpl ?? fetch;
+  const cacheControl = retryOptions.cacheControl
+    ?.replace(/[\r\n]+/g, " ")
+    .trim();
 
   let lastError: Error | undefined;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -499,6 +503,9 @@ async function putObjectWithMetadata(
       "content-length": String(payload.byteLength),
       "content-type": type,
     };
+    if (cacheControl) {
+      headers["cache-control"] = cacheControl;
+    }
     if (retryOptions.ifMatch !== undefined) {
       headers["if-match"] = retryOptions.ifMatch
         .replace(/[\r\n]+/g, " ")
@@ -647,6 +654,7 @@ export class R2S3Client {
     data: Uint8Array | string,
     options: {
       readonly type?: string;
+      readonly cacheControl?: string;
       readonly metadata?: Readonly<Record<string, string>>;
       readonly ifMatch?: string;
       readonly ifNoneMatch?: string;
@@ -659,6 +667,7 @@ export class R2S3Client {
     const metadata = options.metadata ?? {};
     if (
       Object.keys(metadata).length === 0 &&
+      options.cacheControl === undefined &&
       options.ifMatch === undefined &&
       options.ifNoneMatch === undefined &&
       options.retry === undefined &&
@@ -678,6 +687,9 @@ export class R2S3Client {
       type,
       metadata,
       {
+        ...(options.cacheControl === undefined
+          ? {}
+          : { cacheControl: options.cacheControl }),
         ...(options.ifMatch === undefined ? {} : { ifMatch: options.ifMatch }),
         ...(options.ifNoneMatch === undefined
           ? {}
@@ -742,6 +754,7 @@ export class R2S3Client {
     data: Uint8Array | string,
     options: {
       readonly type?: string;
+      readonly cacheControl?: string;
       readonly metadata?: Readonly<Record<string, string>>;
     } = {},
   ): Promise<number> {
