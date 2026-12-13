@@ -23,6 +23,7 @@
  * The bot token and the F402 session are never printed; logs carry counts and codes only.
  */
 
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
@@ -35,12 +36,17 @@ import {
   RepeatedLogCoalescer,
   SessionBackoffProbe,
   WatchedTickerTracker,
+  applyTickerConfirmations,
   discoverTelegramChats,
   formatTickerRowHtml,
   isValidTelegramChatId,
+  parseOpenTickerCards,
   parseWatchLogins,
   pollWatchedTickerOnce,
   sendTickerTelegramMessage,
+  serializeOpenTickerCards,
+  tickerConfirmationKeyboard,
+  type OpenTickerCard,
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
@@ -83,6 +89,23 @@ const HELP = [
 function usage(message: string): never {
   console.error(`f402-ticker-telegram: ${message}\n\n${HELP}`);
   process.exit(2);
+}
+
+async function readOpenTickerCards(
+  path: string,
+): Promise<Map<string, OpenTickerCard>> {
+  try {
+    return parseOpenTickerCards(await Bun.file(path).text());
+  } catch {
+    return new Map();
+  }
+}
+
+async function writeOpenTickerCards(
+  path: string,
+  cards: ReadonlyMap<string, OpenTickerCard>,
+): Promise<void> {
+  await Bun.write(path, serializeOpenTickerCards(cards));
 }
 
 const { values } = (() => {
@@ -131,11 +154,7 @@ class SessionProbe {
   ) {
     this.#probe = new SessionBackoffProbe({
       readSession: () => readF402Session(),
-      refreshSession: async () => {
-        const session = await refreshF402Session();
-        writeF402Session(session);
-        return session;
-      },
+      refreshSession: () => this.#refreshAndPersist(),
       runProbe: (session, wagerNumber) => this.#run(session, wagerNumber),
       resetTransport: () => this.#reset(),
     });
@@ -155,9 +174,30 @@ class SessionProbe {
     if (transport !== null) await transport.close();
   }
 
+  /**
+   * Forced session mint + persist, shared by both recovery layers. The daemon
+   * is trusted automation (the cron `allowLiveLogin` pattern): opt into the
+   * live-login gate explicitly. The bare `refreshF402Session()` call always
+   * throws without `F402_LIVE_LOGIN=1`, which made unauthorized recovery
+   * impossible here (2026-12-13 loop: fresh cookies, permanent 401/403).
+   */
+  async #refreshAndPersist(): Promise<
+    Awaited<ReturnType<typeof refreshF402Session>>
+  > {
+    const session = await refreshF402Session({
+      env: { ...Bun.env, F402_LIVE_LOGIN: "1" },
+    });
+    writeF402Session(session);
+    return session;
+  }
+
   async #transportOrCreate(): Promise<F402ReplayTransport> {
     if (this.#transport === null) {
-      this.#transport = await createF402ReplayTransport();
+      this.#transport = await createF402ReplayTransport({
+        refreshSession: async () => {
+          await this.#refreshAndPersist();
+        },
+      });
     }
     return this.#transport;
   }
@@ -345,13 +385,43 @@ async function main(): Promise<number> {
     publishBaseline: dryRun || values["publish-baseline"],
   });
 
+  const openCardsPath = join(
+    import.meta.dir,
+    "..",
+    "scratch",
+    "f402-ticker-open-cards.json",
+  );
+  const openCards = new Map<string, OpenTickerCard>();
+  if (!dryRun) {
+    for (const [wagerNumber, card] of await readOpenTickerCards(
+      openCardsPath,
+    )) {
+      openCards.set(wagerNumber, card);
+    }
+  }
+  let updateOffset: number | undefined;
+
   const send = async (row: F402TickerRow): Promise<TelegramSendResult> => {
     const html = formatTickerRowHtml(row);
     if (dryRun) {
       console.log(`--- would send (wager ${row.wagerNumber}) ---\n${html}`);
       return { ok: true };
     }
-    return sendTickerTelegramMessage(html, { botToken, chatId });
+    const replyMarkup = tickerConfirmationKeyboard(row.wagerNumber);
+    const result = await sendTickerTelegramMessage(html, {
+      botToken,
+      chatId,
+      ...(replyMarkup === null ? {} : { replyMarkup }),
+    });
+    if (result.ok && result.messageId !== undefined && replyMarkup !== null) {
+      openCards.set(row.wagerNumber, { messageId: result.messageId, row });
+      try {
+        await writeOpenTickerCards(openCardsPath, openCards);
+      } catch {
+        // The in-memory card still accepts a tap until this process exits.
+      }
+    }
+    return result;
   };
 
   if (sessionProbe !== null) {
@@ -408,6 +478,7 @@ async function main(): Promise<number> {
       switch (outcome.status) {
         case "sent":
           flushErrorLog();
+          exitCode = 0;
           console.error(
             `[f402-ticker-telegram] sent=${outcome.sent} watched=${outcome.watched} rows=${outcome.rows} watermark=${outcome.watermark}`,
           );
@@ -415,6 +486,7 @@ async function main(): Promise<number> {
           break;
         case "baseline":
           flushErrorLog();
+          exitCode = 0;
           console.error(
             `[f402-ticker-telegram] baseline watched=${outcome.watched} rows=${outcome.rows} watermark=${outcome.watermark}`,
           );
@@ -422,6 +494,7 @@ async function main(): Promise<number> {
           break;
         case "noop":
           flushErrorLog();
+          exitCode = 0;
           watermark = outcome.watermark;
           break;
         case "send_failed":
@@ -447,6 +520,33 @@ async function main(): Promise<number> {
           }
           exitCode = 1;
           break;
+        }
+      }
+      if (!dryRun && botToken !== "" && chatId !== "") {
+        try {
+          for (const [wagerNumber, card] of await readOpenTickerCards(
+            openCardsPath,
+          )) {
+            if (!openCards.has(wagerNumber)) openCards.set(wagerNumber, card);
+          }
+          const applied = await applyTickerConfirmations({
+            botToken,
+            chatId,
+            cards: openCards,
+            ...(updateOffset === undefined ? {} : { offset: updateOffset }),
+          });
+          updateOffset = applied.offset;
+          if (applied.confirmed > 0) {
+            console.error(
+              `[f402-ticker-telegram] confirmed=${applied.confirmed}`,
+            );
+            await writeOpenTickerCards(openCardsPath, openCards);
+          }
+        } catch (error) {
+          const key = `error: confirm failed: ${error instanceof Error ? error.message : String(error)}`;
+          for (const line of errorLog.record(key)) {
+            console.error(`[f402-ticker-telegram] ${line}`);
+          }
         }
       }
       if (values.once || dryRun || stopping) break;

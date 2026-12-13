@@ -141,14 +141,35 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(refused.stderr).toContain("--from-body requires --dry-run");
   });
 
+  test("a healthy poll clears the sticky failure exit code", async () => {
+    // Regression: an early transient drain/send fault set exitCode=1 for the
+    // life of the process, so a later graceful SIGTERM/kickstart reported
+    // failure to launchd even after many successful polls.
+    const source = await Bun.file(DAEMON).text();
+    expect(source).toContain(
+      'case "sent":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+    expect(source).toContain(
+      'case "baseline":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+    expect(source).toContain(
+      'case "noop":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+  });
+
   test("fixture dry-run prints only the watched login's card", () => {
     const result = runDaemon(["--dry-run", "--from-body", fixturePath], {
       TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("would send (wager 9101)");
-    expect(result.stdout).toContain("<b>Account:</b> WATCH1");
-    expect(result.stdout).toContain("<blockquote expandable>");
+    expect(result.stdout).toContain("<b>Sport</b> Basketball");
+    expect(result.stdout).toContain("<b>Rotation</b> 540");
+    expect(result.stdout).toContain("<b>Market</b> Spread");
+    expect(result.stdout).toContain("<b>Selection</b> Lakers");
+    expect(result.stdout).toContain("<b>Line</b> -5.5");
+    expect(result.stdout).toContain("WATCH1 · #9101");
+    expect(result.stdout).not.toContain("<blockquote");
     expect(result.stdout).not.toContain("OTHER9");
     expect(result.stderr).toContain("baseline watched=1 rows=2");
   });
