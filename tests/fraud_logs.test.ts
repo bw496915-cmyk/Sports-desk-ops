@@ -94,6 +94,27 @@ describe("IP masking (PII boundary)", () => {
     );
   });
 
+  test("IPv6 /64 masking expands :: and normalizes groups before cutting", () => {
+    expect(maskIp("2001:db8::1")).toBe("2001:db8:***:***");
+    expect(maskIp("2001:0DB8:0:0::2")).toBe("2001:db8:***:***");
+    expect(maskIp("2001:db8:0:0:ffff::1")).toBe("2001:db8:***:***");
+    expect(maskIp("2001:db8:1::1")).toBe("2001:db8:***:***");
+    expect(maskIp("::1")).toBe("0:0:***:***");
+    expect(maskIp("::ffff:192.0.2.4")).toBe("0:0:***:***");
+    expect(maskIp("[2001:db8::1]")).toBe("2001:db8:***:***");
+    expect(maskIp("fe80::1%eth0")).toBe("fe80:0:***:***");
+
+    const samePrefix = "v6:2001:db8:0:0";
+    expect(ipPrefixKeyOf("2001:db8::1")).toBe(samePrefix);
+    expect(ipPrefixKeyOf("2001:0DB8:0:0::2")).toBe(samePrefix);
+    expect(ipPrefixKeyOf("2001:db8:0:0:ffff::1")).toBe(samePrefix);
+    expect(ipPrefixKeyOf("2001:db8:1::1")).toBe("v6:2001:db8:1:0");
+    expect(ipPrefixKeyOf("::1")).toBe("v6:0:0:0:0");
+    expect(ipPrefixKeyOf("::ffff:192.0.2.4")).toBe("v6:0:0:0:0");
+    expect(ipPrefixKeyOf("not-an-ip")).toBeNull();
+    expect(ipPrefixKeyOf("2001:db8::1::2")).toBeNull();
+  });
+
   test("classifyIp is reused for bot-ring and relay classification", () => {
     expect(ipClassOf("140.248.10.20")).toBe("BOT_RING_140_248");
     expect(ipClassOf("146.75.1.2")).toBe("ICLOUD_RELAY");
@@ -547,10 +568,11 @@ describe("source discovery and provenance", () => {
 
   test("staleness is measured against the pinned clock", async () => {
     const root = track(buildFixtureRoot());
-    // The fixture is written at test time, so its mtime is the wall clock. Pin it in the past
-    // or the corpus looks fresh whenever the pinned clock is behind the real one.
-    const pinnedMtime = new Date("2026-11-01T00:00:00.000Z");
-    utimesSync(join(root, CORPUS_PRIMARY_REL), pinnedMtime, pinnedMtime);
+    // File mtimes are the real wall clock at fixture-build time, so pin the corpus mtime to the
+    // fixture's own date. Otherwise the pinned `later` clock falls behind real time and the
+    // corpus is "fresh" (negative age) once the real date passes it.
+    const pinned = new Date(FIXED_NOW_ISO);
+    utimesSync(join(root, CORPUS_PRIMARY_REL), pinned, pinned);
     const later = new Date("2026-12-01T00:00:00.000Z");
     const perception = await loadFraudPerception({ root, now: later });
     const staleIds = perception.sources

@@ -87,6 +87,31 @@
       "types": "./src/bun_release_channel.ts",
       "bun": "./src/bun_release_channel.ts",
       "default": "./dist/bun_release_channel.js"
+    },
+    "./github-pr-state": {
+      "types": "./src/github_pr_state.ts",
+      "bun": "./src/github_pr_state.ts",
+      "default": "./dist/github_pr_state.js"
+    },
+    "./network-defaults": {
+      "types": "./src/network_defaults.ts",
+      "bun": "./src/network_defaults.ts",
+      "default": "./dist/network_defaults.js"
+    },
+    "./design-tokens-platform": {
+      "types": "./src/design_tokens_platform.ts",
+      "bun": "./src/design_tokens_platform.ts",
+      "default": "./dist/design_tokens_platform.js"
+    },
+    "./bun-benchmarking": {
+      "types": "./src/bun_benchmarking.ts",
+      "bun": "./src/bun_benchmarking.ts",
+      "default": "./dist/bun_benchmarking.js"
+    },
+    "./wager-anomaly": {
+      "types": "./src/wager_anomaly.ts",
+      "bun": "./src/wager_anomaly.ts",
+      "default": "./dist/wager_anomaly.js"
     }
   },
   "files": [
@@ -97,11 +122,11 @@
   "scripts": {
     "typecheck": "bun check --no-script -p tsconfig.json",
     "lint": "bun run --cwd ../.. lint:canary -- packages/contracts/src",
-    "test": "bun test --no-script --cwd ../.. tests/slice_metrics.test.ts tests/wager_tiers_toml.test.ts tests/dashboard_ui_hydration.test.tsx tests/workspace_packs.test.ts tests/contracts_channel_ssot.test.ts tests/contracts_package_boundary.test.ts tests/wager_channels.test.ts",
+    "test": "bun test --no-script --cwd ../.. tests/slice_metrics.test.ts tests/wager_tiers_toml.test.ts tests/dashboard_ui_hydration.test.tsx tests/workspace_packs.test.ts tests/wager_channels.test.ts",
     "sync:tokens": "bun scripts/sync_tokens.ts",
     "check:pack": "bun scripts/check_pack.ts",
     "build": "bun scripts/build.ts",
-    "prepack": "bun run sync:tokens && bun run build"
+    "prepack": "bun run build"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

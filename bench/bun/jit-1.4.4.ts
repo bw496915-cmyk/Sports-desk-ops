@@ -77,17 +77,22 @@ const rows: Row[] = [
     if (count === 0) throw new Error("string");
   }),
   row("new Array(3) with escape", 1_000_000, () => {
+    // eslint-disable-next-line unicorn/no-new-array -- the benchmark measures this constructor.
     arraySink[0] = new Array(3);
   }),
   row("throw string / catch", 1_000_000, () => {
     try {
       throw "x";
-    } catch {}
+    } catch {
+      // ignore: benchmark measures the throw/catch path
+    }
   }),
   row("throw new Error / catch", 1_000_000, () => {
     try {
       throw new Error("x");
-    } catch {}
+    } catch {
+      // ignore: benchmark measures the throw/catch path
+    }
   }),
   row("new WeakMap + set", 1_000_000, () => {
     const map = new WeakMap<object, number>();

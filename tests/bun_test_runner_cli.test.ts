@@ -42,15 +42,11 @@ function run(
   args: readonly string[],
   env: Record<string, string> = {},
 ): { exitCode: number | null; output: string } {
-  // FORCE_COLOR outranks NO_COLOR in Bun's output and an outer runner (verify:fast) sets it;
-  // drop it so the child prints the plain text these assertions read.
-  const inherited = { ...process.env };
-  delete inherited.FORCE_COLOR;
   const result = Bun.spawnSync([process.execPath, "test", ...args], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...inherited, NO_COLOR: "1", ...env },
+    env: { ...process.env, NO_COLOR: "1", ...env },
   });
   return {
     exitCode: result.exitCode,
@@ -81,7 +77,17 @@ describe("bun test runner: discovery and process", () => {
     }
     const result = run(suite(files), []);
     expect(result.exitCode).toBe(0);
-    // 11 test files were created and notes.ts was not: the count proves discovery.
+    for (const title of [
+      "under test",
+      "dot spec",
+      "under spec",
+      ...["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"].map(
+        (ext) => `ext ${ext}`,
+      ),
+    ]) {
+      expect(result.output).toContain(title);
+    }
+    expect(result.output).not.toContain("not a suite");
     expect(result.output).toContain("11 pass");
   });
 
@@ -99,11 +105,14 @@ describe("bun test runner: discovery and process", () => {
     );
     const filtered = run(dir, ["math"]);
     expect(filtered.exitCode).toBe(0);
-    expect(filtered.output).toContain("2 pass");
+    expect(filtered.output).toContain("top math");
+    expect(filtered.output).toContain("nested math");
+    expect(filtered.output).not.toContain("other file");
 
     const specific = run(dir, ["./math.test.ts"]);
     expect(specific.exitCode).toBe(0);
-    expect(specific.output).toContain("1 pass");
+    expect(specific.output).toContain("top math");
+    expect(specific.output).not.toContain("nested math");
   });
 
   test("a glob filter matches no files", () => {
@@ -113,7 +122,7 @@ describe("bun test runner: discovery and process", () => {
     const result = run(dir, ["*.test.ts"]);
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain(
-      "The following filters did not match any test files",
+      "The following filters did not match any test files:",
     );
     expect(result.output).toContain("*.test.ts");
     expect(result.output).toContain('run "bun test ./*.test.ts"');
@@ -129,6 +138,8 @@ describe("bun test runner: discovery and process", () => {
     });
     const result = run(dir, ["-t", "addition"]);
     expect(result.exitCode).toBe(0);
+    expect(result.output).toContain("addition math");
+    expect(result.output).not.toContain("subtraction");
     expect(result.output).toContain("1 filtered out");
   });
 
@@ -183,7 +194,8 @@ describe("bun test runner: filtering and failure control", () => {
     });
     const result = run(dir, ["--test-name-pattern", "alpha"]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 filtered out");
+    expect(result.output).toContain("alpha case");
+    expect(result.output).not.toContain("beta case");
   });
 
   test("--bail=1 stops after the first failure", () => {
@@ -343,9 +355,8 @@ describe("bun test runner: AI agent output", () => {
     });
     const plain = run(dir, []);
     const agent = run(dir, [], { CLAUDECODE: "1" });
-    // Non-TTY runs never print `(pass)` lines, so only the failure and summary output
-    // is measurable here; the CLAUDECODE contract is that failures stay visible.
     expect(plain.exitCode).not.toBe(0);
+    expect(plain.output).toContain("(pass) pass case");
     expect(agent.exitCode).not.toBe(0);
     expect(agent.output).not.toContain("(pass) pass case");
     expect(agent.output).toContain("(fail) fail case");

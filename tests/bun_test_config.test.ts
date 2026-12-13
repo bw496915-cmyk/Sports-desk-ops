@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveNativeBunLintBin } from "../scripts/lint_native.ts";
 
 // @bun-behavior: bun-test-config
 
@@ -46,15 +47,11 @@ function run(
   args: readonly string[] = [],
   env: Record<string, string> = {},
 ): { exitCode: number | null; output: string } {
-  // FORCE_COLOR outranks NO_COLOR in Bun's output and an outer runner (verify:fast) sets it;
-  // drop it so the child prints the plain text these assertions read.
-  const inherited = { ...process.env };
-  delete inherited.FORCE_COLOR;
   const result = Bun.spawnSync([process.execPath, "test", ...args], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...inherited, NO_COLOR: "1", ...env },
+    env: { ...process.env, NO_COLOR: "1", ...env },
   });
   return {
     exitCode: result.exitCode,
@@ -162,9 +159,8 @@ describe("test execution defaults", () => {
       "[test]\nretry = 1\n",
     );
     const passed = run(dir, [], { RETRY_MARKER: join(dir, "pass-marker") });
-    // The first attempt throws, so exit 0 (plus the printed error) proves a retry ran.
     expect(passed.exitCode).toBe(0);
-    expect(passed.output).toContain("first attempt");
+    expect(passed.output).toContain("attempt 2");
 
     // Measured nuance: --retry=0 does not turn the bunfig retry off on 1.4.4.
     const zero = run(dir, ["--retry=0"], {
@@ -253,9 +249,8 @@ describe("test execution defaults", () => {
       "[test]\nretry = 0\n",
     );
     const result = run(dir, [], { RETRY_MARKER: join(dir, "marker") });
-    // The per-test retry re-ran the throwing test: exit 0 despite the first failure.
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("error: first");
+    expect(result.output).toContain("attempt 2");
   });
 
   test("--retry=1 does not override bunfig retry = 0", () => {
@@ -334,7 +329,7 @@ describe("reporting and environment files", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("(pass) reported");
     expect(result.output).toContain("JUnitReportFailed");
     expect(existsSync(join(dir, "reports/junit.xml"))).toBe(false);
   });
@@ -349,7 +344,7 @@ describe("reporting and environment files", () => {
       "--reporter-outfile=./junit.xml",
     ]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("(pass) reported");
     const xml = readFileSync(join(dir, "junit.xml"), "utf8");
     expect(xml).toContain("<testsuites");
     expect(xml).toContain("reported");
@@ -438,6 +433,108 @@ describe("reporting and environment files", () => {
   });
 });
 
+describe("runtime, env, and newer [test] bunfig options", () => {
+  test("[console].depth in bunfig.toml wins over --console-depth", () => {
+    const dir = project(
+      {
+        "show.ts": "console.log({ a: { b: { c: { d: 1 } } } });\n",
+      },
+      "[console]\ndepth = 4\n",
+    );
+    const res = Bun.spawnSync(
+      [process.execPath, "--console-depth=1", "run", "show.ts"],
+      {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      },
+    );
+    expect(res.exitCode, res.stderr.toString()).toBe(0);
+    expect(res.stdout.toString()).toContain("d: 1");
+  });
+
+  test("env = false and [env] file = false suppress automatic .env loading", () => {
+    for (const bunfig of ["env = false\n", "[env]\nfile = false\n"]) {
+      const dir = project(
+        {
+          ".env": "BUNFIG_ENV_PROBE=from-dotenv\n",
+        },
+        bunfig,
+      );
+      const env: Record<string, string | undefined> = {
+        ...process.env,
+        NO_COLOR: "1",
+      };
+      delete env.BUNFIG_ENV_PROBE;
+      const res = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          'console.log(process.env.BUNFIG_ENV_PROBE ?? "unset")',
+        ],
+        {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+          env,
+        },
+      );
+      expect(res.exitCode, res.stderr.toString()).toBe(0);
+      expect(res.stdout.toString().trim()).toBe("unset");
+    }
+  });
+
+  test("[test] onlyFailures = true suppresses passing test lines", () => {
+    const dir = project(
+      {
+        "only.test.ts": [
+          'import { expect, test } from "bun:test";',
+          'test("alpha", () => { expect(1).toBe(1); });',
+          'test("beta", () => { expect(2).toBe(2); });',
+        ].join("\n"),
+      },
+      "[test]\nonlyFailures = true\n",
+    );
+    const res = run(dir, ["./only.test.ts"]);
+    expect(res.exitCode, res.output).toBe(0);
+    expect(res.output).toContain("2 pass");
+    expect(res.output).not.toContain("(pass) alpha");
+    expect(res.output).not.toContain("(pass) beta");
+  });
+
+  test("[test] clearMocks = true is ignored on stable 1.4.4/1.4.5 and clears mock calls on canary", () => {
+    const dir = project(
+      {
+        "clear.test.ts": [
+          'import { expect, mock, test } from "bun:test";',
+          "const fn = mock(() => 1);",
+          'test("first", () => { fn(); expect(fn).toHaveBeenCalledTimes(1); });',
+          'test("second", () => { expect(fn).toHaveBeenCalledTimes(0); });',
+        ].join("\n"),
+      },
+      "[test]\nclearMocks = true\n",
+    );
+    const stableRes = run(dir, ["./clear.test.ts"]);
+    expect(stableRes.exitCode).not.toBe(0);
+    expect(stableRes.output).toContain("Received number of calls: 1");
+
+    const canaryBin = resolveNativeBunLintBin();
+    if (canaryBin !== null) {
+      const canaryProc = Bun.spawnSync([canaryBin, "test", "./clear.test.ts"], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      const canaryOut =
+        canaryProc.stdout.toString() + canaryProc.stderr.toString();
+      expect(canaryProc.exitCode, canaryOut).toBe(0);
+      expect(canaryOut).toContain("2 pass");
+    }
+  });
+});
+
 describe("install settings during bun test", () => {
   test("a missing import does not use the bunfig registry", () => {
     const dir = project(
@@ -467,7 +564,7 @@ describe("install settings during bun test", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("(pass) t");
   });
 });
 
@@ -520,23 +617,6 @@ describe("options the configuration page adds", () => {
     expect(tagged(globLog, "c")).toEqual(["slow-start", "fast", "slow-end"]);
     expect(tagged(globLog, "p")).toEqual(["slow-start", "slow-end", "fast"]);
     expect(tagged(flagLog, "p")).toEqual(["slow-start", "fast", "slow-end"]);
-  });
-
-  test("clearMocks = true leaves bun:test mock counts in place", () => {
-    const dir = project(
-      {
-        "mocks.test.ts": [
-          'import { expect, mock, test } from "bun:test";',
-          "const fn = mock(() => 1);",
-          'test("first", () => { fn(); expect(fn).toHaveBeenCalledTimes(1); });',
-          'test("second", () => { expect(fn).toHaveBeenCalledTimes(0); });',
-        ].join("\n"),
-      },
-      "[test]\nclearMocks = true\n",
-    );
-    const result = run(dir);
-    expect(result.exitCode).not.toBe(0);
-    expect(result.output).toContain("Received number of calls: 1");
   });
 
   test("a numeric coverage threshold fails a half-covered file", () => {
@@ -610,7 +690,7 @@ describe("options the configuration page adds", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("(pass) ok");
   });
 
   test("preload scripts run in order, and a CLI --preload is added after them", () => {
@@ -688,7 +768,7 @@ describe("options the configuration page adds", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("(pass) mocked");
   });
 
   test("a string pathIgnorePatterns prunes a nested directory", () => {

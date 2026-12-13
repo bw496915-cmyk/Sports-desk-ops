@@ -155,7 +155,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const initialization = ctx.blockConcurrencyWhile(async () => {
+    void ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS ppm_live_ticks (
           event_id INTEGER NOT NULL,
@@ -388,7 +388,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       try {
         sock.close(1000, reason);
       } catch {
-        // ignore close race
+        // ignore: websocket close race on disconnect
       }
     }
   }
