@@ -14,17 +14,15 @@ interface BunCompat {
   allocUnsafe(size: number): Uint8Array;
 }
 
-const scope = globalThis as unknown as { Bun?: unknown };
-
-if (scope.Bun === undefined) {
-  scope.Bun = {
+if (Reflect.get(globalThis, "Bun") === undefined) {
+  Reflect.set(globalThis, "Bun", {
     env: {},
     fileURLToPath: (url) =>
       decodeURIComponent(
         url instanceof URL ? url.pathname : new URL(url).pathname,
       ),
     allocUnsafe: (size) => new Uint8Array(size),
-  } satisfies BunCompat;
+  } satisfies BunCompat);
 }
 
 export {};

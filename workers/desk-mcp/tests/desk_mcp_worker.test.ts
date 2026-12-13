@@ -273,7 +273,9 @@ describe.skipIf(!wranglerAvailable)("desk-mcp worker (workerd)", () => {
       await waitForHealth(workerUrl, 60_000);
     } catch (error) {
       const tail = workerLog.slice(-2_000);
-      throw new Error(`${String(error)}\n--- wrangler ---\n${tail}`);
+      throw new Error(`${String(error)}\n--- wrangler ---\n${tail}`, {
+        cause: error,
+      });
     }
 
     bunHandle = startStandaloneMcpServer({
