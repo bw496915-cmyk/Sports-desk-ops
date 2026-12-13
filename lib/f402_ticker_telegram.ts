@@ -2968,7 +2968,9 @@ export async function applyTickerConfirmIntents(options: {
   let applied = 0;
   let dropped = 0;
   let failed = 0;
-  for (const [wagerNumber, intent] of [...options.intents.entries()]) {
+  // Deleting the current entry during Map iteration is well defined; the copy
+  // only added an allocation per drain.
+  for (const [wagerNumber, intent] of options.intents) {
     if (options.confirmed.has(wagerNumber)) {
       options.intents.delete(wagerNumber);
       failures.delete(wagerNumber);
