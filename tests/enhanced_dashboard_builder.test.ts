@@ -19,9 +19,35 @@ import {
 import {
   buildEnhancedDashboard,
   computeDashboardDceMatrix,
+  explainDashboardBuildFailure,
 } from "../scripts/build_dashboard.ts";
 import { startDashboardServer } from "../scripts/dev_dashboard.ts";
 import { runShadowPricing } from "../scripts/shadow_price.ts";
+
+describe("dashboard build failures", () => {
+  it("names the workspace build when an @sportsdesk-ops specifier cannot resolve", () => {
+    const message = explainDashboardBuildFailure(
+      [
+        'Could not resolve: "@sportsdesk-ops/contracts". Maybe you need to "bun install"?',
+      ],
+      "prod",
+    );
+    expect(message).toContain("Bun.build failed");
+    expect(message).toContain("target=prod");
+    expect(message).toContain(
+      "bun run --filter '@sportsdesk-ops/contracts' build",
+    );
+  });
+
+  it("leaves an ordinary failure alone", () => {
+    const message = explainDashboardBuildFailure(
+      ["Unexpected end of file in slab config"],
+      "dev",
+    );
+    expect(message).toContain("Unexpected end of file");
+    expect(message).not.toContain("workspace packages");
+  });
+});
 
 describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
   describe("1. Generated CSS Houdini Tokens (tokens.generated.css)", () => {
