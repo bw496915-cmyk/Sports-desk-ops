@@ -49,9 +49,15 @@ LaunchAgent exits with `another daemon holds the lock` instead of double-alertin
 racing the maps. A lock whose pid is gone — the crash case — is cleared once and logged as
 `cleared stale daemon lock`.
 
-Every poll rewrites `f402-ticker-heartbeat.json` (`at`, `status`, `watermark`, `rows`), so
-`--status` can distinguish "polling but stuck" from "nothing happened since the feed is
-quiet".
+Every poll rewrites `f402-ticker-heartbeat.json` (`at`, `status`, `watermark`, `rows`,
+`intervalMs`), so `--status` can distinguish "polling but stuck" from "nothing happened
+since the feed is quiet". A heartbeat is stale after three missed polls, and never sooner
+than 60s, so a 2s interval cannot flap between ticks.
+
+`--status --json` emits the same facts as one object (`schemaVersion`, `stateDir`, `maps`,
+`confirmed`, `lock`, `heartbeat`, `quarantinedFiles`, `health`) and exits **1** when the
+verdict is degraded — `heartbeat-stale` or `lock-held-by-dead-pid` — so a doctor or cron can
+check it without parsing prose. Human output stays exit 0 unless degraded.
 
 The confirmed ledger is an audit trail, not a working set, so it is compacted on every
 write: entries older than **14 days** are dropped, then everything past the newest

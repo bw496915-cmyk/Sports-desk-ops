@@ -23,6 +23,7 @@
  * The bot token and the F402 session are never printed; logs carry counts and codes only.
  */
 
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -69,6 +70,7 @@ import {
   summarizeTickerState,
   writeTickerStateFile,
 } from "../lib/f402_ticker_state.ts";
+import { buildTickerStatus, heartbeatView } from "../lib/f402_ticker_health.ts";
 import {
   TICKER_LOCK_FILE,
   acquireTickerLock,
@@ -106,6 +108,7 @@ const HELP = [
   "  --discover-chat      list chats that messaged the bot (getUpdates) and exit; run /start on the bot first",
   "  --test-send          send one test card to the configured chat and exit",
   "  --status             print the local state the daemon reads (no network) and exit",
+  "  --json               with --status: emit one JSON object, exit 1 when unhealthy",
   "",
   `Telegram env: ${TELEGRAM_TICKER_BOT_TOKEN_ENV}, ${TELEGRAM_TICKER_CHAT_ID_ENV} (0600 env file or dx exec --with telegram).`,
   "F402 auth: F402_BASE_URL (portal origin), a session file (bun run session:login), F402_SESSION_FILE or F402_REPLAY_PROXY_URL.",
@@ -227,6 +230,7 @@ const { values } = (() => {
         "discover-chat": { type: "boolean", default: false },
         "test-send": { type: "boolean", default: false },
         status: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -434,41 +438,23 @@ async function main(): Promise<number> {
     // Local only: the maps the daemon believes right now, so "silent desk" and
     // "empty state" are distinguishable without reading logs or the portal.
     const stateDir = resolveTickerStateDir();
+    const openCards = await readOpenTickerCards(
+      resolveTickerStatePath(TICKER_STATE_FILES.openCards),
+    );
+    const confirmedCards = await readConfirmedCards(
+      resolveTickerStatePath(TICKER_STATE_FILES.confirmedCards),
+    );
+    const confirmIntents = await readConfirmIntents(
+      resolveTickerStatePath(TICKER_STATE_FILES.confirmIntents),
+    );
     const summary = summarizeTickerState({
       stateDir,
-      openCards: await readOpenTickerCards(
-        resolveTickerStatePath(TICKER_STATE_FILES.openCards),
-      ),
-      confirmedCards: await readConfirmedCards(
-        resolveTickerStatePath(TICKER_STATE_FILES.confirmedCards),
-      ),
-      confirmIntents: await readConfirmIntents(
-        resolveTickerStatePath(TICKER_STATE_FILES.confirmIntents),
-      ),
+      openCards,
+      confirmedCards,
+      confirmIntents,
     });
-    console.log(`state dir: ${summary.stateDir}`);
-    console.log(`open cards: ${summary.openCards}`);
-    console.log(
-      `confirmed cards: ${summary.confirmedCards}` +
-        (summary.oldestConfirmedAt === null
-          ? ""
-          : ` (${summary.oldestConfirmedAt} .. ${summary.newestConfirmedAt})`),
-    );
-    console.log(`confirm intents: ${summary.confirmIntents}`);
-
-    const lockPath = resolveTickerStatePath(TICKER_LOCK_FILE);
-    const holder = readTickerLock(lockPath);
-    if (holder === null) {
-      console.log("daemon lock: free");
-    } else {
-      const alive = isProcessAlive(holder.pid);
-      console.log(
-        `daemon lock: pid ${holder.pid} since ${holder.acquiredAt}` +
-          `${alive ? "" : " (stale)"}`,
-      );
-    }
-
-    const heartbeat = await readTickerStateFile(
+    const holder = readTickerLock(resolveTickerStatePath(TICKER_LOCK_FILE));
+    const beat = await readTickerStateFile(
       resolveTickerStatePath(TICKER_HEARTBEAT_FILE),
       (text): Record<string, unknown> => {
         const value: unknown = JSON.parse(text);
@@ -478,22 +464,70 @@ async function main(): Promise<number> {
         return value as Record<string, unknown>;
       },
     );
-    const beat = heartbeat.value;
-    if (beat === null) {
-      console.log("last poll: none recorded");
+    const quarantinedFiles = ((): number => {
+      try {
+        return readdirSync(stateDir).filter((name) =>
+          name.includes(".corrupt-"),
+        ).length;
+      } catch {
+        return 0;
+      }
+    })();
+    const status = buildTickerStatus({
+      stateDir,
+      maps: {
+        openCards: summary.openCards,
+        confirmedCards: summary.confirmedCards,
+        confirmIntents: summary.confirmIntents,
+      },
+      confirmed: {
+        oldest: summary.oldestConfirmedAt,
+        newest: summary.newestConfirmedAt,
+      },
+      lock: holder,
+      lockAlive: holder === null ? null : isProcessAlive(holder.pid),
+      heartbeat: heartbeatView(beat.value, Date.now()),
+      quarantinedFiles,
+    });
+
+    if (values.json) {
+      console.log(JSON.stringify(status, null, 2));
+      return status.health.ok ? 0 : 1;
+    }
+
+    console.log(`state dir: ${status.stateDir}`);
+    console.log(`open cards: ${status.maps.openCards}`);
+    console.log(
+      `confirmed cards: ${status.maps.confirmedCards}` +
+        (status.confirmed.oldest === null
+          ? ""
+          : ` (${status.confirmed.oldest} .. ${status.confirmed.newest})`),
+    );
+    console.log(`confirm intents: ${status.maps.confirmIntents}`);
+    if (!status.lock.held) {
+      console.log("daemon lock: free");
     } else {
-      const at = typeof beat["at"] === "string" ? Date.parse(beat["at"]) : NaN;
-      const age = Number.isFinite(at)
-        ? `${Math.max(0, Math.round((Date.now() - at) / 1000))}s ago`
-        : "unknown time";
-      const rows =
-        typeof beat["rows"] === "number" ? ` rows=${beat["rows"]}` : "";
       console.log(
-        `last poll: ${age} status=${String(beat["status"])}` +
-          ` watermark=${String(beat["watermark"])}${rows}`,
+        `daemon lock: pid ${status.lock.pid} since ${status.lock.acquiredAt}` +
+          `${status.lock.alive === true ? "" : " (stale)"}`,
       );
     }
-    return 0;
+    const heart = status.heartbeat;
+    if (heart === null) {
+      console.log("last poll: none recorded");
+    } else {
+      const rows = heart.rows === null ? "" : ` rows=${heart.rows}`;
+      console.log(
+        `last poll: ${Math.round(heart.ageMs / 1000)}s ago status=${heart.status}` +
+          ` watermark=${String(heart.watermark)}${rows}`,
+      );
+    }
+    console.log(
+      status.health.ok
+        ? "health: ok"
+        : `health: degraded — ${status.health.reasons.join(", ")}`,
+    );
+    return status.health.ok ? 0 : 1;
   }
 
   let watchLogins: readonly string[];
@@ -669,6 +703,7 @@ async function main(): Promise<number> {
           at: new Date().toISOString(),
           status: outcome.status,
           watermark: outcome.watermark,
+          intervalMs,
           ...("rows" in outcome ? { rows: outcome.rows } : {}),
         }),
       );

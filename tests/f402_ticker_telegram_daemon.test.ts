@@ -195,6 +195,57 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.stdout).toContain("confirm intents: 0");
   });
 
+  test("--status --json is one object and exit 1 when the heartbeat is stale", () => {
+    const dir = mkdtempSync(join(stateRoot, "state-"));
+    try {
+      writeFileSync(
+        join(dir, "f402-ticker-heartbeat.json"),
+        JSON.stringify({
+          pid: 1,
+          at: new Date(Date.now() - 10 * 60_000).toISOString(),
+          status: "sent",
+          watermark: 9,
+          rows: 2,
+          intervalMs: 5_000,
+        }),
+      );
+      writeFileSync(
+        join(dir, "f402-ticker-daemon.lock"),
+        JSON.stringify({
+          pid: 2_147_483_000,
+          acquiredAt: new Date().toISOString(),
+          argv: [],
+        }),
+      );
+      const result = runDaemon(["--status", "--json"], {}, { stateDir: dir });
+      expect(result.exitCode).toBe(1);
+      const parsed = JSON.parse(result.stdout) as {
+        schemaVersion: number;
+        maps: { openCards: number };
+        lock: { held: boolean; alive: boolean };
+        heartbeat: { ageMs: number } | null;
+        health: { ok: boolean; reasons: string[] };
+      };
+      expect(parsed.schemaVersion).toBe(1);
+      expect(parsed.lock).toMatchObject({ held: true, alive: false });
+      expect(parsed.heartbeat?.ageMs).toBeGreaterThan(9 * 60_000);
+      expect(parsed.health.ok).toBe(false);
+      expect(parsed.health.reasons.join(" ")).toContain("heartbeat-stale");
+      expect(parsed.health.reasons.join(" ")).toContain(
+        "lock-held-by-dead-pid",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--status --json on an empty state is healthy and parseable", () => {
+    const result = runDaemon(["--status", "--json"], {});
+    expect(result.exitCode).toBe(0);
+    const parsed = JSON.parse(result.stdout) as { health: { ok: boolean } };
+    expect(parsed.health.ok).toBe(true);
+  });
+
   test.each([{ flag: "--logins" }, { flag: "--agent" }])(
     "removed flag $flag is rejected (env-only by design)",
     ({ flag }) => {
