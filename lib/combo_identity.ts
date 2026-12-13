@@ -455,8 +455,39 @@ export function formatPickShapeLegString(leg: CanonicalLeg): string {
   return `${leg.gameId}${periodStr}|${leg.subject}|${leg.marketKind}|${leg.side}`;
 }
 
+/** SHA-256 is 32 bytes, which is 64 packed hex characters. */
+const SHA256_BYTES = 32;
+
+/**
+ * Decode a SHA-256 hex digest with `Uint8Array#setFromHex`.
+ *
+ * The hex must have an even number of characters, contain only hexadecimal
+ * characters, and contain no whitespace. `read` is characters consumed and
+ * `written` is bytes stored in this array, whose `byteLength` is 32.
+ */
+export function readPackedSha256Hex(hex: string): Uint8Array {
+  const out = new Uint8Array(SHA256_BYTES);
+  const { read, written } = out.setFromHex(hex);
+  if (read !== hex.length || written !== out.byteLength) {
+    throw new Error(
+      `sha256 hex is not 32 bytes: read ${read} of ${hex.length}, wrote ${written} of ${out.byteLength}`,
+    );
+  }
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+}
+
+/**
+ * SHA-256 of `content`. The digest is the `byteOffset`/`byteLength` view of its
+ * buffer, printed with `toHex()` and accepted back through `setFromHex`.
+ */
 function computeSha256(content: string): Sha256Hex {
-  return sha256FromDigest(Bun.CryptoHasher.hash("sha256", content, "hex"));
+  const digest = new Bun.CryptoHasher("sha256").update(content).digest();
+  const view = new Uint8Array(
+    digest.buffer,
+    digest.byteOffset,
+    digest.byteLength,
+  );
+  return sha256FromDigest(readPackedSha256Hex(view.toHex()).toHex());
 }
 
 export interface ComboIdentityHashes {
@@ -467,12 +498,145 @@ export interface ComboIdentityHashes {
   /** Pick service match hash (order-independent, ignores lines & product classes) */
   readonly pickShapeSha256: Sha256Hex;
   readonly sortedExactKeys: readonly string[];
+  /** Shape preimage, same order as {@link shapeSha256}. */
+  readonly sortedShapeKeys: readonly string[];
+  /** Pick-shape preimage, same order as {@link pickShapeSha256}. */
+  readonly sortedPickShapeKeys: readonly string[];
+}
+
+function isDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+/** Digit run with leading zeros removed. An all-zero run is `"0"`. */
+function digitMagnitude(run: string): string {
+  let i = 0;
+  while (i < run.length && run.charCodeAt(i) === 48) i += 1;
+  return i === run.length ? "0" : run.slice(i);
+}
+
+/**
+ * Integer order of two unsigned magnitudes. Longer means larger. Equal length
+ * compares the digits themselves, so a run past `Number.MAX_SAFE_INTEGER`
+ * still orders. Returns 0 when the magnitudes are the same digits.
+ */
+function compareMagnitude(aMag: string, bMag: string): number {
+  if (aMag.length !== bMag.length) return aMag.length - bMag.length;
+  if (aMag === bMag) return 0;
+  return aMag < bMag ? -1 : 1;
+}
+
+/**
+ * Fractional digits, missing places counting as 0. `5` and `50` are the same
+ * fraction. `5` is greater than `25` because `2.5` is greater than `2.25`.
+ */
+function compareFraction(aFrac: string, bFrac: string): number {
+  const width = aFrac.length > bFrac.length ? aFrac.length : bFrac.length;
+  for (let k = 0; k < width; k += 1) {
+    const aCode = k < aFrac.length ? aFrac.charCodeAt(k) : 48;
+    const bCode = k < bFrac.length ? bFrac.charCodeAt(k) : 48;
+    if (aCode !== bCode) return aCode - bCode;
+  }
+  return 0;
+}
+
+type ParsedKeyNumber = {
+  readonly sign: -1 | 1;
+  readonly intRun: string;
+  readonly fracRun: string;
+  readonly raw: string;
+};
+
+/** `[+-]?digits` or `[+-]?.digits` starting at `index`, otherwise null. */
+function parseKeyNumber(
+  text: string,
+  index: number,
+): { readonly value: ParsedKeyNumber; readonly next: number } | null {
+  let cursor = index;
+  let sign: -1 | 1 = 1;
+  const signCode = text.charCodeAt(cursor);
+  if (signCode === 43 || signCode === 45) {
+    const next = text.charCodeAt(cursor + 1);
+    const signedDigit = isDigit(next);
+    const signedDot = next === 46 && isDigit(text.charCodeAt(cursor + 2));
+    if (!signedDigit && !signedDot) return null;
+    if (signCode === 45) sign = -1;
+    cursor += 1;
+  }
+  const start = index;
+  let intRun = "";
+  if (isDigit(text.charCodeAt(cursor))) {
+    const intStart = cursor;
+    while (cursor < text.length && isDigit(text.charCodeAt(cursor)))
+      cursor += 1;
+    intRun = text.slice(intStart, cursor);
+  }
+  let fracRun = "";
+  if (text.charCodeAt(cursor) === 46 && isDigit(text.charCodeAt(cursor + 1))) {
+    const fracStart = cursor + 1;
+    cursor = fracStart;
+    while (cursor < text.length && isDigit(text.charCodeAt(cursor)))
+      cursor += 1;
+    fracRun = text.slice(fracStart, cursor);
+  }
+  if (intRun === "" && fracRun === "") return null;
+  return {
+    value: {
+      sign,
+      intRun: intRun === "" ? "0" : intRun,
+      fracRun,
+      raw: text.slice(start, cursor),
+    },
+    next: cursor,
+  };
+}
+
+function compareKeyNumber(a: ParsedKeyNumber, b: ParsedKeyNumber): number {
+  if (a.sign !== b.sign) return a.sign - b.sign;
+  const byInt = compareMagnitude(
+    digitMagnitude(a.intRun),
+    digitMagnitude(b.intRun),
+  );
+  const byFrac = byInt === 0 ? compareFraction(a.fracRun, b.fracRun) : 0;
+  const byValue = byInt !== 0 ? byInt : byFrac;
+  if (byValue !== 0) return a.sign === -1 ? -byValue : byValue;
+  if (a.raw === b.raw) return 0;
+  return a.raw < b.raw ? -1 : 1;
+}
+
+/**
+ * Total order for canonical keys. A number is an optional sign, digits, and
+ * an optional fraction, so `2.25` comes before `2.5` and `-10` comes before
+ * `-9`. Unsigned runs still put `2` before `11`. Everything else compares by
+ * code unit.
+ */
+function compareCanonicalKey(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const aNum = parseKeyNumber(a, i);
+    const bNum = parseKeyNumber(b, j);
+    if (aNum !== null && bNum !== null) {
+      const byNumber = compareKeyNumber(aNum.value, bNum.value);
+      if (byNumber !== 0) return byNumber;
+      i = aNum.next;
+      j = bNum.next;
+      continue;
+    }
+    const aCode = a.charCodeAt(i);
+    const bCode = b.charCodeAt(j);
+    if (aCode !== bCode) return aCode - bCode;
+    i += 1;
+    j += 1;
+  }
+  return a.length - i - (b.length - j);
 }
 
 /**
  * Computes pure identity hashes over a list of canonical legs.
  * - Deduplicates identical legs before hashing.
- * - Sorts order-independently so [A, B] === [B, A].
+ * - Sorts order-independently so [A, B] === [B, A]. Number runs sort
+ *   numerically, so 2 comes before 11.
  */
 export function computeComboIdentityHashes(
   legs: readonly CanonicalLeg[],
@@ -481,19 +645,19 @@ export function computeComboIdentityHashes(
     throw new Error("Cannot compute combo identity on empty leg list");
   }
 
-  const exactStrings = Array.from(
-    new Set(legs.map(formatExactLegString)),
-  ).sort();
+  const exactStrings = Array.from(new Set(legs.map(formatExactLegString))).sort(
+    compareCanonicalKey,
+  );
   const identitySha256 = computeSha256(exactStrings.join(";"));
 
-  const shapeStrings = Array.from(
-    new Set(legs.map(formatShapeLegString)),
-  ).sort();
+  const shapeStrings = Array.from(new Set(legs.map(formatShapeLegString))).sort(
+    compareCanonicalKey,
+  );
   const shapeSha256 = computeSha256(shapeStrings.join(";"));
 
   const pickShapeStrings = Array.from(
     new Set(legs.map(formatPickShapeLegString)),
-  ).sort();
+  ).sort(compareCanonicalKey);
   const pickShapeSha256 = computeSha256(pickShapeStrings.join(";"));
 
   return {
@@ -501,6 +665,8 @@ export function computeComboIdentityHashes(
     shapeSha256,
     pickShapeSha256,
     sortedExactKeys: exactStrings,
+    sortedShapeKeys: shapeStrings,
+    sortedPickShapeKeys: pickShapeStrings,
   };
 }
 

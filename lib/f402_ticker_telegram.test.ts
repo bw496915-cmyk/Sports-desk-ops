@@ -1,14 +1,36 @@
+import { color } from "bun";
 import { describe, expect, test } from "bun:test";
 
-import type { F402Probe, F402TickerRow } from "./f402_ingest.ts";
+import {
+  parseF402TickerRow,
+  type F402Probe,
+  type F402TickerRow,
+} from "./f402_ingest.ts";
+import { readPackedSha256Hex } from "./combo_identity.ts";
+import { parseShortDesc } from "./live_wagers.ts";
 import {
   RepeatedLogCoalescer,
   SessionBackoffProbe,
   WatchedTickerTracker,
   clipTickerHtml,
   discoverTelegramChats,
+  applyTickerConfirmations,
+  colorNumber,
+  colorRgb,
+  colorRgba,
+  rgbaColorBytes,
+  rgbaColorHex,
+  formatParlayTicketCard,
   formatTickerRowHtml,
+  isTickerFieldLabel,
+  tickerWidgetRows,
+  parlayComboLadder,
+  tickerLegFields,
   isValidTelegramChatId,
+  parseOpenTickerCards,
+  parseTickerConfirmationCallback,
+  serializeOpenTickerCards,
+  tickerConfirmationKeyboard,
   parseWatchLogins,
   pollWatchedTickerOnce,
   resolveTelegramApiBase,
@@ -17,6 +39,19 @@ import {
   watchedRowKey,
   type TelegramSendResult,
 } from "./f402_ticker_telegram.ts";
+
+function ladderLines(sample: F402TickerRow): readonly string[] {
+  const ladder = parlayComboLadder(sample);
+  if (ladder === null) return [];
+  return [
+    `<b>Identity key</b> ${ladder.identityKey}`,
+    `<b>Identity</b> ${ladder.identity}`,
+    `<b>Shape key</b> ${ladder.shapeKey}`,
+    `<b>Shape</b> ${ladder.shape}`,
+    `<b>Pick key</b> ${ladder.pickKey}`,
+    `<b>Pick shape</b> ${ladder.pickShape}`,
+  ];
+}
 
 function row(overrides: Partial<F402TickerRow> = {}): F402TickerRow {
   return {
@@ -127,52 +162,709 @@ describe("formatTickerRowHtml", () => {
         shortDesc: "Team <script> & Co -5.5 / Game / Spread / Pick",
       }),
     );
-    expect(html).toContain("<b>Account:</b> A&lt;B");
+    expect(html).toContain("A&lt;B · #9101");
     expect(html).toContain("Team &lt;script&gt; &amp; Co");
     expect(html).not.toContain("<script>");
     expect(html).toContain("$3,500");
     expect(html).toContain("$2,188");
-    expect(html).toContain("<b>Wager:</b> 9101");
   });
 
-  test("renders as one expandable blockquote card with aligned label rows", () => {
+  test("leads with the legs in plain HTML so Telegram does not collapse the wager", () => {
     const html = formatTickerRowHtml(row());
-    expect(html.startsWith("<blockquote expandable>")).toBe(true);
-    expect(html.endsWith("</blockquote>")).toBe(true);
-    expect(html).toContain("<b>LIVE BET</b>");
-    expect(html).toContain("<b>Placed At:</b> 2026-12-09 14:32:11");
-    expect(html).toContain("<b>Risk:</b> $3,500");
-    expect(html).toContain("<b>To Win:</b> $2,188");
-    expect(html).toContain("<b>Volume:</b> $3,500");
+    expect(
+      html.startsWith("<b>Type</b> Parlay\n<b>1</b>\n<b>Sport</b> Basketball"),
+    ).toBe(true);
+    expect(html).not.toContain("<blockquote");
+    expect(html).not.toContain("rebet or pass");
+    expect(html).toContain("<b>Rotation</b> 540");
+    expect(html).toContain("<b>Market</b> Spread");
+    expect(html).toContain("<b>Selection</b> Lakers");
+    expect(html).toContain("<b>Line</b> -5.5");
+    expect(html).toContain("<b>2</b>");
+    expect(html).toContain("<b>Sport</b> Hockey");
+    expect(html.indexOf("<b>Selection</b> Lakers")).toBeLessThan(
+      html.indexOf("<b>Risk</b>"),
+    );
+    expect(html.indexOf("Lakers")).toBeLessThan(html.indexOf("WATCH01"));
+    expect(html).toContain("2026-12-09 14:32:11");
+    expect(html).toContain("<b>Risk</b> $3,500 · <b>To win</b> $2,188");
+  });
+
+  test("a wire ShortDesc still shows every leg ahead of the account line", () => {
+    const parsed = parseF402TickerRow({
+      Login: "WATCH01",
+      WagerNumber: "767125863",
+      WagerType: "P",
+      TicketWriter: "GSLIVE",
+      InsertDateTime: "2026-11-01 17:15:02.770",
+      AmountWagered: 1000,
+      ToWinAmount: 1395,
+      VolumeAmount: 1000,
+      ShortDesc:
+        "P.G319747616\r\nFootball - Los Angeles Rams vs Los Angeles Chargers / Game / Winner (2 way) / Los Angeles Rams -140&#x0D;\nFootball - Miami Dolphins vs New England Patriots / Game / Winner (2 way) / New England Patriots -252&#x0D;\n",
+    });
+    if (parsed === null) throw new Error("expected a ticker row");
+    const html = formatTickerRowHtml(parsed);
+    expect(html).not.toContain("<blockquote");
+    expect(html).toContain("<b>Sport</b> Football");
+    expect(html).toContain(
+      "<b>Event</b> Los Angeles Rams vs Los Angeles Chargers",
+    );
+    expect(html).toContain("<b>Market</b> Winner (2 way)");
+    expect(html).toContain("<b>Selection</b> Los Angeles Rams");
+    expect(html).toContain("<b>Price</b> -140");
+    expect(html).toContain("<b>Selection</b> New England Patriots");
+    expect(html).toContain("<b>Price</b> -252");
+    expect(html).not.toContain("<b>Rotation</b>");
+    expect(html.indexOf("Los Angeles Rams")).toBeLessThan(
+      html.indexOf("WATCH01"),
+    );
+    expect(html.indexOf("<b>2</b>")).toBeGreaterThan(html.indexOf("<b>1</b>"));
   });
 
   test("numbers the legs and handles missing money", () => {
     const html = formatTickerRowHtml(
       row({ amountWagered: null, toWinAmount: null, volumeAmount: null }),
     );
-    expect(html).toContain("<b>Legs (2)</b>");
-    expect(html).toContain("1. ");
-    expect(html).toContain("2. ");
-    expect(html).toContain("<b>Risk:</b> —");
+    expect(html.startsWith("<b>Type</b> Parlay\n<b>1</b>\n<b>Sport</b>")).toBe(
+      true,
+    );
+    expect(html).not.toContain("<blockquote");
+    expect(html).toContain("<b>1</b>");
+    expect(html).toContain("<b>2</b>");
+    expect(html).toContain("<b>Risk</b> —");
+  });
+
+  test.each([
+    {
+      name: "live 9000-series moneyline keeps the price and has no board parent",
+      wagerType: "M",
+      shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
+      atPrice: "<b>At price</b> $7,350",
+      card: [
+        "<b>Type</b> Moneyline",
+        "<b>Rotation</b> 9038",
+        "<b>Kind</b> Live",
+        "<b>Period</b> Game",
+        "<b>Selection</b> Sabres (Live)",
+        "<b>Price</b> +210",
+        "<b>Decimal</b> 3.1",
+        "<b>Implied</b> 32.3%",
+      ],
+    },
+    {
+      name: "prop hash decodes the half point and stays off the board",
+      wagerType: "L",
+      shortDesc:
+        "L.Football #1101151 Rhamondre Stevenson/Rushing Yards O 56&#189; -125 - buying &#189; For Game",
+      atPrice: "<b>At price</b> $2,800",
+      card: [
+        "<b>Type</b> Total",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 1101151",
+        "<b>Kind</b> Prop",
+        "<b>Period</b> Game",
+        "<b>Selection</b> Rhamondre Stevenson",
+        "<b>Stat</b> Rushing Yards",
+        "<b>Line</b> O 56.5",
+        "<b>Price</b> -125",
+        "<b>Decimal</b> 1.8",
+        "<b>Implied</b> 55.6%",
+        "<b>Buy</b> .5",
+      ],
+    },
+    {
+      name: "1H rotation, Asian quarter, and the board line before the buy",
+      wagerType: "S",
+      shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+      atPrice: "<b>At price</b> $3,181.82",
+      card: [
+        "<b>Type</b> Spread",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 1101",
+        "<b>Board</b> 101",
+        "<b>Side</b> Away",
+        "<b>Period</b> 1H",
+        "<b>Selection</b> Chiefs",
+        "<b>Line</b> -2.25",
+        "<b>Asian</b> -2,-2.5",
+        "<b>Price</b> -110",
+        "<b>Decimal</b> 1.909",
+        "<b>Implied</b> 52.4%",
+        "<b>Buy</b> .5",
+        "<b>Board line</b> -2.75",
+      ],
+    },
+    {
+      name: "alt series keeps the quarter split and the home board number",
+      wagerType: "S",
+      shortDesc: "S.Football #5102 Eagles +2.75 -115 - For Game",
+      atPrice: "<b>At price</b> $3,043.48",
+      card: [
+        "<b>Type</b> Spread",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 5102",
+        "<b>Kind</b> Alt",
+        "<b>Board</b> 102",
+        "<b>Side</b> Home",
+        "<b>Period</b> Game",
+        "<b>Selection</b> Eagles",
+        "<b>Line</b> +2.75",
+        "<b>Asian</b> +2.5,+3",
+        "<b>Price</b> -115",
+        "<b>Decimal</b> 1.87",
+        "<b>Implied</b> 53.5%",
+      ],
+    },
+    {
+      name: "a written comma split stays the pair the book sent",
+      wagerType: "L",
+      shortDesc: "L.Soccer #22 Fulham/Brentford O 2½,3 -130 - For Game",
+      atPrice: "<b>At price</b> $2,692.31",
+      card: [
+        "<b>Type</b> Total",
+        "<b>Sport</b> Soccer",
+        "<b>Event</b> Fulham vs Brentford",
+        "<b>Rotation</b> 22",
+        "<b>Period</b> Game",
+        "<b>Line</b> O 2.5,3",
+        "<b>Price</b> -130",
+        "<b>Decimal</b> 1.769",
+        "<b>Implied</b> 56.5%",
+      ],
+    },
+    {
+      name: "pick'em is PK and an even main-board rotation is home",
+      wagerType: "S",
+      shortDesc: "S.Football #540 Eagles PK -105 - For Game",
+      atPrice: "<b>At price</b> $3,333.33",
+      card: [
+        "<b>Type</b> Spread",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 540",
+        "<b>Side</b> Home",
+        "<b>Period</b> Game",
+        "<b>Selection</b> Eagles",
+        "<b>Line</b> PK",
+        "<b>Price</b> -105",
+        "<b>Decimal</b> 1.952",
+        "<b>Implied</b> 51.2%",
+      ],
+    },
+    {
+      name: "2H number whose text already says 2H shows the board, and a sell",
+      wagerType: "S",
+      shortDesc: "S.Football #2102 Chiefs -3 -110 - selling .5 For 2nd Half",
+      atPrice: "<b>At price</b> $3,181.82",
+      card: [
+        "<b>Type</b> Spread",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 2102",
+        "<b>Board</b> 102",
+        "<b>Side</b> Home",
+        "<b>Period</b> 2H",
+        "<b>Selection</b> Chiefs",
+        "<b>Line</b> -3",
+        "<b>Price</b> -110",
+        "<b>Decimal</b> 1.909",
+        "<b>Implied</b> 52.4%",
+        "<b>Sell</b> .5",
+      ],
+    },
+    {
+      name: "2H number on a Game period surfaces Kind 2H",
+      wagerType: "S",
+      shortDesc: "S.Football #2102 Chiefs -3 -110 - For Game",
+      atPrice: "<b>At price</b> $3,181.82",
+      card: [
+        "<b>Type</b> Spread",
+        "<b>Sport</b> Football",
+        "<b>Rotation</b> 2102",
+        "<b>Kind</b> 2H",
+        "<b>Board</b> 102",
+        "<b>Side</b> Home",
+        "<b>Period</b> Game",
+        "<b>Selection</b> Chiefs",
+        "<b>Line</b> -3",
+        "<b>Price</b> -110",
+        "<b>Decimal</b> 1.909",
+        "<b>Implied</b> 52.4%",
+      ],
+    },
+  ])("$name", ({ wagerType, shortDesc, card, atPrice }) => {
+    const sample = row({ wagerType, shortDesc });
+    const html = formatTickerRowHtml(sample);
+    const lines = html.split("\n");
+    const expected = [
+      ...card,
+      ...ladderLines(sample),
+      "<b>Agent</b> AGENT01",
+      "<b>Channel</b> Internet",
+      atPrice,
+      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "WATCH01 · #9101 · 2026-12-09 14:32:11",
+    ];
+    expect(lines).toStrictEqual(expected);
+    expect(Bun.deepEquals(lines, expected, true)).toBe(true);
+  });
+
+  test("customer and volume appear only when they differ; a same-name agent and an unknown writer stay off", () => {
+    const html = formatTickerRowHtml(
+      row({
+        wagerType: "M",
+        shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
+        agentLogin: "WATCH01",
+        customerId: "CUST9",
+        ticketWriter: "not-a-channel",
+        volumeAmount: 9000,
+        toWinAmount: 7350,
+      }),
+    );
+    const expected = [
+      "<b>Type</b> Moneyline",
+      "<b>Rotation</b> 9038",
+      "<b>Kind</b> Live",
+      "<b>Period</b> Game",
+      "<b>Selection</b> Sabres (Live)",
+      "<b>Price</b> +210",
+      "<b>Decimal</b> 3.1",
+      "<b>Implied</b> 32.3%",
+      ...ladderLines(
+        row({
+          wagerType: "M",
+          shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
+          agentLogin: "WATCH01",
+          customerId: "CUST9",
+          ticketWriter: "not-a-channel",
+          volumeAmount: 9000,
+          toWinAmount: 7350,
+        }),
+      ),
+      "<b>Customer</b> CUST9",
+      "<b>Volume</b> $9,000",
+      "<b>Risk</b> $3,500 · <b>To win</b> $7,350",
+      "WATCH01 · #9101 · 2026-12-09 14:32:11",
+    ];
+    const lines = html.split("\n");
+    expect(lines).toStrictEqual(expected);
+    expect(Bun.deepEquals(lines, expected, true)).toBe(true);
+  });
+
+  test("a one-team total, a stat outside the short list, and a parlay's combined price", () => {
+    const team = formatTickerRowHtml(
+      row({
+        wagerType: "L",
+        shortDesc: "L.Basketball #523 Mavericks O 107.5 -115 - For Game",
+      }),
+    );
+    const steals = formatTickerRowHtml(
+      row({
+        wagerType: "L",
+        shortDesc: "L.Basketball #88 Jalen Duren/Steals O 1.5 -130 - For Game",
+      }),
+    );
+    const parlay = formatTickerRowHtml(
+      row({
+        wagerType: "P",
+        shortDesc:
+          "P.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half Basketball #523 Mavericks O 107.5 -115 - For Game",
+      }),
+    );
+    const stake = [
+      "<b>Agent</b> AGENT01",
+      "<b>Channel</b> Internet",
+      "<b>Risk</b> $3,500 · <b>To win</b> $2,188",
+      "WATCH01 · #9101 · 2026-12-09 14:32:11",
+    ];
+    expect(team.split("\n")).toStrictEqual([
+      "<b>Type</b> Total",
+      "<b>Sport</b> Basketball",
+      "<b>Rotation</b> 523",
+      "<b>Side</b> Away",
+      "<b>Period</b> Game",
+      "<b>Market</b> Team Total",
+      "<b>Selection</b> Mavericks",
+      "<b>Line</b> O 107.5",
+      "<b>Price</b> -115",
+      "<b>Decimal</b> 1.87",
+      "<b>Implied</b> 53.5%",
+      ...ladderLines(
+        row({
+          wagerType: "L",
+          shortDesc: "L.Basketball #523 Mavericks O 107.5 -115 - For Game",
+        }),
+      ),
+      ...stake.slice(0, 2),
+      "<b>At price</b> $3,043.48",
+      ...stake.slice(2),
+    ]);
+    expect(steals.split("\n")).toStrictEqual([
+      "<b>Type</b> Total",
+      "<b>Sport</b> Basketball",
+      "<b>Rotation</b> 88",
+      "<b>Period</b> Game",
+      "<b>Selection</b> Jalen Duren",
+      "<b>Stat</b> Steals",
+      "<b>Line</b> O 1.5",
+      "<b>Price</b> -130",
+      "<b>Decimal</b> 1.769",
+      "<b>Implied</b> 56.5%",
+      ...ladderLines(
+        row({
+          wagerType: "L",
+          shortDesc:
+            "L.Basketball #88 Jalen Duren/Steals O 1.5 -130 - For Game",
+        }),
+      ),
+      ...stake.slice(0, 2),
+      "<b>At price</b> $2,692.31",
+      ...stake.slice(2),
+    ]);
+    const parlayExpected = [
+      "<b>Type</b> Parlay",
+      "<b>1</b>",
+      "<b>Sport</b> Football",
+      "<b>Rotation</b> 1101",
+      "<b>Board</b> 101",
+      "<b>Side</b> Away",
+      "<b>Period</b> 1H",
+      "<b>Market</b> Spread",
+      "<b>Selection</b> Chiefs",
+      "<b>Line</b> -2.25",
+      "<b>Asian</b> -2,-2.5",
+      "<b>Price</b> -110",
+      "<b>Decimal</b> 1.909",
+      "<b>Implied</b> 52.4%",
+      "<b>Buy</b> .5",
+      "<b>Board line</b> -2.75",
+      "",
+      "<b>2</b>",
+      "<b>Sport</b> Basketball",
+      "<b>Rotation</b> 523",
+      "<b>Side</b> Away",
+      "<b>Period</b> Game",
+      "<b>Market</b> Team Total",
+      "<b>Selection</b> Mavericks",
+      "<b>Line</b> O 107.5",
+      "<b>Price</b> -115",
+      "<b>Decimal</b> 1.87",
+      "<b>Implied</b> 53.5%",
+      "<b>Combined</b> 3.569",
+      "<b>Combined implied</b> 28.0%",
+      ...ladderLines(
+        row({
+          wagerType: "P",
+          shortDesc:
+            "P.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half Basketball #523 Mavericks O 107.5 -115 - For Game",
+        }),
+      ),
+      ...stake.slice(0, 2),
+      "<b>At price</b> $8,992.09",
+      ...stake.slice(2),
+    ];
+    const parlayLines = parlay.split("\n");
+    expect(parlayLines).toStrictEqual(parlayExpected);
+    expect(Bun.deepEquals(parlayLines, parlayExpected, true)).toBe(true);
+  });
+
+  test("the combo ladder keeps shape when only the line moves, and NO_COLOR drops the channel color", () => {
+    const priced = row({
+      wagerType: "S",
+      shortDesc: "S.Football #540 Chiefs -2.25 -110 - For Game",
+    });
+    const moved = row({
+      wagerType: "S",
+      shortDesc: "S.Football #540 Chiefs -3 -110 - For Game",
+    });
+    const pricedLadder = parlayComboLadder(priced);
+    const movedLadder = parlayComboLadder(moved);
+    if (pricedLadder === null || movedLadder === null) {
+      throw new Error("expected a combo ladder");
+    }
+    expect(pricedLadder.identity).toMatch(/^[a-f0-9]{64}$/);
+    expect(pricedLadder.shape).toMatch(/^[a-f0-9]{64}$/);
+    expect(pricedLadder.pickShape).toMatch(/^[a-f0-9]{64}$/);
+    for (const hex of [
+      pricedLadder.identity,
+      pricedLadder.shape,
+      pricedLadder.pickShape,
+    ]) {
+      const packed = readPackedSha256Hex(hex);
+      expect(packed.byteLength).toBe(32);
+      expect(packed.byteOffset).toBe(0);
+      expect(packed.toHex()).toBe(hex);
+    }
+    expect(() =>
+      readPackedSha256Hex(`${pricedLadder.identity.slice(0, 63)}`),
+    ).toThrow(SyntaxError);
+    expect(() =>
+      readPackedSha256Hex(`zz${pricedLadder.identity.slice(2)}`),
+    ).toThrow(SyntaxError);
+    expect(() =>
+      readPackedSha256Hex(
+        `${pricedLadder.identity.slice(0, 8)}  ${pricedLadder.identity.slice(8)}`,
+      ),
+    ).toThrow(SyntaxError);
+    expect(
+      new Set([
+        pricedLadder.identity,
+        pricedLadder.shape,
+        pricedLadder.pickShape,
+      ]).size,
+    ).toBe(3);
+    expect(pricedLadder.shape).toBe(movedLadder.shape);
+    expect(pricedLadder.pickShape).toBe(movedLadder.pickShape);
+    expect(pricedLadder.identity).not.toBe(movedLadder.identity);
+    expect(pricedLadder.identityKey).not.toBe(movedLadder.identityKey);
+    expect(pricedLadder.shapeKey).toBe(movedLadder.shapeKey);
+    expect(pricedLadder.pickKey).toBe(movedLadder.pickKey);
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(pricedLadder.identityKey)
+        .digest()
+        .toHex(),
+    ).toBe(pricedLadder.identity);
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(pricedLadder.shapeKey)
+        .digest()
+        .toHex(),
+    ).toBe(pricedLadder.shape);
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(pricedLadder.pickKey)
+        .digest()
+        .toHex(),
+    ).toBe(pricedLadder.pickShape);
+    expect(pricedLadder.identityKey).toContain("|spread|");
+    expect(pricedLadder.shapeKey).not.toContain("|NONE|");
+    expect(pricedLadder.pickKey.endsWith("|straight")).toBe(false);
+
+    const sample = row({
+      wagerType: "P",
+      shortDesc:
+        "P.Football #101 Chiefs -110 - For Game Football #102 Eagles -115 - For Game",
+    });
+    const plain = formatParlayTicketCard(sample, {
+      env: { NO_COLOR: "1", FORCE_COLOR: "1" },
+    });
+    expect(plain).not.toContain("\u001b");
+    expect(plain).toContain("<b>Channel</b> Internet");
+    expect(plain).toContain(
+      `<b>Identity</b> ${parlayComboLadder(sample)?.identity}`,
+    );
+
+    const previousForce = process.env.FORCE_COLOR;
+    const previousNo = process.env.NO_COLOR;
+    process.env.FORCE_COLOR = "1";
+    delete process.env.NO_COLOR;
+    try {
+      const colored = formatParlayTicketCard(sample, { env: {} });
+      const bytes = rgbaColorBytes("#29b6f6");
+      const r = bytes?.[0];
+      const g = bytes?.[1];
+      const b = bytes?.[2];
+      const a = bytes?.[3];
+      if (
+        bytes === null ||
+        r === undefined ||
+        g === undefined ||
+        b === undefined ||
+        a === undefined
+      ) {
+        throw new Error("expected Internet rgba bytes");
+      }
+      expect(bytes.toHex()).toBe("29b6f6ff");
+      expect(rgbaColorHex([r, g, b, a])).toBe("#29b6f6");
+      expect(colored).toContain(`\u001b[38;2;41;182;246mInternet\u001b[39m`);
+      expect(color("#ff0000", "css")).toBe("red");
+      expect(color("rgb(255, 0, 0)", "css")).toBe("red");
+      expect(color("#f00", "ansi-16m")).toBe("\u001b[38;2;255;0;0m");
+      expect(color(0xff0000, "ansi-256")).toBe("\u001b[38;5;196m");
+      expect(color({ r: 255, g: 0, b: 0 }, "number")).toBe(16711680);
+      expect(color("hsl(0, 0%, 50%)", "{rgba}")).toStrictEqual({
+        r: 128,
+        g: 128,
+        b: 128,
+        a: 1,
+      });
+      expect(color("#29b6f6", "ansi-16m")).toBe("\u001b[38;2;41;182;246m");
+      const inputs = [
+        { r: 41, g: 182, b: 246, a: 1 },
+        [41, 182, 246],
+        [41, 182, 246, 255],
+        "#29b6f6",
+        "rgb(41, 182, 246)",
+        0x29b6f6,
+      ] as const;
+      for (const input of inputs) {
+        expect(rgbaColorHex(input)).toBe("#29b6f6");
+        expect(rgbaColorBytes(input)?.toHex()).toBe("29b6f6ff");
+      }
+      expect(rgbaColorHex("not-a-color")).toBeNull();
+      expect(rgbaColorBytes("not-a-color")).toBeNull();
+      expect(colorNumber(0xff0000)).toBe(16711680);
+      expect(colorRgb(0xff0000)).toStrictEqual({ r: 255, g: 0, b: 0 });
+      expect(colorRgba(0xff0000)).toStrictEqual({ r: 255, g: 0, b: 0, a: 1 });
+      expect(colorNumber("#29b6f6")).toBe(0x29b6f6);
+      expect(colorRgb("#29b6f6")).toStrictEqual({ r: 41, g: 182, b: 246 });
+      expect(colorRgba("#29b6f6")).toStrictEqual({
+        r: 41,
+        g: 182,
+        b: 246,
+        a: 1,
+      });
+      expect(color(0x29b6f6, "hex")).toBe("#29b6f6");
+    } finally {
+      if (previousForce === undefined) delete process.env.FORCE_COLOR;
+      else process.env.FORCE_COLOR = previousForce;
+      if (previousNo === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = previousNo;
+    }
+  });
+
+  test("the loom rows use the same field labels as the telegram card", () => {
+    const sample = row({
+      wagerType: "S",
+      shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+    });
+    const html = formatTickerRowHtml(sample);
+    const widget = tickerWidgetRows(sample);
+    const labels = [...html.matchAll(/<b>([^<]+)<\/b>/gu)].map(
+      (match) => match[1] ?? "",
+    );
+    for (const label of labels) {
+      if (/^\d+$/u.test(label)) continue;
+      expect(isTickerFieldLabel(label)).toBe(true);
+      expect(widget.some((row) => row.includes(`${label} ·`))).toBe(true);
+    }
+    const ladder = parlayComboLadder(sample);
+    if (ladder === null) throw new Error("expected a ladder");
+    expect(widget).toContain(`Identity · ${ladder.identity}`);
+    expect(widget).toContain(`Shape · ${ladder.shape}`);
+    expect(widget).toContain(`Pick shape · ${ladder.pickShape}`);
+    expect(isTickerFieldLabel("Not a field")).toBe(false);
+  });
+
+  test("the loom card sample is the widget rows for the format-check spread", async () => {
+    const sample = row({
+      login: "FORMAT-CHECK",
+      customerId: "FORMAT-CHECK",
+      agentId: "TEST",
+      agentLogin: "TEST",
+      ticketWriter: "gslive",
+      wagerNumber: "9000000000001",
+      wagerType: "S",
+      shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+      insertedAt: "format check",
+      amountWagered: 23300,
+      toWinAmount: 21181.82,
+      volumeAmount: 23300,
+    });
+    const loom = await Bun.file(
+      new URL("./f402_live_bet_card.loom", import.meta.url),
+    ).text();
+    const state = (name: string): string => {
+      const match = new RegExp(`state ${name} = "([^"]*)"`).exec(loom);
+      const value = match?.[1];
+      if (value === undefined || value === "") {
+        throw new Error(`loom state ${name} is missing`);
+      }
+      return value;
+    };
+    const rows = tickerWidgetRows(sample);
+    let checked = 0;
+    let lastOffset = -1;
+    for (const widgetRow of rows) {
+      if (widgetRow.startsWith("Risk ·")) {
+        expect(widgetRow).toBe(
+          `Risk · ${state("risk")} · To win · ${state("toWin")}`,
+        );
+        checked += 1;
+        continue;
+      }
+      if (widgetRow.startsWith("FORMAT-CHECK")) {
+        expect(widgetRow).toBe(
+          `${state("account")} · #${state("wager")} · ${state("placed")}`,
+        );
+        checked += 1;
+        continue;
+      }
+      const literal = JSON.stringify(widgetRow);
+      const idx = loom.indexOf(literal, lastOffset + 1);
+      expect(idx).toBeGreaterThan(lastOffset);
+      lastOffset = idx;
+      checked += 1;
+    }
+    expect(checked).toBe(rows.length);
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test("a league in the event slot is Sub sport, and a hash is the rotation", () => {
+    const league = parseShortDesc(
+      "Basketball - NBA / Game / Spread / Lakers -5.5 -110",
+    ).legs[0];
+    if (league === undefined) throw new Error("expected a leg");
+    expect(tickerLegFields(league)).toStrictEqual([
+      { label: "Sport", value: "Basketball" },
+      { label: "Sub sport", value: "NBA" },
+      { label: "Period", value: "Game" },
+      { label: "Market", value: "Spread" },
+      { label: "Selection", value: "Lakers" },
+      { label: "Line", value: "-5.5" },
+      { label: "Price", value: "-110" },
+      { label: "Decimal", value: "1.909" },
+      { label: "Implied", value: "52.4%" },
+    ]);
   });
 
   test("stays under Telegram's message budget on a long parlay", () => {
     const longLeg = "X".repeat(6000);
     const html = formatTickerRowHtml(row({ shortDesc: longLeg }));
     expect(html.length).toBeLessThanOrEqual(3800);
-    expect(html.endsWith("…</blockquote>")).toBe(true);
+    expect(html).toContain("…");
+    expect(html.endsWith("…")).toBe(true);
+    expect(html).not.toContain("<blockquote");
+  });
+
+  test("a confirmed card names REBET or PASSED and drops the tap prompt", () => {
+    const rebet = formatTickerRowHtml(row(), "rebet");
+    const passed = formatTickerRowHtml(row(), "passed");
+    expect(rebet).toContain("<b>Confirmed REBET</b>");
+    expect(passed).toContain("<b>Confirmed PASSED</b>");
+    expect(rebet).not.toContain("rebet or pass");
+    expect(passed).not.toContain("rebet or pass");
+    expect(rebet.indexOf("<b>Selection</b> Lakers")).toBeLessThan(
+      rebet.indexOf("<b>Confirmed REBET</b>"),
+    );
+    expect(tickerConfirmationKeyboard("9101")).toEqual({
+      inline_keyboard: [
+        [
+          { text: "Rebet", callback_data: "c:r:9101" },
+          { text: "Pass", callback_data: "c:p:9101" },
+        ],
+      ],
+    });
+    expect(tickerConfirmationKeyboard("ABC")).toBeNull();
+    expect(parseTickerConfirmationCallback("c:p:9101")).toEqual({
+      wagerNumber: "9101",
+      confirmation: "passed",
+    });
+    expect(parseTickerConfirmationCallback("c:r:nope")).toBeNull();
   });
 
   test("clipped cards stay tag-balanced at every clip boundary (audit reproduction)", () => {
-    // Audit finding 1: clipping dropped the closing </blockquote>, so every
+    // Audit finding 1: clipping dropped the closing container tag, so every
     // over-budget card was rejected by Telegram and retried forever.
     for (let pad = 3400; pad <= 3950; pad += 1) {
       const html = formatTickerRowHtml(
         row({ shortDesc: `${"Y".repeat(pad)} & <b> ${"Z".repeat(400)}` }),
       );
-      expect(html.startsWith("<blockquote expandable>")).toBe(true);
-      expect(html.endsWith("</blockquote>")).toBe(true);
-      expect((html.match(/<\/blockquote>/g) ?? []).length).toBe(1);
+      expect(html).not.toContain("<blockquote");
+      expect(html.endsWith("…") || html.endsWith(">")).toBe(true);
+      expect(
+        isWellFormedHtml(html.endsWith("…") ? html.slice(0, -1) : html),
+      ).toBe(true);
     }
   });
 
@@ -207,6 +899,96 @@ describe("formatTickerRowHtml", () => {
     const fractional = clipTickerHtml("hello", 3.9);
     expect(fractional.length).toBeLessThanOrEqual(3);
     expect(fractional.endsWith("…")).toBe(true);
+  });
+});
+
+describe("ticker confirmation cards", () => {
+  test("open cards round-trip and drop a bad file", () => {
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const again = parseOpenTickerCards(serializeOpenTickerCards(cards));
+    expect(again.get("9101")?.messageId).toBe(32);
+    expect(again.get("9101")?.row.login).toBe("WATCH01");
+    expect(parseOpenTickerCards("not json").size).toBe(0);
+  });
+
+  test("a Rebet tap in the configured chat rewrites the card and clears it", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push({ url: String(input), body });
+      const method = String(input).split("/").pop();
+      if (method === "getUpdates") {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 4,
+              callback_query: {
+                id: "q1",
+                data: "c:r:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+    });
+    expect(applied).toEqual({ offset: 5, confirmed: 1 });
+    expect(cards.size).toBe(0);
+    const edit = calls.find((call) => call.url.endsWith("/editMessageText"));
+    expect(edit?.body.text).toContain("<b>Confirmed REBET</b>");
+    expect(edit?.body.text).toContain("<b>Selection</b> Lakers");
+    expect(edit?.body.text).toContain("<b>Line</b> -5.5");
+    expect(edit?.body.reply_markup).toEqual({ inline_keyboard: [] });
+    const answer = calls.find((call) =>
+      call.url.endsWith("/answerCallbackQuery"),
+    );
+    expect(answer?.body.text).toBe("Confirmed REBET");
+  });
+
+  test("a tap from another chat does not edit the card", async () => {
+    const methods: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => {
+      methods.push(String(input).split("/").pop() ?? "");
+      if (String(input).endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 1,
+              callback_query: {
+                id: "q2",
+                data: "c:p:9101",
+                message: { message_id: 32, chat: { id: 999 } },
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+    });
+    expect(applied.confirmed).toBe(0);
+    expect(cards.size).toBe(1);
+    expect(methods).not.toContain("editMessageText");
+    expect(methods).toContain("answerCallbackQuery");
   });
 });
 

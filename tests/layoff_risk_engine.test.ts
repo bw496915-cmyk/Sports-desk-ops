@@ -180,6 +180,103 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
     expect(hash1.pickShapeSha256).toBe(hash2.pickShapeSha256);
   });
 
+  test("number runs sort as integers so 2 comes before 11", () => {
+    const line = parseLineHundredths(-2.25);
+    if (line === null) throw new Error("expected a line");
+    const leg = (rotation: number): CanonicalLeg => ({
+      gameId: `ROT:${rotation}`,
+      subject: "KC",
+      marketKind: "spread",
+      side: "AWAY",
+      lineHundredths: line,
+      productClass: "parlay",
+    });
+    const hashes = computeComboIdentityHashes([11, 2, 22, 1].map(leg));
+    expect(
+      hashes.sortedExactKeys.map((key) => /ROT:(\d+)/.exec(key)?.[1]),
+    ).toEqual(["1", "2", "11", "22"]);
+  });
+
+  test("digit runs past Number.MAX_SAFE_INTEGER stay ordered and order-independent", () => {
+    const line = parseLineHundredths(-2.25);
+    if (line === null) throw new Error("expected a line");
+    const leg = (rotation: string): CanonicalLeg => ({
+      gameId: `ROT:${rotation}`,
+      subject: "KC",
+      marketKind: "spread",
+      side: "AWAY",
+      lineHundredths: line,
+      productClass: "parlay",
+    });
+    const low = "9007199254740992";
+    const high = "9007199254740993";
+    const forward = computeComboIdentityHashes([leg(high), leg(low)]);
+    const reverse = computeComboIdentityHashes([leg(low), leg(high)]);
+    expect(forward.identitySha256).toBe(reverse.identitySha256);
+    expect(forward.sortedExactKeys[0]).toContain(low);
+    expect(forward.sortedExactKeys[1]).toContain(high);
+  });
+
+  test("a minus glued to digits sorts as a signed integer", () => {
+    const line = parseLineHundredths(0);
+    if (line === null) throw new Error("expected a line");
+    const leg = (id: string): CanonicalLeg => ({
+      gameId: id,
+      subject: "KC",
+      marketKind: "spread",
+      side: "AWAY",
+      lineHundredths: line,
+      productClass: "parlay",
+    });
+    const hashes = computeComboIdentityHashes([
+      leg("L:-9"),
+      leg("L:-10"),
+      leg("L:9"),
+    ]);
+    expect(
+      hashes.sortedExactKeys.map((key) => /L:(-?\d+)/.exec(key)?.[1]),
+    ).toEqual(["-10", "-9", "9"]);
+    const flipped = computeComboIdentityHashes([
+      leg("L:9"),
+      leg("L:-9"),
+      leg("L:-10"),
+    ]);
+    expect(flipped.identitySha256).toBe(hashes.identitySha256);
+  });
+
+  test("a fraction sorts by place, so 2.25 comes before 2.5", () => {
+    const line = parseLineHundredths(0);
+    if (line === null) throw new Error("expected a line");
+    const leg = (id: string): CanonicalLeg => ({
+      gameId: id,
+      subject: "KC",
+      marketKind: "spread",
+      side: "AWAY",
+      lineHundredths: line,
+      productClass: "parlay",
+    });
+    const hashes = computeComboIdentityHashes([
+      leg("N:2.5"),
+      leg("N:2.25"),
+      leg("N:.5"),
+      leg("N:-2.5"),
+      leg("N:+2"),
+    ]);
+    expect(
+      hashes.sortedExactKeys.map(
+        (key) => /N:([+-]?\.?\d+(?:\.\d+)?)/.exec(key)?.[1],
+      ),
+    ).toEqual(["-2.5", ".5", "+2", "2.25", "2.5"]);
+    const flipped = computeComboIdentityHashes([
+      leg("N:2.5"),
+      leg("N:+2"),
+      leg("N:2.25"),
+      leg("N:-2.5"),
+      leg("N:.5"),
+    ]);
+    expect(flipped.identitySha256).toBe(hashes.identitySha256);
+  });
+
   test("shape_sha256 ignores line deltas while identity_sha256 differentiates them", () => {
     const leg1: CanonicalLeg = {
       gameId: "NFL:NE_VS_NYJ",

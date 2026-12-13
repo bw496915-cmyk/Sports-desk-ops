@@ -1,0 +1,69 @@
+title "Live bet"
+
+state account = "FORMAT-CHECK"
+state wager = "9000000000001"
+state placed = "format check"
+state risk = "$23,300"
+state toWin = "$21,181.82"
+state volume = ""
+state confirmation = ""
+state rows = [
+    "Type · Spread",
+    "Sport · Football",
+    "Rotation · 1101",
+    "Board · 101",
+    "Side · Away",
+    "Period · 1H",
+    "Selection · Chiefs",
+    "Line · -2.25",
+    "Asian · -2,-2.5",
+    "Price · -110",
+    "Decimal · 1.909",
+    "Implied · 52.4%",
+    "Buy · .5",
+    "Board line · -2.75",
+    "Identity key · ROT:101:1h|KC|spread|AWAY|-225|straight",
+    "Identity · 8f37e83a9f3dde74363cf5003b597b32de3db7c1b31d099b01a2df2cf062df37",
+    "Shape key · ROT:101:1h|KC|spread|AWAY|straight",
+    "Shape · 825eb2f3682a115ce1c62aa4429e2ec08947f2e4609ce12039e8e02dc4a1d257",
+    "Pick key · ROT:101:1h|KC|spread|AWAY",
+    "Pick shape · b8b2957357189ce033b94c2f6810c7bf038f5d3d9668e1ef6dbfaf14741aeb6f",
+    "Agent · TEST",
+    "Channel · GSLIVE"
+]
+
+func statusText() = confirmation == "rebet" ? "Confirmed REBET" : (confirmation == "passed" ? "Confirmed PASSED" : "Confirm rebet or pass")
+
+VStack(spacing: 12, alignment: .leading) {
+    VStack(spacing: 0, alignment: .leading) {
+        for row, i in slice(rows, 0, 80) key "row-\(i)" {
+            if row == "1" || row == "2" || row == "3" || row == "4" {
+                Text(row).font(size: 12, weight: .semibold).color(.secondary).padding(h: 12, top: 8)
+            } else {
+                Text(row).font(size: 14).fillWidth().padding(h: 12, v: 6)
+            }
+        }
+    }.fillWidth().background(.card).cornerRadius(20)
+
+    HStack(spacing: 8) {
+        Text("Risk \(risk)").font(size: 13, weight: .semibold)
+        Text("to win \(toWin)").font(size: 13).color(.secondary)
+        Spacer()
+        Text(statusText()).font(size: 13, weight: .semibold).color(confirmation == "" ? .secondary : .green)
+    }.fillWidth()
+    Text("\(account) · #\(wager)").font(size: 12).color(.secondary)
+    Text(placed).font(size: 12).color(.secondary)
+
+    if confirmation == "" {
+        HStack(spacing: 8) {
+            Button("Rebet") {
+                confirmation = "rebet"
+                emit("ask", substring("rebet \(wager)", 0, 60))
+            }.id("rebet")
+            Button("Pass") {
+                confirmation = "passed"
+                emit("ask", substring("pass \(wager)", 0, 60))
+            }.id("pass")
+        }.fillWidth()
+    }
+}.padding(14).fillWidth()

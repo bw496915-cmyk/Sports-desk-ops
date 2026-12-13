@@ -29,7 +29,41 @@ import {
 } from "./f402_bet_ticker_delta.ts";
 import { drainF402BetTicker } from "./f402_bet_ticker_drain.ts";
 import type { F402Probe, F402TickerRow } from "./f402_ingest.ts";
-import { parseShortDesc } from "./live_wagers.ts";
+import { color } from "bun";
+import { parseBetMarket } from "./bet_market_parse.ts";
+import { periodCode, wagerTypeLabel } from "./bet_ticker_labels.ts";
+import {
+  INGESTION_CHANNELS,
+  type Sha256Hex,
+} from "../design/domain-branded-types.ts";
+import {
+  computeComboIdentityHashes,
+  parseLineHundredths,
+  type CanonicalLeg,
+  type LineHundredths,
+  type ProductClass,
+} from "./combo_identity.ts";
+import {
+  deriveGameIdentifier,
+  normalizeCanonicalPeriod,
+  normalizeCanonicalSubject,
+  type MarketKind,
+  type MarketSide,
+} from "./leg_taxonomy.ts";
+import {
+  calculateVendorToWinAmount,
+  F402_ODDS,
+  isVendorAsianLine,
+} from "./f402_core_vendor.ts";
+import { parseSpreadAndBuyFromShortDesc } from "./f402_figure_date_enricher.ts";
+import { splitPickPrice } from "./live_ticket_view.ts";
+import { parseShortDesc, type LiveWagerLeg } from "./live_wagers.ts";
+import { decimalFromAmerican, impliedFromAmerican } from "./wager_card.ts";
+import {
+  normalizeRotationNumber,
+  type RotationKind,
+} from "./rotation_normalizer.ts";
+import { decodePortalFractionEntities } from "./wager_tick_producer.ts";
 import { LoopbackAddress } from "./loopback.ts";
 
 export const TELEGRAM_TICKER_BOT_TOKEN_ENV =
@@ -235,45 +269,1111 @@ export function clipTickerHtml(
   return `${shrunk}…${closers}`;
 }
 
+/** Operator confirmation on a live-bet card. The ticker wire has no such field. */
+export type TickerConfirmation = "rebet" | "passed";
+
+const TICKER_WAGER_ID = /^\d{1,20}$/;
+const TICKER_CONFIRM_CALLBACK = /^c:(r|p):(\d{1,20})$/;
+
+/** Callback buttons only fit a numeric wager id inside Telegram's 64-byte limit. */
+export function canConfirmTickerWager(wagerNumber: string): boolean {
+  return TICKER_WAGER_ID.test(wagerNumber);
+}
+
+export function parseTickerConfirmationCallback(data: string): {
+  readonly wagerNumber: string;
+  readonly confirmation: TickerConfirmation;
+} | null {
+  const match = TICKER_CONFIRM_CALLBACK.exec(data);
+  if (match === null) return null;
+  const wagerNumber = match[2];
+  if (wagerNumber === undefined) return null;
+  return {
+    wagerNumber,
+    confirmation: match[1] === "r" ? "rebet" : "passed",
+  };
+}
+
+export interface TickerConfirmationButton {
+  readonly text: string;
+  readonly callback_data: string;
+}
+
+export interface TickerReplyMarkup {
+  readonly inline_keyboard: readonly (readonly TickerConfirmationButton[])[];
+}
+
+/** Rebet / Pass buttons. `null` when this wager id cannot be confirmed from a tap. */
+export function tickerConfirmationKeyboard(
+  wagerNumber: string,
+): TickerReplyMarkup | null {
+  if (!canConfirmTickerWager(wagerNumber)) return null;
+  return {
+    inline_keyboard: [
+      [
+        { text: "Rebet", callback_data: `c:r:${wagerNumber}` },
+        { text: "Pass", callback_data: `c:p:${wagerNumber}` },
+      ],
+    ],
+  };
+}
+
+const SUB_SPORTS = new Set([
+  "nba",
+  "nfl",
+  "nhl",
+  "mlb",
+  "ncaaf",
+  "ncaab",
+  "cfb",
+  "cbb",
+  "wnba",
+  "mls",
+  "ufc",
+  "pga",
+  "epl",
+  "ucl",
+  "atp",
+  "wta",
+  "nascar",
+]);
+
+function fieldLabels<const T extends readonly string[]>(labels: T): T {
+  return labels;
+}
+
+const TICKER_FIELD_LABELS = fieldLabels([
+  "Type",
+  "Sport",
+  "Sub sport",
+  "Event",
+  "Rotation",
+  "Kind",
+  "Board",
+  "Side",
+  "Period",
+  "Market",
+  "Pick",
+  "Selection",
+  "Stat",
+  "Line",
+  "Asian",
+  "Price",
+  "Decimal",
+  "Implied",
+  "Live",
+  "Buy",
+  "Board line",
+  "Sell",
+  "Combined",
+  "Combined implied",
+  "Identity key",
+  "Identity",
+  "Shape key",
+  "Shape",
+  "Pick key",
+  "Pick shape",
+  "Agent",
+  "Customer",
+  "Channel",
+  "Volume",
+  "At price",
+  "Risk",
+  "To win",
+]);
+
+export type TickerFieldLabel = (typeof TICKER_FIELD_LABELS)[number];
+
+const TICKER_FIELD_LABEL_SET: ReadonlySet<string> = new Set(
+  TICKER_FIELD_LABELS,
+);
+
+export function isTickerFieldLabel(label: string): label is TickerFieldLabel {
+  return TICKER_FIELD_LABEL_SET.has(label);
+}
+
+export interface TickerLegField {
+  readonly label: TickerFieldLabel;
+  readonly value: string;
+}
+
+/** `#540` in the leg text is a rotation. A portal `G…` id with no hash is not. */
+function rotationNumber(leg: LiveWagerLeg): string | null {
+  const match = /#(\d{1,10})\b/.exec(leg.raw);
+  return match?.[1] ?? null;
+}
+
 /**
- * One Telegram HTML card for a ticker row, rendered as a single expandable
- * blockquote (the dark panel with the blue left rail on Telegram clients):
- * header, then aligned label rows — Account, Placed At, Wager, Type, and the
- * money lines — then the legs from `ShortDesc`. All row text is HTML-escaped;
- * the whole card is clipped to the message budget because one parlay's legs
- * can exceed Telegram's cap, and clipping keeps it valid because the clipper
- * never severs a tag and re-closes containers opened before the cut —
- * including this blockquote (see `clipTickerHtml`).
+ * Kind label for a rotation the board series actually classifies.
+ * A 1H/2H number whose period text already says the same thing adds nothing.
+ * A hash longer than five digits is outside the board tokenizer, so it is a prop id.
  */
-export function formatTickerRowHtml(row: F402TickerRow): string {
-  const { legs } = parseShortDesc(row.shortDesc);
-  const lines: string[] = [
-    `<b>LIVE BET</b>`,
-    `<b>Account:</b> ${Bun.escapeHTML(row.login)}`,
-    `<b>Placed At:</b> ${Bun.escapeHTML(row.insertedAt || "—")}`,
-    `<b>Wager:</b> ${Bun.escapeHTML(row.wagerNumber || "—")}` +
-      (row.ticketNumber !== "" && row.ticketNumber !== row.wagerNumber
-        ? ` · Ticket ${Bun.escapeHTML(row.ticketNumber)}`
-        : ""),
-    `<b>Type:</b> ${Bun.escapeHTML(row.wagerType || "—")} · ${Bun.escapeHTML(row.ticketWriter || "—")}`,
-    `<b>Risk:</b> ${usd(row.amountWagered)}`,
-    `<b>To Win:</b> ${usd(row.toWinAmount)}`,
-    `<b>Volume:</b> ${usd(row.volumeAmount)}`,
-  ];
-  if (row.vip !== "") {
-    lines.push(`<b>VIP:</b> ${Bun.escapeHTML(row.vip)}`);
+function rotationKindLabel(
+  kind: RotationKind,
+  digits: string,
+  period: string,
+): string | null {
+  switch (kind) {
+    case "PREGAME_MAIN":
+      return null;
+    case "FIRST_HALF":
+      return period === "1H" ? null : "1H";
+    case "SECOND_HALF":
+      return period === "2H" ? null : "2H";
+    case "ALT_SPREAD_TOTAL":
+      return "Alt";
+    case "LIVE_IN_PLAY":
+      return "Live";
+    case "CUSTOM_PROPOSITION":
+      return digits.length > 5 ? "Prop" : null;
+    default: {
+      const unreachable: never = kind;
+      return unreachable;
+    }
   }
+}
+
+/**
+ * Board parent and away/home only when the normalizer mapped the hash onto a
+ * 100–999 team rotation. A live number under 9100, and a prop id, stay as printed.
+ */
+function rotationSeriesFields(
+  rotation: string,
+  period: string,
+): readonly TickerLegField[] {
+  if (!/^\d{1,10}$/u.test(rotation)) {
+    return [{ label: "Rotation", value: rotation }];
+  }
+  const raw = Number(rotation);
+  if (!Number.isSafeInteger(raw)) {
+    return [{ label: "Rotation", value: rotation }];
+  }
+  const norm = normalizeRotationNumber(raw);
+  const fields: TickerLegField[] = [{ label: "Rotation", value: rotation }];
+  const kind = rotationKindLabel(norm.rotationKind, rotation, period);
+  if (kind !== null) fields.push({ label: "Kind", value: kind });
+  const onBoard =
+    norm.parentRotation >= 100 &&
+    norm.parentRotation < 1000 &&
+    norm.rotationKind !== "CUSTOM_PROPOSITION";
+  if (onBoard && norm.parentRotation !== norm.rawRotation) {
+    fields.push({ label: "Board", value: String(norm.parentRotation) });
+  }
+  if (onBoard) {
+    fields.push({
+      label: "Side",
+      value: norm.isAwayTeam ? "Away" : "Home",
+    });
+  }
+  return fields;
+}
+
+function isMatchup(game: string): boolean {
+  return /\bvs\.?\b|\s@\s|\sv\s/i.test(game);
+}
+
+/**
+ * Compact-description tokens. A signed integer whose magnitude is at least
+ * `minOddsMagnitude` is a price, never a line. `totalSides` are the portal's
+ * over/under words, including the one-letter `O` / `U` forms.
+ */
+const DESC_GRAMMAR_JSONC = `{
+  // Compact ShortDesc. A signed integer at or above minOddsMagnitude is a
+  // price, never a line. totalSides are over/under, including the one-letter
+  // portal forms. statWords mark the right side of Player/Stat.
+  "totalSides": ["over", "under", "o", "u"],
+  "minOddsMagnitude": 100,
+  "statWords": [
+    "assists", "blocks", "double doubles", "faceoffs", "fantasy points",
+    "goals", "hits", "interceptions", "passing tds", "points",
+    "points and rebounds", "points, rebounds, assists", "pts",
+    "pts+rebs+asts", "rebounds", "receptions", "rushing yards", "sacks",
+    "saves", "shots", "shots on goal", "steals", "strikeouts", "tackles",
+    "tds", "threes", "touchdowns", "yards"
+  ],
+}
+`;
+
+interface DescGrammar {
+  readonly totalSides: readonly string[];
+  readonly minOddsMagnitude: number;
+  readonly statWords: readonly string[];
+}
+
+function isDescGrammar(value: unknown): value is DescGrammar {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  if (
+    !("totalSides" in value) ||
+    !("minOddsMagnitude" in value) ||
+    !("statWords" in value)
+  ) {
+    return false;
+  }
+  const { totalSides, minOddsMagnitude, statWords } = value;
+  return (
+    Array.isArray(totalSides) &&
+    totalSides.every(
+      (side) => typeof side === "string" && /^[a-z]+$/u.test(side),
+    ) &&
+    typeof minOddsMagnitude === "number" &&
+    Number.isInteger(minOddsMagnitude) &&
+    minOddsMagnitude > 0 &&
+    Array.isArray(statWords) &&
+    statWords.every(
+      (word) =>
+        typeof word === "string" && /^[a-z]+(?:[ +,]+[a-z+]+)*$/u.test(word),
+    )
+  );
+}
+
+function loadDescGrammar(text: string): DescGrammar {
+  const parsed: unknown = Bun.JSONC.parse(text);
+  if (!isDescGrammar(parsed)) {
+    throw new Error(
+      "ticker description grammar is not the expected JSONC object",
+    );
+  }
+  return parsed;
+}
+
+const DESC_GRAMMAR = loadDescGrammar(DESC_GRAMMAR_JSONC);
+
+function decodePickText(pick: string): string {
+  return decodePortalFractionEntities(pick)
+    .replace(/½/g, ".5")
+    .replace(/¼/g, ".25")
+    .replace(/¾/g, ".75");
+}
+
+const LINE_NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
+const TOTAL_SPLIT = new RegExp(
+  `(?:^|\\s)(${DESC_GRAMMAR.totalSides.join("|")})\\s+(${LINE_NUMBER})\\s*,\\s*(${LINE_NUMBER})\\s*$`,
+  "iu",
+);
+const TOTAL_SIDE = new RegExp(
+  `(?:^|\\s)(${DESC_GRAMMAR.totalSides.join("|")})\\s+(${LINE_NUMBER})\\s*$`,
+  "iu",
+);
+const SPREAD_SPLIT = new RegExp(
+  String.raw`(?:^|\s)([+-](?:\d+(?:\.\d+)?|\.\d+))\s*,\s*(${LINE_NUMBER})\s*$`,
+  "u",
+);
+const SPREAD_TAIL = new RegExp(String.raw`(?:^|\s)(${LINE_NUMBER})\s*$`, "u");
+const PICK_EM = /(?:^|\s)pk$/iu;
+
+function lineMagnitude(token: string): number | null {
+  const magnitude = Math.abs(Number(token));
+  if (
+    !Number.isFinite(magnitude) ||
+    magnitude >= DESC_GRAMMAR.minOddsMagnitude
+  ) {
+    return null;
+  }
+  return magnitude;
+}
+
+/** Posted quarter-line, split the way the vendor splits an Asian number (±0.25). */
+function asianPair(line: string): string | null {
+  if (line.includes(",")) return null;
+  const total = new RegExp(
+    `^(${DESC_GRAMMAR.totalSides.join("|")})\\s+(${LINE_NUMBER})$`,
+    "iu",
+  ).exec(line);
+  if (total !== null) {
+    const points = Number(total[2]);
+    if (!Number.isFinite(points) || !isVendorAsianLine("total", points)) {
+      return null;
+    }
+    const low = Math.round((points - 0.25) * 100) / 100;
+    const high = Math.round((points + 0.25) * 100) / 100;
+    return `${total[1]} ${low},${high}`;
+  }
+  const points = Number(line);
+  if (!Number.isFinite(points) || !isVendorAsianLine("spread", points)) {
+    return null;
+  }
+  const sign = points < 0 ? -1 : 1;
+  const abs = Math.abs(points);
+  const low = sign * (Math.round((abs - 0.25) * 100) / 100);
+  const high = sign * (Math.round((abs + 0.25) * 100) / 100);
+  const text = (value: number): string => {
+    if (value === 0) return "PK";
+    return value > 0 ? `+${value}` : String(value);
+  };
+  return `${text(low)},${text(high)}`;
+}
+
+function presentLine(line: string): string {
+  if (/^pk$/iu.test(line) || /^[+-]?0(?:\.0+)?$/u.test(line)) return "PK";
+  return line;
+}
+
+function peelLine(selection: string): {
+  readonly selection: string;
+  readonly line: string | null;
+} {
+  const totalSplit = TOTAL_SPLIT.exec(selection);
+  if (totalSplit !== null) {
+    const side = totalSplit[1] ?? "";
+    const low = totalSplit[2] ?? "";
+    const high = totalSplit[3] ?? "";
+    return {
+      selection: selection.slice(0, totalSplit.index).trim(),
+      line: `${side} ${low},${high}`,
+    };
+  }
+  const total = TOTAL_SIDE.exec(selection);
+  if (total !== null) {
+    const side = total[1] ?? "";
+    const number = total[2] ?? "";
+    return {
+      selection: selection.slice(0, total.index).trim(),
+      line: `${side} ${number}`,
+    };
+  }
+  const spreadSplit = SPREAD_SPLIT.exec(selection);
+  if (spreadSplit !== null && spreadSplit.index !== 0) {
+    const low = spreadSplit[1] ?? "";
+    const high = spreadSplit[2] ?? "";
+    if (lineMagnitude(low) !== null && lineMagnitude(high) !== null) {
+      return {
+        selection: selection.slice(0, spreadSplit.index).trim(),
+        line: `${low},${high}`,
+      };
+    }
+  }
+  const pickEm = PICK_EM.exec(selection);
+  if (pickEm !== null && (pickEm.index > 0 || /^pk$/iu.test(selection))) {
+    return {
+      selection: selection.slice(0, pickEm.index).trim(),
+      line: "PK",
+    };
+  }
+  const spread = SPREAD_TAIL.exec(selection);
+  if (spread === null || spread.index === 0) {
+    return { selection, line: null };
+  }
+  const number = spread[1] ?? "";
+  if (lineMagnitude(number) === null) {
+    return { selection, line: null };
+  }
+  return {
+    selection: selection.slice(0, spread.index).trim(),
+    line: number,
+  };
+}
+
+/** Selection, and a line or price only when the pick text actually ends with one. */
+export function splitPickSelection(pick: string): {
+  readonly selection: string;
+  readonly line: string | null;
+  readonly price: string | null;
+} {
+  const priced = splitPickPrice(decodePickText(pick));
+  const peeled = peelLine(priced.selection);
+  return {
+    selection: peeled.selection,
+    line: peeled.line,
+    price: priced.price,
+  };
+}
+
+/** Ticket types whose label is already the leg's market, so the leg does not repeat it. */
+const TYPE_IS_MARKET = new Set(["Moneyline", "Spread", "Total", "Team Total"]);
+
+interface PointMove {
+  readonly kind: "buy" | "sell";
+  readonly points: string;
+  /** Index of the restored ` - For ` in the peeled description. */
+  readonly at: number;
+}
+
+function peelPointMoves(desc: string): {
+  readonly text: string;
+  readonly moves: readonly PointMove[];
+} {
+  const moves: PointMove[] = [];
+  let removed = 0;
+  const text = desc.replace(
+    /\s+-\s+(buying|selling)\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s+For\s+/giu,
+    (match, kind: string, points: string, offset: number) => {
+      const at = offset - removed;
+      removed += match.length - " - For ".length;
+      moves.push({
+        kind: kind.toLowerCase() === "selling" ? "sell" : "buy",
+        points,
+        at,
+      });
+      return " - For ";
+    },
+  );
+  return { text, moves };
+}
+
+function movesOnLeg(
+  text: string,
+  legRaw: string,
+  from: number,
+  moves: readonly PointMove[],
+): { readonly moves: readonly PointMove[]; readonly next: number } {
+  const start = text.indexOf(legRaw, from);
+  const at = start < 0 ? from : start;
+  const end = at + legRaw.length;
+  return {
+    moves: moves.filter((move) => move.at >= at && move.at < end),
+    next: end,
+  };
+}
+
+/** Spread number in the description is the bought line; the figure-date parser's orig is the board. */
+function boardLineBeforeBuy(desc: string): string | null {
+  // `½` is already `.5` here. The figure-date buy regex wants a leading digit.
+  const parsed = parseSpreadAndBuyFromShortDesc(
+    desc.replace(/(?<=\s)\.(?=\d)/gu, "0."),
+  );
+  if (
+    parsed.marketKind !== "spread" ||
+    parsed.buyPoints <= 0 ||
+    parsed.origSpread === null ||
+    parsed.adjSpread === null ||
+    parsed.origSpread === parsed.adjSpread
+  ) {
+    return null;
+  }
+  const rounded = Math.round(parsed.origSpread * 100) / 100;
+  if (rounded === 0) return "PK";
+  return rounded > 0 ? `+${rounded}` : String(rounded);
+}
+
+function splitPlayerStat(
+  selection: string,
+  statWords: readonly string[],
+): { readonly selection: string; readonly stat: string | null } {
+  const slash = selection.indexOf("/");
+  if (slash <= 0 || selection.indexOf("/", slash + 1) !== -1) {
+    return { selection, stat: null };
+  }
+  const left = selection.slice(0, slash).trim();
+  const right = selection.slice(slash + 1).trim();
+  const lower = right.toLowerCase();
+  if (left === "" || !statWords.some((word) => lower.includes(word))) {
+    return { selection, stat: null };
+  }
+  return { selection: left, stat: right };
+}
+
+/** American price → decimal odds at 3 places, trailing zeros dropped. */
+function formatDecimalOdds(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  return rounded.toFixed(3).replace(/0+$/u, "").replace(/\.$/u, "");
+}
+
+/** American price → the book's implied probability, one decimal percent. */
+function formatImpliedPct(value: number): string {
+  return `${(Math.round(value * 1000) / 10).toFixed(1)}%`;
+}
+
+function priceDepth(price: string): readonly TickerLegField[] {
+  if (!/^[+-]\d+$/u.test(price)) return [];
+  const american = Number(price);
+  const decimal = decimalFromAmerican(american);
+  const implied = impliedFromAmerican(american);
+  const fields: TickerLegField[] = [];
+  if (decimal !== null) {
+    fields.push({ label: "Decimal", value: formatDecimalOdds(decimal) });
+  }
+  if (implied !== null) {
+    fields.push({ label: "Implied", value: formatImpliedPct(implied) });
+  }
+  return fields;
+}
+
+/**
+ * Compact totals name both clubs as `A/B` in the pick. The market parser's team
+ * pair is the event. A slash leg that already filled Event from its game slot
+ * is left alone.
+ */
+function compactRead(leg: LiveWagerLeg): {
+  readonly event: string | null;
+  readonly slash: string | null;
+  readonly teamTotal: boolean;
+} {
+  if (leg.game.trim() !== "") {
+    return { event: null, slash: null, teamTotal: false };
+  }
+  const parsed = parseBetMarket(leg.raw);
+  const teams = parsed.teams;
+  return {
+    event: teams === null ? null : `${teams[0]} vs ${teams[1]}`,
+    slash: teams === null ? null : `${teams[0]}/${teams[1]}`,
+    teamTotal: parsed.marketType === "team_total",
+  };
+}
+
+function inferredMarket(
+  line: string | null,
+  price: string | null,
+): string | null {
+  if (line !== null) {
+    const side = line.split(/\s+/u)[0]?.toLowerCase() ?? "";
+    if (DESC_GRAMMAR.totalSides.includes(side)) return "Total";
+    return "Spread";
+  }
+  if (price !== null) return "Moneyline";
+  return null;
+}
+
+/**
+ * One leg as labeled fields. Empty fields are omitted. When the description has
+ * no market segment, Market is the pick's shape: a total side, a line under the
+ * odds floor, or a price alone. That is the same price-versus-line split the
+ * tick producer uses.
+ */
+export function tickerLegFields(
+  leg: LiveWagerLeg,
+  typeLabel = "",
+): readonly TickerLegField[] {
+  const fields: TickerLegField[] = [];
+  const sport = leg.sport.trim();
+  if (sport !== "") fields.push({ label: "Sport", value: sport });
+  const paired = compactRead(leg);
+  if (paired.event !== null)
+    fields.push({ label: "Event", value: paired.event });
+  const game = leg.game.trim();
+  if (game !== "") {
+    const subSport =
+      SUB_SPORTS.has(game.toLowerCase()) ||
+      (!isMatchup(game) && game.length <= 24);
+    fields.push({ label: subSport ? "Sub sport" : "Event", value: game });
+  }
+  const periodRaw = leg.period.trim();
+  const period = periodRaw === "" ? "" : periodCode(periodRaw);
+  const rotation = rotationNumber(leg);
+  if (rotation !== null) fields.push(...rotationSeriesFields(rotation, period));
+  if (period !== "") fields.push({ label: "Period", value: period });
+  const pick = leg.pick.trim();
+  const split = pick === "" ? null : splitPickSelection(pick);
+  const explicitMarket = leg.market.trim();
+  const inferred =
+    split === null ? null : inferredMarket(split.line, split.price);
+  const teamTotal =
+    paired.teamTotal && typeLabel !== "Team Total" ? "Team Total" : "";
+  const market =
+    explicitMarket ||
+    teamTotal ||
+    (TYPE_IS_MARKET.has(typeLabel) ? "" : (inferred ?? ""));
+  if (market !== "") fields.push({ label: "Market", value: market });
+  if (split !== null) {
+    if (split.line === null && split.price === null) {
+      fields.push({ label: "Pick", value: pick });
+    } else {
+      const named = splitPlayerStat(split.selection, DESC_GRAMMAR.statWords);
+      if (named.selection !== "" && named.selection !== paired?.slash) {
+        fields.push({ label: "Selection", value: named.selection });
+      }
+      if (named.stat !== null)
+        fields.push({ label: "Stat", value: named.stat });
+      if (split.line !== null) {
+        const line = presentLine(split.line);
+        fields.push({ label: "Line", value: line });
+        const asian = asianPair(line);
+        if (asian !== null) fields.push({ label: "Asian", value: asian });
+      }
+      if (split.price !== null) {
+        fields.push({ label: "Price", value: split.price });
+        fields.push(...priceDepth(split.price));
+      }
+    }
+  }
+  const kind = fields.find((field) => field.label === "Kind")?.value;
+  if (leg.live && kind !== "Live") fields.push({ label: "Live", value: "Yes" });
+  return fields;
+}
+
+function legAmericanPrices(
+  legs: readonly LiveWagerLeg[],
+): readonly number[] | null {
+  const prices: number[] = [];
+  for (const leg of legs) {
+    const pick = leg.pick.trim();
+    if (pick === "") return null;
+    const price = splitPickSelection(pick).price;
+    if (price === null || !/^[+-]\d+$/u.test(price)) return null;
+    const american = Number(price);
+    if (!Number.isInteger(american) || american === 0) return null;
+    prices.push(american);
+  }
+  return prices.length === 0 ? null : prices;
+}
+
+function decimalProduct(prices: readonly number[]): number | null {
+  let product = 1;
+  for (const american of prices) {
+    const decimal = decimalFromAmerican(american);
+    if (decimal === null) return null;
+    product *= decimal;
+  }
+  return product;
+}
+
+/** Wire to-win the vendor formula implies from the leg prices and the risk. */
+function atPriceAmount(
+  risk: number | null,
+  legs: readonly LiveWagerLeg[],
+): number | null {
+  if (risk === null || !Number.isFinite(risk)) return null;
+  const prices = legAmericanPrices(legs);
+  if (prices === null) return null;
+  const first = prices[0];
+  if (prices.length === 1 && first !== undefined) {
+    const amount = calculateVendorToWinAmount({
+      riskAmt: risk,
+      priceType: F402_ODDS.AMERICAN,
+      americanPrice: first,
+    });
+    return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;
+  }
+  const product = decimalProduct(prices);
+  if (product === null) return null;
+  const amount = calculateVendorToWinAmount({
+    riskAmt: risk,
+    priceType: F402_ODDS.DECIMAL,
+    decimalPrice: product,
+  });
+  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;
+}
+
+function fieldLine(label: TickerFieldLabel, value: string): string {
+  return `<b>${label}</b> ${Bun.escapeHTML(value)}`;
+}
+
+/**
+ * One Telegram card for a ticker row.
+ *
+ * The bot chat draws ordinary text. Each leg is a block of labeled fields
+ * (Sport, Sub sport or Event, Rotation, Kind, Board, Side, Period, Market,
+ * Selection, Line, Asian, Price, Decimal, Implied), then the stake
+ * and one identity line. No quote. Rebet and Pass are the buttons. After a tap,
+ * `Confirmed REBET` or `Confirmed PASSED` sits under the legs. All row text is
+ * HTML-escaped. The card is clipped to the message budget because one parlay's
+ * legs can exceed Telegram's cap; `clipTickerHtml` never severs a tag and
+ * re-closes containers opened before the cut.
+ */
+/** Ticker demux names that are the same ingestion channel under another spelling. */
+const CHANNEL_CODE_ALIAS: Readonly<Record<string, string>> = {
+  LIVE_CWS: "LIVEBETTINGCWS",
+  HOUSE_BOOK: "HOUSE",
+  NON_SPORTS_DROP: "NON_SPORTS",
+};
+
+function channelHex(code: string): string | null {
+  const key = (CHANNEL_CODE_ALIAS[code] ?? code).toUpperCase();
+  for (const channel of INGESTION_CHANNELS) {
+    const names = [channel.channelCode, ...channel.wireAliases];
+    if (names.some((name) => name.toUpperCase() === key)) return channel.hex;
+  }
+  return null;
+}
+
+/** `NO_COLOR` set to any non-empty value wins, including over `FORCE_COLOR`. */
+function colorEnabled(env: Record<string, string | undefined>): boolean {
+  const flag = env.NO_COLOR;
+  return flag === undefined || flag === "";
+}
+
+/**
+ * Inputs the Color page documents for `Bun.color`: CSS strings, `0xRRGGBB`
+ * numbers, `{ r, g, b }` / `{ r, g, b, a }`, and `[r, g, b]` / `[r, g, b, a]`.
+ * https://bun.com/docs/runtime/color#flexible-input
+ */
+type DocumentedColor =
+  | string
+  | number
+  | {
+      readonly r: number;
+      readonly g: number;
+      readonly b: number;
+      readonly a?: number;
+    }
+  | readonly [number, number, number]
+  | readonly [number, number, number, number];
+
+/**
+ * `[rgba]` channels are 0–255, so they fit one `Uint8Array`.
+ * https://bun.com/docs/runtime/color#rgba-array
+ * The array is the stored form. It is not passed back into `Bun.color`.
+ */
+export function rgbaColorBytes(input: DocumentedColor): Uint8Array | null {
+  let rgba: [number, number, number, number] | null;
+  try {
+    rgba = color(input, "[rgba]");
+  } catch {
+    return null;
+  }
+  if (rgba === null) return null;
+  const bytes = new Uint8Array(rgba);
+  if (bytes.byteLength !== 4) return null;
+  return bytes;
+}
+
+/** 24-bit integer. `Bun.color(0xff0000, "number")` is `16711680`. */
+export function colorNumber(input: DocumentedColor): number | null {
+  try {
+    return color(input, "number");
+  } catch {
+    return null;
+  }
+}
+
+/** `{ r, g, b }` with channels 0–255. Alpha is omitted. */
+export function colorRgb(
+  input: DocumentedColor,
+): { readonly r: number; readonly g: number; readonly b: number } | null {
+  try {
+    return color(input, "{rgb}");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `{ r, g, b, a }`. `r`, `g`, and `b` are 0–255. `a` is 0–1, not the 0–255
+ * alpha of `"[rgba]"`. `Bun.color(0xff0000, "{rgba}")` is `{ r: 255, g: 0, b: 0, a: 1 }`.
+ */
+export function colorRgba(input: DocumentedColor): {
+  readonly r: number;
+  readonly g: number;
+  readonly b: number;
+  readonly a: number;
+} | null {
+  try {
+    return color(input, "{rgba}");
+  } catch {
+    return null;
+  }
+}
+
+/** Packed `#rrggbb` from the documented `[r, g, b, a]` form of those bytes. */
+export function rgbaColorHex(input: DocumentedColor): string | null {
+  const bytes = rgbaColorBytes(input);
+  if (bytes === null) return null;
+  const r = bytes[0];
+  const g = bytes[1];
+  const b = bytes[2];
+  const a = bytes[3];
+  if (
+    r === undefined ||
+    g === undefined ||
+    b === undefined ||
+    a === undefined
+  ) {
+    return null;
+  }
+  return color([r, g, b, a], "hex");
+}
+
+function paintChannel(
+  label: string,
+  env: Record<string, string | undefined>,
+): string {
+  if (!colorEnabled(env)) return label;
+  const hex = channelHex(label);
+  if (hex === null) return label;
+  // `"ansi"` is not pinned. The Color page table shows a 24-bit code, the 1.2
+  // post shows `\x1b[31m` for `color("red", "ansi")`, and the same page says
+  // `"ansi"` follows stdout and may return "". `"ansi-16m"` is the same
+  // `\x1b[38;2;255;0;0m` on the page, the post, and this runtime.
+  const open = color(hex, "ansi-16m");
+  if (open === null || open === "") return label;
+  return `${open}${label}\u001b[39m`;
+}
+
+function productClassFor(wagerType: string): ProductClass {
+  switch (wagerType.trim().toUpperCase()) {
+    case "P":
+      return "parlay";
+    case "T":
+      return "teaser";
+    case "I":
+      return "if_bet";
+    case "G":
+      return "live";
+    default:
+      return "straight";
+  }
+}
+
+function lineHundredthsOf(line: string | null): LineHundredths | null {
+  if (line === null) return null;
+  if (/^pk$/iu.test(line)) return parseLineHundredths(0);
+  const numeric =
+    line
+      .replace(/^[a-z]+\s+/iu, "")
+      .split(",")[0]
+      ?.trim() ?? "";
+  if (numeric === "" || /^pk$/iu.test(numeric)) return parseLineHundredths(0);
+  try {
+    return parseLineHundredths(numeric);
+  } catch {
+    return null;
+  }
+}
+
+function canonicalLeg(
+  leg: LiveWagerLeg,
+  productClass: ProductClass,
+): CanonicalLeg {
+  const pick = leg.pick.trim();
+  const split = pick === "" ? null : splitPickSelection(pick);
+  const named =
+    split === null
+      ? null
+      : splitPlayerStat(split.selection, DESC_GRAMMAR.statWords);
+  const subjectRaw = (named?.selection || split?.selection || leg.sport)
+    .replace(/\(live\)/giu, "")
+    .trim();
+  const subject = normalizeCanonicalSubject(subjectRaw);
+  const rotation = rotationNumber(leg);
+  const norm =
+    rotation !== null && /^\d{1,10}$/u.test(rotation)
+      ? normalizeRotationNumber(Number(rotation))
+      : null;
+  const onBoard =
+    norm !== null &&
+    norm.parentRotation >= 100 &&
+    norm.parentRotation < 1000 &&
+    norm.rotationKind !== "CUSTOM_PROPOSITION";
+  const gameId = onBoard
+    ? `ROT:${norm.parentRotation}`
+    : deriveGameIdentifier(leg.sport === "" ? "SPORTS" : leg.sport, subject);
+  const line = split?.line ?? null;
+  const head = line?.split(/\s+/u)[0]?.toLowerCase() ?? "";
+  let marketKind: MarketKind = "unknown";
+  if (compactRead(leg).teamTotal) marketKind = "team_total";
+  else if (named?.stat !== null && named?.stat !== undefined)
+    marketKind = "player_prop";
+  else if (
+    head === "o" ||
+    head === "u" ||
+    head === "over" ||
+    head === "under"
+  ) {
+    marketKind = "total";
+  } else if (line !== null) marketKind = "spread";
+  else if (split?.price !== null && split?.price !== undefined)
+    marketKind = "moneyline";
+  let side: MarketSide = "UNKNOWN";
+  if (head === "o" || head === "over") side = "OVER";
+  else if (head === "u" || head === "under") side = "UNDER";
+  else if (onBoard && norm !== null && norm.isAwayTeam) side = "AWAY";
+  else if (onBoard && norm !== null) side = "HOME";
+  return {
+    gameId,
+    period: normalizeCanonicalPeriod(leg.period),
+    subject,
+    marketKind,
+    side,
+    lineHundredths: lineHundredthsOf(line),
+    productClass,
+  };
+}
+
+export interface ParlayComboLadder {
+  /** Exact canonical legs, joined in hash order. This string is the identity preimage. */
+  readonly identityKey: string;
+  readonly identity: Sha256Hex;
+  /** Same legs with the line removed. This string is the shape preimage. */
+  readonly shapeKey: string;
+  readonly shape: Sha256Hex;
+  /** Same legs with the line and the product class removed. */
+  readonly pickKey: string;
+  readonly pickShape: Sha256Hex;
+}
+
+/** Identity, shape, and pick-shape SHA-256 over the ticket's canonical legs. */
+export function parlayComboLadder(
+  row: F402TickerRow,
+): ParlayComboLadder | null {
+  const decoded = decodePickText(row.shortDesc);
+  const peeled = peelPointMoves(decoded);
+  const { legs } = parseShortDesc(peeled.text);
+  if (legs.length === 0) return null;
+  const productClass = productClassFor(row.wagerType);
+  const hashes = computeComboIdentityHashes(
+    legs.map((leg) => canonicalLeg(leg, productClass)),
+  );
+  return {
+    identityKey: hashes.sortedExactKeys.join(";"),
+    identity: hashes.identitySha256,
+    shapeKey: hashes.sortedShapeKeys.join(";"),
+    shape: hashes.shapeSha256,
+    pickKey: hashes.sortedPickShapeKeys.join(";"),
+    pickShape: hashes.pickShapeSha256,
+  };
+}
+
+function ticketCardLines(
+  row: F402TickerRow,
+  confirmation?: TickerConfirmation,
+): readonly string[] {
+  const decoded = decodePickText(row.shortDesc);
+  const peeled = peelPointMoves(decoded);
+  const { legs } = parseShortDesc(peeled.text);
+  const typeLabel = wagerTypeLabel(row.wagerType);
+  const lines: string[] = [];
+  if (typeLabel !== "Other") lines.push(fieldLine("Type", typeLabel));
   if (legs.length > 0) {
-    lines.push(`<b>Legs (${legs.length})</b>`);
+    let cursor = 0;
     legs.forEach((leg, index) => {
-      lines.push(`${index + 1}. ${Bun.escapeHTML(leg.raw)}`);
+      if (legs.length > 1) {
+        if (index > 0) lines.push("");
+        lines.push(`<b>${index + 1}</b>`);
+      }
+      for (const field of tickerLegFields(leg, typeLabel)) {
+        lines.push(fieldLine(field.label, field.value));
+      }
+      const placed = movesOnLeg(peeled.text, leg.raw, cursor, peeled.moves);
+      cursor = placed.next;
+      const buys = placed.moves
+        .filter((move) => move.kind === "buy")
+        .map((move) => move.points);
+      const sells = placed.moves
+        .filter((move) => move.kind === "sell")
+        .map((move) => move.points);
+      if (buys.length > 0) {
+        lines.push(fieldLine("Buy", buys.join(" · ")));
+        const onlyBuy = buys.length === 1 ? buys[0] : undefined;
+        if (onlyBuy !== undefined && sells.length === 0) {
+          const restored = leg.raw.replace(
+            /\s+-\s+For\s+/iu,
+            ` - buying ${onlyBuy} For `,
+          );
+          const board = boardLineBeforeBuy(restored);
+          if (board !== null) lines.push(fieldLine("Board line", board));
+        }
+      }
+      if (sells.length > 0) lines.push(fieldLine("Sell", sells.join(" · ")));
     });
   } else if (row.shortDesc !== "") {
-    lines.push(`<b>Legs</b> ${Bun.escapeHTML(row.shortDesc)}`);
+    lines.push(Bun.escapeHTML(row.shortDesc.trim()));
   }
-  return clipTickerHtml(
-    `<blockquote expandable>${lines.join("\n")}</blockquote>`,
+  if (typeLabel === "Parlay") {
+    const prices = legAmericanPrices(legs);
+    const product =
+      prices === null || prices.length < 2 ? null : decimalProduct(prices);
+    if (product !== null && product > 0) {
+      lines.push(fieldLine("Combined", formatDecimalOdds(product)));
+      lines.push(fieldLine("Combined implied", formatImpliedPct(1 / product)));
+    }
+  }
+  if (confirmation === "rebet") lines.push("<b>Confirmed REBET</b>");
+  else if (confirmation === "passed") lines.push("<b>Confirmed PASSED</b>");
+  const ladder = parlayComboLadder(row);
+  if (ladder !== null) {
+    lines.push(fieldLine("Identity key", ladder.identityKey));
+    lines.push(fieldLine("Identity", ladder.identity));
+    lines.push(fieldLine("Shape key", ladder.shapeKey));
+    lines.push(fieldLine("Shape", ladder.shape));
+    lines.push(fieldLine("Pick key", ladder.pickKey));
+    lines.push(fieldLine("Pick shape", ladder.pickShape));
+  }
+  if (row.agentLogin !== "" && row.agentLogin !== row.login) {
+    lines.push(fieldLine("Agent", row.agentLogin));
+  }
+  if (row.customerId !== "" && row.customerId !== row.login) {
+    lines.push(fieldLine("Customer", row.customerId));
+  }
+  const channel = demuxChannel(row.ticketWriter);
+  if (channel !== "other") lines.push(fieldLine("Channel", channel));
+  if (row.volumeAmount !== null && row.volumeAmount !== row.amountWagered) {
+    lines.push(fieldLine("Volume", usd(row.volumeAmount)));
+  }
+  const priced = atPriceAmount(row.amountWagered, legs);
+  if (
+    priced !== null &&
+    row.toWinAmount !== null &&
+    Math.round(row.toWinAmount * 100) / 100 !== priced
+  ) {
+    lines.push(fieldLine("At price", usd(priced)));
+  }
+  lines.push(
+    `<b>Risk</b> ${usd(row.amountWagered)} · <b>To win</b> ${usd(row.toWinAmount)}`,
   );
+  const identity = [
+    row.login,
+    row.wagerNumber === "" ? "" : `#${row.wagerNumber}`,
+    row.ticketNumber !== "" && row.ticketNumber !== row.wagerNumber
+      ? `ticket ${row.ticketNumber}`
+      : "",
+    row.insertedAt,
+  ].filter((part) => part !== "");
+  if (identity.length > 0) lines.push(Bun.escapeHTML(identity.join(" · ")));
+  if (row.vip !== "") lines.push(`VIP ${Bun.escapeHTML(row.vip)}`);
+  return lines;
+}
+
+/** Loom rows for the same card the bot sends. `Label · value`, leg numbers bare. */
+export function tickerWidgetRows(
+  row: F402TickerRow,
+  confirmation?: TickerConfirmation,
+): readonly string[] {
+  const rows: string[] = [];
+  for (const line of ticketCardLines(row, confirmation)) {
+    if (line === "") {
+      rows.push("");
+      continue;
+    }
+    const index = /^<b>(\d+)<\/b>$/u.exec(line);
+    if (index !== null) {
+      rows.push(index[1] ?? "");
+      continue;
+    }
+    const parts = [...line.matchAll(/<b>([^<]+)<\/b> ([^<]*)/gu)];
+    if (parts.length === 0) {
+      rows.push(line);
+      continue;
+    }
+    rows.push(
+      parts
+        .map((part) => {
+          const value = (part[2] ?? "").replace(/\s*·\s*$/u, "").trim();
+          return `${part[1] ?? ""} · ${value}`;
+        })
+        .join(" · "),
+    );
+  }
+  return rows;
+}
+
+export function formatTickerRowHtml(
+  row: F402TickerRow,
+  confirmation?: TickerConfirmation,
+): string {
+  return clipTickerHtml(ticketCardLines(row, confirmation).join("\n"));
+}
+
+/**
+ * The same card as {@link formatTickerRowHtml}, with the ingestion-channel
+ * name painted from `design/tokens.toml` (via the generated channel registry).
+ * A non-empty `NO_COLOR` leaves the channel name uncolored.
+ */
+export function formatParlayTicketCard(
+  row: F402TickerRow,
+  options?: {
+    readonly confirmation?: TickerConfirmation;
+    readonly env?: Record<string, string | undefined>;
+  },
+): string {
+  const env = options?.env ?? Bun.env;
+  const lines = ticketCardLines(row, options?.confirmation).map((line) => {
+    const match = /^<b>Channel<\/b> (.+)$/u.exec(line);
+    if (match === null) return line;
+    const label = match[1] ?? "";
+    return fieldLine("Channel", paintChannel(label, env));
+  });
+  return clipTickerHtml(lines.join("\n"));
 }
 
 /** Telegram numeric chat ids: users positive, groups/channels negative. `@names` are rejected. */
@@ -576,6 +1676,8 @@ export interface TelegramSendOptions {
   readonly chatId: string;
   readonly fetchFn?: typeof fetch;
   readonly apiBaseUrl?: string;
+  /** Present on an unconfirmed card. Omitted once the card is confirmed. */
+  readonly replyMarkup?: TickerReplyMarkup | undefined;
 }
 
 /**
@@ -660,6 +1762,9 @@ export async function sendTickerTelegramMessage(
         text,
         parse_mode: "HTML",
         disable_web_page_preview: true,
+        ...(options.replyMarkup === undefined
+          ? {}
+          : { reply_markup: options.replyMarkup }),
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
@@ -720,6 +1825,201 @@ export async function sendTickerTelegramMessage(
       error: error instanceof Error ? error.message : String(error),
       failureClass: "transport",
     };
+  }
+}
+
+export interface OpenTickerCard {
+  readonly messageId: number;
+  readonly row: F402TickerRow;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isTickerRow(value: unknown): value is F402TickerRow {
+  if (!isRecord(value)) return false;
+  const strings = [
+    "login",
+    "customerId",
+    "agentId",
+    "agentLogin",
+    "ticketWriter",
+    "wagerNumber",
+    "ticketNumber",
+    "wagerType",
+    "shortDesc",
+    "insertedAt",
+    "vip",
+  ] as const;
+  for (const key of strings) {
+    if (typeof value[key] !== "string") return false;
+  }
+  for (const key of ["amountWagered", "toWinAmount", "volumeAmount"] as const) {
+    const amount = value[key];
+    if (amount !== null && typeof amount !== "number") return false;
+  }
+  return true;
+}
+
+/** JSON for the open-card file. Invalid entries are dropped on read. */
+export function serializeOpenTickerCards(
+  cards: ReadonlyMap<string, OpenTickerCard>,
+): string {
+  const payload: Record<string, OpenTickerCard> = {};
+  for (const [wagerNumber, card] of cards) {
+    if (!canConfirmTickerWager(wagerNumber)) continue;
+    if (!Number.isSafeInteger(card.messageId)) continue;
+    payload[wagerNumber] = card;
+  }
+  return `${JSON.stringify(payload)}\n`;
+}
+
+export function parseOpenTickerCards(
+  text: string,
+): Map<string, OpenTickerCard> {
+  const cards = new Map<string, OpenTickerCard>();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return cards;
+  }
+  if (!isRecord(parsed)) return cards;
+  for (const [wagerNumber, value] of Object.entries(parsed)) {
+    if (!canConfirmTickerWager(wagerNumber) || !isRecord(value)) continue;
+    const messageId = value.messageId;
+    if (typeof messageId !== "number" || !Number.isSafeInteger(messageId))
+      continue;
+    if (!isTickerRow(value.row)) continue;
+    cards.set(wagerNumber, { messageId, row: value.row });
+  }
+  return cards;
+}
+
+export interface ApplyTickerConfirmationsResult {
+  readonly offset: number | undefined;
+  readonly confirmed: number;
+}
+
+/**
+ * Reads callback taps, and for a tap in the configured chat rewrites that card
+ * to `Confirmed REBET` or `Confirmed PASSED` and removes the buttons. Other
+ * chats are answered and ignored. The open-card map loses a wager only after
+ * the edit succeeds.
+ */
+export async function applyTickerConfirmations(options: {
+  readonly botToken: string;
+  readonly chatId: string;
+  readonly cards: Map<string, OpenTickerCard>;
+  readonly offset?: number | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly apiBaseUrl?: string | undefined;
+}): Promise<ApplyTickerConfirmationsResult> {
+  const botToken = options.botToken.trim();
+  const chatId = options.chatId.trim();
+  if (botToken === "" || !isValidTelegramChatId(chatId)) {
+    return { offset: options.offset, confirmed: 0 };
+  }
+  const base = resolveTelegramApiBase(options.apiBaseUrl);
+  if (base === null) return { offset: options.offset, confirmed: 0 };
+  const fetcher = options.fetchFn ?? fetch;
+  const updates = await postTelegram(fetcher, base, botToken, "getUpdates", {
+    timeout: 0,
+    allowed_updates: ["callback_query"],
+    ...(options.offset === undefined ? {} : { offset: options.offset }),
+  });
+  if (!updates.ok || !Array.isArray(updates.result)) {
+    return { offset: options.offset, confirmed: 0 };
+  }
+  let offset = options.offset;
+  let confirmed = 0;
+  for (const update of updates.result) {
+    if (!isRecord(update)) continue;
+    const updateId = update.update_id;
+    if (typeof updateId === "number" && Number.isSafeInteger(updateId)) {
+      offset = updateId + 1;
+    }
+    const query = update.callback_query;
+    if (!isRecord(query)) continue;
+    const queryId = typeof query.id === "string" ? query.id : "";
+    const data = typeof query.data === "string" ? query.data : "";
+    const parsed = parseTickerConfirmationCallback(data);
+    const message = isRecord(query.message) ? query.message : null;
+    const messageChat =
+      message !== null && isRecord(message.chat) ? message.chat : null;
+    const tapChat =
+      typeof messageChat?.id === "number" ? String(messageChat.id) : "";
+    const messageId =
+      typeof message?.message_id === "number" ? message.message_id : null;
+    if (queryId === "") continue;
+    if (parsed === null || tapChat !== chatId.trim() || messageId === null) {
+      await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
+        callback_query_id: queryId,
+      });
+      continue;
+    }
+    const card = options.cards.get(parsed.wagerNumber);
+    if (card === undefined || card.messageId !== messageId) {
+      await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
+        callback_query_id: queryId,
+        text: "This card is no longer open",
+      });
+      continue;
+    }
+    const edited = await postTelegram(
+      fetcher,
+      base,
+      botToken,
+      "editMessageText",
+      {
+        chat_id: chatId,
+        message_id: messageId,
+        text: formatTickerRowHtml(card.row, parsed.confirmation),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [] },
+      },
+    );
+    if (!edited.ok) {
+      await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
+        callback_query_id: queryId,
+        text: "Couldn't update the card. Tap again.",
+      });
+      continue;
+    }
+    options.cards.delete(parsed.wagerNumber);
+    confirmed += 1;
+    await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
+      callback_query_id: queryId,
+      text:
+        parsed.confirmation === "rebet"
+          ? "Confirmed REBET"
+          : "Confirmed PASSED",
+    });
+  }
+  return { offset, confirmed };
+}
+
+async function postTelegram(
+  fetcher: typeof fetch,
+  base: string,
+  botToken: string,
+  method: string,
+  body: Record<string, unknown>,
+): Promise<{ readonly ok: boolean; readonly result?: unknown }> {
+  try {
+    const res = await fetcher(`${base}/bot${botToken}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const payload: unknown = await res.json().catch(() => null);
+    if (!isRecord(payload) || payload.ok !== true) return { ok: false };
+    return { ok: true, result: payload.result };
+  } catch {
+    return { ok: false };
   }
 }
 
