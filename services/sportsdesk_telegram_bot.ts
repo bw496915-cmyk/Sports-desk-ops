@@ -1272,20 +1272,26 @@ export class SportsDeskTelegramService {
     const targetChat = chatId || this.defaultChatId;
 
     if (!this.botToken.trim() || !targetChat.trim()) {
+      const preview = plainPreview(htmlText);
+      const reason = this.botToken.trim()
+        ? "missing_chat_id"
+        : "missing_bot_token";
       console.log(
-        "\n================================================================================",
+        formatOpsLogLine(
+          "INFO",
+          "telegram",
+          `simulated target=${targetChat || "DEFAULT_CHANNEL"} reason=${reason} summary=${JSON.stringify(preview)}`,
+        ),
       );
-      console.log(
-        `[TELEGRAM OUTBOUND SIMULATION] Target Chat: ${targetChat || "DEFAULT_CHANNEL"}`,
-      );
-      console.log(
-        "================================================================================",
-      );
-      console.log(htmlText.replace(/<[^>]*>/g, ""));
+      if (Bun.env.SPORTSDESK_TELEGRAM_VERBOSE_SIM === "1") {
+        console.log(
+          decodeHtmlEntitiesForLog(htmlText.replace(/<[^>]*>/g, "")).trim(),
+        );
+      }
       await this.record({
         direction: "out",
         chatId: targetChat,
-        summary: plainPreview(htmlText),
+        summary: preview,
         outcome: "simulated",
         detail: this.botToken.trim()
           ? "TELEGRAM_CHAT_ID is not set"

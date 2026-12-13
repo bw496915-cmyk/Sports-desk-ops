@@ -19,6 +19,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startInProcessCron } from "../lib/bun_cron.ts";
 import {
+  compactShellJobLabel,
+  formatOpsLogLine,
+  scrubLogInline,
+} from "../lib/ops_console_log.ts";
+import {
   formatTelegramPulseHtml,
   runLivePositionsPulse,
   type LivePositionsPulseSummary,
@@ -730,6 +735,14 @@ export function checkShellJobRequirements(
   return missing;
 }
 
+const SKIP_LOG_COOLDOWN_MS = 6 * 60 * 60 * 1_000;
+const shellCaptureSkipLogAt = new Map<string, number>();
+
+/** Reset skip-log deduplication state (tests). */
+export function resetShellCaptureSkipLogCache(): void {
+  shellCaptureSkipLogAt.clear();
+}
+
 /**
  * Check the requires list and spawn the capture CLI. Never prints env values, never passes the
  * parent environment with `inherit` — the spawned child inherits the daemon's env explicitly only
@@ -743,12 +756,28 @@ export async function runShellCaptureDefault(
     readonly warn: (line: string) => void;
   } = console,
 ): Promise<ShellCaptureOutcome> {
+  const label = compactShellJobLabel(spec.bin, spec.args);
   const missing = checkShellJobRequirements(spec.requires);
   if (missing.length > 0) {
-    // Only names are logged, never values.
-    logger.log(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: skipped (missing ${missing.join(",")})`,
-    );
+    // Only names are logged, never values. Deduplicate repeated skips on the daemon console so
+    // opt-in schedules do not spam the log every 5 minutes.
+    const skipKey = `${label}|${missing.join(",")}`;
+    const nowMs = Date.now();
+    const lastLogged = shellCaptureSkipLogAt.get(skipKey);
+    const shouldLog =
+      logger !== console ||
+      lastLogged === undefined ||
+      nowMs - lastLogged >= SKIP_LOG_COOLDOWN_MS;
+    if (shouldLog) {
+      if (logger === console) shellCaptureSkipLogAt.set(skipKey, nowMs);
+      logger.log(
+        formatOpsLogLine(
+          "INFO",
+          "shell-capture",
+          `${label}: skipped (missing ${missing.join(",")})`,
+        ),
+      );
+    }
     return { status: "skipped", missing };
   }
 
@@ -768,15 +797,24 @@ export async function runShellCaptureDefault(
     const child = Bun.spawn([resolvedBin, ...resolvedArgs], {
       cwd: REPO_ROOT,
       stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
+      stdout: "pipe",
+      stderr: "pipe",
       signal: abort.signal,
     });
-    const exitCode = await child.exited;
+    const [stdoutText, stderrText, exitCode] = await Promise.all([
+      // `Bun.readableStreamToText` is deprecated in Bun's docs in favour of `stream.text()`.
+      child.stdout.text(),
+      child.stderr.text(),
+      child.exited,
+    ]);
     const durationMs = elapsedMs();
     if (abort.signal.aborted) {
       logger.warn(
-        `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: aborted after ${timeoutSeconds}s`,
+        formatOpsLogLine(
+          "WARN",
+          "shell-capture",
+          `${label}: aborted after ${timeoutSeconds}s`,
+        ),
       );
       return {
         status: "failed",
@@ -787,12 +825,21 @@ export async function runShellCaptureDefault(
     }
     if (exitCode === 0) {
       logger.log(
-        `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: ok in ${durationMs}ms`,
+        formatOpsLogLine(
+          "INFO",
+          "shell-capture",
+          `${label}: ok (${durationMs}ms)`,
+        ),
       );
       return { status: "ok", exitCode, durationMs };
     }
+    const errTail = scrubLogInline(stderrText || stdoutText, 220);
     logger.warn(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: exit ${exitCode} after ${durationMs}ms`,
+      formatOpsLogLine(
+        "WARN",
+        "shell-capture",
+        `${label}: exit=${exitCode} (${durationMs}ms)${errTail ? ` detail=${JSON.stringify(errTail)}` : ""}`,
+      ),
     );
     return {
       status: "failed",
@@ -803,7 +850,7 @@ export async function runShellCaptureDefault(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     logger.warn(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: ${reason}`,
+      formatOpsLogLine("WARN", "shell-capture", `${label}: ${reason}`),
     );
     return {
       status: "failed",
