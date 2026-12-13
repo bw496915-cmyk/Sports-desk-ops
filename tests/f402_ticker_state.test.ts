@@ -5,7 +5,7 @@
  * `scratch/` files, temp-then-rename writes, and quarantine of a corrupt map.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -28,17 +28,6 @@ import {
   summarizeTickerState,
   writeTickerStateFile,
 } from "../lib/f402_ticker_state.ts";
-
-const withTempDir = async (
-  run: (dir: string) => Promise<void>,
-): Promise<void> => {
-  const dir = mkdtempSync(join(tmpdir(), "ticker-state-"));
-  try {
-    await run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
@@ -66,76 +55,88 @@ describe("ticker state paths", () => {
 });
 
 describe("adoptLegacyStateFile", () => {
-  test("copies a pre-migration file when the new path is empty", async () => {
-    await withTempDir(async (dir) => {
-      const legacy = join(dir, "scratch", "cards.json");
-      const next = join(dir, "state", "cards.json");
-      mkdirSync(join(dir, "scratch"), { recursive: true });
-      writeFileSync(legacy, JSON.stringify({ a: 1 }));
-      expect(adoptLegacyStateFile(next, legacy)).toBe(true);
-      expect(readFileSync(next, "utf8")).toBe(JSON.stringify({ a: 1 }));
-      // The legacy file stays put: a rollback to the old tree still works.
-      expect(existsSync(legacy)).toBe(true);
-    });
+  let dir = "";
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "ticker-state-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  test("never overwrites a live file and ignores a missing legacy file", async () => {
-    await withTempDir(async (dir) => {
-      const legacy = join(dir, "scratch", "cards.json");
-      const next = join(dir, "state", "cards.json");
-      mkdirSync(join(dir, "scratch"), { recursive: true });
-      writeFileSync(legacy, JSON.stringify({ old: true }));
-      mkdirSync(join(dir, "state"), { recursive: true });
-      writeFileSync(next, "{}");
-      expect(adoptLegacyStateFile(next, legacy)).toBe(false);
-      expect(
-        adoptLegacyStateFile(join(dir, "state", "other.json"), legacy),
-      ).toBe(true);
-      expect(
-        adoptLegacyStateFile(
-          join(dir, "state", "absent.json"),
-          join(dir, "nope.json"),
-        ),
-      ).toBe(false);
-    });
+  test("copies a pre-migration file when the new path is empty", () => {
+    const legacy = join(dir, "scratch", "cards.json");
+    const next = join(dir, "state", "cards.json");
+    mkdirSync(join(dir, "scratch"), { recursive: true });
+    writeFileSync(legacy, JSON.stringify({ a: 1 }));
+    expect(adoptLegacyStateFile(next, legacy)).toBe(true);
+    expect(readFileSync(next, "utf8")).toBe(JSON.stringify({ a: 1 }));
+    // The legacy file stays put: a rollback to the old tree still works.
+    expect(existsSync(legacy)).toBe(true);
+  });
+
+  test("never overwrites a live file and ignores a missing legacy file", () => {
+    const legacy = join(dir, "scratch", "cards.json");
+    const next = join(dir, "state", "cards.json");
+    mkdirSync(join(dir, "scratch"), { recursive: true });
+    writeFileSync(legacy, JSON.stringify({ old: true }));
+    mkdirSync(join(dir, "state"), { recursive: true });
+    writeFileSync(next, "{}");
+    expect(adoptLegacyStateFile(next, legacy)).toBe(false);
+    expect(adoptLegacyStateFile(join(dir, "state", "other.json"), legacy)).toBe(
+      true,
+    );
+    expect(
+      adoptLegacyStateFile(
+        join(dir, "state", "absent.json"),
+        join(dir, "nope.json"),
+      ),
+    ).toBe(false);
   });
 });
 
 describe("writeTickerStateFile", () => {
+  let dir = "";
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "ticker-state-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test("creates the directory and leaves no temp file behind", async () => {
-    await withTempDir(async (dir) => {
-      const path = join(dir, "nested", "state", "cards.json");
-      await writeTickerStateFile(path, JSON.stringify({ b: 2 }));
-      expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ b: 2 }));
-      expect(readdirSync(join(dir, "nested", "state"))).toEqual(["cards.json"]);
-    });
+    const path = join(dir, "nested", "state", "cards.json");
+    await writeTickerStateFile(path, JSON.stringify({ b: 2 }));
+    expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ b: 2 }));
+    expect(readdirSync(join(dir, "nested", "state"))).toEqual(["cards.json"]);
   });
 });
 
 describe("readTickerStateFile", () => {
+  let dir = "";
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "ticker-state-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test("a missing file is null, not an error", async () => {
-    await withTempDir(async (dir) => {
-      const read = await readTickerStateFile(
-        join(dir, "missing.json"),
-        parseJson,
-      );
-      expect(read.value).toBeNull();
-      expect(read.quarantinedPath).toBeNull();
-    });
+    const read = await readTickerStateFile(
+      join(dir, "missing.json"),
+      parseJson,
+    );
+    expect(read.value).toBeNull();
+    expect(read.quarantinedPath).toBeNull();
   });
 
   test("a corrupt file is quarantined, never silently discarded", async () => {
-    await withTempDir(async (dir) => {
-      const path = join(dir, "cards.json");
-      writeFileSync(path, "{not json");
-      const read = await readTickerStateFile(path, parseJson);
-      expect(read.value).toBeNull();
-      expect(read.quarantinedPath).not.toBeNull();
-      expect(existsSync(path)).toBe(false);
-      expect(readFileSync(read.quarantinedPath ?? "", "utf8")).toBe(
-        "{not json",
-      );
-    });
+    const path = join(dir, "cards.json");
+    writeFileSync(path, "{not json");
+    const read = await readTickerStateFile(path, parseJson);
+    expect(read.value).toBeNull();
+    expect(read.quarantinedPath).not.toBeNull();
+    expect(existsSync(path)).toBe(false);
+    expect(readFileSync(read.quarantinedPath ?? "", "utf8")).toBe("{not json");
   });
 });
 

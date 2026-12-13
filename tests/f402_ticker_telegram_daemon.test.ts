@@ -9,8 +9,8 @@
  * per-run state directory instead of the operator's ~/.local/state/sportsdesk.
  */
 
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, onTestFinished, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,6 +65,7 @@ let stateDir = "";
 beforeAll(() => {
   fixtureDir = mkdtempSync(join(tmpdir(), "f402-ticker-daemon-test-"));
   stateDir = join(fixtureDir, "state");
+  mkdirSync(stateDir, { recursive: true });
   fixturePath = join(fixtureDir, "ticker.json");
   writeFileSync(
     fixturePath,
@@ -118,6 +119,49 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Usage: bun run telegram:ticker");
     expect(result.stdout).toContain("TELEGRAM_TICKER_WATCH_LOGINS");
+  });
+
+  test("a held lock stops a second daemon before it polls", () => {
+    const lockPath = join(stateDir, "f402-ticker-daemon.lock");
+    writeFileSync(
+      lockPath,
+      JSON.stringify({
+        pid: process.pid,
+        acquiredAt: new Date().toISOString(),
+        argv: [],
+      }),
+    );
+    // Runs after afterEach hooks, while the fixture state dir still exists.
+    onTestFinished(() => {
+      rmSync(lockPath, { force: true });
+    });
+    const result = runDaemon(
+      ["--once", "--dry-run", "--from-body", fixturePath],
+      {
+        TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+        F402_BASE_URL: "https://www.fantasy402.net/",
+      },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("another daemon holds the lock");
+    expect(result.stderr).toContain(`pid ${process.pid}`);
+    expect(result.stdout).not.toContain("would send");
+  });
+  test("a poll leaves a heartbeat the status report can read", () => {
+    const heartbeatPath = join(stateDir, "f402-ticker-heartbeat.json");
+    rmSync(heartbeatPath, { force: true });
+    const poll = runDaemon(
+      ["--once", "--dry-run", "--from-body", fixturePath],
+      {
+        TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+        F402_BASE_URL: "https://www.fantasy402.net/",
+      },
+    );
+    expect(poll.exitCode).toBe(0);
+    const status = runDaemon(["--status"], {});
+    expect(status.stdout).toContain("last poll:");
+    expect(status.stdout).toContain("status=baseline");
+    expect(status.stdout).toContain("daemon lock: free");
   });
 
   test("--status prints local state and needs no credentials or network", () => {

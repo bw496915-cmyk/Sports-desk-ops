@@ -43,6 +43,16 @@ temp-then-rename, an unparseable file is renamed to `<name>.corrupt-<epoch>` ins
 being silently emptied, and a pre-2026-12-13 install's `scratch/` files are adopted once,
 on first start, while the new path is still empty.
 
+Only one daemon may run per state directory. It holds `f402-ticker-daemon.lock` (pid +
+start time) for the life of the loop; a manual `bun run telegram:ticker --once` beside the
+LaunchAgent exits with `another daemon holds the lock` instead of double-alerting and
+racing the maps. A lock whose pid is gone — the crash case — is cleared once and logged as
+`cleared stale daemon lock`.
+
+Every poll rewrites `f402-ticker-heartbeat.json` (`at`, `status`, `watermark`, `rows`), so
+`--status` can distinguish "polling but stuck" from "nothing happened since the feed is
+quiet".
+
 The confirmed ledger is an audit trail, not a working set, so it is compacted on every
 write: entries older than **14 days** are dropped, then everything past the newest
 **500** is trimmed, and a `state: pruned confirmed=…` line records what went. `--status`

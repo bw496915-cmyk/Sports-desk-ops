@@ -23,6 +23,9 @@ export const TICKER_STATE_FILES = {
   confirmIntents: "f402-ticker-confirm-intents.json",
 } as const;
 
+/** Last-poll heartbeat, written by the daemon and read by `--status`. */
+export const TICKER_HEARTBEAT_FILE = "f402-ticker-heartbeat.json" as const;
+
 /**
  * Retention for the confirmed ledger. It is an audit trail, not a working set:
  * every confirmed wager adds one entry and nothing ever removed them, so a

@@ -59,6 +59,7 @@ import {
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
 import {
+  TICKER_HEARTBEAT_FILE,
   TICKER_STATE_FILES,
   adoptLegacyStateFile,
   compactConfirmedCards,
@@ -68,6 +69,12 @@ import {
   summarizeTickerState,
   writeTickerStateFile,
 } from "../lib/f402_ticker_state.ts";
+import {
+  TICKER_LOCK_FILE,
+  acquireTickerLock,
+  isProcessAlive,
+  readTickerLock,
+} from "../lib/f402_ticker_lock.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
   parseF402TickerRow,
@@ -448,6 +455,44 @@ async function main(): Promise<number> {
           : ` (${summary.oldestConfirmedAt} .. ${summary.newestConfirmedAt})`),
     );
     console.log(`confirm intents: ${summary.confirmIntents}`);
+
+    const lockPath = resolveTickerStatePath(TICKER_LOCK_FILE);
+    const holder = readTickerLock(lockPath);
+    if (holder === null) {
+      console.log("daemon lock: free");
+    } else {
+      const alive = isProcessAlive(holder.pid);
+      console.log(
+        `daemon lock: pid ${holder.pid} since ${holder.acquiredAt}` +
+          `${alive ? "" : " (stale)"}`,
+      );
+    }
+
+    const heartbeat = await readTickerStateFile(
+      resolveTickerStatePath(TICKER_HEARTBEAT_FILE),
+      (text): Record<string, unknown> => {
+        const value: unknown = JSON.parse(text);
+        if (typeof value !== "object" || value === null) {
+          throw new TypeError("heartbeat is not an object");
+        }
+        return value as Record<string, unknown>;
+      },
+    );
+    const beat = heartbeat.value;
+    if (beat === null) {
+      console.log("last poll: none recorded");
+    } else {
+      const at = typeof beat["at"] === "string" ? Date.parse(beat["at"]) : NaN;
+      const age = Number.isFinite(at)
+        ? `${Math.max(0, Math.round((Date.now() - at) / 1000))}s ago`
+        : "unknown time";
+      const rows =
+        typeof beat["rows"] === "number" ? ` rows=${beat["rows"]}` : "";
+      console.log(
+        `last poll: ${age} status=${String(beat["status"])}` +
+          ` watermark=${String(beat["watermark"])}${rows}`,
+      );
+    }
     return 0;
   }
 
@@ -588,6 +633,52 @@ async function main(): Promise<number> {
       );
     }
     return result;
+  };
+
+  // One daemon per state directory: a manual `--once` beside the LaunchAgent
+  // would double-alert and race the maps. The lock sits beside the state.
+  const lock = acquireTickerLock({
+    path: resolveTickerStatePath(TICKER_LOCK_FILE),
+    argv: Bun.argv.slice(2),
+  });
+  if (!lock.ok) {
+    console.error(
+      `[f402-ticker-telegram] ` +
+        `${lock.holder === null ? "could not take the daemon lock" : "another daemon holds the lock"}` +
+        `${lock.holder === null ? "" : ` (pid ${lock.holder.pid} since ${lock.holder.acquiredAt})`}` +
+        `: ${lock.reason}; exiting without polling`,
+    );
+    return 0;
+  }
+  if (lock.recovered !== null) {
+    console.error(
+      `[f402-ticker-telegram] state: cleared stale daemon lock (pid ${lock.recovered.pid})`,
+    );
+  }
+  process.once("exit", lock.release);
+
+  const heartbeatPath = resolveTickerStatePath(TICKER_HEARTBEAT_FILE);
+  const recordHeartbeat = async (
+    outcome: Awaited<ReturnType<typeof pollWatchedTickerOnce>>,
+  ): Promise<void> => {
+    try {
+      await writeTickerStateFile(
+        heartbeatPath,
+        JSON.stringify({
+          pid: process.pid,
+          at: new Date().toISOString(),
+          status: outcome.status,
+          watermark: outcome.watermark,
+          ...("rows" in outcome ? { rows: outcome.rows } : {}),
+        }),
+      );
+    } catch (error) {
+      // Observability, not correctness: a heartbeat failure never fails a poll.
+      console.error(
+        `[f402-ticker-telegram] warn: heartbeat write failed: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   };
 
   if (sessionProbe !== null) {
@@ -800,6 +891,7 @@ async function main(): Promise<number> {
           }
         }
       }
+      await recordHeartbeat(outcome);
       if (values.once || dryRun || stopping) break;
       await Bun.sleep(intervalMs);
     } while (!stopping);
@@ -807,6 +899,7 @@ async function main(): Promise<number> {
     flushErrorLog();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    lock.release();
     await sessionProbe?.close();
   }
   return exitCode;
