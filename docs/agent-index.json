@@ -4,7 +4,7 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 26,
-    "script": 419,
+    "script": 421,
     "skill": 11
   },
   "entries": [
@@ -12220,6 +12220,44 @@
       "summary": "bun run scripts/capture/probes_prune.ts"
     },
     {
+      "id": "script:profiles:check",
+      "keywords": [
+        "--check",
+        "bun",
+        "check",
+        "gen",
+        "gen_profiles",
+        "profiles",
+        "profiles:check",
+        "run",
+        "script",
+        "scripts",
+        "ts"
+      ],
+      "kind": "script",
+      "name": "profiles:check",
+      "path": "package.json",
+      "summary": "bun run scripts/gen_profiles.ts --check"
+    },
+    {
+      "id": "script:profiles:gen",
+      "keywords": [
+        "bun",
+        "gen",
+        "gen_profiles",
+        "profiles",
+        "profiles:gen",
+        "run",
+        "script",
+        "scripts",
+        "ts"
+      ],
+      "kind": "script",
+      "name": "profiles:gen",
+      "path": "package.json",
+      "summary": "bun run scripts/gen_profiles.ts"
+    },
+    {
       "id": "script:profiles:harvest",
       "keywords": [
         "bun",
@@ -15281,5 +15319,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 671
+  "totalEntries": 673
 }

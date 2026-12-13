@@ -1,0 +1,16 @@
+# design/profiles.pm.toml
+# PM domain profile table (Polymarket bridge).
+#
+# Allowed channels: GATEWAY, BLOCKED. No profiles yet: the domain exists so the
+# CSR slice is real (and so a PM rule has a home that cannot be written into the
+# F402 or GSLive file by habit). A zero-length slice is valid.
+#
+# Compiled at build time into src/lib/profiles.generated.ts.
+# After editing: bun run profiles:gen
+
+[meta]
+schema_version = 2
+max_profiles_per_domain = 32
+
+[pm]
+active_window_days = 14

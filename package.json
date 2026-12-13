@@ -169,6 +169,8 @@
     "verify:lint-surface": "bun run scripts/verify_lint_surface.ts",
     "lint:canary:type-aware": "bun run scripts/lint_native.ts --type-aware -c config/oxlintrc.type-aware.json --ignore-pattern 'packages/nsh-desk/**' --suppressions-location config/lint-suppressions.json --deny-warnings",
     "gen:tokens": "bun run scripts/generate_tokens.ts",
+    "profiles:gen": "bun run scripts/gen_profiles.ts",
+    "profiles:check": "bun run scripts/gen_profiles.ts --check",
     "gen:features": "bun run scripts/gen_type_tests.ts && bun run scripts/gen_feature_flags.ts && bun fmt tests/bundle_types.test-d.ts types/README.md examples/feature_flags/dashboard.html",
     "check:features": "bun run gen:features && git diff --exit-code -- tests/bundle_types.test-d.ts types/README.md examples/feature_flags/dashboard.html",
     "dashboard:features": "bun run examples/feature_flags/serve_dashboard.ts",

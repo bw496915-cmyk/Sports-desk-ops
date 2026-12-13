@@ -31,6 +31,9 @@ ignorePatterns = [
   "data/agent-index.json",
   # Generator-owned: `--check` compares exact bytes, and the formatter rewrites flag arrays.
   "data/profile-snapshot.json",
+  # Generator-owned: `profiles:check` compares exact bytes against the TOML render,
+  # and the formatter rewraps these column arrays.
+  "src/lib/profiles.generated.ts",
   # Tool-owned: `statechart` writes this report verbatim (it puts no blank line under a
   # heading), so formatting it only makes the next gate run dirty the tree again.
   "verification/gen-tokens-zero-drift-gate/report.md",
