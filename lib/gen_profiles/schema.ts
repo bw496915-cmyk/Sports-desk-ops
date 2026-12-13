@@ -15,6 +15,7 @@
  * outside the file's domain allowlist fails with ERR_PROFILE_DOMAIN_LEAK.
  */
 
+import { isRecord } from "../shared_primitives.ts";
 import {
   MARKET_CLASS_MASK_ALL,
   MARKET_CLASS_BIT_NAMES,
@@ -131,10 +132,6 @@ const INT16_MIN = -32768;
 const INT16_MAX = 32767;
 const PERMILLE_MAX = 65535;
 const MARKET_MASK_MAX = 0xff;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function requireStringArray(
   raw: unknown,
