@@ -97,6 +97,7 @@ ignorePatterns = [
   "**/node_modules/**",
   "verification/manager-boot-oracle/pinned/**",
   "workers/ppm-live-ticks/worker-configuration.d.ts",
+  "workers/nhl-odds-watcher/worker-configuration.d.ts",
   "scratch/**",
   "dist/**",
 ]
