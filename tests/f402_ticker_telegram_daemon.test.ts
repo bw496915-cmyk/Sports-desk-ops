@@ -131,7 +131,9 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
         argv: [],
       }),
     );
-    // Runs after afterEach hooks, while the fixture state dir still exists.
+    // onTestFinished runs after afterEach but before this file's afterAll, and it
+    // runs on failure too, so a failing assertion cannot leave the lock behind
+    // (the file is not concurrent, which onTestFinished does not support).
     onTestFinished(() => {
       rmSync(lockPath, { force: true });
     });
