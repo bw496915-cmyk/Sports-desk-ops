@@ -63,6 +63,7 @@ import {
   normalizeRotationNumber,
   type RotationKind,
 } from "./rotation_normalizer.ts";
+import { sportCategoryFor } from "./sport_taxonomy.ts";
 import { decodePortalFractionEntities } from "./wager_tick_producer.ts";
 import { LoopbackAddress } from "./loopback.ts";
 
@@ -1339,7 +1340,44 @@ export interface BoardMatchupEntry {
   homeRot?: number | string;
   awayTeam: string;
   homeTeam: string;
+  /** Raw sport or sub-sport spelling (`Football`, `NFL`, `Hockey`, …); scopes both board keys. */
+  sport?: string;
   subSport?: string;
+}
+
+/**
+ * Canonical board scope for a raw sport/sub-sport spelling, via the portal
+ * sport taxonomy (`sportCategoryFor`): `"NFL"` and `"Football"` both scope to
+ * `"FOOTBALL"`. `""` means unknown sport — the unscoped legacy bucket.
+ */
+export function boardSportKey(input: {
+  readonly sport?: string | undefined;
+  readonly subSport?: string | undefined;
+}): string {
+  const direct = sportCategoryFor({
+    sport: input.sport,
+    sportSubType: input.subSport,
+  });
+  if (direct !== "Other") return direct.toUpperCase();
+  const hinted = sportCategoryFor({ sportSubType: input.sport });
+  return hinted === "Other" ? "" : hinted.toUpperCase();
+}
+
+function legBoardSportInput(leg: LiveWagerLeg): {
+  readonly sport?: string;
+  readonly subSport?: string;
+} {
+  const game = leg.game.trim();
+  const subSport =
+    game !== "" &&
+    (SUB_SPORTS.has(game.toLowerCase()) ||
+      (!isMatchup(game) && game.length <= 24))
+      ? game
+      : undefined;
+  return {
+    ...(leg.sport.trim() === "" ? {} : { sport: leg.sport.trim() }),
+    ...(subSport === undefined ? {} : { subSport }),
+  };
 }
 
 function splitMatchupPair(
@@ -1404,16 +1442,31 @@ export class MatchupBoardIndex {
       return null;
     }
     const label = `${awayTeam} vs ${homeTeam}`;
-    this.byTeam.set(normalizeTeamLookupKey(awayTeam), label);
-    this.byTeam.set(normalizeTeamLookupKey(homeTeam), label);
+    // Keys are sport-scoped (`FOOTBALL|123`, `FOOTBALL|LOS ANGELES RAMS`) because
+    // rotation numbers and even team names repeat across sports; the unscoped
+    // bucket (`|123`) is the legacy fallback for sport-less entries/lookups.
+    const sportKey = boardSportKey({
+      sport: entry.sport,
+      subSport: entry.subSport,
+    });
+    const scopes = sportKey === "" ? [""] : [sportKey, ""];
+    for (const scope of scopes) {
+      this.byTeam.set(`${scope}|${normalizeTeamLookupKey(awayTeam)}`, label);
+      this.byTeam.set(`${scope}|${normalizeTeamLookupKey(homeTeam)}`, label);
+    }
     const awayCanon = this.canonicalRot(entry.awayRot);
     const homeCanon =
       this.canonicalRot(entry.homeRot) ??
       (awayCanon !== null && awayCanon % 2 === 1 && awayCanon + 1 <= 999
         ? awayCanon + 1
         : null);
-    if (awayCanon !== null) this.byRotation.set(awayCanon, label);
-    if (homeCanon !== null) this.byRotation.set(homeCanon, label);
+    const rotKeys: string[] = [];
+    for (const canon of [awayCanon, homeCanon]) {
+      if (canon === null) continue;
+      if (sportKey !== "") rotKeys.push(`${sportKey}|${canon}`);
+      rotKeys.push(`|${canon}`);
+    }
+    for (const key of rotKeys) this.byRotation.set(key, label);
     return label;
   }
 
@@ -1440,38 +1493,65 @@ export class MatchupBoardIndex {
   }
 
   learnFromGsliveRow(
-    parsed: Pick<GsliveSlashPayload, "awayTeam" | "homeTeam">,
+    parsed: Pick<GsliveSlashPayload, "awayTeam" | "homeTeam" | "sport">,
   ): string | null {
     return this.upsert({
       awayTeam: parsed.awayTeam,
       homeTeam: parsed.homeTeam,
+      sport: parsed.sport,
     });
   }
 
-  lookupByRotation(raw: unknown): string | undefined {
+  lookupByRotation(raw: unknown, sport?: string): string | undefined {
     const canon = this.canonicalRot(raw);
     if (canon === null) return undefined;
-    const direct = this.byRotation.get(canon);
-    if (direct !== undefined) return direct;
     const sibling = canon % 2 === 1 ? canon + 1 : canon - 1;
-    if (sibling < 100 || sibling > 999) return undefined;
-    return this.byRotation.get(sibling);
+    const rotations =
+      sibling >= 100 && sibling <= 999 ? [canon, sibling] : [canon];
+    const scoped = boardSportKey({ sport });
+    if (scoped !== "") {
+      // Scoped lookup is scoped-only: falling back to the unscoped bucket
+      // would resurrect cross-sport collisions (same rotation, other sport).
+      for (const rot of rotations) {
+        const hit = this.byRotation.get(`${scoped}|${rot}`);
+        if (hit !== undefined) return hit;
+      }
+      return undefined;
+    }
+    for (const rot of rotations) {
+      const hit = this.byRotation.get(`|${rot}`);
+      if (hit !== undefined) return hit;
+    }
+    // Sport-less lookup: any scoped bucket for this rotation (first learned wins).
+    for (const rot of rotations) {
+      for (const [key, label] of this.byRotation) {
+        if (key.endsWith(`|${rot}`)) return label;
+      }
+    }
+    return undefined;
   }
 
-  lookupByTeam(team: string): string | undefined {
+  lookupByTeam(team: string, sport?: string): string | undefined {
     // Lookup-side mirror of the intake bound: stored keys are <= MAX chars
     // after trimming, so a longer candidate can never hit — reject before
     // normalizing allocates a full copy of unbounded wire text.
     if (team.trim().length > MAX_BOARD_TEAM_CHARS) return undefined;
     const key = normalizeTeamLookupKey(team);
     if (key === "") return undefined;
-    return this.byTeam.get(key);
+    const scoped = boardSportKey({ sport });
+    if (scoped !== "") {
+      // Scoped-only (see lookupByRotation): no unscoped fallback cross-sport.
+      return this.byTeam.get(`${scoped}|${key}`);
+    }
+    return this.byTeam.get(`|${key}`);
   }
 
   resolveForLeg(leg: LiveWagerLeg): string | undefined {
+    const sportInput = legBoardSportInput(leg);
+    const sport = sportInput.sport ?? sportInput.subSport;
     const rotation = rotationNumber(leg);
     if (rotation !== null) {
-      const byRotation = this.lookupByRotation(rotation);
+      const byRotation = this.lookupByRotation(rotation, sport);
       if (byRotation !== undefined) return byRotation;
     }
     const pick = leg.pick.trim();
@@ -1511,6 +1591,7 @@ export class MatchupBoardIndex {
         this.upsert({
           awayTeam: pair.awayTeam,
           homeTeam: pair.homeTeam,
+          ...legBoardSportInput(leg),
           ...(rotation === null ? {} : { awayRot: rotation }),
         });
       }

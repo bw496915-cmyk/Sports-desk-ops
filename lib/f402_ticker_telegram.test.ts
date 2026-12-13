@@ -43,6 +43,7 @@ import {
   sessionRefreshBackoffMs,
   watchedRowKey,
   MatchupBoardIndex,
+  boardSportKey,
   MAX_BOARD_TEAM_CHARS,
   extractTeamFromCompactSingle,
   normalizeTeamLookupKey,
@@ -2660,6 +2661,145 @@ describe("MatchupBoardIndex", () => {
     // Normal candidates still resolve (trim + case-insensitive unchanged).
     expect(board.lookupByTeam("  boston  ")).toBe("A B vs Boston");
     expect(board.lookupByTeam("a b")).toBe("A B vs Boston");
+  });
+
+  test("boardSportKey maps NFL/Football and NHL/Hockey aliases; unknown stays unscoped", () => {
+    expect(boardSportKey({ subSport: "NFL" })).toBe("FOOTBALL");
+    expect(boardSportKey({ sport: "Football" })).toBe("FOOTBALL");
+    // Actual implementation: "NHL" passed as `sport` still scopes to HOCKEY
+    // (sportCategoryFor hints from sportSubType, and boardSportKey retries
+    // with the sport spelling as the subtype hint).
+    expect(boardSportKey({ sport: "NHL" })).toBe("HOCKEY");
+    expect(boardSportKey({ subSport: "NHL" })).toBe("HOCKEY");
+    expect(boardSportKey({ sport: "Hockey" })).toBe("HOCKEY");
+    expect(boardSportKey({})).toBe("");
+    expect(boardSportKey({ sport: "Quidditch" })).toBe("");
+  });
+
+  test("cross-sport rotation collision: Football #540 and Basketball #540 coexist", () => {
+    // Real rotations from existing fixtures: Football #540 (Chiefs ladder
+    // fixture) and Basketball #540 (default Lakers row) — same parent number.
+    const board = new MatchupBoardIndex();
+    // #540 is the home (even) rotation in both fixtures, so the away side is
+    // 539 and the home slot is derived from it.
+    board.upsert({
+      awayRot: 539,
+      awayTeam: "Bills",
+      homeTeam: "Chiefs",
+      sport: "Football",
+    });
+    board.upsert({
+      awayRot: 539,
+      awayTeam: "Celtics",
+      homeTeam: "Lakers",
+      sport: "Basketball",
+    });
+    expect(board.lookupByRotation(540, "Football")).toBe("Bills vs Chiefs");
+    expect(board.lookupByRotation(540, "Basketball")).toBe("Celtics vs Lakers");
+    // NFL alias scopes to FOOTBALL, and alt rotation 5540 canonicalizes to 540.
+    expect(board.lookupByRotation(5540, "NFL")).toBe("Bills vs Chiefs");
+    // Away (odd) rotation of the scoped basketball pair.
+    expect(board.lookupByRotation(539, "Basketball")).toBe("Celtics vs Lakers");
+    // Scoped lookup never falls back to another sport's entry.
+    expect(board.lookupByRotation(540, "Hockey")).toBeUndefined();
+  });
+
+  test("team scoping: real Panthers in two sports resolve per sport, cross-sport misses", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayTeam: "Carolina Panthers",
+      homeTeam: "New Orleans Saints",
+      sport: "Football",
+    });
+    board.upsert({
+      awayTeam: "Florida Panthers",
+      homeTeam: "Boston Bruins",
+      sport: "Hockey",
+    });
+    expect(board.lookupByTeam("Florida Panthers", "NHL")).toBe(
+      "Florida Panthers vs Boston Bruins",
+    );
+    expect(board.lookupByTeam("Carolina Panthers", "NFL")).toBe(
+      "Carolina Panthers vs New Orleans Saints",
+    );
+    // Scoped-only: the hockey Panthers are invisible to a football lookup.
+    expect(board.lookupByTeam("Florida Panthers", "Football")).toBeUndefined();
+    expect(board.lookupByTeam("Carolina Panthers", "Hockey")).toBeUndefined();
+    // Sport-less lookup falls back to the unscoped bucket, which dual-write
+    // leaves holding the last-learned entry.
+    expect(board.lookupByTeam("Florida Panthers")).toBe(
+      "Florida Panthers vs Boston Bruins",
+    );
+  });
+
+  test("learnFromRows scopes both sports at the same rotation and resolves each single", () => {
+    // Real feed rotations: Football #124 Giants/Seahawks (live open card,
+    // teaches 123/124) vs Basketball #540 Lakers/Celtics (existing fixture
+    // rotation; teaching total uses the compact A/B form proven by the
+    // existing learnFromRows test). Scoped resolution must not cross sports.
+    const board = new MatchupBoardIndex();
+    board.learnFromRows([
+      row({
+        wagerType: "L",
+        shortDesc: "L.Football #124 Giants/Seahawks U 40½ -110 - For Game",
+      }),
+      row({
+        wagerNumber: "9102",
+        wagerType: "L",
+        shortDesc: "L.Basketball #540 Lakers/Celtics O 220.5 -110 - For Game",
+      }),
+    ]);
+    expect(board.lookupByRotation(123, "Football")).toBe("Giants vs Seahawks");
+    expect(board.lookupByRotation(540, "Basketball")).toBe("Lakers vs Celtics");
+    expect(board.lookupByRotation(540, "Football")).toBeUndefined();
+
+    const footballSingle = row({
+      wagerNumber: "9103",
+      wagerType: "S",
+      shortDesc: "S.Football #123 Giants +9½ -105 - For Game",
+    });
+    const basketballSingle = row({
+      wagerNumber: "9104",
+      wagerType: "S",
+      shortDesc: "S.Basketball #541 Celtics -5.5 -110 - For Game",
+    });
+    const footballLeg = parseShortDesc(footballSingle.shortDesc).legs[0];
+    const basketballLeg = parseShortDesc(basketballSingle.shortDesc).legs[0];
+    if (footballLeg === undefined || basketballLeg === undefined) {
+      throw new Error("expected a leg for each single");
+    }
+    expect(board.resolveForLeg(footballLeg)).toBe("Giants vs Seahawks");
+    expect(board.resolveForLeg(basketballLeg)).toBe("Lakers vs Celtics");
+
+    const footballHtml = formatTickerRowHtml(footballSingle, undefined, board);
+    const basketballHtml = formatTickerRowHtml(
+      basketballSingle,
+      undefined,
+      board,
+    );
+    expect(footballHtml).toContain(
+      "Football · Giants vs Seahawks · #123 · Away · Game · Spread",
+    );
+    expect(footballHtml).not.toContain("Lakers vs Celtics");
+    expect(basketballHtml).toContain(
+      "Basketball · Lakers vs Celtics · #541 · Away · Game · Spread",
+    );
+    expect(basketballHtml).not.toContain("Giants vs Seahawks");
+  });
+
+  test("sport-less entries resolve sport-less lookups only (scoped lookups never fall back)", () => {
+    const board = new MatchupBoardIndex();
+    board.upsert({
+      awayRot: 523,
+      awayTeam: "Mavericks",
+      homeTeam: "Lakers",
+    });
+    expect(board.lookupByRotation(523)).toBe("Mavericks vs Lakers");
+    expect(board.lookupByTeam("Mavericks")).toBe("Mavericks vs Lakers");
+    // Scoped-only semantics: a sported lookup must not borrow the unscoped
+    // bucket, or cross-sport collisions return through the fallback door.
+    expect(board.lookupByRotation(523, "Basketball")).toBeUndefined();
+    expect(board.lookupByTeam("Mavericks", "Basketball")).toBeUndefined();
   });
 });
 
