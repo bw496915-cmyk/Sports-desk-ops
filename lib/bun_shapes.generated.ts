@@ -1637,10 +1637,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "meta",
     heading: "Bun.env",
     evidence: [
+      "test:lib/mtime.test.ts",
       "test:lib/wagers_capture_config.test.ts",
       "test:scripts/gslive_wagers_by_state.test.ts",
       "test:scripts/wagers_by_state_history.test.ts",
-      "test:tests/agent_guards.test.ts",
     ],
   },
   {
