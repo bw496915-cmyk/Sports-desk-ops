@@ -243,6 +243,21 @@ describe("Live bet alert formatter", () => {
     expect(formatLiveBetAlertHtml(liveBetPayload())).toBe(LIVE_BET_GOLDEN);
   });
 
+  test("test_assert_prototype_keys_fall_back_safely", () => {
+    const base = liveBetPayload();
+    const text = formatLiveBetAlertHtml({
+      ...base,
+      leg: {
+        ...base.leg,
+        sport: "__proto__",
+        leg: { ...base.leg.leg, marketKind: "__proto__" as never },
+      },
+    });
+    expect(text).toContain("🎲 __proto__");
+    expect(text).toContain("Unknown");
+    expect(text).not.toContain("[object Object]");
+  });
+
   test("test_assert_spread_line_and_unknown_sport_fallback", () => {
     const base = liveBetPayload();
     const spread = {
@@ -541,6 +556,30 @@ describe("Live bet hardening", () => {
   });
 });
 
+describe("Watchlist alert escaping", () => {
+  test("test_assert_watchlist_alert_escapes_html_fields", async () => {
+    const bot = makeBot();
+    await bot.dispatchWatchListAlert({
+      customerId: "C<b>1",
+      agentId: "AG<1",
+      masterAgentId: "M&1",
+      wagerNumber: 7,
+      riskUSD: 100,
+      toWinUSD: 110,
+      odds: "-110",
+      marketDescription: "<b>evil</b> & <script>x</script>",
+      wagerType: "S<b>",
+      acceptedAt: "2026-01-01 <now>",
+    });
+    expect(calls).toHaveLength(1);
+    const text = calls[0]!.body.text ?? "";
+    expect(text).toContain("&lt;b&gt;evil&lt;/b&gt;");
+    expect(text).not.toContain("<b>evil</b>");
+    expect(text).not.toContain("<script>");
+    expect(text).toContain("&lt;now&gt;");
+  });
+});
+
 describe("Telegram activity log", () => {
   test("test_assert_sends_and_commands_are_logged_newest_first", async () => {
     const path = `${tmpdir()}/sd-activity-${crypto.randomUUID()}.jsonl`;
@@ -565,6 +604,23 @@ describe("Telegram activity log", () => {
     expect(entries[0]!.summary).not.toContain("<");
     expect(await bot.getActivity(1)).toHaveLength(1);
     await rm(path, { force: true });
+  });
+
+  test("test_assert_activity_log_failure_uses_ops_format", async () => {
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const bot = new SportsDeskTelegramService({
+        botToken: "test-token",
+        chatId: AUTHORIZED,
+        apiBaseUrl: `http://127.0.0.1:${stub.port}`,
+        activityLogPath: "/nonexistent-dir-xyz-123/activity.jsonl",
+      });
+      await bot.sendMessage("", "hello");
+      const logged = errSpy.mock.calls.flat().map(String).join(" ");
+      expect(logged).toContain("[ERROR] [telegram] activity log write failed");
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
   test("test_assert_simulated_send_is_logged_with_reason", async () => {

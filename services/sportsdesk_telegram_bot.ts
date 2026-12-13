@@ -195,29 +195,29 @@ export function formatLiveBetAlertHtml(p: LiveBetAlertPayload): string {
   const implied = impliedFromAmerican(leg.priceAmerican);
   const usd = (v: number) =>
     `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
-  const sportEmoji: Record<string, string> = {
-    Hockey: "🏒",
-    Football: "🏈",
-    Basketball: "🏀",
-    Baseball: "⚾",
-    Soccer: "⚽",
-    Tennis: "🎾",
-    Golf: "⛳",
-    MMA: "🥊",
-    Boxing: "🥊",
-    Rugby: "🏉",
-    Cricket: "🏏",
-  };
-  const marketLabel: Record<string, string> = {
-    moneyline: "Moneyline",
-    spread: "Spread",
-    total: "Total",
-    team_total: "Team Total",
-    prop: "Prop",
-    teaser: "Teaser",
-  };
-  const emoji = sportEmoji[leg.sport] ?? "🎲";
-  const market = marketLabel[leg.leg.marketKind] ?? "Unknown";
+  const sportEmoji = new Map<string, string>([
+    ["Hockey", "🏒"],
+    ["Football", "🏈"],
+    ["Basketball", "🏀"],
+    ["Baseball", "⚾"],
+    ["Soccer", "⚽"],
+    ["Tennis", "🎾"],
+    ["Golf", "⛳"],
+    ["MMA", "🥊"],
+    ["Boxing", "🥊"],
+    ["Rugby", "🏉"],
+    ["Cricket", "🏏"],
+  ]);
+  const marketLabel = new Map<string, string>([
+    ["moneyline", "Moneyline"],
+    ["spread", "Spread"],
+    ["total", "Total"],
+    ["team_total", "Team Total"],
+    ["prop", "Prop"],
+    ["teaser", "Teaser"],
+  ]);
+  const emoji = sportEmoji.get(leg.sport) ?? "🎲";
+  const market = marketLabel.get(leg.leg.marketKind) ?? "Unknown";
   const linePart =
     leg.leg.lineHundredths === null
       ? ""
@@ -1377,7 +1377,13 @@ export class SportsDeskTelegramService {
         );
       }
     } catch (err) {
-      console.error("[Telegram] activity log write failed:", err);
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "telegram",
+          `activity log write failed: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
     }
   }
 
@@ -1524,7 +1530,13 @@ export class SportsDeskTelegramService {
     const abort = new AbortController();
     this.pollingAbort = abort;
     let offset = 0;
-    console.log("[Telegram] Polling for updates (Ctrl+C to stop)");
+    console.log(
+      formatOpsLogLine(
+        "INFO",
+        "telegram",
+        "polling for updates (Ctrl+C to stop)",
+      ),
+    );
     while (!abort.signal.aborted) {
       const res = await this.api<TelegramUpdate[]>(
         "getUpdates",
@@ -1534,7 +1546,13 @@ export class SportsDeskTelegramService {
       );
       if (abort.signal.aborted) break;
       if (!res.ok) {
-        console.error(`[Telegram] getUpdates failed: ${res.description}`);
+        console.error(
+          formatOpsLogLine(
+            "ERROR",
+            "telegram",
+            `getUpdates failed: ${res.description ?? "unknown error"}`,
+          ),
+        );
         if (res.error_code === 409) break;
         await Bun.sleep(5_000);
         continue;
@@ -1542,7 +1560,13 @@ export class SportsDeskTelegramService {
       for (const update of res.result ?? []) {
         offset = update.update_id + 1;
         await this.handleUpdate(update).catch((err) =>
-          console.error("[Telegram] update handler failed:", err),
+          console.error(
+            formatOpsLogLine(
+              "ERROR",
+              "telegram",
+              `update handler failed: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          ),
         );
       }
     }
@@ -1880,21 +1904,22 @@ export class SportsDeskTelegramService {
       watchAcct?.recommendedAction ||
       "Review account wagering limits and confirmation delay";
 
+    const esc = Bun.escapeHTML;
     const alertHtml = `
 🚨 <b>SPORTSDESK WATCH LIST WAGER ALERT</b> 🚨
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-👤 <b>Bettor Account:</b> <code>${wager.customerId}</code>
-👔 <b>Owning Sub-Agent:</b> <code>${wager.agentId}</code> (Master: <code>${wager.masterAgentId}</code>)
-🏷 <b>Archetype:</b> ⚠️ <b>${archetype}</b>
+👤 <b>Bettor Account:</b> <code>${esc(wager.customerId)}</code>
+👔 <b>Owning Sub-Agent:</b> <code>${esc(wager.agentId)}</code> (Master: <code>${esc(wager.masterAgentId)}</code>)
+🏷 <b>Archetype:</b> ⚠️ <b>${esc(archetype)}</b>
 
 💰 <b>Risk Amount:</b> <code>${riskFormatted}</code>
-🎯 <b>To Win:</b> <code>${winFormatted}</code> (${wager.odds})
-🏀 <b>Market / Leg:</b> <b>${wager.marketDescription}</b>
-📋 <b>Wager Type:</b> <code>${wager.wagerType}</code> (Ticket #${wager.wagerNumber})
-🕒 <b>Accepted At:</b> <code>${wager.acceptedAt}</code>
+🎯 <b>To Win:</b> <code>${winFormatted}</code> (${esc(wager.odds)})
+🏀 <b>Market / Leg:</b> <b>${esc(wager.marketDescription)}</b>
+📋 <b>Wager Type:</b> <code>${esc(wager.wagerType)}</code> (Ticket #${esc(String(wager.wagerNumber))})
+🕒 <b>Accepted At:</b> <code>${esc(wager.acceptedAt)}</code>
 
 🛡 <b>Recommended Operational Action:</b>
-${action}
+${esc(action)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 `;
 
