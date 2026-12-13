@@ -10,6 +10,7 @@
 // @bun-behavior: bun-test-isolate
 
 import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -187,4 +188,169 @@ describe("bun test --isolate", () => {
     expect(output).toContain("--isolate");
     expect(output).toContain("does not take a value");
   });
+
+  test("test.concurrent honors --max-concurrency and finishes before test.serial", async () => {
+    const concDir = await mkdtemp(join(tmpdir(), "bun-concurrent-"));
+    try {
+      await writeFile(
+        join(concDir, "conc.test.ts"),
+        [
+          'import { test, expect } from "bun:test";',
+          'import { writeFileSync } from "node:fs";',
+          "let active = 0;",
+          "let peak = 0;",
+          "for (let i = 1; i <= 4; i++) {",
+          "  test.concurrent(`c${i}`, async () => {",
+          "    active += 1;",
+          "    if (active > peak) peak = active;",
+          "    await Bun.sleep(60);",
+          "    active -= 1;",
+          "  });",
+          "}",
+          'test.serial("after", () => {',
+          '  writeFileSync("conc.json", JSON.stringify({ peak, serialSawActive: active }));',
+          "  expect(peak).toBe(2);",
+          "  expect(active).toBe(0);",
+          "});",
+          "",
+        ].join("\n"),
+      );
+
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.BUN_TEST_WORKER_ID;
+      delete env.JEST_WORKER_ID;
+
+      const proc = Bun.spawnSync({
+        cmd: [process.execPath, "test", "--max-concurrency=2", "conc.test.ts"],
+        cwd: concDir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+      expect(
+        proc.exitCode,
+        proc.stdout.toString() + proc.stderr.toString(),
+      ).toBe(0);
+      expect(
+        JSON.parse(await readFile(join(concDir, "conc.json"), "utf8")),
+      ).toEqual({
+        peak: 2,
+        serialSawActive: 0,
+      });
+    } finally {
+      await rm(concDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("parallel worker process.exit continues remaining files, while --parallel=1 exits directly", async () => {
+    const crashDir = await mkdtemp(join(tmpdir(), "bun-worker-crash-"));
+    try {
+      await writeFile(
+        join(crashDir, "01-crash.test.ts"),
+        'import { test } from "bun:test";\ntest("crash", () => { process.exit(42); });\n',
+      );
+      await writeFile(
+        join(crashDir, "02-survivor.test.ts"),
+        [
+          'import { test } from "bun:test";',
+          'import { writeFileSync } from "node:fs";',
+          'test("survivor", () => {',
+          "  const out = process.env.SURV;",
+          '  if (!out) throw new Error("missing SURV");',
+          '  writeFileSync(out, "ran");',
+          "});",
+          "",
+        ].join("\n"),
+      );
+
+      const baseEnv: Record<string, string | undefined> = { ...process.env };
+      delete baseEnv.BUN_TEST_WORKER_ID;
+      delete baseEnv.JEST_WORKER_ID;
+
+      // Multi-worker parallel mode fails overall but still dispatches 02-survivor.test.ts.
+      const p2 = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "test",
+          "--parallel=2",
+          "--parallel-delay=0",
+          "01-crash.test.ts",
+          "02-survivor.test.ts",
+        ],
+        cwd: crashDir,
+        env: { ...baseEnv, SURV: "surv-p2.txt" },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+      expect(p2.exitCode).toBe(1);
+      expect(existsSync(join(crashDir, "surv-p2.txt"))).toBe(true);
+
+      // Single-worker --parallel=1 runs in the main process, so process.exit(42) aborts the run.
+      const p1 = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "test",
+          "--parallel=1",
+          "01-crash.test.ts",
+          "02-survivor.test.ts",
+        ],
+        cwd: crashDir,
+        env: { ...baseEnv, SURV: "surv-p1.txt" },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+      expect(p1.exitCode).toBe(42);
+      expect(existsSync(join(crashDir, "surv-p1.txt"))).toBe(false);
+    } finally {
+      await rm(crashDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("--parallel --bail stops before dispatching queued files", async () => {
+    const bailDir = await mkdtemp(join(tmpdir(), "bun-parallel-bail-"));
+    try {
+      await writeFile(
+        join(bailDir, "b1.test.ts"),
+        'import { test, expect } from "bun:test";\ntest("fail", () => { expect(1).toBe(2); });\n',
+      );
+      await writeFile(
+        join(bailDir, "b2.test.ts"),
+        'import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("b2", () => { writeFileSync("b2-ran.txt", "1"); });\n',
+      );
+      await writeFile(
+        join(bailDir, "b3.test.ts"),
+        'import { test } from "bun:test";\nimport { writeFileSync } from "node:fs";\ntest("b3", () => { writeFileSync("b3-ran.txt", "1"); });\n',
+      );
+
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.BUN_TEST_WORKER_ID;
+      delete env.JEST_WORKER_ID;
+
+      const proc = Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          "test",
+          "--parallel=2",
+          "--parallel-delay=5000",
+          "--bail=1",
+          "b1.test.ts",
+          "b2.test.ts",
+          "b3.test.ts",
+        ],
+        cwd: bailDir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+      expect(proc.exitCode).toBe(1);
+      expect(existsSync(join(bailDir, "b2-ran.txt"))).toBe(false);
+      expect(existsSync(join(bailDir, "b3-ran.txt"))).toBe(false);
+    } finally {
+      await rm(bailDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

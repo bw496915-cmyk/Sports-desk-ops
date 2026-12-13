@@ -239,4 +239,136 @@ describe("BUN_TEST_WORKER_ID", () => {
       "f4.test.ts",
     ]);
   });
+
+  test("--parallel merges worker results into one JUnit XML report", () => {
+    const junitDir = mkdtempSync(join(tmpdir(), "bun-parallel-junit-"));
+    onTestFinished(() => {
+      rmSync(junitDir, { recursive: true, force: true });
+    });
+
+    writeFileSync(
+      join(junitDir, "j1.test.ts"),
+      'import { test, expect } from "bun:test";\ntest("alpha", async () => { await Bun.sleep(30); expect(true).toBe(true); });\n',
+    );
+    writeFileSync(
+      join(junitDir, "j2.test.ts"),
+      'import { test, expect } from "bun:test";\ntest("beta", async () => { await Bun.sleep(30); expect(true).toBe(true); });\n',
+    );
+
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.BUN_TEST_WORKER_ID;
+    delete env.JEST_WORKER_ID;
+
+    const proc = Bun.spawnSync(
+      [
+        process.execPath,
+        "test",
+        "--parallel=2",
+        "--parallel-delay=0",
+        "--reporter=junit",
+        "--reporter-outfile=junit.xml",
+        "j1.test.ts",
+        "j2.test.ts",
+      ],
+      {
+        cwd: junitDir,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(proc.exitCode, proc.stdout.toString() + proc.stderr.toString()).toBe(
+      0,
+    );
+
+    const xml = readFileSync(join(junitDir, "junit.xml"), "utf8");
+    expect(xml).toContain("alpha");
+    expect(xml).toContain("beta");
+    expect(xml).toContain("j1.test.ts");
+    expect(xml).toContain("j2.test.ts");
+  });
+
+  test("duration-balanced --shard splits a skewed --timings suite by recorded duration", () => {
+    const shardDir = mkdtempSync(join(tmpdir(), "bun-shard-balance-"));
+    onTestFinished(() => {
+      rmSync(shardDir, { recursive: true, force: true });
+    });
+
+    const files = [
+      "d1-slow.test.ts",
+      "d2-fast.test.ts",
+      "d3-fast.test.ts",
+      "d4-fast.test.ts",
+    ];
+    for (const file of files) {
+      writeFileSync(
+        join(shardDir, file),
+        `import { test } from "bun:test";\ntest(${JSON.stringify(file)}, () => {});\n`,
+      );
+    }
+    writeFileSync(
+      join(shardDir, "skewed.json"),
+      JSON.stringify({
+        version: 1,
+        files: {
+          "d1-slow.test.ts": 10_000,
+          "d2-fast.test.ts": 10,
+          "d3-fast.test.ts": 10,
+          "d4-fast.test.ts": 10,
+        },
+      }),
+    );
+
+    const env: Record<string, string | undefined> = { ...process.env };
+    delete env.BUN_TEST_WORKER_ID;
+    delete env.JEST_WORKER_ID;
+
+    for (const [shard, outFile] of [
+      ["1/2", "out1.json"],
+      ["2/2", "out2.json"],
+    ] as const) {
+      const proc = Bun.spawnSync(
+        [
+          process.execPath,
+          "test",
+          `--shard=${shard}`,
+          `--timings=${outFile}`,
+          "--timings=skewed.json",
+          "--update-timings",
+          ...files,
+        ],
+        {
+          cwd: shardDir,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expect(
+        proc.exitCode,
+        proc.stdout.toString() + proc.stderr.toString(),
+      ).toBe(0);
+    }
+
+    const out1 = JSON.parse(
+      readFileSync(join(shardDir, "out1.json"), "utf8"),
+    ) as {
+      version: number;
+      files: Record<string, number>;
+    };
+    const out2 = JSON.parse(
+      readFileSync(join(shardDir, "out2.json"), "utf8"),
+    ) as {
+      version: number;
+      files: Record<string, number>;
+    };
+    expect(out1.version).toBe(1);
+    expect(out2.version).toBe(1);
+    expect(Object.keys(out1.files)).toEqual(["d1-slow.test.ts"]);
+    expect(Object.keys(out2.files).sort()).toEqual([
+      "d2-fast.test.ts",
+      "d3-fast.test.ts",
+      "d4-fast.test.ts",
+    ]);
+  });
 });
