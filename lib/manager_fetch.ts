@@ -92,18 +92,18 @@ export async function fetchManagerJson(
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   return await fetch(url, {
     ...init,
-    headers: {
-      accept: "application/json",
-      cookie,
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     redirect: "manual",
   });
 }
 
 /** POST JSON with the standard Manager Tools headers. Caller zod-parses. */
+export async function postManagerJson(
+  url: string,
+  cookie: string,
+  body: unknown,
+  init?: BunRequestInit,
+): Promise<BunResponse> {
   const headers = new Headers({
     accept: "application/json",
     "content-type": "application/json",
@@ -113,24 +113,10 @@ export async function fetchManagerJson(
     "user-agent": MANAGER_USER_AGENT,
   });
   new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
-export async function postManagerJson(
-  url: string,
-  cookie: string,
-  body: unknown,
-  init?: BunRequestInit,
-): Promise<BunResponse> {
   return await fetch(url, {
     ...init,
     method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      cookie,
-      origin: "https://plive.sportswidgets.pro",
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     body: JSON.stringify(body),
     redirect: "manual",
   });
