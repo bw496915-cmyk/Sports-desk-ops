@@ -167,6 +167,13 @@ export function resolvePpmFeedUrl(
   return PPM_PRODUCTION_FEED_URL;
 }
 
+/**
+ * The line-set segment is the portal's `LINE_SET` constant, matched RAW.
+ *
+ * `U0VWU1NWUkJSMFU9` decodes once to `SEVSSVRBR0U=` and twice to `HERITAGE`, but
+ * the wire topic carries the decoded-of-nothing string: a matcher that decodes
+ * first misses every subscription. Decoding is for display only.
+ */
 export const PPM_HERITAGE_TOPIC = "prematch.main.U0VWU1NWUkJSMFU9.eventData";
 
 /** Prefix for the per-event coefficient topic: `<prefix>.<eventId>`. */
