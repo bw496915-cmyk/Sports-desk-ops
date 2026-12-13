@@ -1654,9 +1654,112 @@ export function tickerWidgetRows(
   return rows;
 }
 
+/** Separator line in the Telegram (chat) card, matching `lib/telegram.ts`. */
+export const TELEGRAM_CARD_SEPARATOR = "━".repeat(28);
+
+const TELEGRAM_CARD_GROUPING_LABELS = [
+  "Sport",
+  "Sub sport",
+  "Event",
+  "Rotation",
+  "Kind",
+  "Board",
+  "Side",
+  "Period",
+  "Market",
+] as const;
+
+const TELEGRAM_CARD_GROUPING_SET: ReadonlySet<string> = new Set(
+  TELEGRAM_CARD_GROUPING_LABELS,
+);
+
+const TELEGRAM_CARD_FIELD = /^<b>([^<]+)<\/b> (.*)$/u;
+const TELEGRAM_CARD_TYPE_FIELD = /^<b>Type<\/b> /u;
+const TELEGRAM_CARD_LEG_MARKER = /^<b>Leg \d+<\/b>$/u;
+
+function telegramLegBlock(
+  marker: string | null,
+  lines: readonly string[],
+): string[] {
+  const grouping = new Map<string, string[]>();
+  const rest: string[] = [];
+  for (const line of lines) {
+    const field = TELEGRAM_CARD_FIELD.exec(line);
+    const label = field?.[1];
+    if (
+      field !== null &&
+      label !== undefined &&
+      TELEGRAM_CARD_GROUPING_SET.has(label)
+    ) {
+      const values = grouping.get(label);
+      if (values === undefined) grouping.set(label, [field[2] ?? ""]);
+      else values.push(field[2] ?? "");
+    } else {
+      rest.push(line);
+    }
+  }
+  const coordinates: string[] = [];
+  for (const label of TELEGRAM_CARD_GROUPING_LABELS) {
+    for (const value of grouping.get(label) ?? []) {
+      coordinates.push(label === "Rotation" ? `#${value}` : value);
+    }
+  }
+  if (coordinates.length === 0) {
+    return marker === null ? rest : [marker, ...rest];
+  }
+  return [
+    TELEGRAM_CARD_SEPARATOR,
+    coordinates.join(" · "),
+    ...(marker === null ? [] : [marker]),
+    ...rest,
+  ];
+}
+
+/**
+ * Folds each leg's grouping fields into one coordinate line under a separator.
+ * The card-level Type line stays above the first separator; a leg with no
+ * grouping fields gets no separator. Interior blanks are dropped: the
+ * separator is the break between legs.
+ */
+function telegramBodyWithTaxonomySeparators(body: readonly string[]): string[] {
+  const segments: { marker: string | null; lines: string[] }[] = [
+    { marker: null, lines: [] },
+  ];
+  for (const line of body) {
+    if (line === "") continue;
+    if (TELEGRAM_CARD_LEG_MARKER.test(line)) {
+      segments.push({ marker: line, lines: [] });
+    } else {
+      const segment = segments[segments.length - 1];
+      if (segment !== undefined) segment.lines.push(line);
+    }
+  }
+  const hasLegMarker = segments.some((segment) => segment.marker !== null);
+  const out: string[] = [];
+  for (const segment of segments) {
+    if (segment.marker !== null) {
+      out.push(...telegramLegBlock(segment.marker, segment.lines));
+      continue;
+    }
+    const typeLines = segment.lines.filter((line) =>
+      TELEGRAM_CARD_TYPE_FIELD.test(line),
+    );
+    const rest = segment.lines.filter(
+      (line) => !TELEGRAM_CARD_TYPE_FIELD.test(line),
+    );
+    out.push(...typeLines);
+    if (hasLegMarker) {
+      out.push(...rest);
+    } else {
+      out.push(...telegramLegBlock(null, rest));
+    }
+  }
+  return out;
+}
+
 /**
  * Operator-facing Telegram layout over {@link ticketCardLines}: account header first, legs as
- * blocks, then stake and a one-line meta footer, confirmation last. The combo-ladder hashes,
+ * blocks under taxonomy separators, then stake and a one-line meta footer, confirmation last. The combo-ladder hashes,
  * customer, and volume lines stay in the shared lines (loom widget) but not in the chat card —
  * an operator deciding Rebet/Pass needs who/what/how much, not identity digests.
  */
@@ -1742,8 +1845,8 @@ function telegramCardLines(
   const lines: string[] = [];
   if (headerParts.length > 0)
     lines.push(`<b>${headerParts.join(" · ")}</b>`, "");
-  lines.push(...body);
-  if (riskLine !== null) lines.push("", riskLine);
+  lines.push(...telegramBodyWithTaxonomySeparators(body));
+  if (riskLine !== null) lines.push(TELEGRAM_CARD_SEPARATOR, riskLine);
   if (footer.length > 0) lines.push(footer.join(" · "));
   if (confirmationLine !== null) lines.push("", confirmationLine);
   return lines;
