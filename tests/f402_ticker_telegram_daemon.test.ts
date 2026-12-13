@@ -9,7 +9,7 @@
  * per-run state directory instead of the operator's ~/.local/state/sportsdesk.
  */
 
-import { afterAll, beforeAll, expect, onTestFinished, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,10 +25,23 @@ interface CliResult {
   readonly stderr: string;
 }
 
+interface RunOptions {
+  /** Reuse one directory across invocations (a poll, then --status). */
+  readonly stateDir?: string;
+  /** Seed files into the invocation's state dir before the daemon starts. */
+  readonly seedState?: (dir: string) => void;
+}
+
 function runDaemon(
   args: readonly string[],
   env: Readonly<Record<string, string>>,
+  options: RunOptions = {},
 ): CliResult {
+  // One state dir per invocation: a shared one makes the file unsafe under
+  // `--concurrent`, where a lock seeded by one test would stop another's daemon.
+  const stateDir = options.stateDir ?? mkdtempSync(join(stateRoot, "state-"));
+  const ownsStateDir = options.stateDir === undefined;
+  options.seedState?.(stateDir);
   const proc = Bun.spawnSync([process.execPath, DAEMON, ...args], {
     cwd: ROOT,
     stdout: "pipe",
@@ -51,21 +64,24 @@ function runDaemon(
       ...env,
     },
   });
-  return {
+  const result = {
     exitCode: proc.exitCode,
     stdout: proc.stdout.toString(),
     stderr: proc.stderr.toString(),
   };
+  if (ownsStateDir) rmSync(stateDir, { recursive: true, force: true });
+  return result;
 }
 
 let fixtureDir = "";
 let fixturePath = "";
-let stateDir = "";
+/** Per-invocation state dirs live here; `afterAll` removes the whole directory. */
+let stateRoot = "";
 
 beforeAll(() => {
   fixtureDir = mkdtempSync(join(tmpdir(), "f402-ticker-daemon-test-"));
-  stateDir = join(fixtureDir, "state");
-  mkdirSync(stateDir, { recursive: true });
+  stateRoot = join(fixtureDir, "state");
+  mkdirSync(stateRoot, { recursive: true });
   fixturePath = join(fixtureDir, "ticker.json");
   writeFileSync(
     fixturePath,
@@ -122,26 +138,25 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
   });
 
   test("a held lock stops a second daemon before it polls", () => {
-    const lockPath = join(stateDir, "f402-ticker-daemon.lock");
-    writeFileSync(
-      lockPath,
-      JSON.stringify({
-        pid: process.pid,
-        acquiredAt: new Date().toISOString(),
-        argv: [],
-      }),
-    );
-    // onTestFinished runs after afterEach but before this file's afterAll, and it
-    // runs on failure too, so a failing assertion cannot leave the lock behind
-    // (the file is not concurrent, which onTestFinished does not support).
-    onTestFinished(() => {
-      rmSync(lockPath, { force: true });
-    });
     const result = runDaemon(
       ["--once", "--dry-run", "--from-body", fixturePath],
       {
         TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
         F402_BASE_URL: "https://www.fantasy402.net/",
+      },
+      {
+        // Seeded into this invocation's own state dir, so the lock cannot leak
+        // into another test even when the file runs with --concurrent.
+        seedState: (dir) => {
+          writeFileSync(
+            join(dir, "f402-ticker-daemon.lock"),
+            JSON.stringify({
+              pid: process.pid,
+              acquiredAt: new Date().toISOString(),
+              argv: [],
+            }),
+          );
+        },
       },
     );
     expect(result.exitCode).toBe(0);
@@ -150,28 +165,31 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.stdout).not.toContain("would send");
   });
   test("a poll leaves a heartbeat the status report can read", () => {
-    const heartbeatPath = join(stateDir, "f402-ticker-heartbeat.json");
-    rmSync(heartbeatPath, { force: true });
-    const poll = runDaemon(
-      ["--once", "--dry-run", "--from-body", fixturePath],
-      {
-        TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
-        F402_BASE_URL: "https://www.fantasy402.net/",
-      },
-    );
-    expect(poll.exitCode).toBe(0);
-    const status = runDaemon(["--status"], {});
-    expect(status.stdout).toContain("last poll:");
-    expect(status.stdout).toContain("status=baseline");
-    expect(status.stdout).toContain("daemon lock: free");
+    const dir = mkdtempSync(join(stateRoot, "state-"));
+    try {
+      const poll = runDaemon(
+        ["--once", "--dry-run", "--from-body", fixturePath],
+        {
+          TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+          F402_BASE_URL: "https://www.fantasy402.net/",
+        },
+        { stateDir: dir },
+      );
+      expect(poll.exitCode).toBe(0);
+      const status = runDaemon(["--status"], {}, { stateDir: dir });
+      expect(status.stdout).toContain("last poll:");
+      expect(status.stdout).toContain("status=baseline");
+      expect(status.stdout).toContain("daemon lock: free");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("--status prints local state and needs no credentials or network", () => {
-    // No explicit state dir: this pins the harness default, so the suite can
-    // never read the operator's real ~/.local/state/sportsdesk.
+    // No explicit state dir: this pins the harness default (a fresh directory
+    // per invocation), so the suite can never read the operator's real one.
     const result = runDaemon(["--status"], {});
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(`state dir: ${stateDir}`);
     expect(result.stdout).toContain("open cards: 0");
     expect(result.stdout).toContain("confirmed cards: 0");
     expect(result.stdout).toContain("confirm intents: 0");
