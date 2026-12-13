@@ -117,6 +117,76 @@ describe("domain bans", () => {
   });
 });
 
+describe("parser and field validation", () => {
+  test("schema_version must be 2", () => {
+    const text = sourceText("f402").replace(
+      "schema_version = 2",
+      "schema_version = 1",
+    );
+    expect(buildError(() => compileWith({ f402: text }))).toBe(
+      "ERR_PROFILE_SCHEMA_VERSION",
+    );
+  });
+
+  test("malformed TOML and a missing meta table are rejected", () => {
+    expect(buildError(() => compileWith({ f402: "nope = [toml" }))).toBe(
+      "ERR_PROFILE_TOML",
+    );
+    const noMeta = sourceText("f402").replace("[meta]", "[not-meta]");
+    expect(buildError(() => compileWith({ f402: noMeta }))).toBe(
+      "ERR_PROFILE_FIELD",
+    );
+  });
+
+  test("an unknown action flag or channel is ERR_PROFILE_UNKNOWN_SYMBOL", () => {
+    const badFlag = sourceText("f402").replace("SORT_BOTTOM", "SORT_SIDEWAYS");
+    expect(buildError(() => compileWith({ f402: badFlag }))).toBe(
+      "ERR_PROFILE_UNKNOWN_SYMBOL",
+    );
+    const badChannel = sourceText("f402").replace(
+      'channel_allow = ["Internet"]',
+      'channel_allow = ["Modem"]',
+    );
+    expect(buildError(() => compileWith({ f402: badChannel }))).toBe(
+      "ERR_PROFILE_UNKNOWN_SYMBOL",
+    );
+  });
+
+  test("numeric fields are integers inside their ranges", () => {
+    const notInteger = sourceText("f402").replace(
+      "min_tickets = 1",
+      "min_tickets = 1.5",
+    );
+    expect(buildError(() => compileWith({ f402: notInteger }))).toBe(
+      "ERR_PROFILE_FIELD",
+    );
+    const outOfRange = sourceText("f402").replace(
+      "min_clv_bps = -32768",
+      "min_clv_bps = -40000",
+    );
+    expect(buildError(() => compileWith({ f402: outOfRange }))).toBe(
+      "ERR_PROFILE_RANGE",
+    );
+  });
+
+  test("duplicate codes and priorities are rejected per domain", () => {
+    const duplicateCode = sourceText("gslive").replace(
+      'code = "GSLIVE_MICRO_MARKET_SNIPER"',
+      'code = "GSLIVE_INPLAY_SHARP"',
+    );
+    expect(buildError(() => compileWith({ gslive: duplicateCode }))).toBe(
+      "ERR_PROFILE_DUPLICATE",
+    );
+    const duplicatePriority = sourceText("gslive").replace(
+      "priority = 15",
+      "priority = 5",
+    );
+    expect(buildError(() => compileWith({ gslive: duplicatePriority }))).toBe(
+      "ERR_PROFILE_DUPLICATE",
+    );
+  });
+});
+
 describe("profile rows", () => {
   test("an undefined market bit is ERR_PROFILE_MARKET_MASK", () => {
     const text = sourceText("gslive").replace(

@@ -16,7 +16,7 @@ import {
   MKT_NO_SHARP_ORACLE,
   MKT_PLAYER_PROP,
 } from "../src/lib/market_class_bits.ts";
-import { selectProfile } from "../src/lib/profile_sorter.ts";
+import { channelMaskOf, selectProfile } from "../src/lib/profile_sorter.ts";
 
 const GSLIVE = 2 as const;
 const F402 = 1 as const;
@@ -86,6 +86,33 @@ describe("gslive market policies", () => {
     // strict requirements, not preferences.
     expect(selection.matches).toBe(1);
     expect(selection.primaryId).toBe(1);
+  });
+});
+
+describe("channel masks and caps", () => {
+  test("channel bits follow the generated channel order", () => {
+    expect(channelMaskOf(["Internet"])).toBe(1);
+    expect(channelMaskOf(["ALERT"])).toBe(2);
+    expect(channelMaskOf(["GSBUILDER"])).toBe(32);
+    expect(channelMaskOf(["GSBUILDER", "GSLIVE"])).toBe(96);
+  });
+
+  test("an unknown channel contributes no bits", () => {
+    expect(channelMaskOf(["Carrier Pigeon"])).toBe(0);
+  });
+
+  test("the tightest delay and smallest positive cap win across matches", () => {
+    const selection = selectProfile({
+      domain: GSLIVE,
+      channels: ["GSLIVE"],
+      marketMask: MKT_LIVE_IN_PLAY | MKT_BETBUILDER_SGP,
+      tickets: 3,
+      clvBps: 200,
+    });
+    expect(selection.matches).toBe(2);
+    expect(selection.primaryCode).toBe("GSLIVE_INPLAY_SHARP");
+    expect(selection.delayTier).toBe(1);
+    expect(selection.maxToWinCents).toBe(20000);
   });
 });
 
