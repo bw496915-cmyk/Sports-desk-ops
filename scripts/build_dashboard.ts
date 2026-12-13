@@ -83,6 +83,32 @@ function resolveGitCommit(): string {
   return "unknown";
 }
 
+/**
+ * Turns `Bun.build`'s logs into a message that names the real remedy.
+ *
+ * A workspace package resolves through its `"bun"` export condition under
+ * `bun run`, but a browser target has no such condition: it falls back to
+ * `"default"`, which points at the package's untracked `dist/`. Bun's own hint
+ * ("maybe you need to bun install") then sends you the wrong way, because the
+ * install is fine — the package was never built.
+ */
+export function explainDashboardBuildFailure(
+  messages: readonly string[],
+  target: BuildTarget,
+): string {
+  const details = messages.join("; ");
+  const unbuiltWorkspace = messages.some((message) =>
+    /Could not resolve: "@sportsdesk-ops\//.test(message),
+  );
+  const hint = unbuiltWorkspace
+    ? " — build the workspace packages first: bun run --filter '@sportsdesk-ops/contracts' build"
+    : "";
+  return (
+    `[build_dashboard] Bun.build failed for ${DASHBOARD_HTML_ENTRY} ` +
+    `(target=${target}): ${details}${hint}`
+  );
+}
+
 export async function buildEnhancedDashboard(
   options: DashboardBuildOptions = {},
 ): Promise<DashboardBuildManifest> {
@@ -100,6 +126,11 @@ export async function buildEnhancedDashboard(
   mkdirSync(outdir, { recursive: true });
 
   const start = performance.now();
+  // Deliberately no `conditions: ["bun"]`: it would also change resolution for
+  // every third-party package in this browser bundle, and a library's "bun"
+  // condition may reach for `node:` APIs. Workspace packages carry a "browser"
+  // condition pointing at their source instead, so this bundle does not depend on
+  // any built `dist/`.
   const result = await runBunBuild({
     entrypoints: [DASHBOARD_HTML_ENTRY],
     outdir,
@@ -112,9 +143,11 @@ export async function buildEnhancedDashboard(
   });
 
   if (!result.success) {
-    const details = result.logs.map((l) => l.message).join("; ");
     throw new Error(
-      `[build_dashboard] Bun.build failed for ${DASHBOARD_HTML_ENTRY} (target=${target}): ${details}`,
+      explainDashboardBuildFailure(
+        result.logs.map((l) => l.message),
+        target,
+      ),
     );
   }
 

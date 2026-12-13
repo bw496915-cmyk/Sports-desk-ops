@@ -33,6 +33,42 @@ secrets pointed back at it.
 | LaunchAgent installer                                                         | `scripts/install_f402_ticker_telegram_agent.sh` (`bun run telegram:ticker:install`) |
 | Plist template                                                                | `infra/launchd/com.bookdeskops.sportsdesk.f402-ticker-telegram.plist`               |
 
+## State files
+
+The daemon keeps three maps (`open-cards`, `confirmed-cards`, `confirm-intents`) under
+`~/.local/state/sportsdesk/` — `F402_TICKER_STATE_DIR` overrides the directory. They are
+per-user rather than checkout-relative on purpose: reinstalling the agent against another
+tree must not orphan the cards still waiting on a tap (2026-12-13). Writes are
+temp-then-rename, an unparseable file is renamed to `<name>.corrupt-<epoch>` instead of
+being silently emptied, and a pre-2026-12-13 install's `scratch/` files are adopted once,
+on first start, while the new path is still empty.
+
+Only one daemon may run per state directory. It holds `f402-ticker-daemon.lock` (pid +
+start time) for the life of the loop; a manual `bun run telegram:ticker --once` beside the
+LaunchAgent exits with `another daemon holds the lock` instead of double-alerting and
+racing the maps. A lock whose pid is gone — the crash case — is cleared once and logged as
+`cleared stale daemon lock`.
+
+Every poll rewrites `f402-ticker-heartbeat.json` (`at`, `status`, `watermark`, `rows`,
+`intervalMs`), so `--status` can distinguish "polling but stuck" from "nothing happened
+since the feed is quiet". A heartbeat is stale after three missed polls, and never sooner
+than 60s, so a 2s interval cannot flap between ticks.
+
+`--status --json` emits the same facts as one object (`schemaVersion`, `stateDir`, `maps`,
+`confirmed`, `lock`, `heartbeat`, `quarantinedFiles`, `health`) and exits **1** when the
+verdict is degraded — `heartbeat-stale` or `lock-held-by-dead-pid` — so a doctor or cron can
+check it without parsing prose. Human output stays exit 0 unless degraded.
+
+The confirmed ledger is an audit trail, not a working set, so it is compacted on every
+write: entries older than **14 days** are dropped, then everything past the newest
+**500** is trimmed, and a `state: pruned confirmed=…` line records what went. `--status`
+prints what the daemon currently believes — state directory, the three map sizes, and the
+confirmed range — from local files only, with no bot token, session, or network call:
+
+```sh
+bun run scripts/f402_ticker_telegram_daemon.ts --status
+```
+
 ## One-time setup
 
 ### 1. Create the bot (@BotFather)

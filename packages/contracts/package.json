@@ -36,81 +36,97 @@
     ".": {
       "types": "./src/index.ts",
       "bun": "./src/index.ts",
+      "browser": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./wager-tokens": {
       "types": "./src/wager_tokens.ts",
       "bun": "./src/wager_tokens.ts",
+      "browser": "./src/wager_tokens.ts",
       "default": "./dist/wager_tokens.js"
     },
     "./slice-metrics": {
       "types": "./src/slice_metrics.ts",
       "bun": "./src/slice_metrics.ts",
+      "browser": "./src/slice_metrics.ts",
       "default": "./dist/slice_metrics.js"
     },
     "./slice-registry": {
       "types": "./src/slice_registry.ts",
       "bun": "./src/slice_registry.ts",
+      "browser": "./src/slice_registry.ts",
       "default": "./dist/slice_registry.js"
     },
     "./slice-data-table": {
       "types": "./src/slice_data_table.ts",
       "bun": "./src/slice_data_table.ts",
+      "browser": "./src/slice_data_table.ts",
       "default": "./dist/slice_data_table.js"
     },
     "./slice-diff-view": {
       "types": "./src/slice_diff_view.ts",
       "bun": "./src/slice_diff_view.ts",
+      "browser": "./src/slice_diff_view.ts",
       "default": "./dist/slice_diff_view.js"
     },
     "./shadow-pricing": {
       "types": "./src/shadow_pricing.ts",
       "bun": "./src/shadow_pricing.ts",
+      "browser": "./src/shadow_pricing.ts",
       "default": "./dist/shadow_pricing.js"
     },
     "./features": {
       "types": "./src/features.ts",
       "bun": "./src/features.ts",
+      "browser": "./src/features.ts",
       "default": "./dist/features.js"
     },
     "./dashboard-hydration": {
       "types": "./src/dashboard_hydration.ts",
       "bun": "./src/dashboard_hydration.ts",
+      "browser": "./src/dashboard_hydration.ts",
       "default": "./dist/dashboard_hydration.js"
     },
     "./weblog-detectors": {
       "types": "./src/weblog_detectors.ts",
       "bun": "./src/weblog_detectors.ts",
+      "browser": "./src/weblog_detectors.ts",
       "default": "./dist/weblog_detectors.js"
     },
     "./bun-release-channel": {
       "types": "./src/bun_release_channel.ts",
       "bun": "./src/bun_release_channel.ts",
+      "browser": "./src/bun_release_channel.ts",
       "default": "./dist/bun_release_channel.js"
     },
     "./github-pr-state": {
       "types": "./src/github_pr_state.ts",
       "bun": "./src/github_pr_state.ts",
+      "browser": "./src/github_pr_state.ts",
       "default": "./dist/github_pr_state.js"
     },
     "./network-defaults": {
       "types": "./src/network_defaults.ts",
       "bun": "./src/network_defaults.ts",
+      "browser": "./src/network_defaults.ts",
       "default": "./dist/network_defaults.js"
     },
     "./design-tokens-platform": {
       "types": "./src/design_tokens_platform.ts",
       "bun": "./src/design_tokens_platform.ts",
+      "browser": "./src/design_tokens_platform.ts",
       "default": "./dist/design_tokens_platform.js"
     },
     "./bun-benchmarking": {
       "types": "./src/bun_benchmarking.ts",
       "bun": "./src/bun_benchmarking.ts",
+      "browser": "./src/bun_benchmarking.ts",
       "default": "./dist/bun_benchmarking.js"
     },
     "./wager-anomaly": {
       "types": "./src/wager_anomaly.ts",
       "bun": "./src/wager_anomaly.ts",
+      "browser": "./src/wager_anomaly.ts",
       "default": "./dist/wager_anomaly.js"
     }
   },

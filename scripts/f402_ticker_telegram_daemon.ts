@@ -23,6 +23,7 @@
  * The bot token and the F402 session are never printed; logs carry counts and codes only.
  */
 
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -58,6 +59,24 @@ import {
   type OpenTickerCard,
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
+import {
+  TICKER_HEARTBEAT_FILE,
+  TICKER_STATE_FILES,
+  adoptLegacyStateFile,
+  compactConfirmedCards,
+  readTickerStateFile,
+  resolveTickerStateDir,
+  resolveTickerStatePath,
+  summarizeTickerState,
+  writeTickerStateFile,
+} from "../lib/f402_ticker_state.ts";
+import { buildTickerStatus, heartbeatView } from "../lib/f402_ticker_health.ts";
+import {
+  TICKER_LOCK_FILE,
+  acquireTickerLock,
+  isProcessAlive,
+  readTickerLock,
+} from "../lib/f402_ticker_lock.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
   parseF402TickerRow,
@@ -88,6 +107,8 @@ const HELP = [
   "  --publish-baseline   alert the current watched rows on the first poll instead of a silent baseline",
   "  --discover-chat      list chats that messaged the bot (getUpdates) and exit; run /start on the bot first",
   "  --test-send          send one test card to the configured chat and exit",
+  "  --status             print the local state the daemon reads (no network) and exit",
+  "  --json               with --status: emit one JSON object, exit 1 when unhealthy",
   "",
   `Telegram env: ${TELEGRAM_TICKER_BOT_TOKEN_ENV}, ${TELEGRAM_TICKER_CHAT_ID_ENV} (0600 env file or dx exec --with telegram).`,
   "F402 auth: F402_BASE_URL (portal origin), a session file (bun run session:login), F402_SESSION_FILE or F402_REPLAY_PROXY_URL.",
@@ -121,55 +142,79 @@ function parseBareOrigin(raw: string): URL {
   return parsed;
 }
 
+/** Reads one state map, quarantining a corrupt file instead of silently starting empty. */
+async function readStateMap<T>(
+  path: string,
+  parse: (text: string) => T,
+  label: string,
+): Promise<T | null> {
+  const { value, quarantinedPath } = await readTickerStateFile(path, parse);
+  if (quarantinedPath !== null) {
+    console.error(
+      `[f402-ticker-telegram] ${label} state was unparseable; moved to ${quarantinedPath}`,
+    );
+  }
+  return value;
+}
+
 async function readOpenTickerCards(
   path: string,
 ): Promise<Map<string, OpenTickerCard>> {
-  try {
-    return parseOpenTickerCards(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseOpenTickerCards, "open-card")) ?? new Map()
+  );
 }
 
 async function writeOpenTickerCards(
   path: string,
   cards: ReadonlyMap<string, OpenTickerCard>,
 ): Promise<void> {
-  await Bun.write(path, serializeOpenTickerCards(cards));
+  await writeTickerStateFile(path, serializeOpenTickerCards(cards));
 }
 
 async function readConfirmedCards(
   path: string,
 ): Promise<Map<string, ConfirmedTickerCard>> {
-  try {
-    return parseConfirmedTickerCards(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseConfirmedTickerCards, "confirmed-card")) ??
+    new Map()
+  );
 }
 
+/** Writes the confirmed ledger, applying retention so it cannot grow without bound. */
 async function writeConfirmedCards(
   path: string,
-  cards: ReadonlyMap<string, ConfirmedTickerCard>,
+  cards: Map<string, ConfirmedTickerCard>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmedTickerCards(cards));
+  const { kept, droppedForAge, droppedUnparseable, droppedForCount } =
+    compactConfirmedCards(cards, { nowMs: Date.now() });
+  const pruned = droppedForAge + droppedForCount + droppedUnparseable;
+  if (pruned > 0) {
+    cards.clear();
+    for (const [wagerNumber, card] of kept) cards.set(wagerNumber, card);
+    console.error(
+      `[f402-ticker-telegram] state: pruned confirmed=${pruned} ` +
+        `(age=${droppedForAge} count=${droppedForCount} unparseable=${droppedUnparseable}) ` +
+        `kept=${kept.size}`,
+    );
+  }
+  await writeTickerStateFile(path, serializeConfirmedTickerCards(cards));
 }
 
 async function readConfirmIntents(
   path: string,
 ): Promise<Map<string, ConfirmIntent>> {
-  try {
-    return parseConfirmIntents(await Bun.file(path).text());
-  } catch {
-    return new Map();
-  }
+  return (
+    (await readStateMap(path, parseConfirmIntents, "confirm-intent")) ??
+    new Map()
+  );
 }
 
 async function writeConfirmIntents(
   path: string,
   intents: ReadonlyMap<string, ConfirmIntent>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmIntents(intents));
+  await writeTickerStateFile(path, serializeConfirmIntents(intents));
 }
 
 const { values } = (() => {
@@ -184,6 +229,8 @@ const { values } = (() => {
         "publish-baseline": { type: "boolean", default: false },
         "discover-chat": { type: "boolean", default: false },
         "test-send": { type: "boolean", default: false },
+        status: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -387,6 +434,102 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (values.status) {
+    // Local only: the maps the daemon believes right now, so "silent desk" and
+    // "empty state" are distinguishable without reading logs or the portal.
+    const stateDir = resolveTickerStateDir();
+    const openCards = await readOpenTickerCards(
+      resolveTickerStatePath(TICKER_STATE_FILES.openCards),
+    );
+    const confirmedCards = await readConfirmedCards(
+      resolveTickerStatePath(TICKER_STATE_FILES.confirmedCards),
+    );
+    const confirmIntents = await readConfirmIntents(
+      resolveTickerStatePath(TICKER_STATE_FILES.confirmIntents),
+    );
+    const summary = summarizeTickerState({
+      stateDir,
+      openCards,
+      confirmedCards,
+      confirmIntents,
+    });
+    const holder = readTickerLock(resolveTickerStatePath(TICKER_LOCK_FILE));
+    const beat = await readTickerStateFile(
+      resolveTickerStatePath(TICKER_HEARTBEAT_FILE),
+      (text): Record<string, unknown> => {
+        const value: unknown = JSON.parse(text);
+        if (typeof value !== "object" || value === null) {
+          throw new TypeError("heartbeat is not an object");
+        }
+        return value as Record<string, unknown>;
+      },
+    );
+    const quarantinedFiles = ((): number => {
+      try {
+        return readdirSync(stateDir).filter((name) =>
+          name.includes(".corrupt-"),
+        ).length;
+      } catch {
+        return 0;
+      }
+    })();
+    const status = buildTickerStatus({
+      stateDir,
+      maps: {
+        openCards: summary.openCards,
+        confirmedCards: summary.confirmedCards,
+        confirmIntents: summary.confirmIntents,
+      },
+      confirmed: {
+        oldest: summary.oldestConfirmedAt,
+        newest: summary.newestConfirmedAt,
+      },
+      lock: holder,
+      lockAlive: holder === null ? null : isProcessAlive(holder.pid),
+      heartbeat: heartbeatView(beat.value, Date.now()),
+      quarantinedFiles,
+    });
+
+    if (values.json) {
+      console.log(JSON.stringify(status, null, 2));
+      return status.health.ok ? 0 : 1;
+    }
+
+    console.log(`state dir: ${status.stateDir}`);
+    console.log(`open cards: ${status.maps.openCards}`);
+    console.log(
+      `confirmed cards: ${status.maps.confirmedCards}` +
+        (status.confirmed.oldest === null
+          ? ""
+          : ` (${status.confirmed.oldest} .. ${status.confirmed.newest})`),
+    );
+    console.log(`confirm intents: ${status.maps.confirmIntents}`);
+    if (!status.lock.held) {
+      console.log("daemon lock: free");
+    } else {
+      console.log(
+        `daemon lock: pid ${status.lock.pid} since ${status.lock.acquiredAt}` +
+          `${status.lock.alive === true ? "" : " (stale)"}`,
+      );
+    }
+    const heart = status.heartbeat;
+    if (heart === null) {
+      console.log("last poll: none recorded");
+    } else {
+      const rows = heart.rows === null ? "" : ` rows=${heart.rows}`;
+      console.log(
+        `last poll: ${Math.round(heart.ageMs / 1000)}s ago status=${heart.status}` +
+          ` watermark=${String(heart.watermark)}${rows}`,
+      );
+    }
+    console.log(
+      status.health.ok
+        ? "health: ok"
+        : `health: degraded — ${status.health.reasons.join(", ")}`,
+    );
+    return status.health.ok ? 0 : 1;
+  }
+
   let watchLogins: readonly string[];
   try {
     watchLogins = parseWatchLogins(Bun.env[TELEGRAM_TICKER_WATCH_LOGINS_ENV]);
@@ -457,24 +600,31 @@ async function main(): Promise<number> {
   const boardIndex = new MatchupBoardIndex();
   const intentFailures = new Map<string, number>();
 
-  const openCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
-    "f402-ticker-open-cards.json",
+  // Per-user state: a reinstall that points the agent at another checkout must not
+  // orphan the cards waiting on an operator tap (2026-12-13).
+  const openCardsPath = resolveTickerStatePath(TICKER_STATE_FILES.openCards);
+  const confirmedCardsPath = resolveTickerStatePath(
+    TICKER_STATE_FILES.confirmedCards,
   );
-  const confirmedCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
-    "f402-ticker-confirmed-cards.json",
+  const confirmIntentsPath = resolveTickerStatePath(
+    TICKER_STATE_FILES.confirmIntents,
   );
-  const confirmIntentsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
-    "f402-ticker-confirm-intents.json",
-  );
+  for (const [path, fileName] of [
+    [openCardsPath, TICKER_STATE_FILES.openCards],
+    [confirmedCardsPath, TICKER_STATE_FILES.confirmedCards],
+    [confirmIntentsPath, TICKER_STATE_FILES.confirmIntents],
+  ] as const) {
+    if (
+      adoptLegacyStateFile(
+        path,
+        join(import.meta.dir, "..", "scratch", fileName),
+      )
+    ) {
+      console.error(
+        `[f402-ticker-telegram] state: adopted legacy ${fileName} from scratch/`,
+      );
+    }
+  }
   const openCards = new Map<string, OpenTickerCard>();
   const confirmedCards = new Map<string, ConfirmedTickerCard>();
   if (!dryRun) {
@@ -517,6 +667,53 @@ async function main(): Promise<number> {
       );
     }
     return result;
+  };
+
+  // One daemon per state directory: a manual `--once` beside the LaunchAgent
+  // would double-alert and race the maps. The lock sits beside the state.
+  const lock = acquireTickerLock({
+    path: resolveTickerStatePath(TICKER_LOCK_FILE),
+    argv: Bun.argv.slice(2),
+  });
+  if (!lock.ok) {
+    console.error(
+      `[f402-ticker-telegram] ` +
+        `${lock.holder === null ? "could not take the daemon lock" : "another daemon holds the lock"}` +
+        `${lock.holder === null ? "" : ` (pid ${lock.holder.pid} since ${lock.holder.acquiredAt})`}` +
+        `: ${lock.reason}; exiting without polling`,
+    );
+    return 0;
+  }
+  if (lock.recovered !== null) {
+    console.error(
+      `[f402-ticker-telegram] state: cleared stale daemon lock (pid ${lock.recovered.pid})`,
+    );
+  }
+  process.once("exit", lock.release);
+
+  const heartbeatPath = resolveTickerStatePath(TICKER_HEARTBEAT_FILE);
+  const recordHeartbeat = async (
+    outcome: Awaited<ReturnType<typeof pollWatchedTickerOnce>>,
+  ): Promise<void> => {
+    try {
+      await writeTickerStateFile(
+        heartbeatPath,
+        JSON.stringify({
+          pid: process.pid,
+          at: new Date().toISOString(),
+          status: outcome.status,
+          watermark: outcome.watermark,
+          intervalMs,
+          ...("rows" in outcome ? { rows: outcome.rows } : {}),
+        }),
+      );
+    } catch (error) {
+      // Observability, not correctness: a heartbeat failure never fails a poll.
+      console.error(
+        `[f402-ticker-telegram] warn: heartbeat write failed: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   };
 
   if (sessionProbe !== null) {
@@ -729,6 +926,7 @@ async function main(): Promise<number> {
           }
         }
       }
+      await recordHeartbeat(outcome);
       if (values.once || dryRun || stopping) break;
       await Bun.sleep(intervalMs);
     } while (!stopping);
@@ -736,6 +934,7 @@ async function main(): Promise<number> {
     flushErrorLog();
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    lock.release();
     await sessionProbe?.close();
   }
   return exitCode;

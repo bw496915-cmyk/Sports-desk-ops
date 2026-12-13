@@ -5,11 +5,12 @@
  * by `lib/f402_ticker_telegram.test.ts`; this suite pins the daemon's own surface:
  * help, env-only configuration (no login-bearing argv flags), the refusal paths that
  * must exit 2 before any network call, and a fixture dry-run that prints the filtered
- * card. Hermetic: no F402 session, no Telegram credentials, no network.
+ * card. Hermetic: no F402 session, no Telegram credentials, no network, and a
+ * per-run state directory instead of the operator's ~/.local/state/sportsdesk.
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,10 +25,23 @@ interface CliResult {
   readonly stderr: string;
 }
 
+interface RunOptions {
+  /** Reuse one directory across invocations (a poll, then --status). */
+  readonly stateDir?: string;
+  /** Seed files into the invocation's state dir before the daemon starts. */
+  readonly seedState?: (dir: string) => void;
+}
+
 function runDaemon(
   args: readonly string[],
   env: Readonly<Record<string, string>>,
+  options: RunOptions = {},
 ): CliResult {
+  // One state dir per invocation: a shared one makes the file unsafe under
+  // `--concurrent`, where a lock seeded by one test would stop another's daemon.
+  const stateDir = options.stateDir ?? mkdtempSync(join(stateRoot, "state-"));
+  const ownsStateDir = options.stateDir === undefined;
+  options.seedState?.(stateDir);
   const proc = Bun.spawnSync([process.execPath, DAEMON, ...args], {
     cwd: ROOT,
     stdout: "pipe",
@@ -43,21 +57,31 @@ function runDaemon(
       F402_AGENT_ID: "",
       F402_BASE_URL: "",
       BUN_CONFIG_VERBOSE_FETCH: "",
+      // The daemon reads and adopts state at startup; without this the suite
+      // would touch the operator's ~/.local/state/sportsdesk (and copy the
+      // checkout's scratch/ files into it). Cases that need their own dir pass one.
+      F402_TICKER_STATE_DIR: stateDir,
       ...env,
     },
   });
-  return {
+  const result = {
     exitCode: proc.exitCode,
     stdout: proc.stdout.toString(),
     stderr: proc.stderr.toString(),
   };
+  if (ownsStateDir) rmSync(stateDir, { recursive: true, force: true });
+  return result;
 }
 
 let fixtureDir = "";
 let fixturePath = "";
+/** Per-invocation state dirs live here; `afterAll` removes the whole directory. */
+let stateRoot = "";
 
 beforeAll(() => {
   fixtureDir = mkdtempSync(join(tmpdir(), "f402-ticker-daemon-test-"));
+  stateRoot = join(fixtureDir, "state");
+  mkdirSync(stateRoot, { recursive: true });
   fixturePath = join(fixtureDir, "ticker.json");
   writeFileSync(
     fixturePath,
@@ -111,6 +135,115 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Usage: bun run telegram:ticker");
     expect(result.stdout).toContain("TELEGRAM_TICKER_WATCH_LOGINS");
+  });
+
+  test("a held lock stops a second daemon before it polls", () => {
+    const result = runDaemon(
+      ["--once", "--dry-run", "--from-body", fixturePath],
+      {
+        TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+        F402_BASE_URL: "https://www.fantasy402.net/",
+      },
+      {
+        // Seeded into this invocation's own state dir, so the lock cannot leak
+        // into another test even when the file runs with --concurrent.
+        seedState: (dir) => {
+          writeFileSync(
+            join(dir, "f402-ticker-daemon.lock"),
+            JSON.stringify({
+              pid: process.pid,
+              acquiredAt: new Date().toISOString(),
+              argv: [],
+            }),
+          );
+        },
+      },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toContain("another daemon holds the lock");
+    expect(result.stderr).toContain(`pid ${process.pid}`);
+    expect(result.stdout).not.toContain("would send");
+  });
+  test("a poll leaves a heartbeat the status report can read", () => {
+    const dir = mkdtempSync(join(stateRoot, "state-"));
+    try {
+      const poll = runDaemon(
+        ["--once", "--dry-run", "--from-body", fixturePath],
+        {
+          TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+          F402_BASE_URL: "https://www.fantasy402.net/",
+        },
+        { stateDir: dir },
+      );
+      expect(poll.exitCode).toBe(0);
+      const status = runDaemon(["--status"], {}, { stateDir: dir });
+      expect(status.stdout).toContain("last poll:");
+      expect(status.stdout).toContain("status=baseline");
+      expect(status.stdout).toContain("daemon lock: free");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--status prints local state and needs no credentials or network", () => {
+    // No explicit state dir: this pins the harness default (a fresh directory
+    // per invocation), so the suite can never read the operator's real one.
+    const result = runDaemon(["--status"], {});
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("open cards: 0");
+    expect(result.stdout).toContain("confirmed cards: 0");
+    expect(result.stdout).toContain("confirm intents: 0");
+  });
+
+  test("--status --json is one object and exit 1 when the heartbeat is stale", () => {
+    const dir = mkdtempSync(join(stateRoot, "state-"));
+    try {
+      writeFileSync(
+        join(dir, "f402-ticker-heartbeat.json"),
+        JSON.stringify({
+          pid: 1,
+          at: new Date(Date.now() - 10 * 60_000).toISOString(),
+          status: "sent",
+          watermark: 9,
+          rows: 2,
+          intervalMs: 5_000,
+        }),
+      );
+      writeFileSync(
+        join(dir, "f402-ticker-daemon.lock"),
+        JSON.stringify({
+          pid: 2_147_483_000,
+          acquiredAt: new Date().toISOString(),
+          argv: [],
+        }),
+      );
+      const result = runDaemon(["--status", "--json"], {}, { stateDir: dir });
+      expect(result.exitCode).toBe(1);
+      const parsed = JSON.parse(result.stdout) as {
+        schemaVersion: number;
+        maps: { openCards: number };
+        lock: { held: boolean; alive: boolean };
+        heartbeat: { ageMs: number } | null;
+        health: { ok: boolean; reasons: string[] };
+      };
+      expect(parsed.schemaVersion).toBe(1);
+      expect(parsed.lock).toMatchObject({ held: true, alive: false });
+      expect(parsed.heartbeat?.ageMs).toBeGreaterThan(9 * 60_000);
+      expect(parsed.health.ok).toBe(false);
+      expect(parsed.health.reasons.join(" ")).toContain("heartbeat-stale");
+      expect(parsed.health.reasons.join(" ")).toContain(
+        "lock-held-by-dead-pid",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--status --json on an empty state is healthy and parseable", () => {
+    const result = runDaemon(["--status", "--json"], {});
+    expect(result.exitCode).toBe(0);
+    const parsed = JSON.parse(result.stdout) as { health: { ok: boolean } };
+    expect(parsed.health.ok).toBe(true);
   });
 
   test.each([{ flag: "--logins" }, { flag: "--agent" }])(
@@ -207,12 +340,14 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("would send (wager 9101)");
-    expect(result.stdout).toContain("<b>Sport</b> Basketball");
-    expect(result.stdout).toContain("<b>Rotation</b> 540");
-    expect(result.stdout).toContain("<b>Market</b> Spread");
-    expect(result.stdout).toContain("<b>Selection</b> Lakers");
-    expect(result.stdout).toContain("<b>Line</b> -5.5");
-    expect(result.stdout).toContain("WATCH1 · #9101");
+    // The renderer folds the grouping fields into one coordinate line and labels
+    // with a colon (base branch, 87a9bdc3); this test still expected the
+    // pre-fold "<b>Sport</b> Basketball" shape.
+    expect(result.stdout).toContain("<b>WATCH1 · #9101</b>");
+    expect(result.stdout).toContain("<b>Type:</b> Parlay");
+    expect(result.stdout).toContain("Basketball · #540 · Home · Game · Spread");
+    expect(result.stdout).toContain("<b>Selection:</b> Lakers");
+    expect(result.stdout).toContain("<b>Line:</b> -5.5");
     expect(result.stdout).not.toContain("<blockquote");
     expect(result.stdout).not.toContain("OTHER9");
     expect(result.stderr).toContain("baseline watched=1 rows=2");

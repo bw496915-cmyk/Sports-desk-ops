@@ -9,7 +9,7 @@
 
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -19,9 +19,62 @@ import {
 import {
   buildEnhancedDashboard,
   computeDashboardDceMatrix,
+  explainDashboardBuildFailure,
 } from "../scripts/build_dashboard.ts";
 import { startDashboardServer } from "../scripts/dev_dashboard.ts";
 import { runShadowPricing } from "../scripts/shadow_price.ts";
+
+describe("dashboard build pre-flight", () => {
+  // The HTML entrypoint resolves @sportsdesk-ops/contracts through its "browser"
+  // export condition. Without that, Bun.build fails *inside* the entrypoint with a
+  // message about `bun install`, which sends you the wrong way; fail here, before
+  // the slow build, and name the field that is missing.
+  it("resolves workspace packages from source without a built dist", () => {
+    const packageDir = join(import.meta.dir, "..", "packages", "contracts");
+    const pkg = JSON.parse(
+      readFileSync(join(packageDir, "package.json"), "utf8"),
+    ) as { exports: Record<string, { browser?: unknown }> };
+    for (const conditions of Object.values(pkg.exports)) {
+      expect(typeof conditions.browser).toBe("string");
+      expect(existsSync(join(packageDir, conditions.browser as string))).toBe(
+        true,
+      );
+    }
+  });
+});
+
+describe("dashboard build failures", () => {
+  it("names the workspace build when an @sportsdesk-ops specifier cannot resolve", () => {
+    const message = explainDashboardBuildFailure(
+      [
+        'Could not resolve: "@sportsdesk-ops/contracts". Maybe you need to "bun install"?',
+      ],
+      "prod",
+    );
+    expect(message).toContain("Bun.build failed");
+    expect(message).toContain("target=prod");
+    expect(message).toContain(
+      "bun run --filter '@sportsdesk-ops/contracts' build",
+    );
+  });
+
+  it("does not blame the workspace build for an unrelated unresolved package", () => {
+    const message = explainDashboardBuildFailure(
+      ['Could not resolve: "left-pad". Maybe you need to "bun install"?'],
+      "prod",
+    );
+    expect(message).not.toContain("workspace packages");
+  });
+
+  it("leaves an ordinary failure alone", () => {
+    const message = explainDashboardBuildFailure(
+      ["Unexpected end of file in slab config"],
+      "dev",
+    );
+    expect(message).toContain("Unexpected end of file");
+    expect(message).not.toContain("workspace packages");
+  });
+});
 
 describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
   describe("1. Generated CSS Houdini Tokens (tokens.generated.css)", () => {
