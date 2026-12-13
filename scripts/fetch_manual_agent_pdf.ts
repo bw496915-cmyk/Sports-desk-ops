@@ -156,14 +156,17 @@ export interface VerifiedPdfArtifact {
   bytes: Uint8Array;
 }
 
+export type ManifestSigningKeyId = string;
+export type ManifestWriteId = string;
+
 export interface ManifestSignature {
   algorithm: "hmac-sha256";
-  keyId: string;
+  keyId: ManifestSigningKeyId;
   value: string;
 }
 
 export interface ManifestSigner {
-  keyId: string;
+  keyId: ManifestSigningKeyId;
   sign(payload: Uint8Array): Promise<string> | string;
   verify(payload: Uint8Array, signature: string): Promise<boolean> | boolean;
 }
@@ -185,7 +188,7 @@ export interface ManualAgentManifestV1 {
   upstreamCacheControl: string | null;
   bunVersion: string;
   bunRevision: string;
-  writeId: string;
+  writeId: ManifestWriteId;
   signature?: ManifestSignature;
 }
 
@@ -223,7 +226,7 @@ export interface PublishResult {
   manifestKey: string;
   manifestWriteStatus: ManifestWriteStatus;
   manifestETag: string;
-  writeId: string;
+  writeId: ManifestWriteId;
   generationKey: string;
   generationWriteStatus: GenerationResult["generationWriteStatus"];
   manifest: ManualAgentManifestV1;
@@ -241,7 +244,7 @@ export interface FetchManualOptions {
 export interface PublishManualOptions {
   manifestKey?: string;
   now?: () => Date;
-  writeId?: string;
+  writeId?: ManifestWriteId;
   sleep?: (ms: number) => Promise<void>;
   signer?: ManifestSigner;
 }
@@ -851,10 +854,42 @@ async function manifestSignatureValid(
   );
 }
 
+function isManualAgentManifest(value: unknown): value is ManualAgentManifestV1 {
+  if (!isRecord(value)) return false;
+  if (
+    value.schemaVersion !== 1 ||
+    value.kind !== "f402-manual-agent" ||
+    typeof value.generatedAt !== "string" ||
+    typeof value.sourceUrl !== "string" ||
+    (value.authMode !== "unauthenticated" &&
+      value.authMode !== "replay-session") ||
+    typeof value.pdfVersion !== "string" ||
+    typeof value.sha256 !== "string" ||
+    typeof value.byteLength !== "number" ||
+    typeof value.chunkKey !== "string" ||
+    typeof value.generationKey !== "string" ||
+    typeof value.writeId !== "string"
+  ) {
+    return false;
+  }
+  if (value.signature !== undefined) {
+    if (
+      !isRecord(value.signature) ||
+      value.signature.algorithm !== "hmac-sha256" ||
+      typeof value.signature.keyId !== "string" ||
+      typeof value.signature.value !== "string"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function lineageShapeValid(
-  value: Record<string, unknown>,
+  value: unknown,
   allowLegacyMissing: boolean,
 ): boolean {
+  if (!isRecord(value)) return false;
   const hasKey = "previousGenerationKey" in value;
   const hasSha = "previousSha256" in value;
   if (!hasKey && !hasSha && allowLegacyMissing) return true;
@@ -866,13 +901,14 @@ function lineageShapeValid(
 }
 
 function lineageFieldsMatch(
-  value: Record<string, unknown>,
+  value: unknown,
   expected: Pick<
     ManualAgentManifestV1,
     "previousGenerationKey" | "previousSha256"
   >,
   allowLegacyMissing: boolean,
 ): boolean {
+  if (!isRecord(value)) return false;
   const hasKey = "previousGenerationKey" in value;
   const hasSha = "previousSha256" in value;
   if (!hasKey && !hasSha && allowLegacyMissing) return true;
@@ -889,7 +925,7 @@ function lineageFieldsMatch(
  * predecessor; otherwise the chain's first link would be unverifiable.
  */
 function generationLineageMatches(
-  generation: Record<string, unknown>,
+  generation: unknown,
   latest: ManualAgentManifestV1,
 ): boolean {
   return lineageFieldsMatch(
@@ -912,9 +948,7 @@ async function readLineageManifest(
   if (object === null) return null;
   try {
     const parsed: unknown = JSON.parse(new TextDecoder().decode(object.body));
-    return isRecord(parsed)
-      ? (parsed as unknown as ManualAgentManifestV1)
-      : null;
+    return isManualAgentManifest(parsed) ? parsed : null;
   } catch {
     // ignore: malformed generation manifest JSON returns null so lineage fails closed
     return null;
@@ -1001,12 +1035,8 @@ async function ensureGenerationObject(
   }
   const generationLineageOk =
     status === "created"
-      ? lineageFieldsMatch(
-          parsed as unknown as Record<string, unknown>,
-          manifest,
-          false,
-        )
-      : lineageShapeValid(parsed as unknown as Record<string, unknown>, true);
+      ? lineageFieldsMatch(parsed, manifest, false)
+      : lineageShapeValid(parsed, true);
   if (
     !manifestIdentityMatches(parsed, artifact, generationKey) ||
     !generationLineageOk
@@ -1274,11 +1304,7 @@ export async function publishManualArtifactToR2(
   }
   if (
     !manifestIdentityMatches(parsed, artifact, generationKey) ||
-    !lineageFieldsMatch(
-      parsed as unknown as Record<string, unknown>,
-      manifest,
-      false,
-    )
+    !lineageFieldsMatch(parsed, manifest, false)
   ) {
     throw new ManualPdfError(
       "MANIFEST_READBACK_INVALID",
@@ -1325,8 +1351,8 @@ async function verifyPublicLineage(
     const parsed: unknown = JSON.parse(
       new TextDecoder().decode(previousRead.bytes),
     );
-    if (!isRecord(parsed)) return false;
-    previous = parsed as unknown as ManualAgentManifestV1;
+    if (!isManualAgentManifest(parsed)) return false;
+    previous = parsed;
   } catch {
     // ignore: malformed public generation manifest JSON fails lineage verification
     return false;
@@ -1397,7 +1423,7 @@ export async function verifyPublicArtifacts(
       if (isRecord(parsed) && typeof parsed.generationKey === "string") {
         generationKey = parsed.generationKey;
       }
-      manifestMatches =
+      if (
         manifestIdentityMatches(parsed, artifact, generationKey) &&
         "previousGenerationKey" in parsed &&
         "previousSha256" in parsed &&
@@ -1405,9 +1431,10 @@ export async function verifyPublicArtifacts(
           typeof parsed.previousGenerationKey === "string") &&
         (parsed.previousSha256 === null ||
           typeof parsed.previousSha256 === "string") &&
-        (await manifestSignatureValid(parsed, signer));
-      if (manifestMatches && isRecord(parsed)) {
-        manifest = parsed as unknown as ManualAgentManifestV1;
+        (await manifestSignatureValid(parsed, signer))
+      ) {
+        manifestMatches = true;
+        manifest = parsed;
       }
     } catch {
       manifestMatches = false;
@@ -1424,11 +1451,7 @@ export async function verifyPublicArtifacts(
       );
       generationMatches =
         manifestIdentityMatches(parsed, artifact, generationKey) &&
-        (manifest === null ||
-          generationLineageMatches(
-            parsed as unknown as Record<string, unknown>,
-            manifest,
-          )) &&
+        (manifest === null || generationLineageMatches(parsed, manifest)) &&
         (await manifestSignatureValid(parsed, signer));
     } catch {
       generationMatches = false;
@@ -1721,11 +1744,7 @@ export async function runManualPdfCli(
         );
         generationMatches =
           manifestIdentityMatches(parsed, artifact, generationKey) &&
-          (manifest === null ||
-            generationLineageMatches(
-              parsed as unknown as Record<string, unknown>,
-              manifest,
-            )) &&
+          (manifest === null || generationLineageMatches(parsed, manifest)) &&
           (await manifestSignatureValid(parsed, signer));
       } catch {
         generationMatches = false;
