@@ -265,8 +265,23 @@ export type PendingRow = F402CustomerReportPendingRow & {
   readonly Price?: number | string | undefined;
 };
 
+const TEXT_CACHE_CAP = 8192;
+const textCache = new Map<string, string>();
+
 function text(value: unknown): string {
-  return value === null || value === undefined ? "" : String(value).trim();
+  if (value === null || value === undefined) return "";
+  if (typeof value !== "string") return String(value).trim();
+  // Feed fields are fixed-width padded, so the same raw strings repeat for
+  // almost every row; memoize short trims (bounded, cleared when full).
+  if (value.length <= 64) {
+    const cached = textCache.get(value);
+    if (cached !== undefined) return cached;
+    const trimmed = value.trim();
+    if (textCache.size >= TEXT_CACHE_CAP) textCache.clear();
+    textCache.set(value, trimmed);
+    return trimmed;
+  }
+  return value.trim();
 }
 
 function cents(value: unknown): number {
@@ -285,8 +300,17 @@ function logoName(value: unknown): string | null {
   return name === "" ? null : name;
 }
 
+const LOGO_URL_CACHE_CAP = 4096;
+const logoUrlCache = new Map<string, string>();
+
 export function logoUrlFor(name: string | null): string | null {
-  return name === null ? null : TEAM_LOGO_CDN + encodeURIComponent(name);
+  if (name === null) return null;
+  const cached = logoUrlCache.get(name);
+  if (cached !== undefined) return cached;
+  const url = TEAM_LOGO_CDN + encodeURIComponent(name);
+  if (logoUrlCache.size >= LOGO_URL_CACHE_CAP) logoUrlCache.clear();
+  logoUrlCache.set(name, url);
+  return url;
 }
 
 /**
@@ -365,6 +389,9 @@ export function toLiveBetGame(
 }
 
 /** Resolves one report row's agent against the hierarchy index (null level when unmatched). */
+const AGENT_KEY_CACHE_CAP = 8192;
+const agentKeyCache = new Map<string, AgentKey>();
+
 export function resolveAgent(
   row: Pick<
     PendingRow,
@@ -373,12 +400,21 @@ export function resolveAgent(
   hierarchy?: HierarchyIndex,
 ): AgentRef {
   const id = text(row.agentID ?? row.AgentID);
-  const key =
-    id === ""
-      ? // Customer-scoped reports omit the agent; the customer's login is not the agent,
-        // so leave the key empty rather than inventing one.
-        asAgentKey("")
-      : agentKeyOf({ AgentID: id });
+  let key: AgentKey;
+  if (id === "") {
+    // Customer-scoped reports omit the agent; the customer's login is not the agent,
+    // so leave the key empty rather than inventing one.
+    key = asAgentKey("");
+  } else {
+    const cached = agentKeyCache.get(id);
+    if (cached !== undefined) {
+      key = cached;
+    } else {
+      key = agentKeyOf({ AgentID: id });
+      if (agentKeyCache.size >= AGENT_KEY_CACHE_CAP) agentKeyCache.clear();
+      agentKeyCache.set(id, key);
+    }
+  }
   const found = key === "" ? undefined : hierarchy?.get(key);
   return {
     key,
@@ -639,26 +675,25 @@ function compareAscii(a: string, b: string): number {
 function dedupeLastByCompositeKey(rows: readonly PendingRow[]): PendingRow[] {
   const n = rows.length;
   if (n === 0) return [];
+  // Precompute composite keys once: the comparator previously re-trimmed both
+  // fields on every comparison (O(n log n) string allocations). The NUL
+  // separator sorts before any character a ticket/wager string can contain,
+  // so one string compare is exactly the (ticket, wager) tuple order.
+  const keys: string[] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const row = rows[i]!;
+    keys[i] = `${text(row.TicketNumber)}\u0000${text(row.WagerNumber)}`;
+  }
   const order = new Int32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
   order.sort((a, b) => {
-    const rowA = rows[a]!;
-    const rowB = rows[b]!;
-    const cmpT = compareAscii(text(rowA.TicketNumber), text(rowB.TicketNumber));
-    if (cmpT !== 0) return cmpT;
-    const cmpW = compareAscii(text(rowA.WagerNumber), text(rowB.WagerNumber));
-    if (cmpW !== 0) return cmpW;
+    const ka = keys[a]!;
+    const kb = keys[b]!;
+    if (ka !== kb) return ka < kb ? -1 : 1;
     return a - b;
   });
-  const hasSameCompositeNext = (k: number): boolean => {
-    if (k + 1 >= n) return false;
-    const curRow = rows[order[k]!]!;
-    const nextRow = rows[order[k + 1]!]!;
-    return (
-      text(curRow.TicketNumber) === text(nextRow.TicketNumber) &&
-      text(curRow.WagerNumber) === text(nextRow.WagerNumber)
-    );
-  };
+  const hasSameCompositeNext = (k: number): boolean =>
+    k + 1 < n && keys[order[k]!]! === keys[order[k + 1]!]!;
   let keepCount = 0;
   for (let k = 0; k < n; k++) {
     if (!hasSameCompositeNext(k)) keepCount++;
@@ -683,7 +718,11 @@ export function buildArtifact(
   options: BuildArtifactOptions,
 ): LiveBetsArtifact {
   const dedupedRows = dedupeLastByCompositeKey(rows);
-  const cleaned = dedupedRows.map(stripPII);
+  // Presence-first: rows without any PII key need no defensive copy (the
+  // cleaned rows are read-only downstream); `stripPII` itself always copies.
+  const cleaned = dedupedRows.map((row) =>
+    PII_KEYS.some((key) => key in row) ? stripPII(row) : row,
+  );
   let piiMask = 0;
   for (let i = 0; i < cleaned.length; i++) {
     const record = cleaned[i] as Record<string, unknown>;
@@ -1011,37 +1050,41 @@ export function dedupeParentPendingTickets(
   const n = rows.length;
   if (n === 0) return [];
 
+  // Precompute sort/group keys once (see dedupeLastByCompositeKey): the
+  // comparator previously re-trimmed and re-parsed changed fields per compare.
+  const ticketKeys: string[] = new Array(n);
+  const wagerKeys: string[] = new Array(n);
+  const picksArr = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const row = rows[i]!;
+    ticketKeys[i] = text(row.TicketNumber);
+    wagerKeys[i] = text(row.WagerNumber);
+    picksArr[i] = Math.max(1, intOrNull(row.totalPicks) ?? 1);
+  }
+
   const order = new Int32Array(n);
   for (let i = 0; i < n; i++) order[i] = i;
 
   order.sort((a, b) => {
-    const rowA = rows[a]!;
-    const rowB = rows[b]!;
-    const cmpTicket = compareAscii(
-      text(rowA.TicketNumber),
-      text(rowB.TicketNumber),
-    );
+    const cmpTicket = compareAscii(ticketKeys[a]!, ticketKeys[b]!);
     if (cmpTicket !== 0) return cmpTicket;
-    const cmpWager = compareAscii(
-      text(rowA.WagerNumber),
-      text(rowB.WagerNumber),
-    );
+    const cmpWager = compareAscii(wagerKeys[a]!, wagerKeys[b]!);
     if (cmpWager !== 0) return cmpWager;
-    const picksA = intOrNull(rowA.totalPicks) ?? 1;
-    const picksB = intOrNull(rowB.totalPicks) ?? 1;
+    const picksA = picksArr[a]!;
+    const picksB = picksArr[b]!;
     if (picksA !== picksB) return picksA - picksB;
     return a - b;
   });
 
   const sameParentGroup = (
-    row: PendingRow,
+    rowIndex: number,
     ticketNumber: string,
     wagerNumber: string,
     totalPicks: number,
   ): boolean =>
-    text(row.TicketNumber) === ticketNumber &&
-    text(row.WagerNumber) === wagerNumber &&
-    Math.max(1, intOrNull(row.totalPicks) ?? 1) === totalPicks;
+    ticketKeys[rowIndex]! === ticketNumber &&
+    wagerKeys[rowIndex]! === wagerNumber &&
+    picksArr[rowIndex]! === totalPicks;
 
   let groupCount = 0;
   for (let scanStart = 0; scanStart < n;) {
@@ -1052,12 +1095,7 @@ export function dedupeParentPendingTickets(
     let scanEnd = scanStart + 1;
     while (
       scanEnd < n &&
-      sameParentGroup(
-        rows[order[scanEnd]!]!,
-        ticketNumber,
-        wagerNumber,
-        totalPicks,
-      )
+      sameParentGroup(order[scanEnd]!, ticketNumber, wagerNumber, totalPicks)
     ) {
       scanEnd++;
     }
@@ -1077,12 +1115,7 @@ export function dedupeParentPendingTickets(
     let runEnd = runStart + 1;
     while (
       runEnd < n &&
-      sameParentGroup(
-        rows[order[runEnd]!]!,
-        ticketNumber,
-        wagerNumber,
-        totalPicks,
-      )
+      sameParentGroup(order[runEnd]!, ticketNumber, wagerNumber, totalPicks)
     ) {
       runEnd++;
     }
