@@ -1049,9 +1049,9 @@ export const BUN_SHAPES: readonly BunShape[] = [
     heading: "Bun.CryptoHasher",
     evidence: [
       "test:lib/live_provenance.test.ts",
+      "test:scripts/fetch_manual_agent_pdf.test.ts",
       "test:scripts/r2_manifest_cas_promote.test.ts",
       "test:tests/board_projection_sqlite.test.ts",
-      "test:tests/bun_runtime_contracts.test.ts",
     ],
   },
   {
