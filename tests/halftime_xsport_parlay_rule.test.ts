@@ -546,6 +546,84 @@ describe("halftime_xsport_parlay_rule", () => {
     }
   });
 
+  test("unknown-period legs are skipped per call and re-evaluated once the period resolves", () => {
+    const arena = makeArena();
+    writeTicket(
+      arena,
+      0,
+      HARNESS_LEGS.map((leg) => ({ ...leg, periodCode: 9, clockSec: 0 })),
+    );
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0);
+    expect(arena.alertMaskU32Col[0]).toBe(0);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(0);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(NULL_SENTINEL_U32);
+
+    // Same legs, now Q2: the guard did not memoize the skip.
+    writeTicket(
+      arena,
+      0,
+      HARNESS_LEGS.map((leg) => ({
+        ...leg,
+        periodCode: PERIOD_Q2,
+        clockSec: 100,
+      })),
+    );
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0007);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(1576);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
+  });
+
+  test("late Q2 arrival after a Q3 tick still sets sync and divergence", () => {
+    const arena = makeArena();
+    // Q3 NBA leg is skipped; the Q2 NFL leg alone contributes divergence (1844 bps).
+    writeTicket(arena, 0, [
+      { ...HARNESS_LEGS[0]!, periodCode: PERIOD_Q3, clockSec: 100 },
+      {
+        ...HARNESS_LEGS[1]!,
+        periodCode: PERIOD_Q2,
+        clockSec: 100,
+        score1H: 3000,
+      },
+    ]);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0002);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0002);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(1844);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(1);
+
+    // NBA period resolves to Q2: sync + NBA divergence/compressed + NFL divergence, no loss.
+    writeTicket(arena, 0, [
+      { ...HARNESS_LEGS[0]!, periodCode: PERIOD_Q2, clockSec: 100 },
+      {
+        ...HARNESS_LEGS[1]!,
+        periodCode: PERIOD_Q2,
+        clockSec: 100,
+        score1H: 3000,
+      },
+    ]);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0007);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(1844);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(1);
+  });
+
+  test("return bits are per-call detections, not deltas; emitter must diff alertMask", () => {
+    const arena = makeArena();
+    writeTicket(arena, 0, HARNESS_LEGS);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
+    const firstMask = arena.alertMaskU32Col[0]!;
+
+    // Same state again: return is recomputed (0x0007) while the cumulative mask is unchanged.
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
+    expect(arena.alertMaskU32Col[0]).toBe(firstMask);
+    expect((arena.alertMaskU32Col[0]! & ~firstMask) >>> 0).toBe(0);
+
+    // A lower-divergence state still returns the sync bit already present in mask 0x0007.
+    writeTicket(arena, 0, SYNC_ONLY_LEGS);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0001);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0007);
+  });
+
   test("0x0007 is halftime-snapshot-specific: hypothetical late-Q2 pair changes the output", () => {
     // Pairing NBA 62-45 (107) with NFL 23-7 (30) never co-occurred in the R2
     // ticks (NFL reached 23-13 at 02:59:48.539Z before NBA hit 62-45 at

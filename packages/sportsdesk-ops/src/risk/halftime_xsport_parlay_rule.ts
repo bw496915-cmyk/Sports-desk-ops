@@ -182,7 +182,9 @@ export function evaluateCrossSportHalftimeTicket(
     // Rule-level first-half guard: only Q1/Q2/HALFTIME legs may drive 2H divergence.
     // Without this, a caller that keeps feeding live score1H through Q3/Q4 produces an
     // unbounded peak (hydrated replay: 16407 bps, flagged leg 1) while the mask stays 0x7.
-    // Q3/Q4/pregame/unknown periods therefore contribute nothing to divergence or peak.
+    // Q3/Q4/pregame/unknown periods contribute nothing on THIS call. The skip is per-call,
+    // not sticky: the columns are re-read next call, so a leg whose period was unknown/late
+    // and later resolves to Q1/Q2/HALFTIME is evaluated then (mask union is monotonic).
     if (
       periodCode !== PERIOD_Q1 &&
       periodCode !== PERIOD_Q2 &&
@@ -258,5 +260,9 @@ export function evaluateCrossSportHalftimeTicket(
     arena.flaggedLegIdxU32Col[ticketRow] = peakFlaggedLegIdx;
   }
 
+  // Return value = bits detected on THIS call, not a delta against alertMask. A repeated
+  // in-window state can return bits already in alertMask (e.g. 0x0007 again at halftime after
+  // 03:06). An alert emitter must key on newly set bits: (maskAfter & ~emittedMask) >>> 0,
+  // or (maskAfter & ~maskBefore) >>> 0 — never on mask != 0 or on this return value alone.
   return newAlerts;
 }
