@@ -145,6 +145,10 @@ the peak and flagged leg are wrong even though the alert mask happens to look ri
   snapshots (placement → first sync → 03:06 first 0x0007 → halftime → Q3 → final) through the
   projector and asserts the exact return bits/mask/peak/flagged leg (final frozen 122/36, peak
   2397, no 23200/7700 runaway).
+- **Full-series validation:** feeding all **1,493 post-placement target ticks** through the actual
+  TS projector + rule produced exactly two state changes — `02:58:19.794Z → 0x0003` and
+  `03:06:00.838Z → 0x0007` — ending mask `0x0007`, peak **2397**, flagged **0**, projected
+  scores `[12200, 3600]`, periods `[Q4, Q4]`.
 - **Period mapping caveat:** raw PPM ticks encode Q2 as `period=2`; no tick emits the rule's
   `PERIOD_HALFTIME=5`. The projection threshold is derived from these two games, not a universal
   PPM contract; a different clock convention needs its own projector.
@@ -168,6 +172,14 @@ Local/R2 fallback searches for the paired ALERT twin and ring context also came 
 `wagers-by-state/latest` has `data_window_max_epoch_ms 1797026392153` (2026-12-11 21:59Z);
 `live-wagers/latest.json` and `live-bets/latest.json` are the 2026-12-14 21:40Z current capture.
 None contains ticket `772750714` / customer `DR137_0` / `L21.N0884`.
+
+Local timing/IP fallback from `sportsdesk.sqlite` (367,893 wagers, 2026-11-21 → 2026-12-14
+21:52Z): **±3s around placement contains only ticket 772750714-1**; ±30s has three other wagers
+(`PP35903`, `JD945_1`, `BB7884`), none the same two-game pair; four both-game tickets occur in
+02:40–03:05Z (others at 02:42:12, 02:42:33, 02:46:42) — no tight cluster. `DR137_0`'s only IP
+link is its own on subnet `172.56.39.0/24` (last seen 2026-11-26; 1 customer on that subnet).
+So the local corpus shows no shared-IP/timing peer, but this is not equivalent to the MCP
+`detect_timing_rings` / `detect_copy_pairs` detectors.
 
 ## 3. What is verified locally vs not
 
