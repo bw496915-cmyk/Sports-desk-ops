@@ -2,7 +2,7 @@
 
 Companion to [`Sources.txt`](./Sources.txt): **Sources.txt** is which files the desk reads and how to refresh them; **this doc** is where those files come from, what credentials each path needs, and what breaks when an upstream dies.
 
-Last R2 HEAD probe (2026-11-09 UTC): see [§ Public R2 bucket](#public-r2-bucket-sportsdesk-ops-reports).
+Last R2 HEAD probe: **2026-12-10** — bucket managed domain is private; see correction in [§ Public R2 bucket](#public-r2-bucket-sportsdesk-ops-reports).
 
 ---
 
@@ -37,7 +37,9 @@ Base: `https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev` (`R2_PUBLIC_BASE` in
 
 **Exposure note:** `pub-*.r2.dev` is unauthenticated **read**. Ticker/tally mirrors are intentional public ops feeds. **`f402-weblog`** and **`wagers-by-state`** carry audit/liability fields — confirm with ops that public read is deliberate (WAF, bucket policy, or “public is OK for desk graph only”). Do not assume parity with ticker exposure.
 
-**Diagnostic snapshot (2026-11-09):**
+> **2026-12-10 correction — public R2 is intentionally disabled.** Cloudflare API reports the bucket managed domain `publicUrlEnabled=false`; every public key returns the same bucket-level `401` HTML page. Audit logs record `ChangeBucketVisibility` enabling it at `2026-12-04T03:57:34Z` and disabling it 37 seconds later at `2026-12-04T03:58:11Z`. The newer `sportsdesk-aot` repo records this as `SEC-2a` — the bucket is private, `r2.dev` is permanently disabled, and dashboard assets are served behind auth. Treat the public URLs and 200-status snapshot below as historical; use authenticated S3 or a presigned/custom domain instead. Do not re-enable public access without an explicit security decision.
+
+**Historical diagnostic snapshot (2026-11-09):**
 
 | Key                           | HTTP | Last-Modified (GMT) | Interpretation                                          |
 | ----------------------------- | ---- | ------------------- | ------------------------------------------------------- |
