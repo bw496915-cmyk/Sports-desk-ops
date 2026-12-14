@@ -1,0 +1,89 @@
+# design/profiles.gslive.toml
+# PARTNER_118 GSLIVE / GSBUILDER domain profile table.
+#
+# The channel here is transport, not classification. GSBUILDER carried 27 AF12
+# tickets: 26 single-leg pregame props and one 2-leg BetBuilder. So these profiles
+# match on MarketClassMask8 (src/lib/market_class_bits.ts), never on the channel:
+#
+#   MKT_LIVE_IN_PLAY       0x01
+#   MKT_BETBUILDER_SGP     0x02   legs > 1 && one event
+#   MKT_CROSS_GAME_PARLAY  0x04   legs > 1 && many events
+#   MKT_PLAYER_PROP        0x08
+#   MKT_MICRO_MARKET       0x10   throw-ins, tackles, corners, cards, next-event
+#   MKT_NO_SHARP_ORACLE    0x20   no Pinnacle XML and no PPM tick
+#
+# required_market_mask must be a subset of the ticket's bits; forbidden_market_mask
+# must not intersect them. Compacted at build time into src/lib/profiles.generated.ts.
+# After editing: bun run profiles:gen
+
+[meta]
+schema_version = 2
+max_profiles_per_domain = 32
+
+[gslive]
+active_window_days = 14
+
+# 1. Live in-play: 500ms SLA, 1.5s reaction ceiling, broadcast pile-on filter.
+[[gslive.profile]]
+id = 1
+code = "GSLIVE_INPLAY_SHARP"
+priority = 5
+channel_allow = ["GSLIVE", "GSBUILDER"]
+required_market_mask = 1 # MKT_LIVE_IN_PLAY
+forbidden_market_mask = 0
+min_tickets = 3
+min_clv_bps = 150
+delay_tier = 1
+max_to_win_cents = 25000
+action_flags = [
+  "ENABLE_BROADCAST_SURGE_FILTER",
+  "ASSIGN_TIER1_12S",
+  "PIN_TRIAGE_TOP",
+]
+
+# 2. Niche micro-markets (AF12's 19 zero-Pinnacle soccer tickets).
+[[gslive.profile]]
+id = 2
+code = "GSLIVE_MICRO_MARKET_SNIPER"
+priority = 10
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 48 # MKT_MICRO_MARKET (16) | MKT_NO_SHARP_ORACLE (32)
+forbidden_market_mask = 1 # pregame only: live micro-markets are a different policy
+min_tickets = 5
+min_clv_bps = 250
+delay_tier = 1
+max_to_win_cents = 15000
+action_flags = [
+  "ASSIGN_TIER1_12S",
+  "CAP_MICRO_TO_WIN",
+  "AUDIT_STALE_GRADING",
+  "PIN_TRIAGE_TOP",
+]
+
+# 3. True same-game BetBuilder (AF12 772264183, 2-leg SOG).
+[[gslive.profile]]
+id = 3
+code = "GSLIVE_BETBUILDER_SGP"
+priority = 15
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 2 # MKT_BETBUILDER_SGP
+forbidden_market_mask = 0
+min_tickets = 1
+min_clv_bps = 0
+delay_tier = 2
+max_to_win_cents = 20000
+action_flags = ["ENFORCE_SGP_CORRELATION_TAX", "VERIFY_COMBO_HASH_LADDER"]
+
+# 4. Standard player props (AF12's 8 NBA/NFL/NHL single-leg props).
+[[gslive.profile]]
+id = 4
+code = "GSLIVE_STANDARD_PLAYER_PROP"
+priority = 25
+channel_allow = ["GSBUILDER", "GSLIVE"]
+required_market_mask = 8 # MKT_PLAYER_PROP
+forbidden_market_mask = 18 # not MKT_BETBUILDER_SGP (2), not MKT_MICRO_MARKET (16)
+min_tickets = 2
+min_clv_bps = 0
+delay_tier = 3
+max_to_win_cents = 30000
+action_flags = ["SCAN_OPPOSITE_SIDE_BUYBACK"]

@@ -1,0 +1,45 @@
+# design/profiles.f402.toml
+# FANTASY_402 domain profile table (getBetTicker / Manager/getPending).
+#
+# The domain is the file. A row carrying `domain` is rejected, and
+# domain = "BOTH" fails the build: in AF12 the ALERT twin (769192278) is an F402
+# sentinel while GSBUILDER is PARTNER_118, so a rule that spanned both would share
+# predicate state across bridges. Allowed channels: Internet, ALERT, BLOCKED,
+# GATEWAY, CSLEVEL2.
+#
+# After editing: bun run profiles:gen
+
+[meta]
+schema_version = 2
+max_profiles_per_domain = 32
+
+[f402]
+active_window_days = 14
+
+# The sentinel twin: zero risk, never advances volume or CLV.
+[[f402.profile]]
+id = 1
+code = "F402_SENTINEL_MIRROR"
+priority = 1
+channel_allow = ["ALERT", "BLOCKED"]
+required_market_mask = 0
+forbidden_market_mask = 0
+min_tickets = 1
+min_clv_bps = -32768
+delay_tier = 0
+max_to_win_cents = 0
+action_flags = ["EXCLUDE_VOLUME", "EXCLUDE_CLV", "SORT_BOTTOM"]
+
+# Internet round-robins: cross-game parlays, kept strictly inside FANTASY_402.
+[[f402.profile]]
+id = 2
+code = "F402_REC_ROUND_ROBIN"
+priority = 80
+channel_allow = ["Internet"]
+required_market_mask = 4 # MKT_CROSS_GAME_PARLAY
+forbidden_market_mask = 0
+min_tickets = 3
+min_clv_bps = -32768
+delay_tier = 4
+max_to_win_cents = 500000
+action_flags = ["TAG_HIGH_TAIL_LIABILITY"]
