@@ -3,7 +3,9 @@
 Rule: [`packages/sportsdesk-ops/src/risk/halftime_xsport_parlay_rule.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_parlay_rule.ts) ·
 Rule tests: [`tests/halftime_xsport_parlay_rule.test.ts`](../../tests/halftime_xsport_parlay_rule.test.ts) ·
 Tick projection: [`packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts) ·
-Projection tests: [`tests/halftime_xsport_tick_projection.test.ts`](../../tests/halftime_xsport_tick_projection.test.ts)
+Projection tests: [`tests/halftime_xsport_tick_projection.test.ts`](../../tests/halftime_xsport_tick_projection.test.ts) ·
+Class-mask derivation: [`packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts) ·
+Class-mask tests: [`tests/halftime_xsport_class_mask.test.ts`](../../tests/halftime_xsport_class_mask.test.ts)
 
 **Status: locally hydrated from SQLite + R2 (ppm-live-ticks / ppm-prematch-lines / ppm-catalog);
 MCP-only surfaces remain `[UNVERIFIED_MCP_NOT_MOUNTED]`.**
@@ -150,6 +152,45 @@ All 374 tick chunks touching the two games were fetched (2,519 target rows, 00:5
   `PERIOD_HALFTIME=5`. The projection threshold is derived from these two games, not a universal
   PPM contract; a different clock convention needs its own projector.
 
+### Market-class derivation (v1) — explicit field does not exist locally
+
+Existence check before assuming the class mask: ticket payload keys, `sportsdesk_wagers` /
+`sportsdesk_wager_legs` columns, PPM catalog, and the (stale) `desk-mcp/v1` snapshot contain
+**no** market-class field (`marketClass`, `market_class`, `MKT_*`, `liveInPlay`, `crossGame`
+all absent). `sportsdesk`/`fraud` local tools do not even contain `DR137_0`, and MCP is not
+mounted. So the mask stays a derivation, now formalized and fail-closed as **v1**:
+
+- Contract: **`halftime_xsport.class_mask.v1`** in
+  [`halftime_xsport_class_mask.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts),
+  `deriveHalftimeMarketClassMask(input)`.
+- `liveInPlay` = every leg catalog-resolved, event start ≤ placement, and a live tick observed
+  at/before placement.
+- `crossGameParlay` = (`wagerTypeCode P` or `betType Parlay`) and ≥2 distinct catalog event IDs.
+- Actual ticket: placed `02:52:11.810Z`; event starts `02:00:00Z` / `01:20:00Z`; live ticks
+  `02:52:10.879Z` / `02:51:58.595Z`; distinct events 210861191 / 197769761 (sport IDs 2 / 3) →
+  live + cross-game → **`0x03`** = `MKT_REQUIRED_LIVE_XGAME`.
+- Fail-closed: any catalog miss → mask 0; missing live tick or pre-game start → live bit off
+  (partial mask, which the rule rejects because both bits are required); non-parlay / same-event
+  → cross-game bit off; empty legs / invalid placement → 0.
+- Known limits: `liveTickObservedAtPlacement` must come from tick evidence, not post-game
+  `in_play`; catalog sport IDs are used (ticket `structuredLegs[1].sport` is wrong); selection→
+  event mapping errors would flow through. If MCP exposes an explicit market-class field, prefer
+  it and retire this derivation for that source.
+
+### Score-guard semantics (residual checks)
+
+- The Q3/Q4/unknown skip is **per call**, not sticky: columns are re-read on the next
+  evaluation, so a leg whose period is unknown/late and later resolves to Q1/Q2/HALFTIME is
+  evaluated then (tests: unknown → Q2 resolves → 0x0007; late Q2 after a Q3 tick → sync/divergence
+  still set).
+- Return value is the bits detected **on this call**, not a delta: the same state re-returns
+  `0x0007` while `alertMask` stays `0x0007`; a lower-divergence state still returns the sync bit
+  already in the mask. An alert emitter must diff **`(maskAfter & ~emittedMask) >>> 0`**; one
+  keyed on `mask != 0`, the peak, or the raw return would double-fire. No emitter exists yet
+  (integration gap); this contract is documented at the return site and tested.
+- Sync is computed before the divergence gate, so an unknown/Q3 leg drops only its own
+  divergence/peak contribution, never the sync bit once all legs are in Q1/Q2/HALFTIME window.
+
 ## 2. MCP evidence still open
 
 | Server                                    | Tool & parameters                                                     | Still would confirm                                                      |
@@ -188,8 +229,12 @@ So the local corpus shows no shared-IP/timing peer, but this is not equivalent t
   pre-guard 16407-bps live-score runaway; 1000-bps boundaries, monotonic mask, zero heap
   allocations, and a 300-case deterministic fuzz comparison against an independent reference
   (sport codes 0–255). Projection helper replay: six hydrated snapshots through the
-  projector → rule, exact bits and frozen final scores. Test suite: **21 tests / 2,637 expects**
-  (19 rule + 2 projection).
+  projector → rule, exact bits and frozen final scores. Class-mask derivation v1 (explicit field
+  absent) with fail-closed cases; guard per-call re-evaluation and emitter-delta semantics.
+  Test suite: **29 tests / 2,693 expects** (22 rule + 2 projection + 5 class-mask).
+- **Not explicit-field sourced:** the market-class mask is a documented `v1` derivation (no
+  local field exists); MCP may expose one. Next P1: persist the catalog-resolved sport for leg 2
+  (leg 1 = Basketball, leg 2 = Football) instead of relying on the wrong ticket `sport` text.
 - **Operator-supplied only (not re-captured):** player-level play-by-play attribution/order
   (scores, quarter aggregates, and finals were re-derived from the ticks above).
 - **Still unverified:** paired ALERT twin; channel routing/liability; Pinnacle XML lead/lag and
@@ -199,7 +244,7 @@ So the local corpus shows no shared-IP/timing peer, but this is not equivalent t
 ## Reproduce
 
 ```sh
-bun test tests/halftime_xsport_parlay_rule.test.ts tests/halftime_xsport_tick_projection.test.ts
+bun test tests/halftime_xsport_parlay_rule.test.ts tests/halftime_xsport_tick_projection.test.ts tests/halftime_xsport_class_mask.test.ts
 bun run typecheck
 ```
 
