@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runTaxonomyCli } from "../cli/sportsdesk_taxonomy_cli.ts";
 import {
   TaxonomyCliError,
@@ -9,9 +11,11 @@ import {
   expandIdSpec,
   findExactTaxonomyCode,
   formatTaxonomyTable,
+  loadPpmMarketMapEntries,
   normalizeSearchToken,
   parseMarketIdValue,
   parseMaskValue,
+  parsePpmScopeValue,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
 
@@ -339,9 +343,10 @@ describe("sportsdesk-taxonomy CLI", () => {
     );
   });
 
-  test("covers all 11 kinds, equals-form flags, short -q flag, limit, plain show/decode, and linked bin execution", async () => {
+  test("covers all 12 kinds, equals-form flags, short -q flag, limit, plain show/decode, and linked bin execution", async () => {
     const entries = await buildTaxonomyCodeRegistry({
       includeF402Catalog: true,
+      includePpmMap: true,
     });
     const expectedKinds = [
       "taxonomy_family",
@@ -354,6 +359,7 @@ describe("sportsdesk-taxonomy CLI", () => {
       "channel",
       "stat_token",
       "p118_market_topic",
+      "p118_market_code",
       "f402_subsport",
     ] as const;
     for (const kind of expectedKinds) {
@@ -683,6 +689,9 @@ describe("sportsdesk-taxonomy CLI", () => {
       "--market-id",
       "--profile",
       "--catalog",
+      "--ppm-map",
+      "--ppm-scope",
+      "--market-class",
       "--limit",
     ];
     for (const flag of valueFlags) {
@@ -886,18 +895,40 @@ describe("sportsdesk-taxonomy CLI", () => {
       "1228",
     ]);
 
-    const showThrowInId = await runCapture(["show", "345"]);
-    expect(showThrowInId.exitCode).toBe(0);
-    expect(showThrowInId.stdout).toContain(
+    const showThrowInCode = await runCapture(["show", "345"]);
+    expect(showThrowInCode.exitCode).toBe(0);
+    expect(showThrowInCode.stdout).toContain("ML_THROWINS (p118_market_code)");
+    expect(showThrowInCode.stdout).toContain(
+      "ppm_catalog: both · class: GAME_PROPS",
+    );
+
+    const showThrowInTopic = await runCapture([
+      "show",
+      "345",
+      "--kind",
+      "p118_market_topic",
+    ]);
+    expect(showThrowInTopic.exitCode).toBe(0);
+    expect(showThrowInTopic.stdout).toContain(
       "P118_SOCCER_THROW_INS (p118_market_topic)",
     );
-    expect(showThrowInId.stdout).toContain(
+    expect(showThrowInTopic.stdout).toContain(
       "market_ids: [exact 8/8 span 345-1228]",
     );
 
-    const showIdsOnly = await runCapture(["show", "986", "--ids-only"]);
-    expect(showIdsOnly.exitCode).toBe(0);
-    expect(showIdsOnly.stdout.trim().split("\n")).toEqual([
+    const showSingleIdOnly = await runCapture(["show", "986", "--ids-only"]);
+    expect(showSingleIdOnly.exitCode).toBe(0);
+    expect(showSingleIdOnly.stdout.trim().split("\n")).toEqual(["986"]);
+
+    const showTopicIdsOnly = await runCapture([
+      "show",
+      "986",
+      "--kind",
+      "p118_market_topic",
+      "--ids-only",
+    ]);
+    expect(showTopicIdsOnly.exitCode).toBe(0);
+    expect(showTopicIdsOnly.stdout.trim().split("\n")).toEqual([
       "345",
       "355",
       "363",
@@ -908,10 +939,20 @@ describe("sportsdesk-taxonomy CLI", () => {
       "1228",
     ]);
 
-    // Profile 101 remains default on bare `show 101`; `--kind p118_market_topic` resolves P118_SOCCER_CORNERS
+    // Profile 101 remains default on bare `show 101`; `--kind` disambiguates TCNR vs P118_SOCCER_CORNERS
     const show101Profile = await runCapture(["show", "101", "--codes-only"]);
     expect(show101Profile.exitCode).toBe(0);
     expect(show101Profile.stdout.trim()).toBe("F402_REC_ROUND_ROBIN");
+
+    const show101PpmCode = await runCapture([
+      "show",
+      "101",
+      "--kind",
+      "p118_market_code",
+      "--codes-only",
+    ]);
+    expect(show101PpmCode.exitCode).toBe(0);
+    expect(show101PpmCode.stdout.trim()).toBe("TCNR");
 
     const show101Topic = await runCapture([
       "show",
@@ -933,8 +974,11 @@ describe("sportsdesk-taxonomy CLI", () => {
       count: number;
       results: Array<{ code: string }>;
     };
-    expect(listParsed.count).toBe(1);
-    expect(listParsed.results[0]?.code).toBe("P118_SOCCER_CORNERS");
+    expect(listParsed.count).toBe(2);
+    expect(listParsed.results.map((r) => r.code)).toEqual([
+      "TCNR",
+      "P118_SOCCER_CORNERS",
+    ]);
 
     const listSoccerTopics = await runCapture([
       "list",
@@ -977,6 +1021,144 @@ describe("sportsdesk-taxonomy CLI", () => {
       const badRes = await runCapture(["list", `--market-id=${badIdArg}`]);
       expect(badRes.exitCode).toBe(2);
       expect(badRes.stderr).toContain("ERR_TAXONOMY_INVALID_MARKET_ID");
+    }
+  });
+
+  test("hydrates the 2,821-row PPM market map fixture, parses HTML/JSON variants, and supports PPM CLI filters", async () => {
+    expect(parsePpmScopeValue("b")).toBe("both");
+    expect(parsePpmScopeValue("prematch")).toBe("prematch");
+    expect(parsePpmScopeValue("L")).toBe("live");
+    expect(() => parsePpmScopeValue("invalid")).toThrow(TaxonomyCliError);
+
+    const ppmEntries = await loadPpmMarketMapEntries();
+    expect(ppmEntries).toHaveLength(2821);
+    expect(ppmEntries.filter((e) => e.ppmCatalogScope === "both")).toHaveLength(
+      2815,
+    );
+    expect(
+      ppmEntries.filter((e) => e.ppmCatalogScope === "prematch"),
+    ).toHaveLength(1);
+    expect(ppmEntries.filter((e) => e.ppmCatalogScope === "live")).toHaveLength(
+      5,
+    );
+    expect(ppmEntries.filter((e) => e.ppmMarketClass === "SGP")).toHaveLength(
+      20,
+    );
+    expect(
+      ppmEntries.filter((e) => e.ppmMarketClass === "MAIN_LINES"),
+    ).toHaveLength(36);
+
+    const throwIn986 = ppmEntries.find((e) => e.numericCode === 986);
+    expect(throwIn986?.code).toBe("TOTAL_THROWINS");
+    expect(throwIn986?.sport).toBe("Soccer");
+    expect(throwIn986?.label).toBe("Throw-ins");
+
+    // HTML & JSON custom --ppm-map parsing without external filesystem coupling
+    const scratchDir = mkdtempSync(join(tmpdir(), "ppm-map-test-"));
+    try {
+      const htmlPath = join(scratchDir, "ppm-sample.html");
+      await Bun.write(
+        htmlPath,
+        '<!doctype html><html><body><script id="markets" type="application/json">[[986,"TOTAL_THROWINS","b","GAME_PROPS","Soccer","Throw-ins"],[541,"LAST_180","p","GAME_PROPS","Darts","180s"]]</script></body></html>',
+      );
+      const htmlEntries = await loadPpmMarketMapEntries(htmlPath);
+      expect(htmlEntries).toHaveLength(2);
+      expect(
+        htmlEntries.map((e) => [e.numericCode, e.code, e.ppmCatalogScope]),
+      ).toEqual([
+        [986, "TOTAL_THROWINS", "both"],
+        [541, "LAST_180", "prematch"],
+      ]);
+
+      const customHtmlCli = await runCapture([
+        "list",
+        `--ppm-map=${htmlPath}`,
+        "--kind",
+        "p118_market_code",
+        "--codes-only",
+      ]);
+      expect(customHtmlCli.exitCode).toBe(0);
+      expect(customHtmlCli.stdout.trim().split("\n")).toEqual([
+        "LAST_180",
+        "TOTAL_THROWINS",
+      ]);
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+
+    await expect(
+      loadPpmMarketMapEntries("/nonexistent/ppm-map.jsonl"),
+    ).rejects.toThrow(/ERR_TAXONOMY_PPM_MAP_READ/);
+
+    // Auto-fallback search finds exact PPM wire code without needing --include-ppm-map
+    const autoSearch = await runCapture([
+      "search",
+      "TOTAL_THROWINS",
+      "--codes-only",
+    ]);
+    expect(autoSearch.exitCode).toBe(0);
+    expect(autoSearch.stdout.trim().split("\n")).toContain("TOTAL_THROWINS");
+
+    const liveOnly = await runCapture([
+      "list",
+      "--ppm-scope",
+      "live",
+      "--codes-only",
+    ]);
+    expect(liveOnly.exitCode).toBe(0);
+    expect(liveOnly.stdout.trim().split("\n")).toEqual([
+      "BEST_ACTOR",
+      "DELETEME",
+      "HORIZON_CONF_RS",
+      "REP_NOM",
+      "WIN_INSIDE_DIST",
+    ]);
+
+    const prematchOnly = await runCapture([
+      "list",
+      "--ppm-scope=p",
+      "--ids-only",
+    ]);
+    expect(prematchOnly.exitCode).toBe(0);
+    expect(prematchOnly.stdout.trim().split("\n")).toEqual(["541"]);
+
+    const sgpJson = await runCapture([
+      "list",
+      "--market-class",
+      "SGP",
+      "--json",
+    ]);
+    expect(sgpJson.exitCode).toBe(0);
+    const sgpPayload = JSON.parse(sgpJson.stdout) as { count: number };
+    expect(sgpPayload.count).toBe(20);
+
+    const list986 = await runCapture([
+      "list",
+      "--market-id",
+      "986",
+      "--codes-only",
+    ]);
+    expect(list986.exitCode).toBe(0);
+    expect(list986.stdout.trim().split("\n")).toEqual([
+      "TOTAL_THROWINS",
+      "P118_SOCCER_THROW_INS",
+    ]);
+
+    const badScope = await runCapture(["list", "--ppm-scope", "bogus"]);
+    expect(badScope.exitCode).toBe(2);
+    expect(badScope.stderr).toContain("ERR_TAXONOMY_INVALID_PPM_SCOPE");
+
+    const limitedPpm = await runCapture([
+      "list",
+      "--kind",
+      "p118_market_code",
+      "--limit=25",
+    ]);
+    expect(limitedPpm.exitCode).toBe(0);
+    for (const line of limitedPpm.stdout.split("\n")) {
+      if (line.startsWith("|")) {
+        expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
+      }
     }
   });
 });

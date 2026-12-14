@@ -29,9 +29,11 @@ export type TaxonomyCodeKind =
   | "channel"
   | "stat_token"
   | "p118_market_topic"
+  | "p118_market_code"
   | "f402_subsport";
 
 export type BridgeDomainFilter = "PARTNER_118" | "FANTASY_402" | "PM";
+export type PpmCatalogScope = "both" | "prematch" | "live";
 
 export const VALID_TAXONOMY_KINDS: readonly TaxonomyCodeKind[] = [
   "taxonomy_family",
@@ -44,6 +46,7 @@ export const VALID_TAXONOMY_KINDS: readonly TaxonomyCodeKind[] = [
   "channel",
   "stat_token",
   "p118_market_topic",
+  "p118_market_code",
   "f402_subsport",
 ];
 
@@ -51,6 +54,12 @@ export const VALID_BRIDGE_DOMAINS: readonly BridgeDomainFilter[] = [
   "PARTNER_118",
   "FANTASY_402",
   "PM",
+];
+
+export const VALID_PPM_SCOPES: readonly PpmCatalogScope[] = [
+  "both",
+  "prematch",
+  "live",
 ];
 
 export interface TaxonomyCodeEntry {
@@ -73,6 +82,8 @@ export interface TaxonomyCodeEntry {
   readonly marketIdTotalCount?: number | undefined;
   readonly marketIdSpan?: readonly [number, number] | undefined;
   readonly marketIdCoverage?: "exact" | "summary_partial" | undefined;
+  readonly ppmCatalogScope?: PpmCatalogScope | undefined;
+  readonly ppmMarketClass?: string | undefined;
 }
 
 export interface TaxonomySearchFilters {
@@ -84,10 +95,14 @@ export interface TaxonomySearchFilters {
   readonly category?: string | undefined;
   readonly mask?: number | undefined;
   readonly marketId?: number | undefined;
+  readonly ppmScope?: PpmCatalogScope | undefined;
+  readonly marketClass?: string | undefined;
   readonly profile?: string | undefined;
   readonly limit?: number | undefined;
   readonly includeF402Catalog?: boolean | undefined;
   readonly catalogPath?: string | undefined;
+  readonly includePpmMap?: boolean | undefined;
+  readonly ppmMapPath?: string | undefined;
 }
 
 export interface DecodedMarketBitFlag {
@@ -118,6 +133,13 @@ export class TaxonomyCliError extends Error {
 const DEFAULT_F402_CATALOG_PATH = fileURLToPath(
   new URL(
     "../../tests/fixtures/fantasy402-sport-catalog-2026-10-21.json",
+    import.meta.url,
+  ),
+);
+
+const DEFAULT_PPM_MAP_PATH = fileURLToPath(
+  new URL(
+    "../../tests/fixtures/ppm-market-map-2026-12-13.jsonl",
     import.meta.url,
   ),
 );
@@ -176,6 +198,18 @@ export function parseMarketIdValue(raw: string): number {
     );
   }
   return value;
+}
+
+/** Parses PPM catalog scope flags (`both` | `prematch` | `live` | `b` | `p` | `l`). */
+export function parsePpmScopeValue(raw: string): PpmCatalogScope {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "b" || lower === "both") return "both";
+  if (lower === "p" || lower === "prematch") return "prematch";
+  if (lower === "l" || lower === "live") return "live";
+  throw new TaxonomyCliError(
+    "ERR_TAXONOMY_INVALID_PPM_SCOPE",
+    `Unknown --ppm-scope "${raw}". Valid: both, prematch, live (or b, p, l). Example: sportsdesk-taxonomy list --ppm-scope live`,
+  );
 }
 
 /** Expands comma-separated integer IDs and inclusive `a-b` / `a–b` ranges into sorted unique numbers. */
@@ -714,15 +748,161 @@ export async function loadF402CatalogEntries(
   return out;
 }
 
-/** Builds the registry, optionally hydrating the 230-subSport Fantasy402 navigation catalog. */
+const PPM_SCOPE_LABELS: Readonly<Record<string, PpmCatalogScope>> = {
+  b: "both",
+  p: "prematch",
+  l: "live",
+};
+
+function parsePpmMapTuples(rawText: string, mapPath: string): unknown[] {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) {
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_PPM_MAP_READ",
+      `PPM market map "${mapPath}" is empty.`,
+    );
+  }
+
+  const htmlMatch = trimmed.match(
+    /<script[^>]*id=["']markets["'][^>]*>([\s\S]*?)<\/script>/i,
+  );
+  if (htmlMatch?.[1]) {
+    const parsedHtmlJson: unknown = JSON.parse(htmlMatch[1]);
+    if (Array.isArray(parsedHtmlJson)) return parsedHtmlJson;
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_PPM_MAP_READ",
+      `Embedded #markets payload in "${mapPath}" is not a JSON array.`,
+    );
+  }
+
+  if (trimmed.startsWith("[")) {
+    const parsedArr: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsedArr)) return parsedArr;
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_PPM_MAP_READ",
+      `JSON array expected in "${mapPath}".`,
+    );
+  }
+
+  if (trimmed.startsWith("{")) {
+    const lines = trimmed.split(/\r?\n/);
+    if (lines.length === 1) {
+      const parsedObj: unknown = JSON.parse(trimmed);
+      if (
+        typeof parsedObj === "object" &&
+        parsedObj !== null &&
+        "markets" in parsedObj &&
+        Array.isArray((parsedObj as { readonly markets: unknown }).markets)
+      ) {
+        return [...(parsedObj as { readonly markets: unknown[] }).markets];
+      }
+      throw new TaxonomyCliError(
+        "ERR_TAXONOMY_PPM_MAP_READ",
+        `Single-object JSON in "${mapPath}" must expose a "markets" array.`,
+      );
+    }
+    const tuples: unknown[] = [];
+    for (const line of lines) {
+      const clean = line.trim();
+      if (!clean) continue;
+      const item: unknown = JSON.parse(clean);
+      if (Array.isArray(item)) tuples.push(item);
+    }
+    if (tuples.length > 0) return tuples;
+  }
+
+  throw new TaxonomyCliError(
+    "ERR_TAXONOMY_PPM_MAP_READ",
+    `Unsupported or empty PPM market map format in "${mapPath}".`,
+  );
+}
+
+/** Loads the captured Partner 118 / Ganchrow 2,821-row PPM market map (`.jsonl`, `.json`, or `.html`). */
+export async function loadPpmMarketMapEntries(
+  mapPath = DEFAULT_PPM_MAP_PATH,
+): Promise<TaxonomyCodeEntry[]> {
+  let tuples: unknown[];
+  try {
+    const rawText = await Bun.file(mapPath).text();
+    tuples = parsePpmMapTuples(rawText, mapPath);
+  } catch (err) {
+    if (err instanceof TaxonomyCliError) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_PPM_MAP_READ",
+      `Failed loading PPM market map "${mapPath}": ${msg}`,
+    );
+  }
+
+  const out: TaxonomyCodeEntry[] = [];
+  for (const row of tuples) {
+    if (!Array.isArray(row) || row.length < 6) continue;
+    const id = row[0];
+    const wireCode = row[1];
+    const catCode = row[2];
+    const marketClass = row[3];
+    const sport = row[4];
+    const topic = row[5];
+    if (
+      typeof id !== "number" ||
+      !Number.isInteger(id) ||
+      typeof wireCode !== "string" ||
+      typeof catCode !== "string" ||
+      typeof marketClass !== "string" ||
+      typeof sport !== "string" ||
+      typeof topic !== "string"
+    ) {
+      continue;
+    }
+    const scope = PPM_SCOPE_LABELS[catCode] ?? "both";
+    const channels =
+      scope === "live"
+        ? ["GSLIVE"]
+        : scope === "prematch"
+          ? ["GSBUILDER"]
+          : (CHANNEL_SET_MAP.GS ?? ["GSBUILDER", "GSLIVE"]);
+    out.push({
+      code: wireCode,
+      kind: "p118_market_code",
+      label: topic,
+      sport,
+      category: marketClass,
+      bridges: BRIDGE_MAP.P118 ?? [],
+      channels,
+      marketMask: null,
+      marketMaskHex: null,
+      profileCode: null,
+      profileNumber: null,
+      numericCode: id,
+      aliases: [String(id), topic, marketClass],
+      summary: `Partner 118 id=${id} (${wireCode}) · class=${marketClass} · catalog=${scope} · ${sport} / ${topic}.`,
+      source: mapPath,
+      marketIds: [id],
+      marketIdTotalCount: 1,
+      marketIdSpan: [id, id],
+      marketIdCoverage: "exact",
+      ppmCatalogScope: scope,
+      ppmMarketClass: marketClass,
+    });
+  }
+  return out;
+}
+
+/** Builds the registry, optionally hydrating the F402 catalog and/or Partner 118 PPM market map. */
 export async function buildTaxonomyCodeRegistry(opts?: {
   readonly includeF402Catalog?: boolean | undefined;
   readonly catalogPath?: string | undefined;
+  readonly includePpmMap?: boolean | undefined;
+  readonly ppmMapPath?: string | undefined;
 }): Promise<TaxonomyCodeEntry[]> {
   const entries = buildBaseTaxonomyCodeRegistry();
   if (opts?.includeF402Catalog || opts?.catalogPath) {
     const f402Entries = await loadF402CatalogEntries(opts.catalogPath);
     entries.push(...f402Entries);
+  }
+  if (opts?.includePpmMap || opts?.ppmMapPath) {
+    const ppmEntries = await loadPpmMarketMapEntries(opts.ppmMapPath);
+    entries.push(...ppmEntries);
   }
   return entries;
 }
@@ -782,6 +962,9 @@ export function searchTaxonomyCodes(
   const categoryNorm = filters.category
     ? normalizeSearchToken(filters.category)
     : null;
+  const marketClassNorm = filters.marketClass
+    ? normalizeSearchToken(filters.marketClass)
+    : null;
   const profileNorm = filters.profile
     ? normalizeSearchToken(filters.profile)
     : null;
@@ -829,6 +1012,16 @@ export function searchTaxonomyCodes(
     }
     if (filters.marketId !== undefined) {
       if (entry.marketIds?.includes(filters.marketId) !== true) continue;
+    }
+    if (filters.ppmScope !== undefined) {
+      if (entry.ppmCatalogScope !== filters.ppmScope) continue;
+    }
+    if (marketClassNorm !== null) {
+      if (
+        normalizeSearchToken(entry.ppmMarketClass ?? "") !== marketClassNorm
+      ) {
+        continue;
+      }
     }
     if (profileNorm !== null) {
       const pCode = normalizeSearchToken(entry.profileCode ?? "");
@@ -899,6 +1092,11 @@ export function findExactTaxonomyCode(
   }
   if (/^\d+$/.test(trimmed)) {
     const marketId = Number(trimmed);
+    for (const entry of entries) {
+      if (entry.kind === "p118_market_code" && entry.numericCode === marketId) {
+        return { match: entry, suggestions: [] };
+      }
+    }
     for (const entry of entries) {
       if (entry.marketIds?.includes(marketId) === true) {
         return { match: entry, suggestions: [] };

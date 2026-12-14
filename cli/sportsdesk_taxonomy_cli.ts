@@ -5,6 +5,7 @@
 
 import {
   type BridgeDomainFilter,
+  type PpmCatalogScope,
   type TaxonomyCodeEntry,
   type TaxonomyCodeKind,
   TaxonomyCliError,
@@ -14,8 +15,10 @@ import {
   decodeMarketMaskDetails,
   findExactTaxonomyCode,
   formatTaxonomyTable,
+  normalizeSearchToken,
   parseMarketIdValue,
   parseMaskValue,
+  parsePpmScopeValue,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
 
@@ -43,7 +46,7 @@ Filter Options:
   -q, --query <text>         Fuzzy query ("throwins", "throw-ins", "345", "202")
   --kind <k>                 Comma/repeat: taxonomy_family,sport,subsport,period,
                              market,market_bit,profile,channel,stat_token,
-                             p118_market_topic,f402_subsport
+                             p118_market_topic,p118_market_code,f402_subsport
   --sport <name>             Filter by sport ("soccer", "basketball", "football", "hockey")
   --bridge <domain>          PARTNER_118 | FANTASY_402 | PM
   --channel <name>           GSBUILDER | GSLIVE | INTERNET | ALERT | BLOCKED | GATEWAY
@@ -51,6 +54,11 @@ Filter Options:
   --mask <hex|int>           MarketClassMask8 filter (e.g. 0x30 or 48)
   --market-id <int>          Partner 118 numeric market type ID filter (e.g. 345, 986)
   --profile <code|num>       Linked profile filter (202 or GSLIVE_MICRO_MARKET_SNIPER)
+  --include-ppm-map          Include all 2,821 Partner 118 PPM market codes (1..2,975)
+  --ppm-map <path>           Custom PPM map path (.jsonl, .json, or ppm-market-map.html)
+  --ppm-scope <scope>        both | prematch | live (or b | p | l; implies --include-ppm-map)
+  --market-class <class>     MAIN_LINES | GAME_PROPS | SCORE_PROPS | PLAYER_PROPS |
+                             OUTRIGHTS | SGP | PARLAY_SPECIALS (implies --include-ppm-map)
   --include-f402-catalog     Include captured 230-subSport Fantasy402 portal tree
   --catalog <path>           Custom Fantasy402 catalog JSON path
   --stdin                    Read newline-delimited queries from stdin
@@ -62,12 +70,14 @@ Filter Options:
 
 Examples:
   sportsdesk-taxonomy search throwins
+  sportsdesk-taxonomy search TOTAL_THROWINS
   sportsdesk-taxonomy search throwins --ids-only
   sportsdesk-taxonomy search --sport soccer --kind p118_market_topic
-  sportsdesk-taxonomy list --market-id 101
-  sportsdesk-taxonomy list --bridge PARTNER_118 --mask 0x30 --json
-  sportsdesk-taxonomy show 345
-  sportsdesk-taxonomy show SOCCER_TEAM_THROW_INS
+  sportsdesk-taxonomy list --ppm-scope live --json
+  sportsdesk-taxonomy list --market-class SGP
+  sportsdesk-taxonomy list --market-id 986
+  sportsdesk-taxonomy show 986
+  sportsdesk-taxonomy show 345 --kind p118_market_topic
   sportsdesk-taxonomy decode-mask 0x30
   printf "throwins\\nsog\\n" | sportsdesk-taxonomy search --stdin --codes-only
 `);
@@ -87,8 +97,13 @@ Options:
   --channel <name>           GSBUILDER | GSLIVE | INTERNET | ALERT | BLOCKED | GATEWAY
   --category <name>          Category filter (TEAM_PROP, PLAYER_PROP, STAT_CAT, ...)
   --mask <hex|int>           Filter entries matching MarketClassMask8 (e.g. 0x30)
-  --market-id <int>          Filter topics containing Partner 118 market ID (e.g. 345)
+  --market-id <int>          Filter topics/codes containing Partner 118 market ID
   --profile <code|num>       Filter by profile code or numeric ID (202)
+  --include-ppm-map          Include all 2,821 Partner 118 PPM market codes (1..2,975)
+  --ppm-map <path>           Custom PPM map path (.jsonl, .json, or .html)
+  --ppm-scope <scope>        both | prematch | live (or b | p | l)
+  --market-class <class>     MAIN_LINES | GAME_PROPS | SCORE_PROPS | PLAYER_PROPS |
+                             OUTRIGHTS | SGP | PARLAY_SPECIALS
   --include-f402-catalog     Include 230 raw Fantasy402 subSport rows
   --catalog <path>           Load custom Fantasy402 catalog JSON
   --stdin                    Read one query per line from stdin
@@ -99,6 +114,9 @@ Options:
 
 Examples:
   sportsdesk-taxonomy ${sub} throwins --ids-only
+  sportsdesk-taxonomy ${sub} TOTAL_THROWINS
+  sportsdesk-taxonomy ${sub} --ppm-scope live --json
+  sportsdesk-taxonomy ${sub} --market-class SGP
   sportsdesk-taxonomy ${sub} --market-id 345 --json
   sportsdesk-taxonomy ${sub} --bridge PARTNER_118 --mask 0x30
   sportsdesk-taxonomy ${sub} --kind period --sport Football --codes-only
@@ -112,7 +130,9 @@ Examples:
 Usage: sportsdesk-taxonomy show <code|profileNumber|marketId|hexMask> [options]
 
 Options:
-  --kind <k>                 Disambiguate exact lookup (e.g. p118_market_topic for 101)
+  --kind <k>                 Disambiguate exact lookup (p118_market_code vs p118_market_topic)
+  --include-ppm-map          Include all 2,821 Partner 118 PPM market codes (auto on show)
+  --ppm-map <path>           Custom PPM map path (.jsonl, .json, or .html)
   --include-f402-catalog     Include captured 230-subSport Fantasy402 portal tree
   --catalog <path>           Custom Fantasy402 catalog JSON
   --ids-only                 Emit unique numeric market IDs (one per line)
@@ -121,8 +141,10 @@ Options:
 Exit: 0 found · 1 not found (with fuzzy suggestions) · 2 usage error
 
 Examples:
-  sportsdesk-taxonomy show 345
-  sportsdesk-taxonomy show 101 --kind p118_market_topic
+  sportsdesk-taxonomy show 986
+  sportsdesk-taxonomy show TOTAL_THROWINS
+  sportsdesk-taxonomy show 345 --kind p118_market_topic
+  sportsdesk-taxonomy show 101 --kind p118_market_code
   sportsdesk-taxonomy show SOCCER_TEAM_THROW_INS
   sportsdesk-taxonomy show 202 --json
   sportsdesk-taxonomy show 0x30
@@ -157,6 +179,10 @@ interface ParsedCliArgs {
   readonly useStdin: boolean;
   readonly includeF402Catalog: boolean;
   readonly catalogPath?: string | undefined;
+  readonly includePpmMap: boolean;
+  readonly ppmMapPath?: string | undefined;
+  readonly ppmScope?: PpmCatalogScope | undefined;
+  readonly marketClass?: string | undefined;
   readonly queryParts: string[];
   readonly positional: string[];
   readonly kinds: TaxonomyCodeKind[];
@@ -234,6 +260,10 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
   let useStdin = false;
   let includeF402Catalog = false;
   let catalogPath: string | undefined;
+  let includePpmMap = false;
+  let ppmMapPath: string | undefined;
+  let ppmScope: PpmCatalogScope | undefined;
+  let marketClass: string | undefined;
   let sport: string | undefined;
   let bridge: BridgeDomainFilter | undefined;
   let channel: string | undefined;
@@ -272,6 +302,10 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (arg === "--include-f402-catalog") {
       includeF402Catalog = true;
+      continue;
+    }
+    if (arg === "--include-ppm-map") {
+      includePpmMap = true;
       continue;
     }
 
@@ -318,6 +352,18 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
         catalogPath = takeVal();
         includeF402Catalog = true;
         continue;
+      case "--ppm-map":
+        ppmMapPath = takeVal();
+        includePpmMap = true;
+        continue;
+      case "--ppm-scope":
+        ppmScope = parsePpmScopeValue(takeVal());
+        includePpmMap = true;
+        continue;
+      case "--market-class":
+        marketClass = takeVal();
+        includePpmMap = true;
+        continue;
       case "--limit":
         limit = parseLimitFlag(takeVal());
         continue;
@@ -353,6 +399,9 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
       category ||
       mask !== undefined ||
       marketId !== undefined ||
+      ppmScope !== undefined ||
+      marketClass ||
+      includePpmMap ||
       profile ||
       useStdin)
   ) {
@@ -368,6 +417,10 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     useStdin,
     includeF402Catalog,
     catalogPath,
+    includePpmMap,
+    ppmMapPath,
+    ppmScope,
+    marketClass,
     queryParts,
     positional,
     kinds,
@@ -407,6 +460,8 @@ function buildFilterObject(parsed: ParsedCliArgs, queryOverride?: string) {
     category: parsed.category,
     mask: parsed.mask,
     marketId: parsed.marketId,
+    ppmScope: parsed.ppmScope,
+    marketClass: parsed.marketClass,
     profile: parsed.profile,
     limit: parsed.limit,
   };
@@ -438,11 +493,22 @@ export async function runTaxonomyCli(
     return 0;
   }
 
+  const autoLoadPpm =
+    parsed.includePpmMap ||
+    Boolean(parsed.ppmMapPath) ||
+    parsed.ppmScope !== undefined ||
+    parsed.marketClass !== undefined ||
+    parsed.marketId !== undefined ||
+    parsed.kinds.includes("p118_market_code") ||
+    parsed.command === "show";
+
   let registry;
   try {
     registry = await buildTaxonomyCodeRegistry({
       includeF402Catalog: parsed.includeF402Catalog,
       catalogPath: parsed.catalogPath,
+      includePpmMap: autoLoadPpm,
+      ppmMapPath: parsed.ppmMapPath,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -512,6 +578,11 @@ export async function runTaxonomyCli(
           : "-";
         lines.push(
           `market_ids: [${m.marketIdCoverage ?? "exact"} ${m.marketIds.length}/${m.marketIdTotalCount ?? m.marketIds.length} span ${spanText}] ${m.marketIds.join(", ")}`,
+        );
+      }
+      if (m.ppmCatalogScope) {
+        lines.push(
+          `ppm_catalog: ${m.ppmCatalogScope} · class: ${m.ppmMarketClass ?? "-"}`,
         );
       }
       lines.push(
@@ -621,6 +692,8 @@ export async function runTaxonomyCli(
     !filterObj.category &&
     filterObj.mask === undefined &&
     filterObj.marketId === undefined &&
+    filterObj.ppmScope === undefined &&
+    !filterObj.marketClass &&
     !filterObj.profile
   ) {
     stderr(
@@ -629,7 +702,26 @@ export async function runTaxonomyCli(
     return 2;
   }
 
-  const results = searchTaxonomyCodes(registry, filterObj);
+  let results = searchTaxonomyCodes(registry, filterObj);
+  if (
+    !autoLoadPpm &&
+    parsed.command === "search" &&
+    parsed.kinds.length === 0 &&
+    filterObj.query !== undefined &&
+    !results.some(
+      (r) =>
+        normalizeSearchToken(r.code) ===
+        normalizeSearchToken(filterObj.query ?? ""),
+    )
+  ) {
+    const withPpm = await buildTaxonomyCodeRegistry({
+      includeF402Catalog: parsed.includeF402Catalog,
+      catalogPath: parsed.catalogPath,
+      includePpmMap: true,
+      ppmMapPath: parsed.ppmMapPath,
+    });
+    results = searchTaxonomyCodes(withPpm, filterObj);
+  }
   if (parsed.json) {
     stdout(JSON.stringify({ count: results.length, results }, null, 2));
   } else if (parsed.idsOnly) {
