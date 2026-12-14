@@ -309,6 +309,13 @@ describe("freshness", () => {
       stale: true,
     });
   });
+
+  test("an mtime in the future is stale, not fresh", () => {
+    const future = new Date(NOW.getTime() + 2 * 3600 * 1000);
+    const result = freshness(null, future, 3600, NOW);
+    expect(result.ageSeconds).toBe(0);
+    expect(result.stale).toBe(true);
+  });
 });
 
 describe("recordedTime", () => {

@@ -843,15 +843,40 @@ interface TaskResult {
   output: string;
 }
 
+/**
+ * Whether a task runs the Bun test runner, directly (`bun test`) or through a
+ * `test`/`test:<script>` script (`bun run test:changed`). Runtime flags before
+ * the subcommand (`bun --bun run test`) are skipped, and `tests:render` is not
+ * a test run. Spawned tests must not inherit FORCE_COLOR: it outranks the
+ * NO_COLOR their assertions rely on.
+ */
+export function spawnsBunTest(cmd: readonly string[]): boolean {
+  const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
+  if (bin !== "bun" && bin !== "bun.exe") return false;
+  const [sub, script] = cmd.slice(1).filter((arg) => !arg.startsWith("-"));
+  if (sub === "test") return true;
+  return (
+    sub === "run" && (script === "test" || (script ?? "").startsWith("test:"))
+  );
+}
+
 async function runTask(
   name: string,
   cmd: readonly string[],
   extraEnv?: Record<string, string>,
 ): Promise<TaskResult> {
   const t0 = performance.now();
+  const env: Record<string, string | undefined> = {
+    FORCE_COLOR: "1",
+    ...Bun.env,
+    ...extraEnv,
+  };
+  // Color is for verify_fast's own output only: a colorized child breaks the
+  // plain-text assertions test suites make.
+  if (spawnsBunTest(cmd)) delete env.FORCE_COLOR;
   const proc = Bun.spawn([...cmd], {
     cwd: ROOT,
-    env: { FORCE_COLOR: "1", ...Bun.env, ...extraEnv },
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });

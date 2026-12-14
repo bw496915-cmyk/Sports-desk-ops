@@ -16,6 +16,7 @@ import {
   REPO_LIVE_ARTIFACTS,
   type LiveCaptureHealth,
 } from "./live_capture.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 import { resolveTelegramCredentials } from "./telegram_alert_sender.ts";
 import { SportsDeskTelegramService } from "../services/sportsdesk_telegram_bot.ts";
 
@@ -30,10 +31,15 @@ export interface HealthWatcherState {
 
 export interface StaleCaptureArtifact {
   readonly name: string;
-  /** Age in minutes, or `null` when no capture record exists. */
+  /**
+   * Age in minutes, or `null` when no capture record exists or the timestamp is
+   * ahead of the clock (`skewed`).
+   */
   readonly ageMinutes: number | null;
   /** Allowed age in minutes (artifact freshness times the configured grace). */
   readonly limitMinutes: number;
+  /** True when the capture timestamp is in the future, so its age is not freshness. */
+  readonly skewed?: boolean;
 }
 
 export interface HealthWatcherSnapshot {
@@ -136,9 +142,16 @@ export async function findStaleCaptureArtifacts(
       stale.push({ name: spec.name, ageMinutes: null, limitMinutes });
       continue;
     }
-    const ageMinutes = (nowMs - finishedMs) / 60_000;
-    if (ageMinutes > limitMinutes) {
-      stale.push({ name: spec.name, ageMinutes, limitMinutes });
+    const future = isFutureTimestamp(nowMs, finishedMs);
+    const ageMinutes = future ? null : ageMs(nowMs, finishedMs) / 60_000;
+    // A capture stamped in the future is skew; paging it as fresh would hide a stopped writer.
+    if (future || (ageMinutes !== null && ageMinutes > limitMinutes)) {
+      stale.push({
+        name: spec.name,
+        ageMinutes,
+        limitMinutes,
+        ...(future ? { skewed: true } : {}),
+      });
     }
   }
   return stale;
@@ -272,8 +285,9 @@ export function formatHealthWatcherMessage(
     .join("\n\n");
   const stale = (snapshot.staleArtifacts ?? [])
     .map((artifact) => {
-      const age =
-        artifact.ageMinutes === null
+      const age = artifact.skewed
+        ? "clock skew (timestamp ahead of now)"
+        : artifact.ageMinutes === null
           ? "no capture record"
           : `${Math.round(artifact.ageMinutes)} min old`;
       return `• ${escapeHtml(artifact.name)}: ${age} (limit ${artifact.limitMinutes} min)`;
