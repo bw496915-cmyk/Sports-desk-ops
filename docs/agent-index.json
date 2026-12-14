@@ -4,7 +4,7 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 26,
-    "script": 419,
+    "script": 420,
     "skill": 11
   },
   "entries": [
@@ -13550,6 +13550,25 @@
       "summary": "bun run scripts/normalize.ts"
     },
     {
+      "id": "script:taxonomy:codes",
+      "keywords": [
+        "bun",
+        "cli",
+        "codes",
+        "run",
+        "script",
+        "sportsdesk",
+        "sportsdesk_taxonomy_cli",
+        "taxonomy",
+        "taxonomy:codes",
+        "ts"
+      ],
+      "kind": "script",
+      "name": "taxonomy:codes",
+      "path": "package.json",
+      "summary": "bun run cli/sportsdesk_taxonomy_cli.ts"
+    },
+    {
       "id": "script:telegram:ticker",
       "keywords": [
         "bun",
@@ -15281,5 +15300,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 671
+  "totalEntries": 672
 }

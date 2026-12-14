@@ -30,12 +30,13 @@ The table below is generated from the root `package.json` `bin`/`scripts` maps; 
 | `bun x sportsdesk-replay` | `bun run replay` | `cli/sportsdesk_replay_cli.ts` | SportsDesk Plane 3 — self-healing JSONL ingestion replay (stream · XML · patterns · optional bitemporal WAL). |
 | `bun x sportsdesk-schema` | `bun run schema` | `cli/sportsdesk_schema_cli.ts` | Typed SQLite schema report (util.parseArgs + Bun.inspect.custom). |
 | `bun x sportsdesk-settlement` | `bun run settlement` | `cli/sportsdesk_settlement_cli.ts` | Fantasy402 settlement/history poll — append-only wager lifecycle ingest (Option A). |
+| `bun x sportsdesk-taxonomy` | `bun run taxonomy:codes` | `cli/sportsdesk_taxonomy_cli.ts` | Search and inspect SportsDesk taxonomy, market-mask, profile, sport, and period codes. |
 | `bun x sportsdesk-ticket` | `bun run ticket` | `cli/sportsdesk_ticket_cli.ts` | Inspect one live bet ticket, or list every ticket with its leg count, from the latest |
 | `bun x sql-query` | `bun run sql:query` | `bin/sql-query.ts` | Read-only unified SQL inspector powered by 'Bun.SQL' & 'Bun.sql'. |
 | `bun x wrangler` | `bun run wrangler` | `bin/wrangler` | Official Wrangler CLI wrapper located in 'bin/wrangler' (linked into 'node_modules/.bin/wrangler' |
 | `bun x xml-parse` | `bun run xml:parse` | `bin/xml-parse.ts` | Parse an XML document and print the tree as JSON, or serialize it back to XML. |
 
-Run `bun run cli:bins` (or `./bin/dx scripts --bins [--json | --yaml]`) to inspect all 25 workspace CLI mappings and verify `node_modules/.bin/` symlink status.
+Run `bun run cli:bins` (or `./bin/dx scripts --bins [--json | --yaml]`) to inspect all 26 workspace CLI mappings and verify `node_modules/.bin/` symlink status.
 <!-- END GENERATED BUN X CATALOG -->
 
 Every bin above answers `-h` / `--help` with exit 0 (`tests/bun_x_cli_help.test.ts`

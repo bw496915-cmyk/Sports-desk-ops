@@ -1,0 +1,1 @@
+../../../cli/sportsdesk_taxonomy_cli.ts

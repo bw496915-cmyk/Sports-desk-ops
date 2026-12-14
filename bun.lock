@@ -86,6 +86,7 @@
         "sportsdesk-schema": "./bin/sportsdesk-schema.ts",
         "sportsdesk-replay": "./bin/sportsdesk-replay.ts",
         "sportsdesk-catalog": "./bin/sportsdesk-catalog.ts",
+        "sportsdesk-taxonomy": "./bin/sportsdesk-taxonomy.ts",
         "sportsdesk-candidate": "./bin/sportsdesk-candidate.ts",
         "sportsdesk-settlement": "./bin/sportsdesk-settlement.ts",
         "sportsdesk-combo": "./bin/sportsdesk-combo.ts",
