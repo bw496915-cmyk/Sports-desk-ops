@@ -19,6 +19,7 @@ import {
   parseMarketIdValue,
   parseMaskValue,
   parsePpmScopeValue,
+  resolvePpmClassColor,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
 
@@ -26,6 +27,7 @@ export interface TaxonomyCliIo {
   readonly stdout?: ((chunk: string) => void) | undefined;
   readonly stderr?: ((chunk: string) => void) | undefined;
   readonly stdinText?: string | undefined;
+  readonly isTTY?: boolean | undefined;
 }
 
 const VALID_KINDS_SET = new Set<string>(VALID_TAXONOMY_KINDS);
@@ -65,6 +67,7 @@ Filter Options:
   --limit <n>                Max rows returned
   --codes-only               Print one matching code per line (pipe-friendly)
   --ids-only                 Print unique numeric Partner 118 market IDs (one per line)
+  --color / --no-color       Enable or suppress 24-bit ansi-16m PPM class colors (auto-TTY)
   --json                     Machine-readable JSON output
   -h, --help                 Show help
 
@@ -110,6 +113,7 @@ Options:
   --limit <n>                Maximum rows to emit
   --codes-only               Emit bare code identifiers (one per line)
   --ids-only                 Emit unique numeric market IDs (one per line)
+  --color / --no-color       Enable or suppress ansi-16m PPM class colors (auto-TTY)
   --json                     Emit JSON object
 
 Examples:
@@ -136,6 +140,7 @@ Options:
   --include-f402-catalog     Include captured 230-subSport Fantasy402 portal tree
   --catalog <path>           Custom Fantasy402 catalog JSON
   --ids-only                 Emit unique numeric market IDs (one per line)
+  --color / --no-color       Enable or suppress ansi-16m PPM class colors (auto-TTY)
   --json                     Emit JSON object
 
 Exit: 0 found · 1 not found (with fuzzy suggestions) · 2 usage error
@@ -177,6 +182,7 @@ interface ParsedCliArgs {
   readonly codesOnly: boolean;
   readonly idsOnly: boolean;
   readonly useStdin: boolean;
+  readonly colorMode: "auto" | "always" | "never";
   readonly includeF402Catalog: boolean;
   readonly catalogPath?: string | undefined;
   readonly includePpmMap: boolean;
@@ -258,6 +264,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
   let codesOnly = false;
   let idsOnly = false;
   let useStdin = false;
+  let colorMode: "auto" | "always" | "never" = "auto";
   let includeF402Catalog = false;
   let catalogPath: string | undefined;
   let includePpmMap = false;
@@ -298,6 +305,14 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (arg === "--stdin") {
       useStdin = true;
+      continue;
+    }
+    if (arg === "--color") {
+      colorMode = "always";
+      continue;
+    }
+    if (arg === "--no-color") {
+      colorMode = "never";
       continue;
     }
     if (arg === "--include-f402-catalog") {
@@ -415,6 +430,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     codesOnly,
     idsOnly,
     useStdin,
+    colorMode,
     includeF402Catalog,
     catalogPath,
     includePpmMap,
@@ -493,6 +509,14 @@ export async function runTaxonomyCli(
     return 0;
   }
 
+  const useColor =
+    parsed.colorMode === "always"
+      ? true
+      : parsed.colorMode === "never"
+        ? false
+        : (io?.isTTY ?? Boolean(process.stdout.isTTY)) &&
+          Bun.env.NO_COLOR === undefined;
+
   const autoLoadPpm =
     parsed.includePpmMap ||
     Boolean(parsed.ppmMapPath) ||
@@ -546,7 +570,9 @@ export async function runTaxonomyCli(
       } else {
         stderr(`Code "${target}" not found.`);
         if (found.suggestions.length > 0) {
-          stderr(`Closest matches:\n${formatTaxonomyTable(found.suggestions)}`);
+          stderr(
+            `Closest matches:\n${formatTaxonomyTable(found.suggestions, { color: useColor })}`,
+          );
         }
       }
       return 1;
@@ -581,8 +607,14 @@ export async function runTaxonomyCli(
         );
       }
       if (m.ppmCatalogScope) {
+        const colorSpec = resolvePpmClassColor(m.ppmMarketClass);
+        const classDisplay =
+          useColor && colorSpec
+            ? `${colorSpec.ansi16m}${m.ppmMarketClass}\x1b[0m`
+            : (m.ppmMarketClass ?? "-");
+        const hexSuffix = colorSpec ? ` (${colorSpec.hex})` : "";
         lines.push(
-          `ppm_catalog: ${m.ppmCatalogScope} · class: ${m.ppmMarketClass ?? "-"}`,
+          `ppm_catalog: ${m.ppmCatalogScope} · class: ${classDisplay}${hexSuffix}`,
         );
       }
       lines.push(
@@ -618,11 +650,15 @@ export async function runTaxonomyCli(
         ];
         if (decoded.matchingProfiles.length > 0) {
           lines.push("\nMatching Profiles:");
-          lines.push(formatTaxonomyTable(decoded.matchingProfiles));
+          lines.push(
+            formatTaxonomyTable(decoded.matchingProfiles, { color: useColor }),
+          );
         }
         if (decoded.matchingFamilies.length > 0) {
           lines.push("\nMatching Taxonomy Families:");
-          lines.push(formatTaxonomyTable(decoded.matchingFamilies));
+          lines.push(
+            formatTaxonomyTable(decoded.matchingFamilies, { color: useColor }),
+          );
         }
         stdout(lines.join("\n"));
       }
@@ -676,7 +712,7 @@ export async function runTaxonomyCli(
     } else if (parsed.codesOnly) {
       for (const row of finalRows) stdout(row.code);
     } else {
-      stdout(formatTaxonomyTable(finalRows));
+      stdout(formatTaxonomyTable(finalRows, { color: useColor }));
     }
     return finalRows.length === 0 ? 1 : 0;
   }
@@ -733,7 +769,7 @@ export async function runTaxonomyCli(
       stdout(row.code);
     }
   } else {
-    stdout(formatTaxonomyTable(results));
+    stdout(formatTaxonomyTable(results, { color: useColor }));
   }
   return results.length === 0 && Boolean(filterObj.query) ? 1 : 0;
 }

@@ -503,8 +503,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:tests/bun_formats_and_utilities.test.ts",
       "test:tests/markdown_task_ledger.test.ts",
+      "test:tests/sportsdesk_taxonomy_cli.test.ts",
       "test:tests/token_automation.test.ts",
-      "test:tests/token_theme_registry.test.ts",
     ],
   },
   {

@@ -1166,6 +1166,69 @@ export function decodeMarketMaskDetails(
   return { mask, hex, flags, matchingProfiles, matchingFamilies };
 }
 
+export const PPM_MARKET_CLASS_HEX: Readonly<Record<string, string>> = {
+  MAIN_LINES: "#1f4b3a",
+  GAME_PROPS: "#8a5a12",
+  SCORE_PROPS: "#1d4e89",
+  PLAYER_PROPS: "#6b2d5b",
+  OUTRIGHTS: "#6e675e",
+  SGP: "#8c2f2f",
+  PARLAY_SPECIALS: "#2f5d50",
+};
+
+export interface PpmClassColorSpec {
+  readonly marketClass: string;
+  readonly hex: string;
+  readonly number: number;
+  readonly ansi16m: string;
+  readonly wcagContrastWhite: number;
+  readonly wcagContrastBlack: number;
+  readonly contrastText: "#FFFFFF" | "#000000";
+}
+
+function srgbChannelToLinear(channel: number): number {
+  const s = channel / 255;
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function wcagContrastRatio(l1: number, l2: number): number {
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Resolves a PPM market class into hex, 24-bit integer, `ansi-16m` SGR sequence, and WCAG contrast text. */
+export function resolvePpmClassColor(
+  marketClass: string | null | undefined,
+): PpmClassColorSpec | null {
+  if (!marketClass) return null;
+  const key = marketClass.trim().toUpperCase();
+  const hex = PPM_MARKET_CLASS_HEX[key];
+  if (!hex) return null;
+
+  const num = Bun.color(hex, "number");
+  const ansi16m = Bun.color(hex, "ansi-16m");
+  const rgb = Bun.color(hex, "{rgb}");
+  if (num === null || ansi16m === null || rgb === null) return null;
+
+  const luminance =
+    0.2126 * srgbChannelToLinear(rgb.r) +
+    0.7152 * srgbChannelToLinear(rgb.g) +
+    0.0722 * srgbChannelToLinear(rgb.b);
+  const wcagContrastWhite = Number(wcagContrastRatio(luminance, 1).toFixed(2));
+  const wcagContrastBlack = Number(wcagContrastRatio(luminance, 0).toFixed(2));
+  return {
+    marketClass: key,
+    hex,
+    number: num,
+    ansi16m,
+    wcagContrastWhite,
+    wcagContrastBlack,
+    contrastText:
+      wcagContrastWhite >= wcagContrastBlack ? "#FFFFFF" : "#000000",
+  };
+}
+
 function clipWidth(text: string, maxCols: number): string {
   const clean = Bun.stripANSI(text)
     .replace(/\|/g, "\\|")
@@ -1181,12 +1244,14 @@ function padCell(text: string, width: number, rightAlign = false): string {
   return rightAlign ? `${" ".repeat(pad)}${text}` : `${text}${" ".repeat(pad)}`;
 }
 
-/** Formats matching taxonomy entries as a narrow 5-column GFM Markdown table (`<= 88` chars). */
+/** Formats matching taxonomy entries as a narrow 5-column GFM Markdown table (`<= 88` chars), optionally ANSI-colored. */
 export function formatTaxonomyTable(
   entries: readonly TaxonomyCodeEntry[],
+  opts?: { readonly color?: boolean | undefined },
 ): string {
   if (entries.length === 0) return "No matching taxonomy codes.";
 
+  const useColor = opts?.color === true;
   const headers = ["Code", "Kind", "Domain/Sport", "Mask", "Label"] as const;
   const rows = entries.map((e) => {
     const scope =
@@ -1220,10 +1285,20 @@ export function formatTaxonomyTable(
         : `:${"-".repeat(dashCount)}`;
     })
     .join(" | ")} |`;
-  const body = rows.map(
-    (r) =>
-      `| ${r.map((cell, i) => padCell(cell, widths[i] ?? 3, i === 3)).join(" | ")} |`,
-  );
+  const body = rows.map((r, rowIdx) => {
+    const colorSpec = useColor
+      ? resolvePpmClassColor(entries[rowIdx]?.ppmMarketClass)
+      : null;
+    return `| ${r
+      .map((cell, i) => {
+        const padded = padCell(cell, widths[i] ?? 3, i === 3);
+        if (i === 0 && colorSpec !== null) {
+          return `${colorSpec.ansi16m}${padded}\x1b[0m`;
+        }
+        return padded;
+      })
+      .join(" | ")} |`;
+  });
 
   return [headerLine, sepLine, ...body].join("\n");
 }

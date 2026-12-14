@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runTaxonomyCli } from "../cli/sportsdesk_taxonomy_cli.ts";
 import {
+  PPM_MARKET_CLASS_HEX,
   TaxonomyCliError,
   buildBaseTaxonomyCodeRegistry,
   buildTaxonomyCodeRegistry,
@@ -16,19 +17,33 @@ import {
   parseMarketIdValue,
   parseMaskValue,
   parsePpmScopeValue,
+  resolvePpmClassColor,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const CLI_PATH = resolve(REPO_ROOT, "cli/sportsdesk_taxonomy_cli.ts");
 
-function runCapture(argv: readonly string[], stdinText?: string) {
+function runCapture(
+  argv: readonly string[],
+  stdinOrOpts?:
+    | string
+    | {
+        readonly stdinText?: string | undefined;
+        readonly isTTY?: boolean | undefined;
+      },
+) {
   const out: string[] = [];
   const err: string[] = [];
+  const opts =
+    typeof stdinOrOpts === "string"
+      ? { stdinText: stdinOrOpts }
+      : (stdinOrOpts ?? {});
   return runTaxonomyCli(argv, {
     stdout: (chunk) => out.push(chunk),
     stderr: (chunk) => err.push(chunk),
-    stdinText,
+    stdinText: opts.stdinText,
+    isTTY: opts.isTTY ?? false,
   }).then((exitCode) => ({
     exitCode,
     stdout: out.join("\n"),
@@ -1160,5 +1175,81 @@ describe("sportsdesk-taxonomy CLI", () => {
         expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
       }
     }
+  });
+
+  test("renders TTY-aware Bun.color ansi-16m PPM market class swatches while preserving width and plain fallback", async () => {
+    const classNames = Object.keys(PPM_MARKET_CLASS_HEX);
+    expect(classNames).toHaveLength(7);
+
+    const ansiSet = new Set<string>();
+    for (const cls of classNames) {
+      const spec = resolvePpmClassColor(cls.toLowerCase());
+      expect(spec).not.toBeNull();
+      expect(spec?.ansi16m.startsWith("\x1b[38;2;")).toBe(true);
+      expect(spec?.ansi16m.slice(2)).toMatch(/^38;2;\d+;\d+;\d+m$/);
+      expect(spec?.wcagContrastWhite).toBeGreaterThanOrEqual(4.5);
+      expect(spec?.contrastText).toBe("#FFFFFF");
+      if (spec) ansiSet.add(spec.ansi16m);
+    }
+    expect(ansiSet.size).toBe(7);
+    expect(resolvePpmClassColor("UNKNOWN_CLASS")).toBeNull();
+    expect(resolvePpmClassColor(null)).toBeNull();
+
+    const ppmEntries = await loadPpmMarketMapEntries();
+    const sample = searchTaxonomyCodes(ppmEntries, {
+      kinds: ["p118_market_code"],
+      limit: 10,
+    });
+    const plain = formatTaxonomyTable(sample, { color: false });
+    const colored = formatTaxonomyTable(sample, { color: true });
+
+    expect(plain).not.toContain("\x1b[");
+    expect(colored).toContain("\x1b[38;2;");
+    expect(Bun.stripANSI(colored)).toBe(plain);
+    for (const line of colored.split("\n")) {
+      if (line.startsWith("|")) {
+        expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
+      }
+    }
+
+    // Explicit --color and simulated TTY emit 24-bit GAME_PROPS (#8a5a12 -> 138;90;18)
+    const ttyTable = await runCapture(
+      ["list", "--kind", "p118_market_code", "--market-id", "986"],
+      { isTTY: true },
+    );
+    expect(ttyTable.exitCode).toBe(0);
+    expect(ttyTable.stdout).toContain("\x1b[38;2;138;90;18m");
+
+    const forcedNoColor = await runCapture(
+      [
+        "list",
+        "--kind",
+        "p118_market_code",
+        "--market-id",
+        "986",
+        "--no-color",
+      ],
+      { isTTY: true },
+    );
+    expect(forcedNoColor.exitCode).toBe(0);
+    expect(forcedNoColor.stdout).not.toContain("\x1b[");
+
+    const forcedColorShow = await runCapture(["show", "986", "--color"], {
+      isTTY: false,
+    });
+    expect(forcedColorShow.exitCode).toBe(0);
+    expect(forcedColorShow.stdout).toContain(
+      "\x1b[38;2;138;90;18mGAME_PROPS\x1b[0m (#8a5a12)",
+    );
+
+    const jsonIgnoresColor = await runCapture(
+      ["show", "986", "--color", "--json"],
+      { isTTY: true },
+    );
+    expect(jsonIgnoresColor.exitCode).toBe(0);
+    expect(jsonIgnoresColor.stdout).not.toContain("\x1b[");
+    expect(JSON.parse(jsonIgnoresColor.stdout).match.code).toBe(
+      "TOTAL_THROWINS",
+    );
   });
 });
