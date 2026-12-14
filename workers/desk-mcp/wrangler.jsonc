@@ -7,8 +7,7 @@
  * `build.ts` prebundles with Bun (Wrangler's esbuild cannot load the repo's
  * TOML slab config), so `no_bundle` serves `dist/worker.js` as-is.
  *
- * No custom domain is declared yet; cutover from `vps-mcp.bookdeskops.com`
- * happens in a separate provision step.
+ * The configured custom domain is `desk-mcp.bookdeskops.com`.
  */
 {
   "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",

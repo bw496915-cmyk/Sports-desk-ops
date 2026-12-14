@@ -1,15 +1,20 @@
 /**
- * workerd has no global `Bun`. The tool layer is pure data + schemas, but
- * `lib/sportsdesk_mcp_server.ts` evaluates one `Bun.fileURLToPath()` at module
- * load and `lib/nsh_frame_codec.ts` allocates frames with `Bun.allocUnsafe()`.
- * Both are shimmed here. Environment-dependent defaults are never reached
- * because the Worker injects `policyEnv` and `resolveAuthToken` explicitly.
+ * workerd has no global `Bun`. The shared modules use the inspection symbol
+ * and file paths at startup, SHA-256 for bearer verification and byte buffers
+ * for NSH frames. The Worker injects policyEnv and resolveAuthToken.
  *
  * This module must be imported before the server module.
  */
 
+import { createHash } from "node:crypto";
+import { inspect } from "node:util";
+
 interface BunCompat {
   readonly env: Record<string, string | undefined>;
+  readonly inspect: typeof inspect;
+  readonly CryptoHasher: {
+    hash(algorithm: "sha256", input: string): Uint8Array;
+  };
   fileURLToPath(url: string | URL): string;
   allocUnsafe(size: number): Uint8Array;
 }
@@ -17,6 +22,10 @@ interface BunCompat {
 if (Reflect.get(globalThis, "Bun") === undefined) {
   Reflect.set(globalThis, "Bun", {
     env: {},
+    inspect,
+    CryptoHasher: {
+      hash: (algorithm, input) => createHash(algorithm).update(input).digest(),
+    },
     fileURLToPath: (url) =>
       decodeURIComponent(
         url instanceof URL ? url.pathname : new URL(url).pathname,
@@ -24,5 +33,3 @@ if (Reflect.get(globalThis, "Bun") === undefined) {
     allocUnsafe: (size) => new Uint8Array(size),
   } satisfies BunCompat);
 }
-
-export {};
