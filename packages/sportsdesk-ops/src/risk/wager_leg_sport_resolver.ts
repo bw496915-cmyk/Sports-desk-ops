@@ -45,10 +45,6 @@ export interface WagerLegSportInput {
   readonly eventId?: string | number | null | undefined;
   /** Reserved explicit operator/MCP sport field (canonical SPORT_NFL=2 / SPORT_NBA=3). */
   readonly explicitSportId?: number | null | undefined;
-  /** Advisory only — NEVER read or used by the resolver. Retained for audit. */
-  readonly sport?: string | null | undefined;
-  /** Advisory only — NEVER read or used by the resolver. Retained for audit. */
-  readonly sportText?: string | null | undefined;
 }
 
 export interface LegSportConflict {

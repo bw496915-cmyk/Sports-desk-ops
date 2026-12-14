@@ -571,7 +571,7 @@ describe("wager_leg_sport_resolver", () => {
   test("resolution error is fail-closed (error + structured log)", () => {
     const { logger, records } = collectLogs();
     const result = resolveLegSport(
-      { ticketKey: TICKET, legIdx: 1, eventId: NFL_EVENT, sport: "BASKETBALL" },
+      { ticketKey: TICKET, legIdx: 1, eventId: NFL_EVENT },
       {
         catalog: () => {
           throw new Error("catalog offline");
@@ -637,7 +637,6 @@ describe("wager_leg_sport_resolver", () => {
         legIdx: 1,
         eventId: NFL_EVENT,
         explicitSportId: 99,
-        sport: "FOOTBALL",
       },
       { catalog: createMapSportCatalogLookup(CATALOG), logger: null },
     );

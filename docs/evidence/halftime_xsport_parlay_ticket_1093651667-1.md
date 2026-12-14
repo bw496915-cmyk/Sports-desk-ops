@@ -4,8 +4,15 @@ Rule: [`packages/sportsdesk-ops/src/risk/halftime_xsport_parlay_rule.ts`](../../
 Rule tests: [`tests/halftime_xsport_parlay_rule.test.ts`](../../tests/halftime_xsport_parlay_rule.test.ts) ·
 Tick projection: [`packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts) ·
 Projection tests: [`tests/halftime_xsport_tick_projection.test.ts`](../../tests/halftime_xsport_tick_projection.test.ts) ·
-Class-mask derivation: [`packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts) ·
-Class-mask tests: [`tests/halftime_xsport_class_mask.test.ts`](../../tests/halftime_xsport_class_mask.test.ts)
+Class-mask reader: [`packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts) ·
+Class-mask tests: [`tests/halftime_xsport_class_mask.test.ts`](../../tests/halftime_xsport_class_mask.test.ts) ·
+Sport consts: [`leg_sport_consts.ts`](../../packages/sportsdesk-ops/src/risk/leg_sport_consts.ts) ·
+Catalog: [`wager_leg_sport_catalog.ts`](../../packages/sportsdesk-ops/src/risk/wager_leg_sport_catalog.ts) ·
+Resolver: [`wager_leg_sport_resolver.ts`](../../packages/sportsdesk-ops/src/risk/wager_leg_sport_resolver.ts) ·
+Store/backfill: [`wager_leg_sport_store.ts`](../../packages/sportsdesk-ops/src/risk/wager_leg_sport_store.ts) ·
+CLI: [`scripts/backfill_wager_leg_sports.ts`](../../scripts/backfill_wager_leg_sports.ts) ·
+Migration: [`20261214_wager_leg_sport_resolution.sql`](../../schema/migrations/20261214_wager_leg_sport_resolution.sql) ·
+Resolver tests: [`tests/wager_leg_sport_resolver.test.ts`](../../tests/wager_leg_sport_resolver.test.ts)
 
 **Status: locally hydrated from SQLite + R2 (ppm-live-ticks / ppm-prematch-lines / ppm-catalog);
 MCP-only surfaces remain `[UNVERIFIED_MCP_NOT_MOUNTED]`.**
@@ -152,30 +159,52 @@ All 374 tick chunks touching the two games were fetched (2,519 target rows, 00:5
   `PERIOD_HALFTIME=5`. The projection threshold is derived from these two games, not a universal
   PPM contract; a different clock convention needs its own projector.
 
-### Market-class derivation (v1) — explicit field does not exist locally
+### Resolved sport persistence + market-class reader
 
-Existence check before assuming the class mask: ticket payload keys, `sportsdesk_wagers` /
+Existence check for market class: ticket payload keys, `sportsdesk_wagers` /
 `sportsdesk_wager_legs` columns, PPM catalog, and the (stale) `desk-mcp/v1` snapshot contain
 **no** market-class field (`marketClass`, `market_class`, `MKT_*`, `liveInPlay`, `crossGame`
-all absent). `sportsdesk`/`fraud` local tools do not even contain `DR137_0`, and MCP is not
-mounted. So the mask stays a derivation, now formalized and fail-closed as **v1**:
+all absent); local `sportsdesk`/`fraud` tools do not contain `DR137_0`; MCP is unmounted.
+The class mask stays a derivation, but it is now READ-ONLY over persisted sport ids:
 
-- Contract: **`halftime_xsport.class_mask.v1`** in
-  [`halftime_xsport_class_mask.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_class_mask.ts),
-  `deriveHalftimeMarketClassMask(input)`.
-- `liveInPlay` = every leg catalog-resolved, event start ≤ placement, and a live tick observed
-  at/before placement.
-- `crossGameParlay` = (`wagerTypeCode P` or `betType Parlay`) and ≥2 distinct catalog event IDs.
-- Actual ticket: placed `02:52:11.810Z`; event starts `02:00:00Z` / `01:20:00Z`; live ticks
-  `02:52:10.879Z` / `02:51:58.595Z`; distinct events 210861191 / 197769761 (sport IDs 2 / 3) →
-  live + cross-game → **`0x03`** = `MKT_REQUIRED_LIVE_XGAME`.
-- Fail-closed: any catalog miss → mask 0; missing live tick or pre-game start → live bit off
-  (partial mask, which the rule rejects because both bits are required); non-parlay / same-event
-  → cross-game bit off; empty legs / invalid placement → 0.
-- Known limits: `liveTickObservedAtPlacement` must come from tick evidence, not post-game
-  `in_play`; catalog sport IDs are used (ticket `structuredLegs[1].sport` is wrong); selection→
-  event mapping errors would flow through. If MCP exposes an explicit market-class field, prefer
-  it and retire this derivation for that source.
+- **Schema:** `sportsdesk_wager_legs` gains `sport_id INTEGER NULL`,
+  `sport_source TEXT NOT NULL DEFAULT 'unresolved'`,
+  `sport_resolution_reason TEXT NULL`, `sport_resolved_at TIMESTAMPTZ NULL`
+  ([`schema/migrations/20261214_wager_leg_sport_resolution.sql`](../../schema/migrations/20261214_wager_leg_sport_resolution.sql);
+  `ensureWagerLegSportSchema` mirrors it idempotently via PRAGMA). The existing `sport` TEXT
+  column is retained and never read/overwritten for resolution.
+- **Canonical codes:** `SPORT_NFL=2`, `SPORT_NBA=3` shared by resolver and class-mask
+  (`leg_sport_consts.ts`). The live R2 PPM snapshot numbers raw sport ids `2=Basketball`,
+  `3=Football`, so `wager_leg_sport_catalog.ts` maps by sport NAME; canonical persisted IDs
+  are therefore NBA=3 / NFL=2 (raw ids are never written to `sport_id`).
+- **Single writer:** only `resolveLegSport()` calls the catalog
+  (`wager_leg_sport_resolver.ts`). Precedence: explicit slot > catalog by event id > persisted
+  `sport_id` (readers) > text (never used). Precedence/fail-closed table implemented exactly;
+  explicit conflict keeps the explicit value with reason `conflict` (logged + metric).
+  `resolveLegSport` is called from exactly two production places: `ingestWagerLegSport()`
+  (ticket-write hook) and `backfillWagerLegSports()` (idempotent backfill CLI
+  [`scripts/backfill_wager_leg_sports.ts`](../../scripts/backfill_wager_leg_sports.ts)).
+  Resolved rows (non-NULL `sport_id`) are skipped on re-run; no `sport_source` rewrite.
+  Unresolved/conflict emit structured warn lines; no existing ops metric sink was found, so
+  structured JSON logs + returned/backfill metrics (unresolvedRate, conflictRate) are used.
+- **Reader:** `deriveHalftimeMarketClassMask()` now reads persisted `sport_id` (camel or
+  snake_case row aliases); `sport_id NULL` or non-canonical → `unresolved_sport`, mask 0,
+  `verdict: "degraded"`. It carries `legResolutionReasons` so the ledger can distinguish
+  DEGRADED (`catalog_miss` / `no_event_id` / `error` / `explicit_missing`) from CLEAN NEGATIVE
+  (resolved but not a live cross-game parlay: `verdict: "clean_negative"`). `crossGameParlay`
+  needs ≥2 distinct persisted sport ids (and distinct event ids when all are present).
+  The module imports neither the catalog nor the resolver; test 10 sets an active catalog that
+  throws and asserts catalog call count stays 0 (plus static import check).
+- **Actual ticket:** canonical persisted ids would be leg0 `SPORT_NBA=3`, leg1 `SPORT_NFL=2`;
+  event starts `02:00:00Z` / `01:20:00Z`; live ticks `02:52:10.879Z` / `02:51:58.595Z` →
+  both resolved + live + distinct sports → **`0x03`** = `MKT_REQUIRED_LIVE_XGAME`;
+  class-mask `0x03` → rule `0x0007` / 1576 / leg 0 path intact.
+- **Known limit found while wiring:** the live dashboard `sportsdesk_wager_legs` table has no
+  `event_id` column and this repo has no ticket-write path for it. Backfill reads an
+  `event_id`/`eventId`/`catalog_event_id` column or accepts `--event-ids`
+  (`eventIdLookup`); missing → `no_event_id` fail-closed, never text fallback. The live DB was
+  not mutated; the CLI was smoke-tested on temp SQLite only. Until ingest captures event ids,
+  a real-DB backfill would report all `no_event_id` (unresolved).
 
 ### Score-guard semantics (residual checks)
 
@@ -229,12 +258,17 @@ So the local corpus shows no shared-IP/timing peer, but this is not equivalent t
   pre-guard 16407-bps live-score runaway; 1000-bps boundaries, monotonic mask, zero heap
   allocations, and a 300-case deterministic fuzz comparison against an independent reference
   (sport codes 0–255). Projection helper replay: six hydrated snapshots through the
-  projector → rule, exact bits and frozen final scores. Class-mask derivation v1 (explicit field
-  absent) with fail-closed cases; guard per-call re-evaluation and emitter-delta semantics.
-  Test suite: **29 tests / 2,693 expects** (22 rule + 2 projection + 5 class-mask).
-- **Not explicit-field sourced:** the market-class mask is a documented `v1` derivation (no
-  local field exists); MCP may expose one. Next P1: persist the catalog-resolved sport for leg 2
-  (leg 1 = Basketball, leg 2 = Football) instead of relying on the wrong ticket `sport` text.
+  projector → rule, exact bits and frozen final scores. Resolved-sport schema/resolver/backfill:
+  canonical SPORT_NFL=2/SPORT_NBA=3, precedence/fail-closed cases 1–9, idempotent re-resolve,
+  structured conflict/unresolved logging, catalog-by-name adapter; class-mask reader over
+  persisted sport_id with degraded vs clean-negative verdicts, reader isolation (catalog call
+  count 0), and downstream fail-closed through the rule. Guard per-call re-evaluation and
+  emitter-delta semantics. Test suite: **46 tests / 2,810 expects** (22 rule + 2 projection +
+  7 class-mask + 15 resolver).
+- **Not explicit-field sourced:** the market-class mask remains a `v1` derivation (no local
+  field exists); MCP may expose one. Sport is now persisted via the resolver; ticket text is
+  still wrong but audit-only. Deferred follow-on: `market_kind`/`side` are still parsed from
+  selection text (not touched in the sport task).
 - **Operator-supplied only (not re-captured):** player-level play-by-play attribution/order
   (scores, quarter aggregates, and finals were re-derived from the ticks above).
 - **Still unverified:** paired ALERT twin; channel routing/liability; Pinnacle XML lead/lag and
@@ -244,8 +278,11 @@ So the local corpus shows no shared-IP/timing peer, but this is not equivalent t
 ## Reproduce
 
 ```sh
-bun test tests/halftime_xsport_parlay_rule.test.ts tests/halftime_xsport_tick_projection.test.ts tests/halftime_xsport_class_mask.test.ts
+bun test tests/halftime_xsport_parlay_rule.test.ts tests/halftime_xsport_tick_projection.test.ts tests/halftime_xsport_class_mask.test.ts tests/wager_leg_sport_resolver.test.ts
 bun run typecheck
+
+# Idempotent backfill (event ids supplied via table column or --event-ids JSON):
+bun run scripts/backfill_wager_leg_sports.ts --db <sportsdesk.sqlite> --catalog <ppm-catalog.json> --json
 ```
 
 Key reads: `data/sportsdesk.sqlite` ticket `772750714-1`; R2

@@ -258,13 +258,7 @@ export function backfillWagerLegSports(
       eventId = row[eventIdColumn] as string | number | null | undefined;
     }
     const resolution = resolveLegSport(
-      {
-        ticketKey,
-        legIdx,
-        eventId,
-        // Advisory fields only; the resolver never reads sport text.
-        sport: row.sport as string | null | undefined,
-      },
+      { ticketKey, legIdx, eventId },
       {
         catalog: options.catalog,
         logger: options.logger,
