@@ -85,8 +85,10 @@ the first snapshot's larger divergence:
 | 02:58:19.794Z (first both-late; sync enters)                                    | `0x0003`          | `0x0003`               | **2397** (retained; new max would be 1844) | 0           |
 | **03:06:00.838Z** (NBA 50–66 = 116 at Q2 clock 61; NFL 23–13 = 36 intermission) | **`0x0007`**      | **`0x0007`**           | **2397**                                   | 0           |
 | ~03:08:46Z (68–54 / 23–13 settled halftime, both mapped HALFTIME)               | `0x0007`          | `0x0007`               | **2397** (retained; 1576 fresh)            | 0           |
+| Q3 03:24:53Z → final (live 232 / 77)                                            | **`0x0000`**      | `0x0007`               | **2397**                                   | 0           |
 
-The first `0x0007` is **03:06:00.838Z** (tick `210861191:1797217560838`), before the 68–54 score:
+Q3/Q4 contribute no new bits: the rule-level first-half guard skips divergence outside
+Q1/Q2/HALFTIME. The first `0x0007` is **03:06:00.838Z** (tick `210861191:1797217560838`), before the 68–54 score:
 NBA 116 total makes the compressed-OVER divergence 1058 bps; NFL is 23–13 = 36 in intermission
 (raw p3 clock 1 → projected `PERIOD_HALFTIME`), so both legs are in window and new bits are
 `0x0007` (sync was already set at 02:58:19.794Z). A fresh arena at 03:06:00.838Z returns
@@ -122,19 +124,14 @@ All 374 tick chunks touching the two games were fetched (2,519 target rows, 00:5
   clocks start (NBA first clock 717 at `03:24:53.701Z`; NFL first clock 623 at `03:22:38.595Z`),
   and stale `period=2` clock-0 rows persist (NBA to `03:24:42.407Z`; NFL to `03:16:23.924Z`).
   A production adapter must map intermission from clock/score freeze, not `period` alone.
-- **`score1H` must freeze at the first-half score.** The rule does not period-gate divergence, so
-  feeding Q3/Q4 live points makes the metric run away:
-
-| Evaluator (same 0x0007 final mask)   | Peak divergence                                         | Flagged leg |
-| ------------------------------------ | ------------------------------------------------------- | ----------- |
-| `score1H` = live score through Q4    | **16407 bps** (NBA final 11079; NFL final 16407)        | **1**       |
-| `score1H` frozen at NBA 122 / NFL 36 | **2397** stateful from placement (1576 fresh post-half) | 0           |
-
-Live proof: the peak crosses 2815 at `03:22:59Z` (NFL 29–13), 3203 at `03:23:31Z`, 5533 at
-`03:32:23Z`, 10970 at `04:03:18Z`, and 16407 at `04:36:23Z` (final). The mask stays `0x0007`
-but the flagged leg flips to 1 at `03:22:59Z`. Freeze `legScore1HHundredthsI32Col` at the
-first-half final (NBA 12200; NFL 3600) and stop/ignore post-halftime score updates; otherwise
-the peak and flagged leg are wrong even though the alert mask happens to look right.
+- **Rule-level first-half guard (implemented):** divergence/peak now evaluate only legs in
+  Q1/Q2/HALFTIME; Q3/Q4/pregame/unknown periods are skipped. Before the guard, a naive replay
+  feeding live Q3/Q4 scores pushed the peak to **16407 bps** and flipped the flagged leg to 1
+  while the mask stayed `0x0007` (path: 2815 at `03:22:59Z`, 3203, 5533, 10970, 16407 at
+  `04:36:23Z`; NBA final 11079). With the guard, a fresh Q3/Q4 arena returns `0` / peak 0 /
+  no flagged leg, and the stateful arena keeps `0x0007` / **2397** / leg 0. Freezing
+  `legScore1HHundredthsI32Col` at the first-half final (NBA 12200; NFL 3600) via the projector
+  is still the intended caller contract, so Q1/Q2/HALFTIME values are correct.
 
 - **Projection helper now enforces both contracts:**
   [`halftime_xsport_tick_projection.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts)
@@ -187,11 +184,12 @@ So the local corpus shows no shared-IP/timing peer, but this is not equivalent t
   risk/toWin; pre-game closing totals 231.5 / 51.5; placement tick state and first both-late tick;
   full-game final scores and quarter splits (NBA 110–122; NFL 37–40); first compressed-OVER at
   03:06:00.838Z; expected timestamps/arithmetic; harness 0x0007/1576, placement 0x0002/2397,
-  stateful sequence 0x0002→0x0003→0x0007 at 03:06:00.838Z; live-score runaway (16407 bps) vs
-  frozen score1H (2397/1576); 1000-bps boundaries, monotonic mask, zero heap allocations, and a
-  300-case deterministic fuzz comparison against an independent reference (sport codes 0–255).
-  Projection helper replay: six hydrated snapshots through the projector → rule, exact bits and
-  frozen final scores. Test suite: **21 tests / 2,631 expects** (19 rule + 2 projection).
+  stateful sequence 0x0002→0x0003→0x0007 at 03:06:00.838Z; rule-level Q3/Q4 guard blocking the
+  pre-guard 16407-bps live-score runaway; 1000-bps boundaries, monotonic mask, zero heap
+  allocations, and a 300-case deterministic fuzz comparison against an independent reference
+  (sport codes 0–255). Projection helper replay: six hydrated snapshots through the
+  projector → rule, exact bits and frozen final scores. Test suite: **21 tests / 2,637 expects**
+  (19 rule + 2 projection).
 - **Operator-supplied only (not re-captured):** player-level play-by-play attribution/order
   (scores, quarter aggregates, and finals were re-derived from the ticks above).
 - **Still unverified:** paired ALERT twin; channel routing/liability; Pinnacle XML lead/lag and

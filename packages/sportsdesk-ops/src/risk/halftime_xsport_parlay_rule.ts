@@ -179,6 +179,18 @@ export function evaluateCrossSportHalftimeTicket(
       allLegsInSyncHalftimeWindow = ZERO;
     }
 
+    // Rule-level first-half guard: only Q1/Q2/HALFTIME legs may drive 2H divergence.
+    // Without this, a caller that keeps feeding live score1H through Q3/Q4 produces an
+    // unbounded peak (hydrated replay: 16407 bps, flagged leg 1) while the mask stays 0x7.
+    // Q3/Q4/pregame/unknown periods therefore contribute nothing to divergence or peak.
+    if (
+      periodCode !== PERIOD_Q1 &&
+      periodCode !== PERIOD_Q2 &&
+      periodCode !== PERIOD_HALFTIME
+    ) {
+      continue;
+    }
+
     // Implied second-half total divergence check for full-game Total legs
     const marketKind = arena.legMarketKindU8Col[idx]!;
     if (marketKind !== MARKET_KIND_TOTAL) {

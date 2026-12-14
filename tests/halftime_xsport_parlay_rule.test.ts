@@ -28,6 +28,7 @@ import {
   MKT_REQUIRED_LIVE_XGAME,
   NULL_SENTINEL_U32,
   PERIOD_HALFTIME,
+  PERIOD_Q1,
   PERIOD_Q2,
   PERIOD_Q3,
   PERIOD_Q4,
@@ -483,11 +484,9 @@ describe("halftime_xsport_parlay_rule", () => {
     expect(arena.alertMaskU32Col[0]).toBe(0x0007);
     expect(arena.maxDivergenceBpsU16Col[0]).toBe(2397);
     expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
-  });
 
-  test("post-halftime live scores blow up the peak; freeze score1H at halftime", () => {
-    const live = makeArena();
-    writeTicket(live, 0, [
+    // Rule-level guard: raw Q4 live scores 232 / 77 are ignored for divergence.
+    writeTicket(arena, 0, [
       {
         eventId: 210861191,
         sportCode: 2,
@@ -509,37 +508,42 @@ describe("halftime_xsport_parlay_rule", () => {
         score1H: 7700,
       },
     ]);
-    expect(evaluateCrossSportHalftimeTicket(live, 0)).toBe(0x0006);
-    expect(live.maxDivergenceBpsU16Col[0]).toBe(16407);
-    expect(live.flaggedLegIdxU32Col[0]).toBe(1);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0007);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(2397);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
+  });
 
-    // Frozen at the verified half scores (NBA 122, NFL 36): no runaway peak.
-    const frozen = makeArena();
-    writeTicket(frozen, 0, [
-      {
-        eventId: 210861191,
-        sportCode: 2,
-        sideCode: SIDE_OVER,
-        periodCode: PERIOD_Q4,
-        clockSec: 200,
-        booked: 21950,
-        close: 23150,
-        score1H: 12200,
-      },
-      {
-        eventId: 197769761,
-        sportCode: 3,
-        sideCode: SIDE_OVER,
-        periodCode: PERIOD_Q4,
-        clockSec: 200,
-        booked: 6050,
-        close: 5150,
-        score1H: 3600,
-      },
-    ]);
-    expect(evaluateCrossSportHalftimeTicket(frozen, 0)).toBe(0x0006);
-    expect(frozen.maxDivergenceBpsU16Col[0]).toBe(1576);
-    expect(frozen.flaggedLegIdxU32Col[0]).toBe(0);
+  test("rule-level guard: post-halftime live scores are ignored for divergence", () => {
+    for (const periodCode of [PERIOD_Q3, PERIOD_Q4]) {
+      const arena = makeArena();
+      writeTicket(arena, 0, [
+        {
+          eventId: 210861191,
+          sportCode: 2,
+          sideCode: SIDE_OVER,
+          periodCode,
+          clockSec: 200,
+          booked: 21950,
+          close: 23150,
+          score1H: 23200,
+        },
+        {
+          eventId: 197769761,
+          sportCode: 3,
+          sideCode: SIDE_OVER,
+          periodCode,
+          clockSec: 200,
+          booked: 6050,
+          close: 5150,
+          score1H: 7700,
+        },
+      ]);
+      expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0);
+      expect(arena.alertMaskU32Col[0]).toBe(0);
+      expect(arena.maxDivergenceBpsU16Col[0]).toBe(0);
+      expect(arena.flaggedLegIdxU32Col[0]).toBe(NULL_SENTINEL_U32);
+    }
   });
 
   test("0x0007 is halftime-snapshot-specific: hypothetical late-Q2 pair changes the output", () => {
@@ -959,6 +963,15 @@ describe("halftime_xsport_parlay_rule", () => {
       let flagged = NULL_SENTINEL_U32;
       for (let index = 0; index < legs.length; index++) {
         const leg = legs[index]!;
+        // Match the rule-level first-half guard: Q1/Q2/HALFTIME may drive 2H divergence.
+        const periodCode = leg.periodCode ?? PERIOD_HALFTIME;
+        if (
+          periodCode !== PERIOD_Q1 &&
+          periodCode !== PERIOD_Q2 &&
+          periodCode !== PERIOD_HALFTIME
+        ) {
+          continue;
+        }
         if ((leg.marketKind ?? MARKET_KIND_TOTAL) !== MARKET_KIND_TOTAL) {
           continue;
         }
