@@ -17,6 +17,7 @@ import {
 } from "bun:test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -34,6 +35,7 @@ import {
   OriginDomainWireId,
   WriterLaneWireId,
 } from "../../../lib/domain-enums.ts";
+import { SPORTSDESK_MCP_TOOL_NAMES } from "../../../lib/sportsdesk_mcp_server.ts";
 
 setDefaultTimeout(90_000);
 
@@ -101,6 +103,15 @@ function toolCalls(): readonly ToolCall[] {
     { name: "get_live_line_trading_board", arguments: {} },
     { name: "get_active_bet_blotter", arguments: {} },
     { name: "get_liability_and_polymarket_liquidity", arguments: {} },
+    { name: "resolve_ppm_feed_endpoint", arguments: { staging: true } },
+    {
+      name: "inspect_f402_server_timestamp",
+      arguments: { timestamp: "2026-01-15 12:00:00", vip: "1" },
+    },
+    {
+      name: "get_r2_manifest_contract",
+      arguments: { streamId: "gslive-tally" },
+    },
   ];
 }
 
@@ -202,7 +213,15 @@ describe("desk-mcp worker (in-process fetch & bundle)", () => {
     expect(res.status).toBe(401);
   });
 
-  test("bun build.ts bundles dist/worker.js cleanly", () => {
+  test("parity cases cover every registered tool exactly once", () => {
+    expect(
+      toolCalls()
+        .map((call) => call.name)
+        .sort(),
+    ).toEqual([...SPORTSDESK_MCP_TOOL_NAMES].sort());
+  });
+
+  test("the built Worker starts and verifies bearers without a native Bun global", async () => {
     const build = Bun.spawnSync({
       cmd: [process.execPath, "build.ts"],
       cwd: WORKER_DIR,
@@ -210,7 +229,35 @@ describe("desk-mcp worker (in-process fetch & bundle)", () => {
       stderr: "pipe",
     });
     expect(build.exitCode).toBe(0);
-    expect(existsSync(resolve(WORKER_DIR, "dist/worker.js"))).toBe(true);
+    // Convert the production bundle to CommonJS for a fresh VM realm. Importing
+    // the entry directly under bun:test always bypasses the workerd shim.
+    const bundle = await Bun.build({
+      entrypoints: [resolve(WORKER_DIR, "dist/worker.js")],
+      format: "cjs",
+      target: "node",
+    });
+    const module = { exports: {} as { default: typeof workerEntry } };
+    runInNewContext(await bundle.outputs[0]!.text(), {
+      module,
+      require,
+      TextDecoder,
+      TextEncoder,
+      URL,
+      Request,
+      Response,
+      Headers,
+    });
+    const worker = module.exports.default;
+    const get = (token: string) =>
+      worker.fetch(
+        new Request("https://desk-mcp.example/mcp", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        { SPORTSDESK_ADMIN_TOKEN: TOKEN },
+      );
+    expect((await get("wrong-token")).status).toBe(401);
+    // Only authenticated requests reach the stateless method check.
+    expect((await get(TOKEN)).status).toBe(405);
   });
 });
 
@@ -371,7 +418,9 @@ describe.skipIf(!wranglerAvailable)("desk-mcp worker (workerd)", () => {
   test("tools/list matches the Bun CLI exactly", async () => {
     const workerTools = await workerClient!.client.listTools();
     const bunTools = await bunClient!.client.listTools();
-    expect(workerTools.tools).toHaveLength(8);
+    expect(workerTools.tools.map((tool) => tool.name).sort()).toEqual(
+      [...SPORTSDESK_MCP_TOOL_NAMES].sort(),
+    );
     expect(workerTools).toEqual(bunTools);
     for (const tool of workerTools.tools) {
       expect(tool.annotations?.readOnlyHint).toBe(true);
@@ -380,10 +429,7 @@ describe.skipIf(!wranglerAvailable)("desk-mcp worker (workerd)", () => {
   });
 
   test("every tool result matches the Bun CLI", async () => {
-    const calls = toolCalls();
-    expect(calls).toHaveLength(8);
-
-    for (const call of calls) {
+    for (const call of toolCalls()) {
       const workerResult = await workerClient!.client.callTool(call);
       const bunResult = await bunClient!.client.callTool(call);
 
