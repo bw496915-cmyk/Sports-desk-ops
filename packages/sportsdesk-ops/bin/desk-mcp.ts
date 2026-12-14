@@ -1,0 +1,1 @@
+../../../workers/desk-mcp/bin/desk-mcp.ts
