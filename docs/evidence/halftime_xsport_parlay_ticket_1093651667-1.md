@@ -77,14 +77,18 @@ At acceptance the NBA leg is **not** in the ≤180s late-Q2 window, so
 If the rule evaluates the ticket continuously from placement, the monotonic peak metrics retain
 the first snapshot's larger divergence:
 
-| When                                         | Returned new bits | Cumulative `alertMask` | `maxDivergenceBps`                           | Flagged leg |
-| -------------------------------------------- | ----------------- | ---------------------- | -------------------------------------------- | ----------- |
-| 02:52:11.810Z (placement, divergence-only)   | `0x0002`          | `0x0002`               | **2397**                                     | 0           |
-| 02:58:19.794Z (first both-late; sync enters) | `0x0003`          | `0x0003`               | **2397** (retained; new max would be 1844)   | 0           |
-| ~03:08:46Z (68–54 / 23–13 settled halftime)  | `0x0007`          | `0x0007`               | **2397** (retained; halftime adds only 1576) | 0           |
+| When                                                                                 | Returned new bits | Cumulative `alertMask` | `maxDivergenceBps`                         | Flagged leg |
+| ------------------------------------------------------------------------------------ | ----------------- | ---------------------- | ------------------------------------------ | ----------- |
+| 02:52:11.810Z (placement, divergence-only)                                           | `0x0002`          | `0x0002`               | **2397**                                   | 0           |
+| 02:58:19.794Z (first both-late; sync enters)                                         | `0x0003`          | `0x0003`               | **2397** (retained; new max would be 1844) | 0           |
+| **03:06:00.838Z** (NBA 50–66 = 116 at Q2 clock 61; NFL 23–13 = 36 at raw p3 clock 1) | **`0x0006`**      | **`0x0007`**           | **2397**                                   | 0           |
+| ~03:08:46Z (68–54 / 23–13 settled halftime, both mapped HALFTIME)                    | `0x0007`          | `0x0007`               | **2397** (retained; 1576 fresh)            | 0           |
 
-So `0x0007` is the fresh-halftime snapshot result; a continuously-evaluated ticket ends with the
-same final mask and flagged leg but `maxDivergenceBpsU16Col = 2397`, not 1576.
+The first `0x0007` is **03:06:00.838Z** (tick `210861191:1797217560838`), before the 68–54 score:
+NBA 116 total makes the compressed-OVER divergence 1058 bps, adding bits `0x0006` while the sync
+bit was already set at 02:58:19.794Z. A fresh arena at 03:06:00.838Z would return `0x0006` (sync
+false for raw p3 NFL), peak 1058. The fresh-halftime snapshot returns `0x0007` / 1576; a
+continuously-evaluated ticket keeps the same mask but `maxDivergenceBpsU16Col = 2397`.
 
 ### Timing corrections to the earlier anchor table
 
@@ -100,11 +104,38 @@ simultaneous snapshot** in the R2 ticks:
 - First both-late tick after placement: `02:58:19.794Z` NBA clock 180, score 100; NFL clock 14,
   score 30.
 
-**Period mapping caveat:** raw PPM ticks encode Q2 as `period=2`; after Q2 they emit
-`period=3`/clock transitions (sometimes noisy) and do **not** emit the rule's
-`PERIOD_HALFTIME=5`. The placement state is unambiguous (both `period=2`); the halftime harness
-explicitly maps settled halftime to `PERIOD_HALFTIME`. A production ingestion adapter must map
-PPM period/clock to the rule's codes (and decide how to treat the feed's period-3 transition).
+### Full-game tick replay (deeper)
+
+All 374 tick chunks touching the two games were fetched (2,519 target rows, 00:50–06:00Z window):
+
+- **Final scores confirm the event mapping/orientation:** NBA ticks end `home SAC 110 – away NO
+122` (`210861191:1797222900608` @ `04:35:00.608Z`) = anchor 122–110; NFL ticks end `home GB
+37 – away BUF 40` (`197769761:1797223405161` @ `04:43:25.161Z`) = anchor 40–37.
+- **Anchor quarter splits re-derived from period ends match exactly:** NBA home SAC 27/27/24/32
+  = 110, away NO 27/41/24/30 = 122; NFL home GB 3/20/7/7 = 37, away BUF 7/6/14/13 = 40. So the
+  quarter tables are no longer merely operator-supplied — only player-level attribution remains so.
+- **PPM period codes are quarters, not a halftime code:** `period` 1–4 = Q1–Q4; there is **no
+  `period=5`**. Intermission is a noisy boundary: low-clock `period=3` rows appear before Q3
+  clocks start (NBA first clock 717 at `03:24:53.701Z`; NFL first clock 623 at `03:22:38.595Z`),
+  and stale `period=2` clock-0 rows persist (NBA to `03:24:42.407Z`; NFL to `03:16:23.924Z`).
+  A production adapter must map intermission from clock/score freeze, not `period` alone.
+- **`score1H` must freeze at the first-half score.** The rule does not period-gate divergence, so
+  feeding Q3/Q4 live points makes the metric run away:
+
+| Evaluator (same 0x0007 final mask)   | Peak divergence                                         | Flagged leg |
+| ------------------------------------ | ------------------------------------------------------- | ----------- |
+| `score1H` = live score through Q4    | **16407 bps** (NBA final 11079; NFL final 16407)        | **1**       |
+| `score1H` frozen at NBA 122 / NFL 36 | **2397** stateful from placement (1576 fresh post-half) | 0           |
+
+Live proof: the peak crosses 2815 at `03:22:59Z` (NFL 29–13), 3203 at `03:23:31Z`, 5533 at
+`03:32:23Z`, 10970 at `04:03:18Z`, and 16407 at `04:36:23Z` (final). The mask stays `0x0007`
+but the flagged leg flips to 1 at `03:22:59Z`. Freeze `legScore1HHundredthsI32Col` at the
+first-half final (NBA 12200; NFL 3600) and stop/ignore post-halftime score updates; otherwise
+the peak and flagged leg are wrong even though the alert mask happens to look right.
+
+- **Period mapping caveat:** raw PPM ticks encode Q2 as `period=2`; no tick emits the rule's
+  `PERIOD_HALFTIME=5`. The placement state is unambiguous (both `period=2`); the halftime harness
+  explicitly maps settled halftime to `PERIOD_HALFTIME`.
 
 ## 2. MCP evidence still open
 
@@ -118,18 +149,29 @@ PPM period/clock to the rule's codes (and decide how to treat the feed's period-
 `ppm_live_ticks_lines` was replaced locally by direct R2 `ppm-live-ticks` chunks above. The
 MCP servers remain unmounted here.
 
+Local/R2 fallback searches for the paired ALERT twin and ring context also came up empty:
+`sportsdesk_alerts` has 0 rows; `manifests/syndicate-rings/latest` is generation 1 with
+`data_window_max_epoch_ms 1794948590413` (2026-11-17) and `ring_count_u32: 0`;
+`desk-mcp/v1/latest` has `dataWindowMaxEpochMs 1797123965650` (2026-12-13 01:06Z);
+`wagers-by-state/latest` has `data_window_max_epoch_ms 1797026392153` (2026-12-11 21:59Z);
+`live-wagers/latest.json` and `live-bets/latest.json` are the 2026-12-14 21:40Z current capture.
+None contains ticket `772750714` / customer `DR137_0` / `L21.N0884`.
+
 ## 3. What is verified locally vs not
 
 - **Verified locally:** ticket row, bridge key, customer/agent, placement timestamp, selections,
   risk/toWin; pre-game closing totals 231.5 / 51.5; placement tick state and first both-late tick;
-  expected timestamps/arithmetic; harness 0x0007/1576, placement 0x0002/2397, stateful sequence
-  0x0002→0x0003→0x0007; 1000-bps boundaries, monotonic mask, zero heap allocations, and a
+  full-game final scores and quarter splits (NBA 110–122; NFL 37–40); first compressed-OVER at
+  03:06:00.838Z; expected timestamps/arithmetic; harness 0x0007/1576, placement 0x0002/2397,
+  stateful sequence 0x0002→0x0003→0x0007 at 03:06:00.838Z; live-score runaway (16407 bps) vs
+  frozen score1H (2397/1576); 1000-bps boundaries, monotonic mask, zero heap allocations, and a
   300-case deterministic fuzz comparison against an independent reference (sport codes 0–255).
-- **Operator-supplied only (not re-captured):** quarter splits/final scores (their sums match the
-  ticks' half totals 122 / 36).
+  Test suite: **19 tests / 2,587 expects**.
+- **Operator-supplied only (not re-captured):** player-level play-by-play attribution/order
+  (scores, quarter aggregates, and finals were re-derived from the ticks above).
 - **Still unverified:** paired ALERT twin; channel routing/liability; Pinnacle XML lead/lag and
-  `derived_book_close`; timing-ring/copy-pair detection; any cross-feed reconciliation; the
-  ambiguous PPM period-3 → rule-period mapping noted above.
+  `derived_book_close`; timing-ring/copy-pair detection (stale snapshots only); any cross-feed
+  reconciliation; the PPM intermission → rule-`PERIOD_HALFTIME` mapping decision noted above.
 
 ## Reproduce
 

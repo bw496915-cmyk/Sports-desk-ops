@@ -30,6 +30,7 @@ import {
   PERIOD_HALFTIME,
   PERIOD_Q2,
   PERIOD_Q3,
+  PERIOD_Q4,
   SIDE_OVER,
   SIDE_UNDER,
   createHalftimeSurveillanceArena,
@@ -276,6 +277,38 @@ describe("halftime_xsport_parlay_rule", () => {
     );
   });
 
+  test("full-game tick replay re-derives the anchor quarter splits and finals", () => {
+    // Period-ending home–away scores from the R2 tick replay (SAC–NO, GB–BUF).
+    const nbaEnds = [
+      [27, 27],
+      [54, 68],
+      [78, 92],
+      [110, 122],
+    ] as const;
+    const nflEnds = [
+      [3, 7],
+      [23, 13],
+      [30, 27],
+      [37, 40],
+    ] as const;
+    const quarters = (
+      ends: readonly (readonly [number, number])[],
+    ): { home: number[]; away: number[] } => ({
+      home: ends.map(([home], i) => home - (i === 0 ? 0 : ends[i - 1]![0])),
+      away: ends.map(([, away], i) => away - (i === 0 ? 0 : ends[i - 1]![1])),
+    });
+    const nba = quarters(nbaEnds);
+    const nfl = quarters(nflEnds);
+    expect(nba.home).toEqual([...ANCHOR_NBA_QUARTERS.SAC]);
+    expect(nba.away).toEqual([...ANCHOR_NBA_QUARTERS.NO]);
+    expect(nfl.home).toEqual([...ANCHOR_NFL_QUARTERS.GB]);
+    expect(nfl.away).toEqual([...ANCHOR_NFL_QUARTERS.BUF]);
+    expect(nba.home.reduce((total, value) => total + value, 0)).toBe(110);
+    expect(nba.away.reduce((total, value) => total + value, 0)).toBe(122);
+    expect(nfl.home.reduce((total, value) => total + value, 0)).toBe(37);
+    expect(nfl.away.reduce((total, value) => total + value, 0)).toBe(40);
+  });
+
   test("hydrated ticket + R2 closes replace the hardcoded harness inputs", () => {
     expect(HYDRATED_TICKET.ticketKey).toBe("772750714-1");
     expect(HYDRATED_TICKET.bridgeKey).toBe("1093651667-1");
@@ -345,7 +378,7 @@ describe("halftime_xsport_parlay_rule", () => {
     expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
   });
 
-  test("hydrated stateful sequence: 0x0002 -> 0x0003 at first sync -> 0x0007 at halftime", () => {
+  test("hydrated stateful sequence: 0x0002 -> 0x0003 at first sync -> 0x0007 at 03:06:00.838Z", () => {
     const arena = makeArena();
     const placementLegs: readonly TestLeg[] = [
       {
@@ -412,13 +445,100 @@ describe("halftime_xsport_parlay_rule", () => {
     expect(freshSync.maxDivergenceBpsU16Col[0]).toBe(1844);
     expect(freshSync.flaggedLegIdxU32Col[0]).toBe(1);
 
-    // Halftime: NBA 68-54 = 122, NFL 23-13 = 36 (both mapped to HALFTIME).
-    // New: sync + divergence + compressed-OVER at 1576 bps; old 2397 peak stays.
+    // 03:06:00.838Z: first 0x0007. NBA 50-66 = 116 at Q2 clock 61 crosses the
+    // compressed-OVER threshold (1058 bps). NFL is 23-13 = 36 at raw p3 clock 1, so
+    // sync is not newly set (the 0x0001 bit came from 02:58:19.794Z): new bits 0x6.
+    writeTicket(arena, 0, [
+      {
+        eventId: 210861191,
+        sportCode: 2,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q2,
+        clockSec: 61,
+        booked: 21950,
+        close: 23150,
+        score1H: 11600,
+      },
+      {
+        eventId: 197769761,
+        sportCode: 3,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q3,
+        clockSec: 1,
+        booked: 6050,
+        close: 5150,
+        score1H: 3600,
+      },
+    ]);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0006);
+    expect(arena.alertMaskU32Col[0]).toBe(0x0007);
+    expect(arena.maxDivergenceBpsU16Col[0]).toBe(2397);
+    expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
+
+    // Settled halftime: NBA 68-54 = 122, NFL 23-13 = 36 (both mapped to HALFTIME).
+    // Fresh evaluation gives 0x0007 / 1576; the stateful 2397 peak stays.
     writeTicket(arena, 0, HARNESS_LEGS);
     expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
     expect(arena.alertMaskU32Col[0]).toBe(0x0007);
     expect(arena.maxDivergenceBpsU16Col[0]).toBe(2397);
     expect(arena.flaggedLegIdxU32Col[0]).toBe(0);
+  });
+
+  test("post-halftime live scores blow up the peak; freeze score1H at halftime", () => {
+    const live = makeArena();
+    writeTicket(live, 0, [
+      {
+        eventId: 210861191,
+        sportCode: 2,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q4,
+        clockSec: 200,
+        booked: 21950,
+        close: 23150,
+        score1H: 23200,
+      },
+      {
+        eventId: 197769761,
+        sportCode: 3,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q4,
+        clockSec: 200,
+        booked: 6050,
+        close: 5150,
+        score1H: 7700,
+      },
+    ]);
+    expect(evaluateCrossSportHalftimeTicket(live, 0)).toBe(0x0006);
+    expect(live.maxDivergenceBpsU16Col[0]).toBe(16407);
+    expect(live.flaggedLegIdxU32Col[0]).toBe(1);
+
+    // Frozen at the verified half scores (NBA 122, NFL 36): no runaway peak.
+    const frozen = makeArena();
+    writeTicket(frozen, 0, [
+      {
+        eventId: 210861191,
+        sportCode: 2,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q4,
+        clockSec: 200,
+        booked: 21950,
+        close: 23150,
+        score1H: 12200,
+      },
+      {
+        eventId: 197769761,
+        sportCode: 3,
+        sideCode: SIDE_OVER,
+        periodCode: PERIOD_Q4,
+        clockSec: 200,
+        booked: 6050,
+        close: 5150,
+        score1H: 3600,
+      },
+    ]);
+    expect(evaluateCrossSportHalftimeTicket(frozen, 0)).toBe(0x0006);
+    expect(frozen.maxDivergenceBpsU16Col[0]).toBe(1576);
+    expect(frozen.flaggedLegIdxU32Col[0]).toBe(0);
   });
 
   test("0x0007 is halftime-snapshot-specific: hypothetical late-Q2 pair changes the output", () => {
