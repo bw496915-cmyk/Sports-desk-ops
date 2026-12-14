@@ -6,9 +6,11 @@ import {
   buildBaseTaxonomyCodeRegistry,
   buildTaxonomyCodeRegistry,
   decodeMarketMaskDetails,
+  expandIdSpec,
   findExactTaxonomyCode,
   formatTaxonomyTable,
   normalizeSearchToken,
+  parseMarketIdValue,
   parseMaskValue,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
@@ -337,7 +339,7 @@ describe("sportsdesk-taxonomy CLI", () => {
     );
   });
 
-  test("covers all 10 kinds, equals-form flags, short -q flag, limit, plain show/decode, and linked bin execution", async () => {
+  test("covers all 11 kinds, equals-form flags, short -q flag, limit, plain show/decode, and linked bin execution", async () => {
     const entries = await buildTaxonomyCodeRegistry({
       includeF402Catalog: true,
     });
@@ -351,6 +353,7 @@ describe("sportsdesk-taxonomy CLI", () => {
       "profile",
       "channel",
       "stat_token",
+      "p118_market_topic",
       "f402_subsport",
     ] as const;
     for (const kind of expectedKinds) {
@@ -677,6 +680,7 @@ describe("sportsdesk-taxonomy CLI", () => {
       "--channel",
       "--category",
       "--mask",
+      "--market-id",
       "--profile",
       "--catalog",
       "--limit",
@@ -760,6 +764,219 @@ describe("sportsdesk-taxonomy CLI", () => {
       if (line.startsWith("|")) {
         expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
       }
+    }
+  });
+
+  test("indexes all 36 Partner 118 Sport x Topic market ID rows with exact vs summary_partial provenance", () => {
+    expect(expandIdSpec("101-103, 149, 45–47")).toEqual([
+      45, 46, 47, 101, 102, 103, 149,
+    ]);
+    expect(parseMarketIdValue("345")).toBe(345);
+    for (const badId of ["", "0", "-1", "1.5", "0x10", "abc"]) {
+      expect(() => parseMarketIdValue(badId)).toThrow(TaxonomyCliError);
+    }
+
+    const entries = buildBaseTaxonomyCodeRegistry();
+    const topics = entries.filter((e) => e.kind === "p118_market_topic");
+    expect(topics).toHaveLength(36);
+
+    const exactTopics = topics.filter((e) => e.marketIdCoverage === "exact");
+    const partialTopics = topics.filter(
+      (e) => e.marketIdCoverage === "summary_partial",
+    );
+    expect(exactTopics).toHaveLength(26);
+    expect(partialTopics).toHaveLength(10);
+
+    for (const topic of exactTopics) {
+      expect(topic.bridges).toEqual(["PARTNER_118"]);
+      expect(topic.marketIds).toBeDefined();
+      expect(topic.marketIdTotalCount).toBe(topic.marketIds?.length);
+      expect(topic.marketIdSpan).toBeDefined();
+      expect(topic.marketIds?.[0]).toBe(topic.marketIdSpan?.[0]);
+      expect(topic.marketIds?.[topic.marketIds.length - 1]).toBe(
+        topic.marketIdSpan?.[1],
+      );
+    }
+
+    for (const topic of partialTopics) {
+      expect(topic.bridges).toEqual(["PARTNER_118"]);
+      expect(topic.marketIds).toBeDefined();
+      expect(topic.marketIds?.length).toBeLessThan(
+        topic.marketIdTotalCount ?? 0,
+      );
+    }
+
+    // Verify summary_partial rows contain ONLY documented notable IDs (zero fabricated intermediates)
+    const passing = topics.find((e) => e.code === "P118_FOOTBALL_PASSING");
+    expect(passing?.marketIds).toEqual([2686, 2687]);
+    expect(passing?.marketIdTotalCount).toBe(84);
+    expect(passing?.marketIdSpan).toEqual([86, 2970]);
+
+    const rushing = topics.find((e) => e.code === "P118_FOOTBALL_RUSHING");
+    expect(rushing?.marketIds).toEqual([1261, 1262, 1263, 1264, 1265, 1266]);
+
+    const soccerGoals = topics.find((e) => e.code === "P118_SOCCER_GOALS");
+    expect(soccerGoals?.marketIds).toEqual([1916, 1917, 1918, 1919]);
+    expect(soccerGoals?.summary).toContain("field-goal");
+
+    // Spot-check exact IDs across every Sport in the 36-row table
+    const idExpectations: ReadonlyArray<readonly [number, string]> = [
+      [2232, "P118_BASEBALL_HITS"],
+      [884, "P118_BASEBALL_HOME_RUNS"],
+      [2880, "P118_BASEBALL_WALKS"],
+      [386, "P118_BASKETBALL_ASSISTS"],
+      [812, "P118_BASKETBALL_REBOUNDS"],
+      [1447, "P118_BASKETBALL_STEALS"],
+      [2871, "P118_BASKETBALL_THREES"],
+      [23, "P118_CRICKET_OVERS"],
+      [58, "P118_CRICKET_OVERS"],
+      [541, "P118_DARTS_180S"],
+      [104, "P118_ESPORTS_KILLS"],
+      [110, "P118_ESPORTS_KILLS"],
+      [598, "P118_ESPORTS_OBJECTIVES"],
+      [229, "P118_FOOTBALL_FIRST_DOWNS"],
+      [2704, "P118_FOOTBALL_PUNTS"],
+      [2968, "P118_FOOTBALL_RECEIVING"],
+      [2608, "P118_FOOTBALL_SACKS"],
+      [699, "P118_FOOTBALL_SAFETIES"],
+      [173, "P118_FOOTBALL_TOUCHDOWNS"],
+      [318, "P118_FOOTBALL_TURNOVERS"],
+      [1930, "P118_HOCKEY_FACEOFFS"],
+      [216, "P118_HOCKEY_POWER_PLAY"],
+      [2950, "P118_SOCCER_CARDS"],
+      [101, "P118_SOCCER_CORNERS"],
+      [1221, "P118_SOCCER_FOULS"],
+      [361, "P118_SOCCER_FREE_KICKS"],
+      [362, "P118_SOCCER_GOAL_KICKS"],
+      [344, "P118_SOCCER_OFFSIDES"],
+      [2258, "P118_SOCCER_PENALTIES"],
+      [2057, "P118_SOCCER_SHOTS"],
+      [207, "P118_SOCCER_SHOTS_ON_TARGET"],
+      [2972, "P118_SOCCER_TACKLES"],
+      [345, "P118_SOCCER_THROW_INS"],
+      [986, "P118_SOCCER_THROW_INS"],
+      [1228, "P118_SOCCER_THROW_INS"],
+      [440, "P118_TENNIS_ACES"],
+      [445, "P118_TENNIS_DOUBLE_FAULTS"],
+    ];
+    for (const [marketId, expectedCode] of idExpectations) {
+      const hits = searchTaxonomyCodes(entries, {
+        kinds: ["p118_market_topic"],
+        marketId,
+      });
+      expect(hits.map((h) => h.code)).toContain(expectedCode);
+    }
+  });
+
+  test("supports --market-id, --ids-only, numeric show lookup & disambiguation via CLI", async () => {
+    const idsOnlyThrowins = await runCapture([
+      "search",
+      "throwins",
+      "--ids-only",
+    ]);
+    expect(idsOnlyThrowins.exitCode).toBe(0);
+    expect(idsOnlyThrowins.stdout.trim().split("\n")).toEqual([
+      "345",
+      "355",
+      "363",
+      "986",
+      "987",
+      "988",
+      "989",
+      "1228",
+    ]);
+
+    const showThrowInId = await runCapture(["show", "345"]);
+    expect(showThrowInId.exitCode).toBe(0);
+    expect(showThrowInId.stdout).toContain(
+      "P118_SOCCER_THROW_INS (p118_market_topic)",
+    );
+    expect(showThrowInId.stdout).toContain(
+      "market_ids: [exact 8/8 span 345-1228]",
+    );
+
+    const showIdsOnly = await runCapture(["show", "986", "--ids-only"]);
+    expect(showIdsOnly.exitCode).toBe(0);
+    expect(showIdsOnly.stdout.trim().split("\n")).toEqual([
+      "345",
+      "355",
+      "363",
+      "986",
+      "987",
+      "988",
+      "989",
+      "1228",
+    ]);
+
+    // Profile 101 remains default on bare `show 101`; `--kind p118_market_topic` resolves P118_SOCCER_CORNERS
+    const show101Profile = await runCapture(["show", "101", "--codes-only"]);
+    expect(show101Profile.exitCode).toBe(0);
+    expect(show101Profile.stdout.trim()).toBe("F402_REC_ROUND_ROBIN");
+
+    const show101Topic = await runCapture([
+      "show",
+      "101",
+      "--kind",
+      "p118_market_topic",
+      "--codes-only",
+    ]);
+    expect(show101Topic.exitCode).toBe(0);
+    expect(show101Topic.stdout.trim()).toBe("P118_SOCCER_CORNERS");
+
+    const listMarketId = await runCapture([
+      "list",
+      "--market-id=101",
+      "--json",
+    ]);
+    expect(listMarketId.exitCode).toBe(0);
+    const listParsed = JSON.parse(listMarketId.stdout) as {
+      count: number;
+      results: Array<{ code: string }>;
+    };
+    expect(listParsed.count).toBe(1);
+    expect(listParsed.results[0]?.code).toBe("P118_SOCCER_CORNERS");
+
+    const listSoccerTopics = await runCapture([
+      "list",
+      "--kind",
+      "p118_market_topic",
+      "--sport",
+      "Soccer",
+    ]);
+    expect(listSoccerTopics.exitCode).toBe(0);
+    expect(listSoccerTopics.stdout).toContain("P118_SOCCER_THROW_INS");
+    expect(listSoccerTopics.stdout).toContain("p118_market_topic");
+    for (const line of listSoccerTopics.stdout.split("\n")) {
+      if (line.startsWith("|")) {
+        expect(Bun.stringWidth(line)).toBeLessThanOrEqual(88);
+      }
+    }
+
+    const stdinIds = await runCapture(
+      ["search", "--stdin", "--ids-only"],
+      "faceoffs\naces\n",
+    );
+    expect(stdinIds.exitCode).toBe(0);
+    expect(stdinIds.stdout.trim().split("\n")).toEqual([
+      "440",
+      "441",
+      "442",
+      "1930",
+      "1931",
+      "1932",
+    ]);
+
+    const showNoIdsExit = await runCapture([
+      "show",
+      "SOCCER_TEAM_THROW_INS",
+      "--ids-only",
+    ]);
+    expect(showNoIdsExit.exitCode).toBe(1);
+
+    for (const badIdArg of ["abc", "0", "-5"]) {
+      const badRes = await runCapture(["list", `--market-id=${badIdArg}`]);
+      expect(badRes.exitCode).toBe(2);
+      expect(badRes.stderr).toContain("ERR_TAXONOMY_INVALID_MARKET_ID");
     }
   });
 });

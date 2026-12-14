@@ -28,6 +28,7 @@ export type TaxonomyCodeKind =
   | "profile"
   | "channel"
   | "stat_token"
+  | "p118_market_topic"
   | "f402_subsport";
 
 export type BridgeDomainFilter = "PARTNER_118" | "FANTASY_402" | "PM";
@@ -42,6 +43,7 @@ export const VALID_TAXONOMY_KINDS: readonly TaxonomyCodeKind[] = [
   "profile",
   "channel",
   "stat_token",
+  "p118_market_topic",
   "f402_subsport",
 ];
 
@@ -67,6 +69,10 @@ export interface TaxonomyCodeEntry {
   readonly aliases: readonly string[];
   readonly summary: string;
   readonly source: string;
+  readonly marketIds?: readonly number[] | undefined;
+  readonly marketIdTotalCount?: number | undefined;
+  readonly marketIdSpan?: readonly [number, number] | undefined;
+  readonly marketIdCoverage?: "exact" | "summary_partial" | undefined;
 }
 
 export interface TaxonomySearchFilters {
@@ -77,6 +83,7 @@ export interface TaxonomySearchFilters {
   readonly channel?: string | undefined;
   readonly category?: string | undefined;
   readonly mask?: number | undefined;
+  readonly marketId?: number | undefined;
   readonly profile?: string | undefined;
   readonly limit?: number | undefined;
   readonly includeF402Catalog?: boolean | undefined;
@@ -150,6 +157,46 @@ export function parseMaskValue(raw: string): number {
     );
   }
   return value;
+}
+
+/** Parses a positive integer Partner 118 / Ganchrow market type ID. */
+export function parseMarketIdValue(raw: string): number {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_INVALID_MARKET_ID",
+      `Invalid market ID "${raw}"; expected positive integer. Example: sportsdesk-taxonomy list --market-id 345`,
+    );
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new TaxonomyCliError(
+      "ERR_TAXONOMY_INVALID_MARKET_ID",
+      `Invalid market ID "${raw}"; expected positive integer. Example: sportsdesk-taxonomy list --market-id 345`,
+    );
+  }
+  return value;
+}
+
+/** Expands comma-separated integer IDs and inclusive `a-b` / `a–b` ranges into sorted unique numbers. */
+export function expandIdSpec(spec: string): number[] {
+  const out = new Set<number>();
+  for (const part of spec.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed.length === 0) continue;
+    const rangeMatch = /^(\d+)\s*[-–]\s*(\d+)$/.exec(trimmed);
+    if (rangeMatch) {
+      const start = Number(rangeMatch[1]);
+      const end = Number(rangeMatch[2]);
+      if (start > 0 && end >= start && end - start <= 1000) {
+        for (let id = start; id <= end; id++) out.add(id);
+      }
+      continue;
+    }
+    const single = Number(trimmed);
+    if (Number.isInteger(single) && single > 0) out.add(single);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
 const BRIDGE_MAP: Readonly<Record<string, readonly BridgeDomainFilter[]>> = {
@@ -273,6 +320,47 @@ const STAT_TOKEN_ROWS: readonly string[] = [
   "DERIVED_CLOSE|1|ORACLE_TIER||book close|Oracle tier LUT id=1 (internal derived book close).",
   "PPM_TICK|2|ORACLE_TIER||pandora,ticks|Oracle tier LUT id=2 (live Ganchrow/PPM tick stream).",
   "PINNACLE_XML|3|ORACLE_TIER||pinnacle,xml|Oracle tier LUT id=3 (external Pinnacle XML snapshot).",
+];
+
+// Format: code|sport|topic|category|maskHex|profileNum|coverage|totalCount|span|idSpec|aliasesCsv|summary
+// Note: `summary_partial` stores ONLY explicitly enumerated notable IDs in `idSpec`, never fabricated intermediates.
+const P118_MARKET_TOPIC_ROWS: readonly string[] = [
+  "P118_BASEBALL_HITS|Baseball|Hits|PLAYER_PROP|0x28|204|summary_partial|36|121-2964|2232,2233|hits,team hits,baseball hits|36 ids, 121-2964. Team lines are 2232 and 2233.",
+  "P118_BASEBALL_HOME_RUNS|Baseball|Home runs|PLAYER_PROP|0x28|204|summary_partial|54|170-2811|883,884,885,886|home runs,hrs,hr,team home runs|54 ids, 170-2811. Match total 884, spread 883, team 885 and 886.",
+  "P118_BASEBALL_WALKS|Baseball|Walks|PLAYER_PROP|0x28|204|exact|9|2362-2880|2362,2470,2629,2653,2658,2853,2878,2879,2880|walks,bb,bases on balls|9 exact ids across Baseball Walks (2362-2880).",
+  "P118_BASKETBALL_ASSISTS|Basketball|Assists|PLAYER_PROP|0x28|204|summary_partial|49|78-2954|385,386|assists,ast,team assists|49 ids, 78-2954. Team lines are 386 and 385.",
+  "P118_BASKETBALL_REBOUNDS|Basketball|Rebounds|PLAYER_PROP|0x28|204|summary_partial|48|83-2870|808,810,811,812|rebounds,reb,team rebounds|48 ids, 83-2870. Total 812, spread 808, team 810 and 811.",
+  "P118_BASKETBALL_STEALS|Basketball|Steals|PLAYER_PROP|0x28|204|exact|19|82-2838|82,381,536,809,813-815,1124,1440-1447,1474,1555,2838|steals,stl,basketball steals|19 exact ids across Basketball Steals (82-2838).",
+  "P118_BASKETBALL_THREES|Basketball|Threes|PLAYER_PROP|0x28|204|exact|14|537-2871|537,652,805-807,983,1373,1504,1744,2426,2427,2518,2519,2871|threes,3pm,3pt,three pointers|14 exact ids across Basketball Threes (537-2871).",
+  "P118_CRICKET_OVERS|Cricket|Overs|MICRO|0x30|202|exact|20|23-58|23,24,28,29,34,35,40,42,45-50,53-58|overs,cricket overs|20 exact ids across Cricket Overs (23-58).",
+  "P118_DARTS_180S|Darts|180s|MICRO|0x30|202|exact|4|541-544|541,542,543,544|180s,180,darts 180s|4 exact ids across Darts 180s (541-544).",
+  "P118_ESPORTS_KILLS|Esports|Kills|MICRO|0x30|202|exact|7|104-110|104-110|kills,esports kills|7 exact ids across Esports Kills (104-110).",
+  "P118_ESPORTS_OBJECTIVES|Esports|Objectives|MICRO|0x30|202|exact|4|598-601|598,599,600,601|objectives,esports objectives,dragons,towers|4 exact ids across Esports Objectives (598-601).",
+  "P118_FOOTBALL_FIRST_DOWNS|Football|First downs|TEAM_PROP|0x30|202|exact|5|229-2020|229,602,1285,2019,2020|first downs,1st downs|5 exact ids across Football First downs (229-2020).",
+  "P118_FOOTBALL_PASSING|Football|Passing|PLAYER_PROP|0x28|204|summary_partial|84|86-2970|2686,2687|passing,pass attempts,pass yards|84 ids, 86-2970. Team attempts are 2686 and 2687.",
+  "P118_FOOTBALL_PUNTS|Football|Punts|TEAM_PROP|0x30|202|exact|22|221-2712|221,228,635,636,647,682,745,784,1218,1270,1291,2004,2005,2037,2039,2701,2704-2707,2711,2712|punts,football punts|22 exact ids across Football Punts (221-2712).",
+  "P118_FOOTBALL_RECEIVING|Football|Receiving|PLAYER_PROP|0x28|204|summary_partial|94|88-2969|2968,2969|receiving,receptions,rec yards|94 ids, 88-2969. Team yards are 2968 and 2969.",
+  "P118_FOOTBALL_RUSHING|Football|Rushing|PLAYER_PROP|0x28|204|summary_partial|92|89-2967|1261,1262,1263,1264,1265,1266|rushing,rush attempts,rush yards,rush tds|92 ids, 89-2967. Attempts 1261/1262, yards 1263/1264, touchdowns 1265/1266.",
+  "P118_FOOTBALL_SACKS|Football|Sacks|TEAM_PROP|0x30|202|exact|24|222-2608|222,645,739-741,786,1068,1080,1278,1293,1294,1297,1328,1693,1703,2015,2016,2306,2369,2403,2404,2606-2608|sacks,qb sacks|24 exact ids across Football Sacks (222-2608).",
+  "P118_FOOTBALL_SAFETIES|Football|Safeties|MICRO|0x30|202|exact|14|95-2849|95,292,300,699-702,845,1410,1451,1452,1458,2135,2849|safeties,safety|14 exact ids across Football Safeties (95-2849).",
+  "P118_FOOTBALL_TOUCHDOWNS|Football|Touchdowns|PLAYER_PROP|0x28|204|summary_partial|68|65-2726|173,174|touchdowns,tds,td,team touchdowns|68 ids, 65-2726. Team totals are 173 and 174.",
+  "P118_FOOTBALL_TURNOVERS|Football|Turnovers|TEAM_PROP|0x30|202|exact|8|318-2691|318,380,642,643,2000,2017,2690,2691|turnovers,interceptions,fumbles|8 exact ids across Football Turnovers (318-2691).",
+  "P118_HOCKEY_FACEOFFS|Hockey|Faceoffs|MICRO|0x30|202|exact|3|1930-1932|1930,1931,1932|faceoffs,faceoff,opening faceoff|3 exact ids across Hockey Faceoffs (1930-1932).",
+  "P118_HOCKEY_POWER_PLAY|Hockey|Power play|MICRO|0x30|202|exact|1|216-216|216|power play,powerplay,pp|Exact id 216 for Hockey Power play.",
+  "P118_SOCCER_CARDS|Soccer|Cards|TEAM_PROP|0x30|202|exact|33|111-2950|111-116,152,360,365,366,577,594,975,1059,1193,1194,1214,1780-1782,2256,2257,2567,2568,2631,2769,2860,2924,2933,2945,2946,2948,2950|cards,bookings,yellow cards,red cards|33 exact ids across Soccer Cards (111-2950).",
+  "P118_SOCCER_CORNERS|Soccer|Corners|TEAM_PROP|0x30|202|exact|17|101-2934|101,102,103,149,356,358,359,364,370,549,576,593,1192,2234,2255,2920,2934|corners,corner kicks,soccer corners|17 exact ids across Soccer Corners (101-2934).",
+  "P118_SOCCER_FOULS|Soccer|Fouls|TEAM_PROP|0x30|202|exact|8|317-2824|317,1221,1224,1922,2452,2453,2810,2824|fouls,soccer fouls|8 exact ids across Soccer Fouls (317-2824).",
+  "P118_SOCCER_FREE_KICKS|Soccer|Free kicks|TEAM_PROP|0x30|202|exact|2|361-2937|361,2937|free kicks,freekicks|2 exact ids across Soccer Free kicks (361, 2937).",
+  "P118_SOCCER_GOAL_KICKS|Soccer|Goal kicks|TEAM_PROP|0x30|202|exact|6|362-2877|362,373,391,1223,2876,2877|goal kicks,goalkicks|6 exact ids across Soccer Goal kicks (362-2877).",
+  "P118_SOCCER_GOALS|Soccer|Goals|MATCH_PROP|0x28|204|summary_partial|146|61-2944|1916-1919|goals,total goals,power-play,field-goal|146 ids, 61-2944. Power-play 1916-1919 and field-goal names match the word 'goal'.",
+  "P118_SOCCER_OFFSIDES|Soccer|Offsides|TEAM_PROP|0x30|202|exact|7|344-2826|344,976,1225,2215,2692,2693,2826|offsides,offside|7 exact ids across Soccer Offsides (344-2826).",
+  "P118_SOCCER_PENALTIES|Soccer|Penalties|MICRO|0x30|202|summary_partial|30|206-2922|2258,2259|penalties,penalty,converted penalty,missed penalty|30 ids, 206-2922. Converted 2258, missed 2259.",
+  "P118_SOCCER_SHOTS|Soccer|Shots|TEAM_PROP|0x30|202|exact|26|193-2884|193,215,367,510,977,1260,1740,1970,2057-2059,2064,2205,2206,2208,2275,2276,2485-2487,2503-2505,2749,2865,2884|shots,soccer shots|26 exact ids across Soccer Shots (193-2884).",
+  "P118_SOCCER_SHOTS_ON_TARGET|Soccer|Shots on target|TEAM_PROP|0x30|202|exact|7|207-1907|207,208,209,210,395,396,1907|shots on target,sot,shots on goal|7 exact ids across Soccer Shots on target (207-1907).",
+  "P118_SOCCER_TACKLES|Soccer|Tackles|TEAM_PROP|0x30|202|exact|15|480-2972|480,483,1069,1072,1267,1268,1295,1318,1323,1865,2373,2377,2378,2971,2972|tackle,tackles,match tackles,team tackles|15 exact ids across Soccer Tackles (480-2972).",
+  "P118_SOCCER_THROW_INS|Soccer|Throw-ins|TEAM_PROP|0x30|202|exact|8|345-1228|345,355,363,986,987,988,989,1228|throwin,throwins,throw-in,throw-ins|8 exact ids across Soccer Throw-ins (345-1228).",
+  "P118_TENNIS_ACES|Tennis|Aces|MICRO|0x30|202|exact|3|440-442|440,441,442|aces,tennis aces|3 exact ids across Tennis Aces (440-442).",
+  "P118_TENNIS_DOUBLE_FAULTS|Tennis|Double faults|MICRO|0x30|202|exact|3|443-445|443,444,445|double faults,df|3 exact ids across Tennis Double faults (443-445).",
 ];
 
 /** Builds the deterministic in-memory code registry from SSOT definitions. */
@@ -528,6 +616,58 @@ export function buildBaseTaxonomyCodeRegistry(): TaxonomyCodeEntry[] {
     });
   }
 
+  for (const row of P118_MARKET_TOPIC_ROWS) {
+    const [
+      code = "",
+      sport = "",
+      topic = "",
+      category = "",
+      maskHex = "0x30",
+      profileNumStr = "202",
+      coverageRaw = "exact",
+      totalCountStr = "0",
+      spanRaw = "",
+      idSpec = "",
+      aliasesCsv = "",
+      summary = "",
+    ] = row.split("|");
+    const marketIds = expandIdSpec(idSpec);
+    const [spanMinRaw, spanMaxRaw] = spanRaw.split("-");
+    const spanMin = Number(spanMinRaw);
+    const spanMax = Number(spanMaxRaw);
+    const marketMask = Number.parseInt(maskHex.slice(2), 16);
+    const profileNumber = Number(profileNumStr);
+    const coverage =
+      coverageRaw === "summary_partial" ? "summary_partial" : "exact";
+    const totalCount = Number(totalCountStr);
+    entries.push({
+      code,
+      kind: "p118_market_topic",
+      label: `${sport} / ${topic}`,
+      sport,
+      category,
+      bridges: BRIDGE_MAP.P118 ?? [],
+      channels: CHANNEL_SET_MAP.GS ?? [],
+      marketMask,
+      marketMaskHex: formatMaskHex(marketMask),
+      profileCode: PROFILE_BY_NUM[profileNumStr] ?? null,
+      profileNumber,
+      numericCode: marketIds[0] ?? null,
+      aliases: aliasesCsv ? aliasesCsv.split(",") : [],
+      summary,
+      source: "partner118-market-type-catalog",
+      marketIds,
+      marketIdTotalCount: Number.isInteger(totalCount)
+        ? totalCount
+        : marketIds.length,
+      marketIdSpan:
+        Number.isInteger(spanMin) && Number.isInteger(spanMax)
+          ? [spanMin, spanMax]
+          : undefined,
+      marketIdCoverage: coverage,
+    });
+  }
+
   return entries;
 }
 
@@ -602,7 +742,9 @@ function scoreEntryQuery(entry: TaxonomyCodeEntry, queryRaw: string): number {
     (entry.numericCode !== null &&
       String(entry.numericCode) === queryRaw.trim()) ||
     (entry.marketMaskHex !== null &&
-      entry.marketMaskHex.toLowerCase() === rawLower)
+      entry.marketMaskHex.toLowerCase() === rawLower) ||
+    (/^\d+$/.test(queryRaw.trim()) &&
+      entry.marketIds?.includes(Number(queryRaw.trim())) === true)
   ) {
     return 950;
   }
@@ -685,6 +827,9 @@ export function searchTaxonomyCodes(
         continue;
       }
     }
+    if (filters.marketId !== undefined) {
+      if (entry.marketIds?.includes(filters.marketId) !== true) continue;
+    }
     if (profileNorm !== null) {
       const pCode = normalizeSearchToken(entry.profileCode ?? "");
       const pNum =
@@ -750,6 +895,14 @@ export function findExactTaxonomyCode(
       entry.marketMaskHex?.toLowerCase() === lower
     ) {
       return { match: entry, suggestions: [] };
+    }
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const marketId = Number(trimmed);
+    for (const entry of entries) {
+      if (entry.marketIds?.includes(marketId) === true) {
+        return { match: entry, suggestions: [] };
+      }
     }
   }
   for (const entry of entries) {
@@ -844,10 +997,10 @@ export function formatTaxonomyTable(
       e.marketMaskHex ?? (e.numericCode !== null ? String(e.numericCode) : "-");
     return [
       clipWidth(e.code, 25),
-      clipWidth(e.kind, 15),
+      clipWidth(e.kind, 17),
       clipWidth(scope, 11),
       clipWidth(maskOrId, 4),
-      clipWidth(e.label, 15),
+      clipWidth(e.label, 13),
     ] as const;
   });
 

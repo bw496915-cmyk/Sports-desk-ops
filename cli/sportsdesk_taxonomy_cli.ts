@@ -5,6 +5,7 @@
 
 import {
   type BridgeDomainFilter,
+  type TaxonomyCodeEntry,
   type TaxonomyCodeKind,
   TaxonomyCliError,
   VALID_BRIDGE_DOMAINS,
@@ -13,6 +14,7 @@ import {
   decodeMarketMaskDetails,
   findExactTaxonomyCode,
   formatTaxonomyTable,
+  parseMarketIdValue,
   parseMaskValue,
   searchTaxonomyCodes,
 } from "../src/lib/taxonomy_code_registry.ts";
@@ -38,27 +40,33 @@ Commands:
   decode-mask <mask>   Decode MarketClassMask8 (0x30 or 48) into bits & profiles
 
 Filter Options:
-  -q, --query <text>         Fuzzy query ("throwins", "throw-ins", "sog", "202")
+  -q, --query <text>         Fuzzy query ("throwins", "throw-ins", "345", "202")
   --kind <k>                 Comma/repeat: taxonomy_family,sport,subsport,period,
-                             market,market_bit,profile,channel,stat_token,f402_subsport
+                             market,market_bit,profile,channel,stat_token,
+                             p118_market_topic,f402_subsport
   --sport <name>             Filter by sport ("soccer", "basketball", "football", "hockey")
   --bridge <domain>          PARTNER_118 | FANTASY_402 | PM
   --channel <name>           GSBUILDER | GSLIVE | INTERNET | ALERT | BLOCKED | GATEWAY
   --category <name>          TEAM_PROP | MATCH_PROP | PLAYER_PROP | CORE_LINE | MICRO ...
   --mask <hex|int>           MarketClassMask8 filter (e.g. 0x30 or 48)
+  --market-id <int>          Partner 118 numeric market type ID filter (e.g. 345, 986)
   --profile <code|num>       Linked profile filter (202 or GSLIVE_MICRO_MARKET_SNIPER)
   --include-f402-catalog     Include captured 230-subSport Fantasy402 portal tree
   --catalog <path>           Custom Fantasy402 catalog JSON path
   --stdin                    Read newline-delimited queries from stdin
   --limit <n>                Max rows returned
   --codes-only               Print one matching code per line (pipe-friendly)
+  --ids-only                 Print unique numeric Partner 118 market IDs (one per line)
   --json                     Machine-readable JSON output
   -h, --help                 Show help
 
 Examples:
   sportsdesk-taxonomy search throwins
-  sportsdesk-taxonomy search --sport soccer --kind taxonomy_family --codes-only
+  sportsdesk-taxonomy search throwins --ids-only
+  sportsdesk-taxonomy search --sport soccer --kind p118_market_topic
+  sportsdesk-taxonomy list --market-id 101
   sportsdesk-taxonomy list --bridge PARTNER_118 --mask 0x30 --json
+  sportsdesk-taxonomy show 345
   sportsdesk-taxonomy show SOCCER_TEAM_THROW_INS
   sportsdesk-taxonomy decode-mask 0x30
   printf "throwins\\nsog\\n" | sportsdesk-taxonomy search --stdin --codes-only
@@ -79,16 +87,19 @@ Options:
   --channel <name>           GSBUILDER | GSLIVE | INTERNET | ALERT | BLOCKED | GATEWAY
   --category <name>          Category filter (TEAM_PROP, PLAYER_PROP, STAT_CAT, ...)
   --mask <hex|int>           Filter entries matching MarketClassMask8 (e.g. 0x30)
+  --market-id <int>          Filter topics containing Partner 118 market ID (e.g. 345)
   --profile <code|num>       Filter by profile code or numeric ID (202)
   --include-f402-catalog     Include 230 raw Fantasy402 subSport rows
   --catalog <path>           Load custom Fantasy402 catalog JSON
   --stdin                    Read one query per line from stdin
   --limit <n>                Maximum rows to emit
   --codes-only               Emit bare code identifiers (one per line)
+  --ids-only                 Emit unique numeric market IDs (one per line)
   --json                     Emit JSON object
 
 Examples:
-  sportsdesk-taxonomy ${sub} throwins
+  sportsdesk-taxonomy ${sub} throwins --ids-only
+  sportsdesk-taxonomy ${sub} --market-id 345 --json
   sportsdesk-taxonomy ${sub} --bridge PARTNER_118 --mask 0x30
   sportsdesk-taxonomy ${sub} --kind period --sport Football --codes-only
 `);
@@ -98,16 +109,20 @@ Examples:
   if (sub === "show") {
     out(`sportsdesk-taxonomy show
 
-Usage: sportsdesk-taxonomy show <code|profileNumber|hexMask> [options]
+Usage: sportsdesk-taxonomy show <code|profileNumber|marketId|hexMask> [options]
 
 Options:
+  --kind <k>                 Disambiguate exact lookup (e.g. p118_market_topic for 101)
   --include-f402-catalog     Include captured 230-subSport Fantasy402 portal tree
   --catalog <path>           Custom Fantasy402 catalog JSON
+  --ids-only                 Emit unique numeric market IDs (one per line)
   --json                     Emit JSON object
 
 Exit: 0 found · 1 not found (with fuzzy suggestions) · 2 usage error
 
 Examples:
+  sportsdesk-taxonomy show 345
+  sportsdesk-taxonomy show 101 --kind p118_market_topic
   sportsdesk-taxonomy show SOCCER_TEAM_THROW_INS
   sportsdesk-taxonomy show 202 --json
   sportsdesk-taxonomy show 0x30
@@ -138,6 +153,7 @@ interface ParsedCliArgs {
   readonly help: boolean;
   readonly json: boolean;
   readonly codesOnly: boolean;
+  readonly idsOnly: boolean;
   readonly useStdin: boolean;
   readonly includeF402Catalog: boolean;
   readonly catalogPath?: string | undefined;
@@ -149,6 +165,7 @@ interface ParsedCliArgs {
   readonly channel?: string | undefined;
   readonly category?: string | undefined;
   readonly mask?: number | undefined;
+  readonly marketId?: number | undefined;
   readonly profile?: string | undefined;
   readonly limit?: number | undefined;
 }
@@ -213,6 +230,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
   let help = false;
   let json = false;
   let codesOnly = false;
+  let idsOnly = false;
   let useStdin = false;
   let includeF402Catalog = false;
   let catalogPath: string | undefined;
@@ -221,6 +239,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
   let channel: string | undefined;
   let category: string | undefined;
   let mask: number | undefined;
+  let marketId: number | undefined;
   let profile: string | undefined;
   let limit: number | undefined;
   const queryParts: string[] = [];
@@ -241,6 +260,10 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (arg === "--codes-only") {
       codesOnly = true;
+      continue;
+    }
+    if (arg === "--ids-only") {
+      idsOnly = true;
       continue;
     }
     if (arg === "--stdin") {
@@ -285,6 +308,9 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
       case "--mask":
         mask = parseMaskValue(takeVal());
         continue;
+      case "--market-id":
+        marketId = parseMarketIdValue(takeVal());
+        continue;
       case "--profile":
         profile = takeVal();
         continue;
@@ -326,6 +352,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
       channel ||
       category ||
       mask !== undefined ||
+      marketId !== undefined ||
       profile ||
       useStdin)
   ) {
@@ -337,6 +364,7 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     help,
     json,
     codesOnly,
+    idsOnly,
     useStdin,
     includeF402Catalog,
     catalogPath,
@@ -348,9 +376,21 @@ function parseTaxonomyCliArgs(argv: readonly string[]): ParsedCliArgs {
     channel,
     category,
     mask,
+    marketId,
     profile,
     limit,
   };
+}
+
+function collectUniqueMarketIds(
+  entries: readonly TaxonomyCodeEntry[],
+): number[] {
+  const ids = new Set<number>();
+  for (const entry of entries) {
+    if (!entry.marketIds) continue;
+    for (const id of entry.marketIds) ids.add(id);
+  }
+  return [...ids].sort((a, b) => a - b);
 }
 
 function buildFilterObject(parsed: ParsedCliArgs, queryOverride?: string) {
@@ -366,6 +406,7 @@ function buildFilterObject(parsed: ParsedCliArgs, queryOverride?: string) {
     channel: parsed.channel,
     category: parsed.category,
     mask: parsed.mask,
+    marketId: parsed.marketId,
     profile: parsed.profile,
     limit: parsed.limit,
   };
@@ -417,7 +458,11 @@ export async function runTaxonomyCli(
       );
       return 2;
     }
-    const found = findExactTaxonomyCode(registry, target);
+    const showPool =
+      parsed.kinds.length > 0
+        ? registry.filter((e) => parsed.kinds.includes(e.kind))
+        : registry;
+    const found = findExactTaxonomyCode(showPool, target);
     if (!found.match) {
       if (parsed.json) {
         stdout(
@@ -443,25 +488,38 @@ export async function runTaxonomyCli(
 
     if (parsed.json) {
       stdout(JSON.stringify({ ok: true, match: found.match }, null, 2));
+    } else if (parsed.idsOnly) {
+      const ids = collectUniqueMarketIds([found.match]);
+      for (const id of ids) stdout(String(id));
+      return ids.length === 0 ? 1 : 0;
     } else if (parsed.codesOnly) {
       stdout(found.match.code);
     } else {
       const m = found.match;
-      stdout(
-        [
-          `${m.code} (${m.kind})`,
-          `label: ${m.label}`,
-          `sport: ${m.sport ?? "-"}`,
-          `category: ${m.category ?? "-"}`,
-          `bridges: ${m.bridges.join(", ") || "-"}`,
-          `channels: ${m.channels.join(", ") || "-"}`,
-          `mask: ${m.marketMaskHex ?? "-"}`,
-          `profile: ${m.profileCode ? `${m.profileCode} (#${m.profileNumber ?? "-"})` : "-"}`,
-          `aliases: ${m.aliases.join(", ") || "-"}`,
-          `source: ${m.source}`,
-          `summary: ${m.summary}`,
-        ].join("\n"),
+      const lines = [
+        `${m.code} (${m.kind})`,
+        `label: ${m.label}`,
+        `sport: ${m.sport ?? "-"}`,
+        `category: ${m.category ?? "-"}`,
+        `bridges: ${m.bridges.join(", ") || "-"}`,
+        `channels: ${m.channels.join(", ") || "-"}`,
+        `mask: ${m.marketMaskHex ?? "-"}`,
+        `profile: ${m.profileCode ? `${m.profileCode} (#${m.profileNumber ?? "-"})` : "-"}`,
+      ];
+      if (m.marketIds) {
+        const spanText = m.marketIdSpan
+          ? `${m.marketIdSpan[0]}-${m.marketIdSpan[1]}`
+          : "-";
+        lines.push(
+          `market_ids: [${m.marketIdCoverage ?? "exact"} ${m.marketIds.length}/${m.marketIdTotalCount ?? m.marketIds.length} span ${spanText}] ${m.marketIds.join(", ")}`,
+        );
+      }
+      lines.push(
+        `aliases: ${m.aliases.join(", ") || "-"}`,
+        `source: ${m.source}`,
+        `summary: ${m.summary}`,
       );
+      stdout(lines.join("\n"));
     }
     return 0;
   }
@@ -540,6 +598,10 @@ export async function runTaxonomyCli(
           2,
         ),
       );
+    } else if (parsed.idsOnly) {
+      const ids = collectUniqueMarketIds(finalRows);
+      for (const id of ids) stdout(String(id));
+      return ids.length === 0 ? 1 : 0;
     } else if (parsed.codesOnly) {
       for (const row of finalRows) stdout(row.code);
     } else {
@@ -558,6 +620,7 @@ export async function runTaxonomyCli(
     !filterObj.channel &&
     !filterObj.category &&
     filterObj.mask === undefined &&
+    filterObj.marketId === undefined &&
     !filterObj.profile
   ) {
     stderr(
@@ -569,6 +632,10 @@ export async function runTaxonomyCli(
   const results = searchTaxonomyCodes(registry, filterObj);
   if (parsed.json) {
     stdout(JSON.stringify({ count: results.length, results }, null, 2));
+  } else if (parsed.idsOnly) {
+    const ids = collectUniqueMarketIds(results);
+    for (const id of ids) stdout(String(id));
+    return ids.length === 0 ? 1 : 0;
   } else if (parsed.codesOnly) {
     for (const row of results) {
       stdout(row.code);
