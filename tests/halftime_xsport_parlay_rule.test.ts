@@ -446,8 +446,9 @@ describe("halftime_xsport_parlay_rule", () => {
     expect(freshSync.flaggedLegIdxU32Col[0]).toBe(1);
 
     // 03:06:00.838Z: first 0x0007. NBA 50-66 = 116 at Q2 clock 61 crosses the
-    // compressed-OVER threshold (1058 bps). NFL is 23-13 = 36 at raw p3 clock 1, so
-    // sync is not newly set (the 0x0001 bit came from 02:58:19.794Z): new bits 0x6.
+    // compressed-OVER threshold (1058 bps). NFL is 23-13 = 36 at raw p3 clock 1,
+    // which projects to HALFTIME; both legs are in window, so new bits are 0x0007
+    // (sync was already set at 02:58:19.794Z).
     writeTicket(arena, 0, [
       {
         eventId: 210861191,
@@ -463,14 +464,14 @@ describe("halftime_xsport_parlay_rule", () => {
         eventId: 197769761,
         sportCode: 3,
         sideCode: SIDE_OVER,
-        periodCode: PERIOD_Q3,
-        clockSec: 1,
+        periodCode: PERIOD_HALFTIME,
+        clockSec: 0,
         booked: 6050,
         close: 5150,
         score1H: 3600,
       },
     ]);
-    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0006);
+    expect(evaluateCrossSportHalftimeTicket(arena, 0)).toBe(0x0007);
     expect(arena.alertMaskU32Col[0]).toBe(0x0007);
     expect(arena.maxDivergenceBpsU16Col[0]).toBe(2397);
     expect(arena.flaggedLegIdxU32Col[0]).toBe(0);

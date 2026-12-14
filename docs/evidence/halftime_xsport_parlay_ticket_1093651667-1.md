@@ -1,7 +1,9 @@
 # Halftime cross-sport parlay — Ticket #1093651667-1 / G326261006
 
 Rule: [`packages/sportsdesk-ops/src/risk/halftime_xsport_parlay_rule.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_parlay_rule.ts) ·
-Tests: [`tests/halftime_xsport_parlay_rule.test.ts`](../../tests/halftime_xsport_parlay_rule.test.ts)
+Rule tests: [`tests/halftime_xsport_parlay_rule.test.ts`](../../tests/halftime_xsport_parlay_rule.test.ts) ·
+Tick projection: [`packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts) ·
+Projection tests: [`tests/halftime_xsport_tick_projection.test.ts`](../../tests/halftime_xsport_tick_projection.test.ts)
 
 **Status: locally hydrated from SQLite + R2 (ppm-live-ticks / ppm-prematch-lines / ppm-catalog);
 MCP-only surfaces remain `[UNVERIFIED_MCP_NOT_MOUNTED]`.**
@@ -77,18 +79,19 @@ At acceptance the NBA leg is **not** in the ≤180s late-Q2 window, so
 If the rule evaluates the ticket continuously from placement, the monotonic peak metrics retain
 the first snapshot's larger divergence:
 
-| When                                                                                 | Returned new bits | Cumulative `alertMask` | `maxDivergenceBps`                         | Flagged leg |
-| ------------------------------------------------------------------------------------ | ----------------- | ---------------------- | ------------------------------------------ | ----------- |
-| 02:52:11.810Z (placement, divergence-only)                                           | `0x0002`          | `0x0002`               | **2397**                                   | 0           |
-| 02:58:19.794Z (first both-late; sync enters)                                         | `0x0003`          | `0x0003`               | **2397** (retained; new max would be 1844) | 0           |
-| **03:06:00.838Z** (NBA 50–66 = 116 at Q2 clock 61; NFL 23–13 = 36 at raw p3 clock 1) | **`0x0006`**      | **`0x0007`**           | **2397**                                   | 0           |
-| ~03:08:46Z (68–54 / 23–13 settled halftime, both mapped HALFTIME)                    | `0x0007`          | `0x0007`               | **2397** (retained; 1576 fresh)            | 0           |
+| When                                                                            | Returned new bits | Cumulative `alertMask` | `maxDivergenceBps`                         | Flagged leg |
+| ------------------------------------------------------------------------------- | ----------------- | ---------------------- | ------------------------------------------ | ----------- |
+| 02:52:11.810Z (placement, divergence-only)                                      | `0x0002`          | `0x0002`               | **2397**                                   | 0           |
+| 02:58:19.794Z (first both-late; sync enters)                                    | `0x0003`          | `0x0003`               | **2397** (retained; new max would be 1844) | 0           |
+| **03:06:00.838Z** (NBA 50–66 = 116 at Q2 clock 61; NFL 23–13 = 36 intermission) | **`0x0007`**      | **`0x0007`**           | **2397**                                   | 0           |
+| ~03:08:46Z (68–54 / 23–13 settled halftime, both mapped HALFTIME)               | `0x0007`          | `0x0007`               | **2397** (retained; 1576 fresh)            | 0           |
 
 The first `0x0007` is **03:06:00.838Z** (tick `210861191:1797217560838`), before the 68–54 score:
-NBA 116 total makes the compressed-OVER divergence 1058 bps, adding bits `0x0006` while the sync
-bit was already set at 02:58:19.794Z. A fresh arena at 03:06:00.838Z would return `0x0006` (sync
-false for raw p3 NFL), peak 1058. The fresh-halftime snapshot returns `0x0007` / 1576; a
-continuously-evaluated ticket keeps the same mask but `maxDivergenceBpsU16Col = 2397`.
+NBA 116 total makes the compressed-OVER divergence 1058 bps; NFL is 23–13 = 36 in intermission
+(raw p3 clock 1 → projected `PERIOD_HALFTIME`), so both legs are in window and new bits are
+`0x0007` (sync was already set at 02:58:19.794Z). A fresh arena at 03:06:00.838Z returns
+`0x0007` / peak 1058. The fresh-halftime snapshot returns `0x0007` / 1576; a continuously-
+evaluated ticket keeps the same mask but `maxDivergenceBpsU16Col = 2397`.
 
 ### Timing corrections to the earlier anchor table
 
@@ -133,9 +136,18 @@ but the flagged leg flips to 1 at `03:22:59Z`. Freeze `legScore1HHundredthsI32Co
 first-half final (NBA 12200; NFL 3600) and stop/ignore post-halftime score updates; otherwise
 the peak and flagged leg are wrong even though the alert mask happens to look right.
 
+- **Projection helper now enforces both contracts:**
+  [`halftime_xsport_tick_projection.ts`](../../packages/sportsdesk-ops/src/risk/halftime_xsport_tick_projection.ts)
+  `advanceHalftimeTickProjection(state, tick)` freezes `score1HHundredths` on the first
+  period-3+ observation, maps low-clock period-3 rows (clock < **600**) to `PERIOD_HALFTIME` until
+  Q3's clock is confirmed at ≥600 (observed 623/717), ignores post-Q3 stale Q1/Q2 rows, and keeps
+  stale Q2 clock-0 intermission rows at frozen score. Its replay test drives the six hydrated
+  snapshots (placement → first sync → 03:06 first 0x0007 → halftime → Q3 → final) through the
+  projector and asserts the exact return bits/mask/peak/flagged leg (final frozen 122/36, peak
+  2397, no 23200/7700 runaway).
 - **Period mapping caveat:** raw PPM ticks encode Q2 as `period=2`; no tick emits the rule's
-  `PERIOD_HALFTIME=5`. The placement state is unambiguous (both `period=2`); the halftime harness
-  explicitly maps settled halftime to `PERIOD_HALFTIME`.
+  `PERIOD_HALFTIME=5`. The projection threshold is derived from these two games, not a universal
+  PPM contract; a different clock convention needs its own projector.
 
 ## 2. MCP evidence still open
 
@@ -166,7 +178,8 @@ None contains ticket `772750714` / customer `DR137_0` / `L21.N0884`.
   stateful sequence 0x0002→0x0003→0x0007 at 03:06:00.838Z; live-score runaway (16407 bps) vs
   frozen score1H (2397/1576); 1000-bps boundaries, monotonic mask, zero heap allocations, and a
   300-case deterministic fuzz comparison against an independent reference (sport codes 0–255).
-  Test suite: **19 tests / 2,587 expects**.
+  Projection helper replay: six hydrated snapshots through the projector → rule, exact bits and
+  frozen final scores. Test suite: **21 tests / 2,631 expects** (19 rule + 2 projection).
 - **Operator-supplied only (not re-captured):** player-level play-by-play attribution/order
   (scores, quarter aggregates, and finals were re-derived from the ticks above).
 - **Still unverified:** paired ALERT twin; channel routing/liability; Pinnacle XML lead/lag and
@@ -176,7 +189,7 @@ None contains ticket `772750714` / customer `DR137_0` / `L21.N0884`.
 ## Reproduce
 
 ```sh
-bun test tests/halftime_xsport_parlay_rule.test.ts
+bun test tests/halftime_xsport_parlay_rule.test.ts tests/halftime_xsport_tick_projection.test.ts
 bun run typecheck
 ```
 
