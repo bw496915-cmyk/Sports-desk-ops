@@ -429,15 +429,13 @@ describe("f402 session doctor CLI", () => {
         ],
         join(fixture.dir, "home"),
       );
-      expect(result.code).toBe(0);
-      const report = JSON.parse(result.stdout) as {
-        verdict: string;
-        nextAction: string;
-        facts: { agent: { installed: boolean } };
-      };
+      const report = parseReport(result, 0);
       expect(report.verdict).toBe("healthy");
       expect(report.nextAction).toBe("none");
       expect(report.facts.agent.installed).toBe(true);
+      // Default-location plist (planted by writeFixtureRepo under the fake
+      // HOME) is the one honored when no override points elsewhere.
+      expect(report.facts.agent.plistPath).toBe(fixture.plist);
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
@@ -448,29 +446,73 @@ describe("f402 session doctor CLI", () => {
     try {
       const missing = join(fixture.dir, "nope.plist");
       expect(existsSync(missing)).toBe(false);
-      const result = run(
-        [
-          "--json",
-          "--plist",
-          missing,
-          "--tree",
-          fixture.tree,
-          "--journal",
-          fixture.journal,
-          "--session",
-          fixture.session,
-        ],
-        join(fixture.dir, "home"),
-      );
-      expect(result.code).toBe(2);
-      const report = JSON.parse(result.stdout) as {
-        verdict: string;
-        issues: { code: string }[];
-      };
+
+      const args = [
+        "--json",
+        "--plist",
+        missing,
+        "--tree",
+        fixture.tree,
+        "--journal",
+        fixture.journal,
+        "--session",
+        fixture.session,
+      ];
+      const result = run(args, join(fixture.dir, "home"));
+
+      // Exit code + JSON channel discipline (parseReport asserts both).
+      const report = parseReport(result, 2);
       expect(report.verdict).toBe("broken");
-      expect(report.issues.map((i) => i.code)).toContain("agent-not-installed");
+
+      // The override is echoed in facts — proves the missing path (not the
+      // healthy default planted under the fake HOME) is what was checked.
+      expect(report.facts.agent.plistPath).toBe(missing);
+
+      // Exact issue set: a cascade regression cannot hide behind toContain.
+      expect(report.issues.map((i) => i.code)).toEqual(["agent-not-installed"]);
+
+      // Every issue is fully formed (severity + human detail), not code-only.
+      for (const issue of report.issues) {
+        expect(["attention", "broken"]).toContain(issue.severity);
+        expect(typeof issue.detail).toBe("string");
+        expect(issue.detail.length).toBeGreaterThan(0);
+      }
+
+      // Read-only contract: the doctor must not have created the plist.
+      expect(existsSync(missing)).toBe(false);
+
+      // Deterministic: identical verdict + issues on a second run
+      // (issues carry no timestamps; volatile facts like journal age are
+      // deliberately excluded from this comparison).
+      const again = parseReport(run(args, join(fixture.dir, "home")), 2);
+      expect(again.verdict).toBe(report.verdict);
+      expect(again.issues).toEqual(report.issues);
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
   });
 });
+
+interface DoctorReportJson {
+  readonly verdict: string;
+  readonly issues: readonly {
+    readonly severity: string;
+    readonly code: string;
+    readonly detail: string;
+  }[];
+  readonly nextAction: string;
+  readonly facts: {
+    readonly agent: { readonly plistPath: string; readonly installed: boolean };
+  };
+}
+
+/** Assert exit code + clean single-JSON stdout, then parse. Shared by CLI tests. */
+function parseReport(
+  result: RunResult,
+  expectedCode: number,
+): DoctorReportJson {
+  expect(result.code).toBe(expectedCode);
+  const out = result.stdout.trim();
+  expect(out.startsWith("{") && out.endsWith("}")).toBe(true);
+  return JSON.parse(out) as DoctorReportJson;
+}
