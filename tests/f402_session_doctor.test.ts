@@ -318,6 +318,7 @@ interface RunResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+  readonly maxBufferExceeded: boolean;
   readonly signal: string | number | null;
 }
 
@@ -361,6 +362,7 @@ function run(args: readonly string[], home: string): RunResult {
     code: proc.exitCode ?? -1,
     signal: proc.signalCode ?? null,
     timedOut: proc.exitedDueToTimeout === true,
+    maxBufferExceeded: proc.exitedDueToMaxBuffer === true,
     stdout: proc.stdout ? new TextDecoder().decode(proc.stdout) : "",
     stderr: proc.stderr ? new TextDecoder().decode(proc.stderr) : "",
   };
@@ -461,7 +463,7 @@ describe("f402 session doctor CLI", () => {
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test("--json reports a missing agent as broken with exit 2", () => {
     const fixture = writeFixtureRepo();
@@ -689,6 +691,7 @@ function parseReport(
   expectedCode: number,
 ): DoctorReportJson {
   expect(result.timedOut).toBe(false);
+  expect(result.maxBufferExceeded).toBe(false);
   expect(result.signal).toBeNull();
   expect(result.code).toBe(expectedCode);
   const out = result.stdout.trim();

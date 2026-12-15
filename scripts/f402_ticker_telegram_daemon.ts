@@ -23,7 +23,7 @@
  * The bot token and the F402 session are never printed; logs carry counts and codes only.
  */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { chmod, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
@@ -600,16 +600,16 @@ async function main(): Promise<number> {
       sentinelBase = Number.isSafeInteger(sb) && sb >= 0 ? sb : 0;
       lastOpsSentinelCount = sentinelBase;
       // Daily snapshot backup of the ledger (dedupe/topics/offsets recovery).
+      // statSync, not Bun.file().exists() (caches state; false for dirs).
       try {
         const bakPath = resolveTickerStatePath("ticker-ledger.sqlite.bak");
-        const bf = Bun.file(bakPath);
-        const bakStat = (await bf.exists()) ? await bf.stat() : null;
-        if (
-          bakStat === null ||
-          Date.now() - bakStat.mtime.getTime() >= 24 * 3600_000
-        ) {
-          ledger.snapshotTo(bakPath);
+        let stale = true;
+        try {
+          stale = Date.now() - statSync(bakPath).mtimeMs >= 24 * 3600_000;
+        } catch {
+          stale = true; // missing bak → snapshot below
         }
+        if (stale) ledger.snapshotTo(bakPath);
       } catch {
         // Backup is best-effort.
       }

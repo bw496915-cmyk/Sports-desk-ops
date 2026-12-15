@@ -50,6 +50,7 @@ function runDaemon(
     },
   });
   expect(proc.exitedDueToTimeout ?? false).toBe(false);
+  expect(proc.exitedDueToMaxBuffer ?? false).toBe(false);
   return {
     exitCode: proc.exitCode,
     stdout: proc.stdout.toString(),
