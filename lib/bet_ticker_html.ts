@@ -15,7 +15,7 @@
  * `currencyScale` only to the JSON path.
  */
 
-import { decodeEntities } from "./ticket_html.ts";
+import { decodeEntities, stripNonContent } from "./ticket_html.ts";
 import { getTicketInternal, setTicketInternal } from "./ticket_internal.ts";
 import {
   normalizeLeg,
@@ -65,9 +65,6 @@ export interface LoadedCapture {
   readonly provenance: CaptureProvenance;
 }
 
-const ROW = /<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi;
-const CELL = /<td\b([^>]*)>([\s\S]*?)<\/td>/gi;
-
 /** Decode repeatedly: the portal sometimes double-encodes `&amp;#038;aacute;`. */
 function decodeDeep(text: string): string {
   let current = text;
@@ -82,6 +79,7 @@ function decodeDeep(text: string): string {
 function cellText(html: string): string {
   return decodeDeep(html.replace(/<[^>]*>/g, " "))
     .replace(/\u00a0/g, " ")
+    .replace(/\u0000/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -111,22 +109,13 @@ function parseDescription(description: string): readonly NormalizedTicketLeg[] {
   );
 }
 
-interface Cell {
-  readonly attrs: string;
-  readonly html: string;
+interface CellBuf {
+  readonly cls: string;
+  text: string;
 }
 
-function cellsOf(rowHtml: string): Cell[] {
-  const cells: Cell[] = [];
-  for (const match of rowHtml.matchAll(CELL)) {
-    cells.push({ attrs: match[1] ?? "", html: match[2] ?? "" });
-  }
-  return cells;
-}
-
-function classMatch(attrs: string, name: string): boolean {
-  const className = /class="([^"]*)"/i.exec(attrs)?.[1] ?? "";
-  return className.split(/\s+/).includes(name);
+function hasClass(cls: string, name: string): boolean {
+  return cls.split(/\s+/).includes(name);
 }
 
 export interface HtmlHeader {
@@ -138,19 +127,57 @@ export interface HtmlHeader {
 
 /** The captured table's `<th data-language="L-…">` headers, in column order. */
 export function htmlHeaderMap(html: string): HtmlHeader[] {
-  const rows = html.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi);
-  for (const row of rows) {
-    const headers = [
-      ...(row[2] ?? "").matchAll(/<th\b([^>]*)>([\s\S]*?)<\/th>/gi),
-    ];
-    if (headers.length === 0) continue;
-    return headers.map((header, index) => ({
-      index,
-      key: /data-language="([^"]+)"/i.exec(header[1] ?? "")?.[1] ?? null,
-      text: cellText(header[2] ?? ""),
-    }));
-  }
-  return [];
+  let result: HtmlHeader[] | null = null;
+  let rowHeaders: Array<{ key: string | null; text: string }> = [];
+  let inHeader = false;
+  let buf = "";
+  let curKey: string | null = null;
+
+  new HTMLRewriter()
+    .on("script, style, noscript, template", {
+      element(element) {
+        element.remove();
+      },
+    })
+    .on("tr", {
+      element(element) {
+        rowHeaders = [];
+        if (element.canHaveContent !== false) {
+          element.onEndTag(() => {
+            if (result === null && rowHeaders.length > 0) {
+              result = rowHeaders.map((h, index) => ({
+                index,
+                key: h.key,
+                text: cellText(h.text),
+              }));
+            }
+          });
+        }
+      },
+    })
+    .on("th", {
+      element(element) {
+        curKey = element.getAttribute("data-language");
+        buf = "";
+        inHeader = true;
+        if (element.canHaveContent !== false) {
+          element.onEndTag(() => {
+            rowHeaders.push({ key: curKey, text: buf });
+            inHeader = false;
+            buf = "";
+            curKey = null;
+          });
+        }
+      },
+    })
+    .onDocument({
+      text(text) {
+        if (!text.removed && inHeader) buf += text.text;
+      },
+    })
+    .transform(stripNonContent(html));
+
+  return result ?? [];
 }
 
 export interface HtmlFilters {
@@ -168,55 +195,86 @@ const TYPE_FILTERS = [
   ["flag-prop", "Prop"],
 ] as const;
 
-function checkedAttr(html: string, selector: string): boolean {
-  const forward = new RegExp(
-    `<input\\b[^>]*${selector}[^>]*\\bchecked\\b`,
-    "i",
-  );
-  const reverse = new RegExp(
-    `<input\\b[^>]*\\bchecked\\b[^>]*${selector}`,
-    "i",
-  );
-  return forward.test(html) || reverse.test(html);
-}
+const TYPE_FILTER_FIELDS: ReadonlySet<string> = new Set(
+  TYPE_FILTERS.map(([field]) => field),
+);
 
 /** Client-side table filters operate after the AJAX response, so the HTML is a subset. */
 export function inspectHtmlFilters(html: string): HtmlFilters {
-  const vipOnly = checkedAttr(html, 'data-action="vip-active"');
-  const betsOverRaw =
-    /data-field="bets-over"[^>]*value="(\d+)"/i.exec(html)?.[1] ??
-    /value="(\d+)"[^>]*data-field="bets-over"/i.exec(html)?.[1];
-  const hasTypeControls = TYPE_FILTERS.some(([field]) =>
-    new RegExp(`<input\\b[^>]*data-field="${field}"`, "i").test(html),
-  );
+  let vipOnly = false;
+  let betsOverRaw: string | undefined;
+  let hasTypeControls = false;
+  const checkedFields = new Set<string>();
+
+  new HTMLRewriter()
+    .on("script, style, noscript, template", {
+      element(element) {
+        element.remove();
+      },
+    })
+    .on("input", {
+      element(element) {
+        if (element.getAttribute("data-action") === "vip-active") {
+          vipOnly = element.hasAttribute("checked");
+        }
+        const field = element.getAttribute("data-field");
+        if (field === "bets-over") {
+          betsOverRaw = element.getAttribute("value") ?? undefined;
+        }
+        if (field !== null && TYPE_FILTER_FIELDS.has(field)) {
+          hasTypeControls = true;
+          if (element.hasAttribute("checked")) checkedFields.add(field);
+        }
+      },
+    })
+    .transform(stripNonContent(html));
+
+  const betsMatch =
+    betsOverRaw === undefined ? null : /(\d+)/.exec(betsOverRaw);
   const hiddenWagerTypes = hasTypeControls
-    ? TYPE_FILTERS.filter(
-        ([field]) => !checkedAttr(html, `data-field="${field}"`),
-      ).map(([, label]) => label)
+    ? TYPE_FILTERS.filter(([field]) => !checkedFields.has(field)).map(
+        ([, label]) => label,
+      )
     : [];
   return {
     vipOnly,
-    betsOver: betsOverRaw === undefined ? null : Number(betsOverRaw),
+    betsOver: betsMatch === null ? null : Number(betsMatch[1]),
     hiddenWagerTypes,
   };
 }
 
-/** Parse every `<tr data-wager-number="…">` in the table. */
+/**
+ * Parse every `<tr data-wager-number="…">` in the table.
+ *
+ * HTMLRewriter state machine (house pattern from lib/f402_graded_wager_row.ts):
+ * row start captures attrs, `td` starts a cell buffer, descendant elements
+ * add a space (mirrors the old regex tag-strip), `<br>` adds the \u0000 leg
+ * boundary descriptionText splits on, text chunks append to the open cell,
+ * `</td>` closes the cell and `</tr>` finishes the ticket.
+ */
 export function parseBetTickerHtml(html: string): HtmlBetTicket[] {
   const tickets: HtmlBetTicket[] = [];
-  for (const match of html.matchAll(ROW)) {
-    const attrs = match[1] ?? "";
-    const wagerNumber = /data-wager-number="([^"]+)"/i.exec(attrs)?.[1];
-    if (wagerNumber === undefined) continue;
+  interface RowState {
+    wagerNumber: string;
+    vip: boolean;
+    cells: CellBuf[];
+  }
+  let current: RowState | null = null;
+  let cellIdx = -1;
 
-    const cells = cellsOf(match[2] ?? "");
-    const descCell = cells.find((cell) => classMatch(cell.attrs, "col-desc"));
-    const timeCell = cells.find((cell) => classMatch(cell.attrs, "time-col"));
-    if (descCell === undefined) continue;
+  const finishRow = () => {
+    if (current === null) return;
+    const { wagerNumber, vip, cells } = current;
+    current = null;
+    cellIdx = -1;
+    if (wagerNumber === "") return;
+    const descCell = cells.find((cell) => hasClass(cell.cls, "col-desc"));
+    if (descCell === undefined) return;
+    const timeCell = cells.find((cell) => hasClass(cell.cls, "time-col"));
 
-    const typeLabel = cellText(cells[1]?.html ?? "");
-    const writer = cellText(cells[6]?.html ?? "");
-    const description = descriptionText(descCell.html);
+    const typeLabel = cellText(cells[1]?.text ?? "");
+    const writer = cellText(cells[6]?.text ?? "");
+    const description = descriptionText(descCell.text);
     const ticketStructure = typeLabel === "" ? "Other" : typeLabel;
 
     const ticket: HtmlBetTicket = {
@@ -224,20 +282,80 @@ export function parseBetTickerHtml(html: string): HtmlBetTicket[] {
       source: writer,
       ticketStructure,
       wagerTypeLabel: ticketStructure,
-      timeOnly: timeCell === undefined ? null : cellText(timeCell.html) || null,
+      timeOnly: timeCell === undefined ? null : cellText(timeCell.text) || null,
       descCode: descCodeOf(description),
       stake: null,
       amountSource: "html-display",
       legs: parseDescription(description),
-      vip: /data-vip="true"/i.test(attrs),
+      vip,
       live: /\bLIVE\b|\(live\)/i.test(description),
     };
     setTicketInternal(ticket, {
-      customer: cellText(cells[0]?.html ?? ""),
-      agent: cellText(cells[2]?.html ?? ""),
+      customer: cellText(cells[0]?.text ?? ""),
+      agent: cellText(cells[2]?.text ?? ""),
     });
     tickets.push(ticket);
-  }
+  };
+
+  new HTMLRewriter()
+    .on("script, style, noscript, template", {
+      element(element) {
+        element.remove();
+      },
+    })
+    .on("tr[data-wager-number]", {
+      element(element) {
+        current = {
+          wagerNumber: element.getAttribute("data-wager-number") ?? "",
+          vip:
+            (element.getAttribute("data-vip") ?? "").trim().toLowerCase() ===
+            "true",
+          cells: [],
+        };
+        cellIdx = -1;
+        if (element.canHaveContent !== false) {
+          element.onEndTag(() => finishRow());
+        }
+      },
+    })
+    .on("tr[data-wager-number] td", {
+      element(element) {
+        if (current === null) return;
+        current.cells.push({
+          cls: element.getAttribute("class") ?? "",
+          text: "",
+        });
+        cellIdx = current.cells.length - 1;
+        if (element.canHaveContent !== false) {
+          element.onEndTag(() => {
+            cellIdx = -1;
+          });
+        }
+      },
+    })
+    .on("tr[data-wager-number] td *", {
+      element() {
+        if (current !== null && cellIdx >= 0) {
+          current.cells[cellIdx]!.text += " ";
+        }
+      },
+    })
+    .on("tr[data-wager-number] br", {
+      element() {
+        if (current !== null && cellIdx >= 0) {
+          current.cells[cellIdx]!.text += "\u0000";
+        }
+      },
+    })
+    .onDocument({
+      text(text) {
+        if (!text.removed && current !== null && cellIdx >= 0) {
+          current.cells[cellIdx]!.text += text.text;
+        }
+      },
+    })
+    .transform(stripNonContent(html));
+
   return tickets;
 }
 
