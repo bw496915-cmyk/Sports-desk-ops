@@ -178,6 +178,94 @@ describe("ticker ledger ensure protocol", () => {
   });
 });
 
+describe("per-ticket lifecycle state", () => {
+  test("baselined → alerted → reminded → confirmed transitions preserve frozen facts", async () => {
+    const { ledger } = await tempLedger();
+    const key = "9101-9101|Internet";
+    ledger.noteTicketBaselined({
+      rowKey: key,
+      wagerNumber: "9101",
+      login: "G440",
+      nowMs: 1000,
+    });
+    expect(ledger.getTicketByKey(key)?.state).toBe("baselined");
+    ledger.noteTicketAlerted({
+      rowKey: key,
+      wagerNumber: "9101",
+      login: "G440",
+      routeKey: "single/props",
+      destChatId: "-100999",
+      destThreadId: 42,
+      messageId: 77,
+      family: "single",
+      subtype: "prop",
+      sport: "Football",
+      leagues: "NFL",
+      amountCents: 45445,
+      nowMs: 2000,
+    });
+    let t = ledger.getTicketByKey(key);
+    expect(t?.state).toBe("alerted");
+    expect(t?.firstSeenAt).toBe(1000);
+    expect(t?.alertedAt).toBe(2000);
+    expect(t?.routeKey).toBe("single/props");
+    ledger.noteTicketReminder({
+      rowKey: key,
+      wagerNumber: "9101",
+      login: "G440",
+      reminderCount: 2,
+      nowMs: 3000,
+    });
+    t = ledger.getTicketByKey(key);
+    expect(t?.reminderCount).toBe(2);
+    expect(t?.state).toBe("alerted"); // reminder must not resurrect/lose state
+    expect(t?.routeKey).toBe("single/props"); // frozen facts preserved
+    ledger.noteTicketConfirmed({
+      rowKey: key,
+      wagerNumber: "9101",
+      login: "G440",
+      decision: "rebet",
+      source: "telegram",
+      decidedByUserId: 8013171035,
+      destChatId: "-100999",
+      destThreadId: 42,
+      nowMs: 4000,
+    });
+    t = ledger.getTicketByKey(key);
+    expect(t?.state).toBe("confirmed");
+    expect(t?.decision).toBe("rebet");
+    expect(t?.decidedByUserId).toBe(8013171035);
+    expect(t?.confirmedAt).toBe(4000);
+    expect(ledger.getTicketsByWager("9101").length).toBe(1);
+    ledger.close();
+  });
+
+  test("send failures increment, poisoned sticks, prune keeps confirmed", async () => {
+    const { ledger } = await tempLedger();
+    const base = { rowKey: "k1", wagerNumber: "9201", login: "G440" };
+    ledger.noteTicketSendFailed({ ...base, nowMs: 1000 });
+    ledger.noteTicketSendFailed({ ...base, nowMs: 2000 });
+    expect(ledger.getTicketByKey("k1")?.sendFailures).toBe(2);
+    expect(ledger.getTicketByKey("k1")?.state).toBe("send_failed");
+    ledger.noteTicketPoisoned({ ...base, nowMs: 3000 });
+    expect(ledger.getTicketByKey("k1")?.state).toBe("poisoned");
+    ledger.noteTicketConfirmed({
+      rowKey: "k2",
+      wagerNumber: "9202",
+      login: "G440",
+      decision: "passed",
+      source: "desk",
+      decidedByUserId: null,
+      nowMs: 1000,
+    });
+    const pruned = ledger.pruneTickets(5000);
+    expect(pruned).toBe(1); // poisoned k1 pruned, confirmed k2 kept
+    expect(ledger.getTicketByKey("k2")).not.toBeNull();
+    expect(ledger.listTickets("confirmed").length).toBe(1);
+    ledger.close();
+  });
+});
+
 describe("chat send queue", () => {
   function fakeClock() {
     let now = 0;

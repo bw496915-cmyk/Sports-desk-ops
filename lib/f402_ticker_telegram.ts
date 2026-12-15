@@ -5314,6 +5314,9 @@ export interface PollWatchedTickerOptions {
   readonly watermark?: number;
   /** Sends one formatted card; injected in tests, Telegram in production. */
   readonly send: (row: F402TickerRow) => Promise<TelegramSendResult>;
+  /** Fired once per row silently committed by a true first-drain baseline
+   * (not for seeded resumes, not for publishBaseline sends). Persistence hook. */
+  readonly onBaselinedRow?: ((row: F402TickerRow) => void) | undefined;
   readonly pageLimit?: number;
   readonly maxPages?: number;
 }
@@ -5391,9 +5394,19 @@ export async function pollWatchedTickerOnce(
   const wasBaseline = !options.tracker.baselineEstablished;
   const fresh = options.tracker.newWatchedRows(drain.rows);
   if (wasBaseline && fresh.length === 0) {
+    const baselined = options.tracker.watchedRows(drain.rows);
+    if (options.onBaselinedRow !== undefined) {
+      for (const row of baselined) {
+        try {
+          options.onBaselinedRow(row);
+        } catch {
+          // Persistence hooks must never break the poll.
+        }
+      }
+    }
     return {
       status: "baseline",
-      watched: options.tracker.watchedRows(drain.rows).length,
+      watched: baselined.length,
       rows: drain.rows.length,
       watermark: drain.watermark,
     };

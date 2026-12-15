@@ -98,6 +98,8 @@ Usage:
   bun run telegram:ticker:ctl logs [--follow] [--lines <n>] [--stdout] [--log-dir <path>]
   bun run telegram:ticker:ctl test-send|discover-chat
   bun run telegram:ticker:ctl dry-run [--from-body <path>]
+  bun run telegram:ticker:ctl ticket <wagerNumber>
+  bun run telegram:ticker:ctl tickets [state] [--json]
   bun run telegram:ticker:ctl topic list|health [--json]
   bun run telegram:ticker:ctl topic ensure <slug>
   bun run telegram:ticker:ctl topic reconcile <opId> <threadId>
@@ -953,6 +955,68 @@ async function commandTopic(
   }
 }
 
+function openTickerLedger(envFile: string) {
+  const envText = readEnvFileText(envFile);
+  const envObject = Object.fromEntries(parseTickerEnvText(envText));
+  return new TickerLedger(
+    resolveTickerStatePath("ticker-ledger.sqlite", envObject),
+  );
+}
+
+async function commandTicketShow(
+  envFile: string,
+  wagerNumber: string,
+  json: boolean,
+): Promise<number> {
+  const ledger = openTickerLedger(envFile);
+  try {
+    const tickets = ledger.getTicketsByWager(wagerNumber);
+    if (json) console.log(JSON.stringify({ wagerNumber, tickets }, null, 2));
+    else if (tickets.length === 0)
+      console.log(`ticket ${wagerNumber}: (no state recorded)`);
+    else {
+      for (const t of tickets) {
+        console.log(
+          `${t.wagerNumber} login=${t.login} state=${t.state} route=${t.routeKey ?? "-"} ` +
+            `dest=${t.destChatId ?? "-"}:${t.destThreadId ?? "-"} msg=${t.messageId ?? "-"} ` +
+            `family=${t.family ?? "-"} subtype=${t.subtype ?? "-"} sport=${t.sport ?? "-"} ` +
+            `amountCents=${t.amountCents ?? "-"} reminders=${t.reminderCount} failures=${t.sendFailures}` +
+            (t.decision
+              ? ` decision=${t.decision}/${t.decisionSource ?? "?"}${t.decidedByUserId ? ` by=${t.decidedByUserId}` : ""}`
+              : "") +
+            ` firstSeen=${new Date(t.firstSeenAt).toISOString()} updated=${new Date(t.updatedAt).toISOString()}`,
+        );
+      }
+    }
+    return tickets.length > 0 ? 0 : 1;
+  } finally {
+    ledger.close();
+  }
+}
+
+async function commandTicketList(
+  envFile: string,
+  state: string | undefined,
+  json: boolean,
+): Promise<number> {
+  const ledger = openTickerLedger(envFile);
+  try {
+    const tickets = ledger.listTickets(state, 50);
+    if (json) console.log(JSON.stringify({ tickets }, null, 2));
+    else {
+      for (const t of tickets) {
+        console.log(
+          `${t.wagerNumber} ${t.login} ${t.state} route=${t.routeKey ?? "-"} amountCents=${t.amountCents ?? "-"} updated=${new Date(t.updatedAt).toISOString()}`,
+        );
+      }
+      if (tickets.length === 0) console.log("(no tickets recorded)");
+    }
+    return 0;
+  } finally {
+    ledger.close();
+  }
+}
+
 async function main(): Promise<number> {
   let parsed;
   try {
@@ -1060,6 +1124,18 @@ async function main(): Promise<number> {
         args.push("--from-body", resolve(expandHome(fromBody.trim())));
       }
       return await runDaemonWithEnvFile(envFile, args);
+    }
+    case "ticket": {
+      if (rest.length !== 1)
+        throw new CliUsageError(
+          "ticket <wagerNumber> takes exactly one argument",
+        );
+      return await commandTicketShow(envFile, rest[0]!, values.json === true);
+    }
+    case "tickets": {
+      if (rest.length > 1)
+        throw new CliUsageError("tickets [state] takes at most one argument");
+      return await commandTicketList(envFile, rest[0], values.json === true);
     }
     case "topic": {
       const topicAction = rest[0];

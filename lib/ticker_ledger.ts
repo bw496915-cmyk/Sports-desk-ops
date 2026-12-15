@@ -39,6 +39,89 @@ export interface TopicRow {
 
 export type TopicOpState = "pending" | "confirmed" | "failed" | "uncertain";
 
+export type TicketState =
+  "seen" | "baselined" | "alerted" | "send_failed" | "poisoned" | "confirmed";
+
+export interface TicketRow {
+  readonly rowKey: string;
+  readonly wagerNumber: string;
+  readonly login: string;
+  readonly state: TicketState | string;
+  readonly routeKey: string | null;
+  readonly destChatId: string | null;
+  readonly destThreadId: number | null;
+  readonly messageId: number | null;
+  readonly family: string | null;
+  readonly subtype: string | null;
+  readonly sport: string | null;
+  readonly leagues: string | null;
+  readonly amountCents: number | null;
+  readonly decision: string | null;
+  readonly decisionSource: string | null;
+  readonly decidedByUserId: number | null;
+  readonly reminderCount: number;
+  readonly sendFailures: number;
+  readonly firstSeenAt: number;
+  readonly alertedAt: number | null;
+  readonly lastReminderAt: number | null;
+  readonly confirmedAt: number | null;
+  readonly updatedAt: number;
+}
+
+interface TicketPatch {
+  readonly rowKey: string;
+  readonly wagerNumber?: string | undefined;
+  readonly login?: string | undefined;
+  readonly nowMs: number;
+  readonly state?: TicketState | undefined;
+  readonly routeKey?: string | null | undefined;
+  readonly destChatId?: string | null | undefined;
+  readonly destThreadId?: number | null | undefined;
+  readonly messageId?: number | null | undefined;
+  readonly family?: string | null | undefined;
+  readonly subtype?: string | null | undefined;
+  readonly sport?: string | null | undefined;
+  readonly leagues?: string | null | undefined;
+  readonly amountCents?: number | null | undefined;
+  readonly decision?: string | null | undefined;
+  readonly decisionSource?: string | null | undefined;
+  readonly decidedByUserId?: number | null | undefined;
+  readonly reminderCount?: number | undefined;
+  readonly sendFailures?: number | undefined;
+  readonly incrementSendFailures?: boolean | undefined;
+  readonly alertedAt?: number | null | undefined;
+  readonly lastReminderAt?: number | null | undefined;
+  readonly confirmedAt?: number | null | undefined;
+}
+
+function toTicket(r: Raw): TicketRow {
+  return {
+    rowKey: String(r.row_key),
+    wagerNumber: String(r.wager_number),
+    login: String(r.login),
+    state: String(r.state),
+    routeKey: str(r.route_key),
+    destChatId: str(r.dest_chat_id),
+    destThreadId: num(r.dest_thread_id),
+    messageId: num(r.message_id),
+    family: str(r.family),
+    subtype: str(r.subtype),
+    sport: str(r.sport),
+    leagues: str(r.leagues),
+    amountCents: num(r.amount_cents),
+    decision: str(r.decision),
+    decisionSource: str(r.decision_source),
+    decidedByUserId: num(r.decided_by_user_id),
+    reminderCount: Number(r.reminder_count ?? 0),
+    sendFailures: Number(r.send_failures ?? 0),
+    firstSeenAt: Number(r.first_seen_at ?? 0),
+    alertedAt: num(r.alerted_at),
+    lastReminderAt: num(r.last_reminder_at),
+    confirmedAt: num(r.confirmed_at),
+    updatedAt: Number(r.updated_at ?? 0),
+  };
+}
+
 export interface TopicOpRow {
   readonly opId: string;
   readonly chatId: string;
@@ -164,6 +247,33 @@ CREATE TABLE IF NOT EXISTS topic_events (
   update_id INTEGER,
   received_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tickets (
+  row_key TEXT PRIMARY KEY,
+  wager_number TEXT NOT NULL,
+  login TEXT NOT NULL,
+  state TEXT NOT NULL,
+  route_key TEXT,
+  dest_chat_id TEXT,
+  dest_thread_id INTEGER,
+  message_id INTEGER,
+  family TEXT,
+  subtype TEXT,
+  sport TEXT,
+  leagues TEXT,
+  amount_cents INTEGER,
+  decision TEXT,
+  decision_source TEXT,
+  decided_by_user_id INTEGER,
+  reminder_count INTEGER NOT NULL DEFAULT 0,
+  send_failures INTEGER NOT NULL DEFAULT 0,
+  first_seen_at INTEGER NOT NULL,
+  alerted_at INTEGER,
+  last_reminder_at INTEGER,
+  confirmed_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_wager ON tickets(wager_number);
+CREATE INDEX IF NOT EXISTS idx_tickets_state ON tickets(state);
 CREATE TABLE IF NOT EXISTS dedupe_seen (
   row_key TEXT PRIMARY KEY,
   seen_at INTEGER NOT NULL
@@ -493,6 +603,252 @@ export class TickerLedger {
         input.updateId,
         input.nowMs,
       );
+  }
+
+  // ---- per-ticket lifecycle state -------------------------------------------
+  // One row per watchedRowKey: baselined → alerted → (reminded)* →
+  // confirmed | send_failed → poisoned. Facts summary frozen at alert time.
+  noteTicketBaselined(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({ ...input, state: "baselined" });
+  }
+
+  noteTicketAlerted(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly routeKey: string;
+    readonly destChatId: string;
+    readonly destThreadId: number | null;
+    readonly messageId: number;
+    readonly family: string | null;
+    readonly subtype: string | null;
+    readonly sport: string | null;
+    readonly leagues: string | null;
+    readonly amountCents: number | null;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({
+      ...input,
+      state: "alerted",
+      alertedAt: input.nowMs,
+      sendFailures: 0,
+    });
+  }
+
+  noteTicketSendFailed(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly nowMs: number;
+  }): TicketRow {
+    const existing = this.getTicketByKey(input.rowKey);
+    return this.#upsertTicket({
+      ...input,
+      state: existing?.state === "confirmed" ? "confirmed" : "send_failed",
+      incrementSendFailures: true,
+    });
+  }
+
+  noteTicketPoisoned(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({ ...input, state: "poisoned" });
+  }
+
+  noteTicketReminder(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly reminderCount: number;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({
+      rowKey: input.rowKey,
+      wagerNumber: input.wagerNumber,
+      login: input.login,
+      reminderCount: input.reminderCount,
+      lastReminderAt: input.nowMs,
+      nowMs: input.nowMs,
+    });
+  }
+
+  noteTicketConfirmed(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly decision: string;
+    readonly source: string;
+    readonly decidedByUserId: number | null;
+    readonly destChatId?: string | undefined;
+    readonly destThreadId?: number | null | undefined;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({
+      rowKey: input.rowKey,
+      wagerNumber: input.wagerNumber,
+      login: input.login,
+      state: "confirmed",
+      decision: input.decision,
+      decisionSource: input.source,
+      decidedByUserId: input.decidedByUserId,
+      destChatId: input.destChatId,
+      destThreadId: input.destThreadId,
+      confirmedAt: input.nowMs,
+      nowMs: input.nowMs,
+    });
+  }
+
+  getTicketByKey(rowKey: string): TicketRow | null {
+    const r = this.#db
+      .query("SELECT * FROM tickets WHERE row_key = ?")
+      .get(rowKey) as Raw | null;
+    return r === null || r === undefined ? null : toTicket(r);
+  }
+
+  getTicketsByWager(wagerNumber: string, limit = 10): TicketRow[] {
+    return (
+      this.#db
+        .query(
+          "SELECT * FROM tickets WHERE wager_number = ? ORDER BY updated_at DESC LIMIT ?",
+        )
+        .all(wagerNumber, limit) as Raw[]
+    ).map(toTicket);
+  }
+
+  listTickets(state?: string, limit = 50): TicketRow[] {
+    if (state !== undefined) {
+      return (
+        this.#db
+          .query(
+            "SELECT * FROM tickets WHERE state = ? ORDER BY updated_at DESC LIMIT ?",
+          )
+          .all(state, limit) as Raw[]
+      ).map(toTicket);
+    }
+    return (
+      this.#db
+        .query("SELECT * FROM tickets ORDER BY updated_at DESC LIMIT ?")
+        .all(limit) as Raw[]
+    ).map(toTicket);
+  }
+
+  /** Deletes non-confirmed tickets older than the cutoff; confirmed audit rows are kept. */
+  pruneTickets(olderThanMs: number): number {
+    const before = this.#db
+      .query(
+        "SELECT COUNT(*) AS n FROM tickets WHERE state != 'confirmed' AND updated_at < ?",
+      )
+      .get(olderThanMs) as Raw;
+    this.#db
+      .query(
+        "DELETE FROM tickets WHERE state != 'confirmed' AND updated_at < ?",
+      )
+      .run(olderThanMs);
+    return Number(before.n ?? 0);
+  }
+
+  #upsertTicket(patch: TicketPatch): TicketRow {
+    const db = this.#db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.getTicketByKey(patch.rowKey);
+      const merged: TicketRow = {
+        rowKey: patch.rowKey,
+        wagerNumber: patch.wagerNumber ?? existing?.wagerNumber ?? "",
+        login: patch.login ?? existing?.login ?? "",
+        state: patch.state ?? existing?.state ?? "seen",
+        routeKey: patch.routeKey ?? existing?.routeKey ?? null,
+        destChatId: patch.destChatId ?? existing?.destChatId ?? null,
+        destThreadId:
+          patch.destThreadId !== undefined
+            ? patch.destThreadId
+            : (existing?.destThreadId ?? null),
+        messageId: patch.messageId ?? existing?.messageId ?? null,
+        family: patch.family ?? existing?.family ?? null,
+        subtype: patch.subtype ?? existing?.subtype ?? null,
+        sport: patch.sport ?? existing?.sport ?? null,
+        leagues: patch.leagues ?? existing?.leagues ?? null,
+        amountCents: patch.amountCents ?? existing?.amountCents ?? null,
+        decision: patch.decision ?? existing?.decision ?? null,
+        decisionSource:
+          patch.decisionSource ?? existing?.decisionSource ?? null,
+        decidedByUserId:
+          patch.decidedByUserId !== undefined
+            ? patch.decidedByUserId
+            : (existing?.decidedByUserId ?? null),
+        reminderCount: patch.reminderCount ?? existing?.reminderCount ?? 0,
+        sendFailures:
+          patch.sendFailures ??
+          (patch.incrementSendFailures === true
+            ? (existing?.sendFailures ?? 0) + 1
+            : (existing?.sendFailures ?? 0)),
+        firstSeenAt: existing?.firstSeenAt ?? patch.nowMs,
+        alertedAt: patch.alertedAt ?? existing?.alertedAt ?? null,
+        lastReminderAt:
+          patch.lastReminderAt ?? existing?.lastReminderAt ?? null,
+        confirmedAt: patch.confirmedAt ?? existing?.confirmedAt ?? null,
+        updatedAt: patch.nowMs,
+      };
+      db.query(
+        `INSERT INTO tickets (row_key, wager_number, login, state, route_key, dest_chat_id, dest_thread_id,
+           message_id, family, subtype, sport, leagues, amount_cents, decision, decision_source,
+           decided_by_user_id, reminder_count, send_failures, first_seen_at, alerted_at, last_reminder_at,
+           confirmed_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(row_key) DO UPDATE SET
+           wager_number = excluded.wager_number, login = excluded.login, state = excluded.state,
+           route_key = excluded.route_key, dest_chat_id = excluded.dest_chat_id,
+           dest_thread_id = excluded.dest_thread_id, message_id = excluded.message_id,
+           family = excluded.family, subtype = excluded.subtype, sport = excluded.sport,
+           leagues = excluded.leagues, amount_cents = excluded.amount_cents,
+           decision = excluded.decision, decision_source = excluded.decision_source,
+           decided_by_user_id = excluded.decided_by_user_id,
+           reminder_count = excluded.reminder_count, send_failures = excluded.send_failures,
+           alerted_at = excluded.alerted_at, last_reminder_at = excluded.last_reminder_at,
+           confirmed_at = excluded.confirmed_at, updated_at = excluded.updated_at`,
+      ).run(
+        merged.rowKey,
+        merged.wagerNumber,
+        merged.login,
+        merged.state,
+        merged.routeKey,
+        merged.destChatId,
+        merged.destThreadId,
+        merged.messageId,
+        merged.family,
+        merged.subtype,
+        merged.sport,
+        merged.leagues,
+        merged.amountCents,
+        merged.decision,
+        merged.decisionSource,
+        merged.decidedByUserId,
+        merged.reminderCount,
+        merged.sendFailures,
+        merged.firstSeenAt,
+        merged.alertedAt,
+        merged.lastReminderAt,
+        merged.confirmedAt,
+        merged.updatedAt,
+      );
+      db.exec("COMMIT");
+      return merged;
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* ignore */
+      }
+      throw e;
+    }
   }
 
   // ---- dedupe + meta ---------------------------------------------------------

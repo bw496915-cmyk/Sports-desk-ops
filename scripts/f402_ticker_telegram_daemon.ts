@@ -586,6 +586,7 @@ async function main(): Promise<number> {
     try {
       ledger = new TickerLedger(resolveTickerStatePath("ticker-ledger.sqlite"));
       ledger.pruneSeen(Date.now() - 48 * 3600_000);
+      ledger.pruneTickets(Date.now() - 30 * 24 * 3600_000);
       const keys = ledger.seenKeys();
       if (keys.length > 0) {
         seededSeen = new Set(keys);
@@ -881,12 +882,56 @@ async function main(): Promise<number> {
       dest = dmDest();
       result = await attempt(dest);
     }
-    if (result.ok) sendFailures.delete(row.wagerNumber);
-    else
-      sendFailures.set(
-        row.wagerNumber,
-        (sendFailures.get(row.wagerNumber) ?? 0) + 1,
-      );
+    if (result.ok) {
+      sendFailures.delete(row.wagerNumber);
+      if (ledger !== null && facts !== null && result.messageId !== undefined) {
+        try {
+          ledger.noteTicketAlerted({
+            rowKey: facts.rowKey,
+            wagerNumber: row.wagerNumber,
+            login: facts.login,
+            routeKey: dest.routeKey,
+            destChatId: dest.chatId,
+            destThreadId: dest.threadId,
+            messageId: result.messageId,
+            family: facts.structureFamily,
+            subtype: facts.structureSubtype,
+            sport: facts.sportCategories[0] ?? null,
+            leagues:
+              facts.provenLeagues.length > 0
+                ? facts.provenLeagues.join(",")
+                : null,
+            amountCents: facts.amountWageredCents,
+            nowMs: Date.now(),
+          });
+        } catch {
+          // Ticket-state persistence is best-effort; the card file still governs taps.
+        }
+      }
+    } else {
+      const fails = (sendFailures.get(row.wagerNumber) ?? 0) + 1;
+      sendFailures.set(row.wagerNumber, fails);
+      if (ledger !== null && facts !== null) {
+        try {
+          ledger.noteTicketSendFailed({
+            rowKey: facts.rowKey,
+            wagerNumber: row.wagerNumber,
+            login: facts.login,
+            nowMs: Date.now(),
+          });
+          if (fails >= 3) {
+            ledger.noteTicketPoisoned({
+              rowKey: facts.rowKey,
+              wagerNumber: row.wagerNumber,
+              login: facts.login,
+              nowMs: Date.now(),
+            });
+          }
+        } catch {
+          // Ticket-state persistence is best-effort.
+        }
+      }
+    }
     recordSendMetrics(result, richMessage !== undefined);
     noteRichFallback(`alert:${row.wagerNumber}:v1`, result);
     if (result.ok && result.messageId !== undefined && replyMarkup !== null) {
@@ -959,6 +1004,18 @@ async function main(): Promise<number> {
           watermark,
           send,
           boardIndex,
+          onBaselinedRow: (baselinedRow) => {
+            try {
+              ledger?.noteTicketBaselined({
+                rowKey: watchedRowKey(baselinedRow),
+                wagerNumber: baselinedRow.wagerNumber,
+                login: baselinedRow.login.trim().toUpperCase(),
+                nowMs: Date.now(),
+              });
+            } catch {
+              // Ticket-state persistence is best-effort.
+            }
+          },
         });
       } catch (error) {
         // A fault escaping the outcome union (transport creation, an
@@ -1181,6 +1238,21 @@ async function main(): Promise<number> {
               telegramConfirmations.push(
                 `[f402-ticker-telegram] confirmed=1 login=${row.login} wager=${wagerNumber} decision=${decision} source=telegram${response}`,
               );
+              try {
+                ledger?.noteTicketConfirmed({
+                  rowKey: watchedRowKey(row),
+                  wagerNumber,
+                  login: row.login.trim().toUpperCase(),
+                  decision,
+                  source: "telegram",
+                  decidedByUserId,
+                  destChatId: confirmedDest?.chatId,
+                  destThreadId: confirmedDest?.threadId,
+                  nowMs: confirmedAtMs,
+                });
+              } catch {
+                // Ticket-state persistence is best-effort.
+              }
               await writeConfirmedCards(confirmedCardsPath, confirmedCards);
             },
           });
@@ -1270,6 +1342,21 @@ async function main(): Promise<number> {
                 console.error(
                   `[f402-ticker-telegram] confirmed=1 login=${detail.login} wager=${wagerNumber} decision=${detail.decision} source=desk${response}`,
                 );
+                try {
+                  ledger?.noteTicketConfirmed({
+                    rowKey: watchedRowKey(confirmed.row),
+                    wagerNumber,
+                    login: detail.login.trim().toUpperCase(),
+                    decision: detail.decision,
+                    source: "desk",
+                    decidedByUserId: null,
+                    destChatId: confirmed.dest?.chatId,
+                    destThreadId: confirmed.dest?.threadId,
+                    nowMs: Date.now(),
+                  });
+                } catch {
+                  // Ticket-state persistence is best-effort.
+                }
               }
             }
           }
@@ -1330,6 +1417,19 @@ async function main(): Promise<number> {
               );
               recordSendMetrics(result, richMessagesEnabled && !groupDest);
               noteRichFallback(context.dedupeKey, result);
+              if (result.ok && cardRow !== undefined) {
+                try {
+                  ledger?.noteTicketReminder({
+                    rowKey: watchedRowKey(cardRow),
+                    wagerNumber: context.wagerNumber,
+                    login: cardRow.login.trim().toUpperCase(),
+                    reminderCount: context.attempt,
+                    nowMs: Date.now(),
+                  });
+                } catch {
+                  // Ticket-state persistence is best-effort.
+                }
+              }
               return result;
             },
             clearKeyboard: (messageId, wagerNumber) => {

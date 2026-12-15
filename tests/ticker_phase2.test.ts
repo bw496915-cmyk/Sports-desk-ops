@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import type { F402TickerRow } from "../lib/f402_ingest.ts";
 import {
   WatchedTickerTracker,
+  pollWatchedTickerOnce,
   applyTickerConfirmations,
   parseConfirmedTickerCards,
   parseOpenTickerCards,
@@ -243,6 +244,67 @@ describe("destination-aware tap authz", () => {
       expect(seen[0].forumTopicCreated?.name).toBe("single/props");
     }
     expect(seen[1]?.kind).toBe("chat_member");
+  });
+});
+
+describe("baseline callback", () => {
+  test("onBaselinedRow fires once per baselined watched row, never for publishBaseline sends", async () => {
+    const a = row({ wagerNumber: "9101" });
+    const b = row({ wagerNumber: "9102", login: "OTHER9" });
+    const probe = async () => ({
+      endpoint: "test",
+      httpStatus: 200,
+      rows: 2,
+      fields: [],
+      ticks: [a, b],
+      durationMs: 0,
+      fetchedAtIso: new Date().toISOString(),
+      error: null,
+    });
+    const baselined: string[] = [];
+    const tracker = new WatchedTickerTracker(["G440"]);
+    const first = await pollWatchedTickerOnce({
+      probe,
+      tracker,
+      watermark: 0,
+      send: async () => ({ ok: true, messageId: 1 }),
+      onBaselinedRow: (r) => {
+        baselined.push(r.wagerNumber);
+      },
+    });
+    expect(first.status).toBe("baseline");
+    expect(baselined).toEqual(["9101"]);
+    const second = await pollWatchedTickerOnce({
+      probe,
+      tracker,
+      watermark: first.watermark,
+      send: async () => ({ ok: true, messageId: 1 }),
+      onBaselinedRow: (r) => {
+        baselined.push(r.wagerNumber);
+      },
+    });
+    expect(second.status).toBe("noop");
+    expect(baselined).toEqual(["9101"]); // not refired
+
+    const publishTracker = new WatchedTickerTracker(["G440"], {
+      publishBaseline: true,
+    });
+    const published: string[] = [];
+    const sent: string[] = [];
+    await pollWatchedTickerOnce({
+      probe,
+      tracker: publishTracker,
+      watermark: 0,
+      send: async (r) => {
+        sent.push(r.wagerNumber);
+        return { ok: true, messageId: 2 };
+      },
+      onBaselinedRow: (r) => {
+        published.push(r.wagerNumber);
+      },
+    });
+    expect(sent).toEqual(["9101"]);
+    expect(published).toEqual([]);
   });
 });
 
