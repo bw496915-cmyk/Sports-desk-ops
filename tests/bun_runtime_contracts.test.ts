@@ -63,15 +63,20 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     // Note: bun-types@1.4.5 widens TOML/YAML/XML `input` to include `Blob`, so
     // `BunFile` (`Bun.file(...)`) type-checks WITHOUT `as never` yet fails at runtime.
     const refusals = [
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
       () => Bun.TOML.parse(handle),
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
       () => Bun.YAML.parse(handle),
       () => Bun.XML.parse(handle),
       () => Bun.XML.parse(handle, { compact: false }),
       () => Bun.JSON5.parse(handle as never),
       // A slice and a wrapping Blob keep the file-backed tag.
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
       () => Bun.TOML.parse(handle.slice(0)),
+      // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
       () => Bun.TOML.parse(new Blob([handle])),
       // Refused before any read: a missing handle is not an ENOENT here.
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
       () => Bun.YAML.parse(Bun.file(`${import.meta.path}.missing`)),
     ];
     for (const refusal of refusals) {
@@ -90,11 +95,15 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
 
     // Hydrated content is accepted natively without casts: in-memory Blob,
     // Uint8Array, and a DOM File (which carries content, unlike the lazy BunFile tag).
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.TOML.parse(new Blob(["a = 1"]))).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new Blob(["a: 1"]))).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new File(["a: 1"], "a.yaml"))).toEqual({
       a: 1,
     });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new TextEncoder().encode("a: 1"))).toEqual({
       a: 1,
     });
@@ -107,14 +116,18 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     const handle = Bun.file(import.meta.path);
 
     // String() is the fallback for everything outside string | bytes | Blob.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse({ a: 1 } as never)).toEqual(["object Object"]);
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(Promise.resolve("a: 1") as never)).toEqual([
       "object Promise",
     ]);
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(handle.stream() as never)).toEqual([
       "object ReadableStream",
     ]);
     // The other parsers coerce too, then reject or parse the coerced text.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(() => Bun.TOML.parse({ a: 1 } as never)).toThrow(SyntaxError);
     expect(() => Bun.XML.parse(Promise.resolve("x") as never)).toThrow(
       SyntaxError,
@@ -128,6 +141,7 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     // different message than the file-blob refusal, but the same code.
     let nullError: unknown;
     try {
+      // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
       Bun.TOML.parse(null as never);
     } catch (caught) {
       nullError = caught;
@@ -140,7 +154,9 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     const tomlBytes = new TextEncoder().encode("a = 1");
     const yamlBytes = new TextEncoder().encode("a: 1");
     const xmlBytes = new TextEncoder().encode('<feed><item id="1"/></feed>');
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.TOML.parse(tomlBytes.buffer)).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new DataView(yamlBytes.buffer))).toEqual({
       a: 1,
     });
@@ -282,6 +298,7 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
 
     // The same coercion makes a forgotten `await` silent:
     // String(Promise) is "[object Promise]", which parses as a YAML sequence.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(Promise.resolve("a: 1") as never)).toEqual([
       "object Promise",
     ]);
