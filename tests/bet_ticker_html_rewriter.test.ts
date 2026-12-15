@@ -1,161 +1,57 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
-import {
-  parseBetTickerHtml,
-  type HtmlBetTicket,
-} from "../lib/bet_ticker_html.ts";
-import { parseShortDesc } from "../lib/live_wagers.ts";
-import { normalizeLeg } from "../lib/live_ticket_view.ts";
-import { decodeEntities } from "../lib/ticket_html.ts";
+import { parseBetTickerHtml } from "../lib/bet_ticker_html.ts";
 
 /**
- * Prototype only: the production parser is still `lib/bet_ticker_html.ts`. This golden test
- * proves an `HTMLRewriter` version can reproduce it exactly before anything is swapped.
+ * Production-parser regression pins for the HTMLRewriter migration.
  *
- * Two regressions the naive rewriter had, and this one keeps guarded:
- *   - `<br>` separates parlay legs; text-only collection glues them into one leg.
- *   - the portal double-encodes some descriptions; one HTML decode is not enough.
+ * This file began as a prototype proving a rewriter implementation could
+ * reproduce the regex parser exactly (100-row golden equality). The swap
+ * landed in lib/bet_ticker_html.ts, so the duplicate implementation is
+ * gone; what remains is the part that still earns its keep:
+ *   - a golden sha256 over the full parsed fixture output (any future
+ *     parser change that alters output fails here, even if looser
+ *     field assertions elsewhere still pass), and
+ *   - the two regressions the naive rewriter had, pinned on production:
+ *     `<br>` separates parlay legs; double-encoded descriptions decode.
+ * If the golden hash changes intentionally, update it in the same commit
+ * as the parser change and review the output diff.
  */
-function decodeDeep(text: string): string {
-  let current = text;
-  for (let pass = 0; pass < 5; pass++) {
-    const next = decodeEntities(current);
-    if (next === current) return current;
-    current = next;
-  }
-  return current;
-}
+const GOLDEN_SHA256 =
+  "baa6ff92e9dd55d5948804bbfa2da5273dab64a198676f535e25596c93e9af1c";
 
-function cellText(raw: string): string {
-  return decodeDeep(raw)
-    .replace(/\u00a0/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function descriptionText(raw: string): string {
-  return decodeDeep(raw)
-    .replace(/\r/g, "")
-    .replace(/\u00a0/g, " ")
-    .split("\u0000")
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter((line) => line !== "" && line.toLowerCase() !== "top")
-    .join("\n");
-}
-
-function descCodeOf(description: string): string | null {
-  const code = /G(\d{6,})/.exec(description) ?? /#(\d{5,})/.exec(description);
-  return code?.[1] ?? null;
-}
-
-function parseDescription(description: string) {
-  const body = description.replace(/^G\d{6,}\s*/, "");
-  if (body === "") return [];
-  return parseShortDesc(body).legs.map((leg, index) =>
-    normalizeLeg(leg, index + 1),
-  );
-}
-
-async function parseWithRewriter(html: string): Promise<HtmlBetTicket[]> {
-  const tickets: HtmlBetTicket[] = [];
-  let current: {
-    wagerNumber: string;
-    vip: boolean;
-    cells: string[];
-    cellIdx: number;
-  } | null = null;
-
-  const append = (text: string): void => {
-    if (current === null || current.cellIdx < 0) return;
-    const index = current.cellIdx;
-    current.cells[index] = (current.cells[index] ?? "") + text;
-  };
-
-  const rewriter = new HTMLRewriter()
-    .on("tr[data-wager-number]", {
-      element(element) {
-        current = {
-          wagerNumber: element.getAttribute("data-wager-number") ?? "",
-          vip: element.getAttribute("data-vip") === "true",
-          cells: [],
-          cellIdx: -1,
-        };
-        element.onEndTag(() => {
-          if (current === null) return;
-          const row = current;
-          current = null;
-          const description = descriptionText(row.cells[3] ?? "");
-          if ((row.cells[3] ?? "").trim() === "") return;
-          const typeLabel = cellText(row.cells[1] ?? "");
-          const ticketStructure = typeLabel === "" ? "Other" : typeLabel;
-          tickets.push({
-            wagerNumber: row.wagerNumber,
-            source: cellText(row.cells[6] ?? ""),
-            ticketStructure,
-            wagerTypeLabel: ticketStructure,
-            timeOnly: cellText(row.cells[7] ?? "") || null,
-            descCode: descCodeOf(description),
-            stake: null,
-            amountSource: "html-display",
-            legs: parseDescription(description),
-            vip: row.vip,
-            live: /\bLIVE\b|\(live\)/i.test(description),
-          });
-        });
-      },
-    })
-    .on("tr[data-wager-number] td", {
-      element() {
-        if (current !== null) current.cellIdx++;
-      },
-      text(text) {
-        append(text.text);
-      },
-    })
-    .on("tr[data-wager-number] td *", {
-      element(element) {
-        // The regex parser replaces each tag with a space; mirror that word boundary.
-        if (element.tagName.toLowerCase() === "br") return;
-        append(" ");
-        element.onEndTag(() => append(" "));
-      },
-    })
-    .on("tr[data-wager-number] td br", {
-      element() {
-        append("\u0000");
-      },
-    });
-
-  // Handlers fire while the transform is consumed, so drain the body.
-  await rewriter.transform(new Response(html)).arrayBuffer();
-  return tickets;
-}
-
-describe("HTMLRewriter capture parser prototype", () => {
-  const fixture = join(import.meta.dir, "fixtures/bet-ticker.html");
-
-  test("matches the production parser on the 100-row capture", async () => {
-    const html = await Bun.file(fixture).text();
-    const expected = parseBetTickerHtml(html);
-    const actual = await parseWithRewriter(html);
-
-    expect(expected).toHaveLength(100);
-    expect(actual).toHaveLength(expected.length);
-    expect(actual).toEqual(expected);
+describe("HTMLRewriter bet-ticker parser (production)", () => {
+  test("golden output: sha256 over all 100 parsed fixture rows", async () => {
+    const html = await Bun.file(
+      join(import.meta.dir, "fixtures/bet-ticker.html"),
+    ).text();
+    const rows = parseBetTickerHtml(html);
+    expect(rows).toHaveLength(100);
+    const digest = Bun.CryptoHasher.hash(
+      "sha256",
+      new TextEncoder().encode(JSON.stringify(rows)),
+      "hex",
+    );
+    expect(digest).toBe(GOLDEN_SHA256);
   });
 
   test("keeps <br> as a leg boundary", async () => {
-    const html = await Bun.file(fixture).text();
-    const parlay = (await parseWithRewriter(html)).find(
+    const html = await Bun.file(
+      join(import.meta.dir, "fixtures/bet-ticker.html"),
+    ).text();
+    const parlay = parseBetTickerHtml(html).find(
       (ticket) => ticket.wagerNumber === "767469630",
     );
+    expect(parlay?.ticketStructure).toBe("Parlay");
     expect(parlay?.legs).toHaveLength(2);
   });
 
   test("decodes the double-encoded event name", async () => {
-    const html = await Bun.file(fixture).text();
-    const row = (await parseWithRewriter(html)).find(
+    const html = await Bun.file(
+      join(import.meta.dir, "fixtures/bet-ticker.html"),
+    ).text();
+    const row = parseBetTickerHtml(html).find(
       (ticket) => ticket.wagerNumber === "767469622",
     );
     expect(row?.legs[0]?.eventName).toContain("Culiacán");
