@@ -1745,6 +1745,10 @@ describe("formatTickerRowRichMessage", () => {
         respondedInMs: 134_000,
       }),
     );
+    const richHtml = formatTickerRowRichHtml(sample, {
+      confirmation: "rebet",
+      respondedInMs: 134_000,
+    });
     const html = formatTickerRowHtml(sample, "rebet", undefined, 134_000);
     const required = [
       "Chiefs",
@@ -1765,9 +1769,51 @@ describe("formatTickerRowRichMessage", () => {
     ];
     for (const value of required) {
       expect(richText).toContain(value);
+      expect(richHtml).toContain(value);
       expect(html).toContain(value);
     }
     expect(html).toContain("<tg-time unix=");
+  });
+
+  test("formatTickerRowRichHtml renders the rich HTML subset", () => {
+    const richHtml = formatTickerRowRichHtml(row(), {
+      nicknames: parseTickerNicknames(undefined),
+    });
+    expect(richHtml).toContain("<h2>#WATCH01 · #9101</h2>");
+    expect(richHtml).toContain("<h3>Leg 1 · ROT #540</h3>");
+    expect(richHtml).toContain("<h3>Leg 2 · ROT #12</h3>");
+    expect(richHtml).toContain("<hr/>");
+    expect(richHtml).toContain(
+      '<table bordered compact><tr><th align="left">Risk</th><th align="right">To win</th></tr><tr><td align="left">$3,500</td><td align="right">$2,188</td></tr></table>',
+    );
+    expect(richHtml).toContain(
+      "<details><summary><b>Audit metadata</b> · AGENT01 · 14:32</summary>",
+    );
+    expect(richHtml).toContain("<tg-time unix=");
+    expect(richHtml).toContain(
+      "<footer><b>Channel:</b> Internet · <b>Agent:</b> AGENT01</footer>",
+    );
+    expect(richHtml).toContain("<footer><code>#WATCH01</code></footer>");
+    expect(validateInputRichMessage({ html: richHtml }).ok).toBe(true);
+
+    const confirmed = formatTickerRowRichHtml(row(), {
+      confirmation: "rebet",
+      respondedInMs: 134_000,
+    });
+    expect(confirmed).toContain("<h3>Confirmed REBET</h3>");
+    expect(confirmed).toContain(
+      "<blockquote expandable>Responded in 2m 14s</blockquote>",
+    );
+
+    const reminder = formatTickerRowRichHtml(
+      row({ login: "CCC88412", wagerNumber: "9101" }),
+      {
+        reminder: { attempt: 2, intervalMs: 60_000, waitingMs: 134_000 },
+      },
+    );
+    expect(reminder).toContain("<h3>⏰ UNACKNOWLEDGED · REMINDER 2</h3>");
+    expect(reminder).toContain("<p><code>#CCC88412</code></p>");
+    expect(reminder).toContain("<p>Wager #9101</p>");
   });
 });
 
@@ -1823,12 +1869,13 @@ describe("rich message preflight + drift guards", () => {
     ).toBe(false);
 
     const manyLegs = Array.from(
-      { length: 80 },
+      { length: 100 },
       (_, i) => `Football #${1101 + i} Team${i} -2.5 -110 - For Game`,
     ).join(" ");
     const oversizedCard = formatTickerRowRichMessage(
       row({ wagerType: "P", shortDesc: manyLegs }),
     );
+    expect(oversizedCard.blocks.length).toBeGreaterThan(500);
     const oversizedResult = validateInputRichMessage(oversizedCard);
     expect(oversizedResult.ok).toBe(false);
     expect(oversizedResult.errors.join(" ")).toContain("limit 500");
@@ -1836,15 +1883,30 @@ describe("rich message preflight + drift guards", () => {
 
   test("classifies only rich-payload rejections, not benign edit errors", () => {
     expect(
-      isRichPayloadRejection("Bad Request: can't parse rich message"),
+      isRichPayloadRejection("Bad Request: can't parse rich message", 400),
     ).toBe(true);
-    expect(isRichPayloadRejection("Bad Request: invalid rich_message")).toBe(
-      true,
-    );
+    expect(
+      isRichPayloadRejection("Bad Request: invalid rich_message", 400),
+    ).toBe(true);
+    expect(
+      isRichPayloadRejection("Bad Request: unsupported rich block", 400),
+    ).toBe(true);
     expect(isRichPayloadRejection("Not Found", 404)).toBe(false);
     expect(isRichPayloadRejection("HTTP 404")).toBe(false);
     expect(isTelegramMethodNotFound("Not Found", 404)).toBe(true);
     expect(isTelegramMethodNotFound("HTTP 404")).toBe(true);
+    expect(isTelegramMethodNotFound("Bad Request: unknown method", 400)).toBe(
+      true,
+    );
+    expect(isTelegramMethodNotFound("Bad Request: method not found", 400)).toBe(
+      true,
+    );
+    expect(
+      isTelegramMethodNotFound("Bad Request: message to edit not found", 404),
+    ).toBe(false);
+    expect(isTelegramMethodNotFound("Bad Request: chat not found", 400)).toBe(
+      false,
+    );
     expect(
       isTelegramMessageNotModified("Bad Request: message is not modified"),
     ).toBe(true);
@@ -1918,12 +1980,146 @@ describe("rich message preflight + drift guards", () => {
     ]);
   });
 
+  test("TickerRichCapability latches once, logs one key, and resets", () => {
+    const capability = new TickerRichCapability();
+    const logs: string[] = [];
+    expect(capability.available).toBe(true);
+    expect(
+      capability.latchOff("sendRichMessage_method_not_found", (line) =>
+        logs.push(line),
+      ),
+    ).toBe(true);
+    expect(capability.available).toBe(false);
+    expect(capability.latched).toBe(true);
+    expect(capability.latchKey).toBe("sendRichMessage_method_not_found");
+    expect(
+      capability.latchOff("editMessageText_method_not_found", (line) =>
+        logs.push(line),
+      ),
+    ).toBe(false);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("sendRichMessage_method_not_found");
+    expect(logs[0]).not.toContain("TESTTOKEN");
+    capability.reset();
+    expect(capability.available).toBe(true);
+    expect(capability.latched).toBe(false);
+  });
+
+  test.each([
+    "Bad Request: can't parse rich message",
+    "Bad Request: invalid rich_message",
+    "Bad Request: unsupported rich block",
+  ])(
+    "400 rich rejection %j retries sendRichMessage with html",
+    async (description) => {
+      const calls: { url: string; body: Record<string, unknown> }[] = [];
+      const rich = formatTickerRowRichMessage(row());
+      const richHtml = formatTickerRowRichHtml(row());
+      const fetchFn = (async (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        calls.push({ url: String(input), body });
+        const richMessage = body.rich_message as Record<string, unknown>;
+        if (richMessage.blocks !== undefined) {
+          return new Response(JSON.stringify({ ok: false, description }), {
+            status: 400,
+          });
+        }
+        return Response.json({ ok: true, result: { message_id: 92 } });
+      }) as unknown as typeof fetch;
+      const result = await sendTickerTelegramMessage("<b>legacy</b>", {
+        botToken: "TESTTOKEN",
+        chatId: "123",
+        richMessage: rich,
+        richHtml,
+        fallbackText: "<b>legacy</b>",
+        fetchFn,
+      });
+      expect(result).toEqual({
+        ok: true,
+        messageId: 92,
+        richFallback: true,
+      });
+      expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+        "sendRichMessage",
+        "sendRichMessage",
+      ]);
+      expect(calls[0]?.body.rich_message).toEqual(rich);
+      expect(calls[1]?.body.rich_message).toEqual({ html: richHtml });
+      expect(
+        String((calls[1]?.body.rich_message as { html?: string }).html),
+      ).toContain("<table bordered compact>");
+    },
+  );
+
+  test("sendRichMessage method-not-found latches rich off and routes future sends to legacy HTML", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const logs: string[] = [];
+    let richAttempts = 0;
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      calls.push({
+        url,
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      if (url.endsWith("/sendRichMessage")) {
+        richAttempts += 1;
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 404,
+            description: "Not Found",
+          }),
+          { status: 404 },
+        );
+      }
+      return Response.json({ ok: true, result: { message_id: 93 } });
+    }) as unknown as typeof fetch;
+    const options = {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      richMessage: formatTickerRowRichMessage(row()),
+      richHtml: formatTickerRowRichHtml(row()),
+      fallbackText: "<b>legacy</b>",
+      fetchFn,
+      log: (line: string) => logs.push(line),
+    };
+    const first = await sendTickerTelegramMessage("<b>legacy</b>", options);
+    expect(first).toEqual({ ok: true, messageId: 93 });
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendRichMessage",
+      "sendMessage",
+    ]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("sendRichMessage_method_not_found");
+    expect(tickerRichCapability.available).toBe(false);
+    expect(tickerRichCapability.latched).toBe(true);
+
+    calls.length = 0;
+    const second = await sendTickerTelegramMessage("<b>legacy</b>", options);
+    expect(second).toEqual({ ok: true, messageId: 93 });
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendMessage",
+    ]);
+    expect(richAttempts).toBe(1);
+    expect(logs).toHaveLength(1);
+  });
+
   test("429 on rich send does not trigger HTML fallback", async () => {
     const calls: string[] = [];
     const result = await sendTickerTelegramMessage("<b>fallback</b>", {
       botToken: "TESTTOKEN",
       chatId: "123",
       richMessage: formatTickerRowRichMessage(row()),
+      richHtml: formatTickerRowRichHtml(row()),
       fallbackText: "<b>fallback</b>",
       fetchFn: (async (input: string | URL | Request) => {
         calls.push(String(input));

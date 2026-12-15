@@ -30,6 +30,7 @@ secrets pointed back at it.
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | Pure core (watch filter, dedupe, formatter, sender)                           | `lib/f402_ticker_telegram.ts`                                                       |
 | Daemon CLI (session probe, loop, `--dry-run`/`--discover-chat`/`--test-send`) | `scripts/f402_ticker_telegram_daemon.ts` (`bun run telegram:ticker`)                |
+| Management CLI (status/lifecycle/config/logs/test commands)                   | `scripts/f402_ticker_telegram_cli.ts` (`bun run telegram:ticker:ctl`)               |
 | LaunchAgent installer                                                         | `scripts/install_f402_ticker_telegram_agent.sh` (`bun run telegram:ticker:install`) |
 | Plist template                                                                | `infra/launchd/com.bookdeskops.sportsdesk.f402-ticker-telegram.plist`               |
 
@@ -204,19 +205,46 @@ expandable>`, `<footer>`, `<tg-time unix="…" format="wDT">`, `<code>`). Legacy
 
 ## Operating
 
-| Situation             | Action                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add/remove an account | Edit `TELEGRAM_TICKER_WATCH_LOGINS`, then `launchctl kickstart -k gui/$(id -u)/com.bookdeskops.sportsdesk.f402-ticker-telegram`                                   |
-| Rotate the bot token  | New token from @BotFather → update the env file → kickstart as above                                                                                              |
-| No alerts at all      | Check the stderr log for `unauthorized` (session dead) or `telegram_not_configured`; then `--test-send` and `--once --dry-run`                                    |
-| Too many alerts       | You are watching too much / the baseline was published; restart without `--publish-baseline`; remove a login from `TELEGRAM_TICKER_REPEAT_LOGINS` to stop repeats |
-| Stop it               | `scripts/install_f402_ticker_telegram_agent.sh uninstall`                                                                                                         |
+Manage the service and its env file with `bun run telegram:ticker:ctl`:
+
+```sh
+bun run telegram:ticker:ctl status [--json]
+bun run telegram:ticker:ctl start | stop | restart
+bun run telegram:ticker:ctl config show [--json]
+bun run telegram:ticker:ctl config set --watch-logins CC109,CCC88412 --repeat-logins CCC88412 --restart
+bun run telegram:ticker:ctl config set --nicknames CCC88412=GREAT_DANES --rich-messages on --dry-run
+bun run telegram:ticker:ctl config unset repeat-logins --restart
+bun run telegram:ticker:ctl logs --follow --lines 100 [--stdout]
+bun run telegram:ticker:ctl test-send
+bun run telegram:ticker:ctl dry-run [--from-body scratch/ticker.json]
+bun run telegram:ticker:ctl install [--create-env] | uninstall
+```
+
+`status` prints launchd state/pid/last exit, the redacted config summary (the bot token is
+only reported as `set`/`missing` and is never printed), and open/confirmed card counts.
+`config set` validates and normalizes values with the same parsers the daemon uses, changes
+only the named keys (comments/unknown keys are preserved), writes the file atomically at
+0600, and refuses invalid configs; `--restart` kicks the loaded agent so changes apply
+immediately. `logs` reads the stderr log by default. Daemon one-shots (`test-send`,
+`discover-chat`, `dry-run`) load the env file with ambient `TELEGRAM_TICKER_*` keys scrubbed
+so the file is the single source of truth. Use the 0600 env file for bot-token rotation or
+`install --create-env` for first-time setup.
+
+| Situation             | Action                                                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add/remove an account | `bun run telegram:ticker:ctl config set --watch-logins <csv> --restart` (or edit `TELEGRAM_TICKER_WATCH_LOGINS` and restart)                         |
+| Rotate the bot token  | New token from @BotFather → update the env file → `bun run telegram:ticker:ctl restart`                                                              |
+| No alerts at all      | `bun run telegram:ticker:ctl logs --lines 100`, then `test-send` and `dry-run` (`--once --dry-run` for the daemon directly)                          |
+| Too many alerts       | You are watching too much / the baseline was published; restart without `--publish-baseline`; `config unset repeat-logins --restart` to stop repeats |
+| Stop it               | `bun run telegram:ticker:ctl stop` (unload) or `bun run telegram:ticker:ctl uninstall` (remove the plist; env file kept)                             |
 
 ## Verify
 
 ```sh
 bun test lib/f402_ticker_telegram.test.ts tests/f402_ticker_telegram_daemon.test.ts   # filter, baseline, retry, format, repeats, sender (no network)
+bun test tests/f402_ticker_telegram_cli.test.ts                                       # management CLI + env/config helpers (no network)
 bun run telegram:ticker -- --help
+bun run telegram:ticker:ctl --help
 bash -n scripts/install_f402_ticker_telegram_agent.sh
 scripts/install_f402_ticker_telegram_agent.sh install --print --repo-path "$PWD" | plutil -lint -
 ```
@@ -243,4 +271,6 @@ scripts/install_f402_ticker_telegram_agent.sh install --print --repo-path "$PWD"
   (`http://` solely on loopback for test doubles) because the token rides in the URL;
   the daemon itself always uses the default `https://api.telegram.org`.
 - The daemon is read-only against Fantasy402: it issues only `getBetTicker` reads and
-  Telegram `sendMessage`/`getUpdates` calls.
+  Telegram `sendRichMessage`/`editMessageText`/`answerCallbackQuery`/`getUpdates` calls
+  (falling back to `sendMessage`/`editMessageText` HTML when rich delivery is disabled
+  or latched off after a method-not-found response).
