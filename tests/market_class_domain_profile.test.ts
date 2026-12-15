@@ -103,11 +103,12 @@ describe("domain profiles (AF12 partitions)", () => {
   test("validation rejects overlapping masks, reserved bits, duplicate ids, empty channels", () => {
     const base = {
       id: 9,
-      code: "X",
+      code: "GSLIVE_INPLAY_SHARP",
       priority: 1,
       channel_allow: ["GSLIVE"],
       required_market_mask: 1,
       forbidden_market_mask: 0,
+      delay_tier: 1,
       action_flags: [],
     };
     const wrap = (profile: object) => ({ gslive: { profile: [profile] } });
@@ -123,6 +124,8 @@ describe("domain profiles (AF12 partitions)", () => {
     expect(() =>
       parseDomainProfiles({ gslive: { profile: [base, base] } }),
     ).toThrow(/duplicate/u);
-    expect(parseDomainProfiles(wrap(base)).gslive[0]?.code).toBe("X");
+    expect(parseDomainProfiles(wrap(base)).gslive[0]?.code).toBe(
+      "GSLIVE_INPLAY_SHARP",
+    );
   });
 });
