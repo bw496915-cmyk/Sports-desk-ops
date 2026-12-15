@@ -9,7 +9,7 @@
  */
 
 import { CookieMap } from "bun";
-import { Database } from "bun:sqlite";
+import { openSportsdeskSqliteReadonly } from "./sportsdesk_sqlite.ts";
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -160,7 +160,7 @@ async function chromeSafeStoragePassword(
 }
 
 function readRows(dbPath: string): readonly RawCookieRow[] {
-  const db = new Database(dbPath, { readonly: true, strict: true });
+  const db = openSportsdeskSqliteReadonly(dbPath);
   try {
     return db
       .query(
