@@ -72,11 +72,23 @@ import {
   serializeOpenTickerCards,
   tickerConfirmationKeyboard,
   tickerRichCapability,
+  watchedRowKey,
   type ConfirmIntent,
   type ConfirmedTickerCard,
   type OpenTickerCard,
   type TelegramSendResult,
 } from "../lib/f402_ticker_telegram.ts";
+import {
+  demuxChannel,
+  isSentinelChannel,
+} from "../lib/f402_bet_ticker_delta.ts";
+import { deriveTickerFacts } from "../lib/ticker_facts.ts";
+import {
+  formatShadowRouteLine,
+  parseRouteShadowEnabled,
+  routeTickerFacts,
+  tickerRulesFromEnv,
+} from "../lib/ticker_rules.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
   parseF402TickerRow,
@@ -503,12 +515,38 @@ async function main(): Promise<number> {
   // trailing slash, so the probe never builds a double-slash URL.
   const portalOrigin = baseUrl === "" ? "" : parseBareOrigin(baseUrl).origin;
 
+  // Phase-1 shadow mode: derive facts + route for every alerted row and log the
+  // decision. Destinations are unchanged (DM); logging is fully isolated so a
+  // shadow failure can never abort or delay a send.
+  const routeShadow = parseRouteShadowEnabled(Bun.env);
+  const tickerRules = tickerRulesFromEnv(Bun.env);
+  const shadowSentinelKeys = new Set<string>();
+
   const sessionProbe =
     fromBody === undefined ? new SessionProbe(agentId, portalOrigin) : null;
-  const probe =
+  const baseProbe =
     fromBody !== undefined
       ? fixtureProbe(fromBody)
       : (wagerNumber: string) => sessionProbe!.probe(wagerNumber);
+  const probe = async (wagerNumber: string) => {
+    const result = await baseProbe(wagerNumber);
+    if (routeShadow) {
+      try {
+        for (const tick of result.ticks) {
+          if (
+            isSentinelChannel(demuxChannel(tick.ticketWriter)) &&
+            watchedSet.has(tick.login.trim().toUpperCase())
+          ) {
+            shadowSentinelKeys.add(watchedRowKey(tick));
+          }
+        }
+        if (shadowSentinelKeys.size > 20_000) shadowSentinelKeys.clear();
+      } catch {
+        // Shadow diagnostics only; never disturb the poll.
+      }
+    }
+    return result;
+  };
 
   const tracker = new WatchedTickerTracker(watchLogins, {
     // A dry run previews the cards it would send, baseline included (as Bridge 3a does).
@@ -631,6 +669,19 @@ async function main(): Promise<number> {
   };
 
   const send = async (row: F402TickerRow): Promise<TelegramSendResult> => {
+    if (routeShadow) {
+      try {
+        const facts = deriveTickerFacts(row, {
+          firstSeenAtIso: new Date().toISOString(),
+        });
+        const decision = routeTickerFacts(facts, tickerRules);
+        console.error(
+          `[f402-ticker-telegram] ${formatShadowRouteLine(facts, decision, shadowSentinelKeys.size)}`,
+        );
+      } catch {
+        // Shadow logging must never abort the send; destinations stay identical.
+      }
+    }
     const html = formatTickerRowHtml(
       row,
       undefined,
@@ -697,7 +748,7 @@ async function main(): Promise<number> {
       `[f402-ticker-telegram] session: ${describeF402Session(readF402Session())} ` +
         `watching=${watchLogins.length} intervalMs=${intervalMs} ` +
         `repeat=${repeatLogins.length > 0 ? `${repeatLogins.join(",")}@${repeatIntervalMs}ms` : "off"} ` +
-        `rich=${richMessagesEnabled ? "on" : "off"}`,
+        `rich=${richMessagesEnabled ? "on" : "off"} routeShadow=${routeShadow ? "on" : "off"}`,
     );
   } else {
     console.error(

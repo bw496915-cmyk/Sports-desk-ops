@@ -1,0 +1,185 @@
+/**
+ * @file ticker_rules.ts
+ * @description Pure wager rule engine: TickerFacts → one frozen RouteKey +
+ * decision reason. No I/O, no Telegram. Precedence (first match wins):
+ *   sentinel → suppressed · unknown family → unclassified ·
+ *   login override (family-scoped) · BIG (per family) ·
+ *   league override (proven tier only) · structure defaults.
+ * Hard invariant: no rule moves a card across the single/multi boundary;
+ * login/BIG/league destinations are family-scoped pairs.
+ */
+import type {
+  StructureFamily,
+  StructureSubtype,
+  TickerFacts,
+} from "./ticker_facts.ts";
+
+export const BUILTIN_ROUTE_KEYS = [
+  "single/spread",
+  "single/moneyline",
+  "single/total",
+  "single/team-total",
+  "single/props",
+  "single/live-manual",
+  "parlay/sgp",
+  "parlay/xgame",
+  "parlay/unsplit",
+  "teaser",
+  "if-bet",
+  "big/singles",
+  "big/multi",
+  "unclassified",
+  "suppressed",
+] as const;
+export type BuiltinRouteKey = (typeof BUILTIN_ROUTE_KEYS)[number];
+export type RouteKey = BuiltinRouteKey | (string & {});
+
+export interface LeagueOverride {
+  readonly league: string;
+  readonly single: RouteKey;
+  readonly multi: RouteKey;
+}
+
+export interface TickerRulesConfig {
+  /** BIG amount trigger in wire cents; null disables the amount trigger (VIP still routes). */
+  readonly bigThresholdCents: number | null;
+  /** Per-login family-scoped overrides; a missing family falls through to structure defaults. */
+  readonly loginOverrides?: ReadonlyMap<
+    string,
+    Partial<Record<StructureFamily, RouteKey>>
+  >;
+  /** League destinations; match ONLY on proven league tier (token/registry). */
+  readonly leagueOverrides?: readonly LeagueOverride[];
+}
+
+export interface RouteDecision {
+  readonly routeKey: RouteKey;
+  readonly family: StructureFamily;
+  readonly subtype: StructureSubtype;
+  readonly reason: string;
+}
+
+const SINGLE_BY_SUBTYPE: Record<StructureSubtype, RouteKey> = {
+  spread: "single/spread",
+  moneyline: "single/moneyline",
+  total: "single/total",
+  "team-total": "single/team-total",
+  prop: "single/props",
+  "live-manual": "single/live-manual",
+  "parlay-sgp": "parlay/unsplit",
+  "parlay-xgame": "parlay/unsplit",
+  "parlay-unsplit": "parlay/unsplit",
+  teaser: "teaser",
+  "if-bet": "if-bet",
+  unknown: "unclassified",
+};
+
+export function routeTickerFacts(
+  facts: TickerFacts,
+  config: TickerRulesConfig,
+): RouteDecision {
+  const base = {
+    family: facts.structureFamily,
+    subtype: facts.structureSubtype,
+  };
+  if (facts.isSentinel)
+    return { ...base, routeKey: "suppressed", reason: "sentinel" };
+  if (facts.structureFamily === "unknown") {
+    return { ...base, routeKey: "unclassified", reason: "unknown-structure" };
+  }
+  const family = facts.structureFamily;
+
+  const loginDest = config.loginOverrides?.get(facts.login)?.[family];
+  if (loginDest !== undefined)
+    return { ...base, routeKey: loginDest, reason: "login-override" };
+
+  const bigByAmount =
+    config.bigThresholdCents !== null &&
+    facts.amountWageredCents !== null &&
+    facts.amountWageredCents >= config.bigThresholdCents;
+  if (facts.vipActive || bigByAmount) {
+    return {
+      ...base,
+      routeKey: family === "single" ? "big/singles" : "big/multi",
+      reason: facts.vipActive ? "big-vip" : "big-amount",
+    };
+  }
+
+  for (const override of config.leagueOverrides ?? []) {
+    // Proven tier only: an unproven (sport-tier) league fact never matches,
+    // even when the same league string appears in the card text.
+    if (facts.provenLeagues.includes(override.league)) {
+      return {
+        ...base,
+        routeKey: override[family],
+        reason: `league:${override.league}`,
+      };
+    }
+  }
+
+  if (family === "single") {
+    return {
+      ...base,
+      routeKey: SINGLE_BY_SUBTYPE[facts.structureSubtype],
+      reason: "structure-single",
+    };
+  }
+  const multiKey: RouteKey =
+    facts.structureSubtype === "teaser"
+      ? "teaser"
+      : facts.structureSubtype === "if-bet"
+        ? "if-bet"
+        : facts.structureSubtype === "parlay-sgp"
+          ? "parlay/sgp"
+          : facts.structureSubtype === "parlay-xgame"
+            ? "parlay/xgame"
+            : "parlay/unsplit";
+  return { ...base, routeKey: multiKey, reason: "structure-multi" };
+}
+
+export const TELEGRAM_TICKER_ROUTE_SHADOW_ENV =
+  "TELEGRAM_TICKER_ROUTE_SHADOW" as const;
+export const TELEGRAM_TICKER_BIG_THRESHOLD_CENTS_ENV =
+  "TELEGRAM_TICKER_BIG_THRESHOLD_CENTS" as const;
+
+/** Shadow mode is opt-in: exactly `1`/`true`/`yes` (case-insensitive). */
+export function parseRouteShadowEnabled(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const v = (env[TELEGRAM_TICKER_ROUTE_SHADOW_ENV] ?? "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
+
+/** BIG threshold in wire cents; anything but a safe non-negative integer → null (disabled). */
+export function parseBigThresholdCents(
+  env: Readonly<Record<string, string | undefined>>,
+): number | null {
+  const raw = (env[TELEGRAM_TICKER_BIG_THRESHOLD_CENTS_ENV] ?? "").trim();
+  if (raw === "") return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+export function tickerRulesFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): TickerRulesConfig {
+  return { bigThresholdCents: parseBigThresholdCents(env) };
+}
+
+/** One shadow-mode log line. Pure; the daemon owns printing and error isolation. */
+export function formatShadowRouteLine(
+  facts: TickerFacts,
+  decision: RouteDecision,
+  sentinelDistinct: number,
+): string {
+  const leagues = facts.provenLeagues.length
+    ? facts.provenLeagues.join(",")
+    : "(unproven,sport-tier)";
+  return (
+    `route-shadow route=${decision.routeKey} reason=${decision.reason} ` +
+    `family=${decision.family} subtype=${decision.subtype} evidence=${facts.structureEvidence} ` +
+    `key=${facts.rowKey} login=${facts.login} wire=${facts.wireCode || "-"} channel=${facts.channel} ` +
+    `amountCents=${facts.amountWageredCents ?? "-"} vip=${facts.vipActive ? 1 : 0} ` +
+    `live=${facts.anyLiveText ? 1 : 0} leagues=${leagues} sentinelDistinct=${sentinelDistinct}`
+  );
+}
