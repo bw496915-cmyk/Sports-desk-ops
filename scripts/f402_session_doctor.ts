@@ -188,6 +188,7 @@ function readLaunchdFacts(label: string): SessionDoctorFacts["agentLoaded"] {
       cmd: ["launchctl", "print", `gui/${uid}/${label}`],
       stdout: "pipe",
       stderr: "pipe",
+      timeout: 5_000,
     });
     if ((proc.exitCode ?? -1) !== 0) {
       return { loaded: false, state: null, runs: null, lastExitCode: null };
@@ -304,6 +305,7 @@ function gitOutput(tree: string, args: readonly string[]): string | null {
     cmd: ["git", "-C", tree, ...args],
     stdout: "pipe",
     stderr: "ignore",
+    timeout: 5_000,
   });
   if (proc.exitCode !== 0) return null;
   return new TextDecoder().decode(proc.stdout).trim();

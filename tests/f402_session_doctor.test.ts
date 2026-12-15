@@ -23,6 +23,7 @@ import {
   type SessionDoctorFacts,
 } from "../lib/f402_session_doctor.ts";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
+import { fingerprintTree, snapshotTree } from "../lib/tree_snapshot.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "f402_session_doctor.ts");
@@ -317,6 +318,7 @@ interface RunResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+  readonly signal: string | number | null;
 }
 
 function run(args: readonly string[], home: string): RunResult {
@@ -339,16 +341,28 @@ function run(args: readonly string[], home: string): RunResult {
       ...args,
     ],
     cwd: ROOT,
-    env: { ...process.env, HOME: home, F402_AGENT_ID: "BILLY666" },
+    // Explicit env (Bun's spawn default is the launch-time snapshot, not
+    // live process.env); state-path vars are unset, not inherited.
+    env: {
+      ...process.env,
+      HOME: home,
+      F402_AGENT_ID: "BILLY666",
+      F402_BASE_URL: undefined,
+      F402_SESSION_FILE: undefined,
+      F402_TICKER_STATE_DIR: undefined,
+      XDG_CACHE_HOME: undefined,
+      XDG_STATE_HOME: undefined,
+    },
     stdout: "pipe",
     stderr: "pipe",
     timeout: 10_000,
   });
   return {
     code: proc.exitCode ?? -1,
+    signal: proc.signalCode ?? null,
     timedOut: proc.exitedDueToTimeout === true,
-    stdout: new TextDecoder().decode(proc.stdout),
-    stderr: new TextDecoder().decode(proc.stderr),
+    stdout: proc.stdout ? new TextDecoder().decode(proc.stdout) : "",
+    stderr: proc.stderr ? new TextDecoder().decode(proc.stderr) : "",
   };
 }
 
@@ -466,10 +480,16 @@ describe("f402 session doctor CLI", () => {
         "--session",
         fixture.session,
       ];
+      // Scope: the agent tree (doctor's input surface). The whole fixture
+      // dir would also catch the Bun child's transpile cache under the
+      // fake HOME (Library/Caches/bun/@t@/*.pile) — runtime artefact, not
+      // doctor mutation.
+      const snapshotBefore = fingerprintTree(snapshotTree(fixture.tree));
       const result = run(args, join(fixture.dir, "home"));
 
       // Exit code + JSON channel discipline (parseReport asserts both).
       const report = parseReport(result, 2);
+      expect(result.stderr).toBe("");
       expect(report.verdict).toBe("broken");
 
       // The override is echoed in facts — proves the missing path (not the
@@ -477,7 +497,15 @@ describe("f402 session doctor CLI", () => {
       expect(report.facts.agent.plistPath).toBe(missing);
 
       // Exact issue set: a cascade regression cannot hide behind toContain.
-      expect(report.issues.map((i) => i.code)).toEqual(["agent-not-installed"]);
+      // toStrictEqual (not toEqual): non-strict equality would ignore an
+      // undefined-valued property — the exact mutation this pins against.
+      expect(report.issues).toStrictEqual([
+        {
+          severity: "broken",
+          code: "agent-not-installed",
+          detail: expect.any(String),
+        },
+      ]);
 
       // Every issue is fully formed (severity + human detail), not code-only.
       for (const issue of report.issues) {
@@ -497,10 +525,13 @@ describe("f402 session doctor CLI", () => {
       // Strict equality: non-strict toEqual would ignore undefined-valued
       // properties (e.g. a regressed-to-undefined detail field).
       expect(Bun.deepEquals(again.issues, report.issues, true)).toBe(true);
+
+      // Read-only across both runs: fixture tree byte-identical.
+      expect(fingerprintTree(snapshotTree(fixture.tree))).toBe(snapshotBefore);
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   // Table-driven verdict matrix: each row isolates ONE failure mode so the
   // exact issue set (not just "contains") is pinned per case.
@@ -535,6 +566,7 @@ describe("f402 session doctor CLI", () => {
           verdict: "healthy",
           codes: [] as string[],
           exit: 0,
+          stderrClean: true,
         },
         {
           name: "plist missing",
@@ -542,6 +574,7 @@ describe("f402 session doctor CLI", () => {
           verdict: "broken",
           codes: ["agent-not-installed"],
           exit: 2,
+          stderrClean: true,
         },
         {
           name: "plist malformed",
@@ -549,6 +582,9 @@ describe("f402 session doctor CLI", () => {
           verdict: "broken",
           codes: ["agent-plist-unparseable"],
           exit: 2,
+          // The plist parser's catch path intentionally logs one
+          // diagnostic line to stderr — the only non-clean case.
+          stderrClean: false,
         },
         {
           name: "plist wrong label",
@@ -556,6 +592,7 @@ describe("f402 session doctor CLI", () => {
           verdict: "broken",
           codes: ["agent-plist-label-mismatch"],
           exit: 2,
+          stderrClean: true,
         },
         {
           name: "plist stale state env",
@@ -563,6 +600,7 @@ describe("f402 session doctor CLI", () => {
           verdict: "broken",
           codes: ["agent-state-path-stale"],
           exit: 2,
+          stderrClean: true,
         },
         {
           name: "tree missing",
@@ -580,11 +618,19 @@ describe("f402 session doctor CLI", () => {
           verdict: "broken",
           codes: ["tree-not-found"],
           exit: 2,
+          stderrClean: true,
         },
       ] as const;
 
+      const snapshotBeforeFirst = fingerprintTree(snapshotTree(fixture.tree));
       for (const c of CASES) {
-        const report = parseReport(run(c.args, home), c.exit);
+        const result = run(c.args, home);
+        const report = parseReport(result, c.exit);
+        if (c.stderrClean) {
+          expect(result.stderr, c.name).toBe("");
+        } else {
+          expect(result.stderr.length, c.name).toBeGreaterThan(0);
+        }
         expect(report.verdict, c.name).toBe(c.verdict);
         expect(
           report.issues.map((i) => i.code),
@@ -594,10 +640,14 @@ describe("f402 session doctor CLI", () => {
           expect(issue.detail.length, c.name).toBeGreaterThan(0);
         }
       }
+      // Read-only across the whole matrix: fixture tree byte-identical.
+      expect(fingerprintTree(snapshotTree(fixture.tree))).toBe(
+        snapshotBeforeFirst,
+      );
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
 
 /** Plist writer with caller-chosen Label/WorkingDirectory (matrix fixtures). */
@@ -639,6 +689,7 @@ function parseReport(
   expectedCode: number,
 ): DoctorReportJson {
   expect(result.timedOut).toBe(false);
+  expect(result.signal).toBeNull();
   expect(result.code).toBe(expectedCode);
   const out = result.stdout.trim();
   expect(out.startsWith("{") && out.endsWith("}")).toBe(true);
