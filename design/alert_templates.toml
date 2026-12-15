@@ -1,0 +1,22 @@
+# Operator-editable Telegram alert templates.
+#
+# Runtime-loaded by the ticker daemon at startup (edit + restart to apply).
+# Override path with TELEGRAM_TICKER_TEMPLATES_FILE in the daemon env file.
+# Template text is trusted HTML (<b> etc. allowed); every substituted
+# VALUE is HTML-escaped. Ship state: NO active templates — the standard
+# card formatter is used until you uncomment/add below.
+#
+# Placeholders:
+#   {login} {nickname} {wagerNumber} {ticketNumber} {type} {family} {subtype}
+#   {routeKey} {league} {sport} {selection} {market} {period} {event}
+#   {rotation} {live} {channel} {agent} {risk} {toWin} {amountCents}
+#   {insertedAt} {vip} {attempt} {waiting} {reminderInterval}
+# Literal braces: {{ and }}. Unknown placeholders fail validation at load
+# (daemon logs the error and falls back to standard cards).
+#
+# [templates]
+# default = "🚨 <b>{login}</b> {type} — {selection} @ {event}\nRisk {risk} · To win {toWin}\n#{wagerNumber} {live} {vip}"
+# reminder = "⏰ <b>REMINDER {attempt}</b> — {login} #{wagerNumber} waiting {waiting} ({selection})"
+#
+# [templates.routes]
+# "single/props" = "🎯 PROP <b>{login}</b> {selection} {line} @ {event} — {risk} to win {toWin} #{wagerNumber}"

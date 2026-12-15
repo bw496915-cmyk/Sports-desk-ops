@@ -25,7 +25,7 @@
 
 import { mkdirSync, statSync } from "node:fs";
 import { chmod, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
@@ -97,6 +97,15 @@ import {
   topicIconColorFor,
 } from "../lib/ticker_rules.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
+import {
+  buildTemplateContext,
+  loadAlertTemplates,
+  pickTemplate,
+  renderAlertTemplate,
+  TELEGRAM_TICKER_TEMPLATES_FILE_ENV,
+  TEMPLATE_MAX_RENDERED_CHARS,
+  type AlertTemplates,
+} from "../lib/ticker_templates.ts";
 import { ChatSendQueue } from "../lib/ticker_queue.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
@@ -539,6 +548,26 @@ async function main(): Promise<number> {
   // shadow failure can never abort or delay a send.
   const routeShadow = parseRouteShadowEnabled(Bun.env);
   const tickerRules = tickerRulesFromEnv(Bun.env);
+  // Operator-editable alert templates (runtime-loaded; invalid file falls
+  // back to standard cards — cosmetics must never break alerting).
+  const templatesPath =
+    (Bun.env[TELEGRAM_TICKER_TEMPLATES_FILE_ENV] ?? "").trim() ||
+    join(import.meta.dir, "..", "design", "alert_templates.toml");
+  let alertTemplates: AlertTemplates | null = null;
+  try {
+    alertTemplates = loadAlertTemplates(templatesPath);
+  } catch (error) {
+    console.error(
+      `[f402-ticker-telegram] alert templates invalid (${error instanceof Error ? error.message : String(error)}) — standard cards`,
+    );
+    alertTemplates = null;
+  }
+  const alertTemplateCount =
+    alertTemplates === null
+      ? 0
+      : alertTemplates.byRoute.size +
+        (alertTemplates.defaultTemplate !== null ? 1 : 0) +
+        (alertTemplates.reminderTemplate !== null ? 1 : 0);
   const shadowSentinelKeys = new Set<string>();
   let lastOpsSentinelCount = 0;
   let sentinelBase = 0;
@@ -882,8 +911,32 @@ async function main(): Promise<number> {
       undefined,
       tickerNicknames,
     );
+    // Operator template (if configured for this RouteKey) replaces the
+    // standard card text; rich blocks are skipped for custom templates.
+    let customHtml: string | null = null;
+    if (alertTemplates !== null && facts !== null && decision !== null) {
+      try {
+        const tpl = pickTemplate(alertTemplates, decision.routeKey);
+        if (tpl !== null) {
+          const rendered = renderAlertTemplate(
+            tpl,
+            buildTemplateContext(facts, row, {
+              routeKey: decision.routeKey,
+              nicknames: tickerNicknames,
+            }),
+          );
+          if (rendered.length <= TEMPLATE_MAX_RENDERED_CHARS)
+            customHtml = rendered;
+        }
+      } catch {
+        customHtml = null;
+      }
+    }
+    const effectiveHtml = customHtml ?? html;
     if (dryRun) {
-      console.log(`--- would send (wager ${row.wagerNumber}) ---\n${html}`);
+      console.log(
+        `--- would send (wager ${row.wagerNumber}) ---\n${effectiveHtml}`,
+      );
       return { ok: true };
     }
     const replyMarkup = tickerConfirmationKeyboard(row.wagerNumber);
@@ -892,12 +945,14 @@ async function main(): Promise<number> {
       boardIndex,
       nicknames: tickerNicknames,
     };
-    const richMessage = richMessagesEnabled
-      ? formatTickerRowRichMessage(row, richOptions)
-      : undefined;
-    const richHtml = richMessagesEnabled
-      ? formatTickerRowRichHtml(row, richOptions)
-      : undefined;
+    const richMessage =
+      richMessagesEnabled && customHtml === null
+        ? formatTickerRowRichMessage(row, richOptions)
+        : undefined;
+    const richHtml =
+      richMessagesEnabled && customHtml === null
+        ? formatTickerRowRichHtml(row, richOptions)
+        : undefined;
     let dest: TickerCardDest =
       decision !== null && decision.routeKey !== "suppressed"
         ? await resolveCardDest(decision.routeKey)
@@ -910,7 +965,7 @@ async function main(): Promise<number> {
           : "normal";
     const attempt = (d: TickerCardDest) =>
       sendQueue.enqueue(d.chatId, priority, () =>
-        sendTickerTelegramMessage(html, {
+        sendTickerTelegramMessage(effectiveHtml, {
           botToken,
           chatId: d.chatId,
           ...(d.threadId !== null ? { messageThreadId: d.threadId } : {}),
@@ -919,7 +974,7 @@ async function main(): Promise<number> {
             : {
                 richMessage,
                 richHtml,
-                fallbackText: html,
+                fallbackText: effectiveHtml,
                 log: telegramLog,
               }),
           ...(replyMarkup === null ? {} : { replyMarkup }),
@@ -1044,7 +1099,7 @@ async function main(): Promise<number> {
         `repeat=${repeatLogins.length > 0 ? `${repeatLogins.join(",")}@${repeatIntervalMs}ms` : "off"} ` +
         `rich=${richMessagesEnabled ? "on" : "off"} routeShadow=${routeShadow ? "on" : "off"} ` +
         `group=${supergroupChatId ?? "off"} routes=${[...groupRouteKeys].join(",") || "-"} ` +
-        `operators=${operatorUserIds.size} seeded=${persistedSeen.size}`,
+        `operators=${operatorUserIds.size} seeded=${persistedSeen.size} templates=${alertTemplateCount}`,
     );
   } else {
     console.error(
@@ -1538,11 +1593,42 @@ async function main(): Promise<number> {
               };
               const groupDest =
                 supergroupChatId !== null && dest.chatId === supergroupChatId;
+              // Operator reminder template (when configured) replaces the
+              // standard reminder card body; rich skipped on that path.
+              let reminderHtml = html;
+              let reminderCustom = false;
+              if (
+                alertTemplates?.reminderTemplate != null &&
+                cardRow !== undefined
+              ) {
+                try {
+                  const rFacts = deriveTickerFacts(cardRow);
+                  const rendered = renderAlertTemplate(
+                    alertTemplates.reminderTemplate,
+                    buildTemplateContext(rFacts, cardRow, {
+                      attempt: context.attempt,
+                      waitingMs:
+                        card?.firstNotifiedAtMs !== undefined
+                          ? Date.now() - card.firstNotifiedAtMs
+                          : undefined,
+                      intervalMs: repeatIntervalMs,
+                      routeKey: dest.routeKey,
+                      nicknames: tickerNicknames,
+                    }),
+                  );
+                  if (rendered.length <= TEMPLATE_MAX_RENDERED_CHARS) {
+                    reminderHtml = rendered;
+                    reminderCustom = true;
+                  }
+                } catch {
+                  reminderCustom = false;
+                }
+              }
               const result = await sendQueue.enqueue(
                 dest.chatId,
                 "reminder",
                 () =>
-                  sendTickerTelegramMessage(html, {
+                  sendTickerTelegramMessage(reminderHtml, {
                     botToken,
                     chatId: dest.chatId,
                     ...(dest.threadId !== null
@@ -1553,11 +1639,11 @@ async function main(): Promise<number> {
                     ...(groupDest && card !== undefined
                       ? { replyParameters: { messageId: card.messageId } }
                       : {}),
-                    ...(!groupDest && richMessagesEnabled
+                    ...(!groupDest && richMessagesEnabled && !reminderCustom
                       ? {
                           richMessage,
                           richHtml,
-                          fallbackText: html,
+                          fallbackText: reminderHtml,
                           log: telegramLog,
                         }
                       : {}),

@@ -58,6 +58,9 @@ export interface LegFacts {
   readonly leagueTier: LeagueTier;
   readonly marketSegment: string;
   readonly periodRaw: string;
+  /** Raw game/matchup text and pick text from the leg (template/display use). */
+  readonly game: string;
+  readonly pick: string;
   readonly rotRaw: number | null;
   readonly rotKind: RotationKind | null;
   readonly rotParent: number | null;
@@ -284,6 +287,8 @@ export function deriveTickerFacts(
       leagueTier,
       marketSegment: leg.market.trim(),
       periodRaw: leg.period.trim(),
+      game: leg.game.trim(),
+      pick: leg.pick.trim(),
       rotRaw,
       rotKind,
       rotParent,
