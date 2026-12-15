@@ -1,0 +1,292 @@
+/**
+ * Ledger + queue contract (phase 2): write-ahead ensure state machine under a
+ * fake createFn (success / definitive 400 / timeout-after-create / concurrent
+ * ensure), tombstones, reconcile, dedupe persistence, and queue pacing/
+ * priority/aging under a fake clock.
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  TickerLedger,
+  classifyCreateError,
+  ensureTopicFlow,
+  type CreateTopicOutcome,
+} from "../lib/ticker_ledger.ts";
+import { ChatSendQueue } from "../lib/ticker_queue.ts";
+
+async function tempLedger(): Promise<{ ledger: TickerLedger; dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "ticker-ledger-"));
+  return { ledger: new TickerLedger(join(dir, "ledger.sqlite")), dir };
+}
+
+const CHAT = "-100999";
+const flow = (
+  ledger: TickerLedger,
+  createFn: (s: AbortSignal) => Promise<CreateTopicOutcome>,
+) =>
+  ensureTopicFlow(ledger, {
+    chatId: CHAT,
+    slug: "single/props",
+    name: "single/props",
+    iconColor: 7322096,
+    timeoutMs: 50,
+    createFn,
+  });
+
+describe("ticker ledger ensure protocol", () => {
+  test("success: one create call, topic confirmed, second ensure is a no-op read", async () => {
+    const { ledger } = await tempLedger();
+    let calls = 0;
+    const created = (s: AbortSignal): Promise<CreateTopicOutcome> => {
+      calls += 1;
+      void s;
+      return Promise.resolve({ ok: true, threadId: 42 });
+    };
+    const first = await flow(ledger, created);
+    expect(first.status).toBe("confirmed");
+    if (first.status === "confirmed") expect(first.topic.threadId).toBe(42);
+    const second = await flow(ledger, created);
+    expect(second.status).toBe("exists");
+    expect(calls).toBe(1);
+    ledger.close();
+  });
+
+  test("definitive 400: op failed, no topic row, retry allowed as new op", async () => {
+    const { ledger } = await tempLedger();
+    const rejected = (): Promise<CreateTopicOutcome> =>
+      Promise.resolve({
+        ok: false,
+        httpStatus: 400,
+        description: "Bad Request: not enough rights to create a topic",
+      });
+    const r = await flow(ledger, rejected);
+    expect(r.status).toBe("failed");
+    expect(ledger.getTopicBySlug(CHAT, "single/props")).toBeNull();
+    const good = (): Promise<CreateTopicOutcome> =>
+      Promise.resolve({ ok: true, threadId: 7 });
+    expect((await flow(ledger, good)).status).toBe("confirmed");
+    ledger.close();
+  });
+
+  test("timeout after server-side create: uncertain, never auto-retried, reconcile confirms", async () => {
+    const { ledger } = await tempLedger();
+    let calls = 0;
+    // Simulates a lost response: server created the topic, client sees only the abort.
+    const lost = (signal: AbortSignal): Promise<CreateTopicOutcome> =>
+      new Promise((_resolve, reject) => {
+        calls += 1;
+        signal.addEventListener("abort", () =>
+          reject(new Error("aborted (timeout)")),
+        );
+      });
+    const r = await flow(ledger, lost);
+    expect(r.status).toBe("uncertain");
+    if (r.status !== "uncertain") throw new Error("expected uncertain");
+    const again = await flow(ledger, lost);
+    expect(again.status).toBe("uncertain");
+    expect(calls).toBe(1); // second ensure must NOT call the API again
+    const topic = ledger.reconcile(
+      r.opId,
+      99,
+      "single/props",
+      7322096,
+      Date.now(),
+    );
+    expect(topic.threadId).toBe(99);
+    expect((await flow(ledger, lost)).status).toBe("exists");
+    ledger.close();
+  });
+
+  test("5xx is uncertain; 429 is a clean failure", () => {
+    expect(classifyCreateError(500, "Internal Server Error")).toBe("uncertain");
+    expect(classifyCreateError(undefined, undefined)).toBe("uncertain");
+    expect(classifyCreateError(429, "Too Many Requests")).toBe("failed");
+    expect(classifyCreateError(400, "not enough rights")).toBe("failed");
+    expect(classifyCreateError(403, "blocked")).toBe("failed");
+  });
+
+  test("concurrent ensure for one slug makes exactly one create call", async () => {
+    const { ledger } = await tempLedger();
+    let calls = 0;
+    let release: (() => void) | null = null;
+    const slow = (): Promise<CreateTopicOutcome> =>
+      new Promise((resolve) => {
+        calls += 1;
+        release = () => resolve({ ok: true, threadId: 55 });
+      });
+    const p1 = flow(ledger, slow);
+    const p2 = flow(ledger, slow);
+    await Bun.sleep(10);
+    const callsWhileInFlight = calls;
+    release?.();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(callsWhileInFlight).toBe(1);
+    expect(calls).toBe(1);
+    const statuses = [r1.status, r2.status].sort();
+    // One caller confirms; the other observed the claim (pending) or the row.
+    expect(statuses.some((s) => s === "confirmed")).toBe(true);
+    ledger.close();
+  });
+
+  test("tombstone: deleted slug cannot be silently reused", async () => {
+    const { ledger } = await tempLedger();
+    await flow(ledger, () => Promise.resolve({ ok: true, threadId: 10 }));
+    ledger.markTopicDeleted(CHAT, 10, Date.now());
+    const r = await flow(ledger, () =>
+      Promise.resolve({ ok: true, threadId: 11 }),
+    );
+    expect(r.status).toBe("tombstoned");
+    ledger.close();
+  });
+
+  test("observed + service-message application (created/edited/closed)", async () => {
+    const { ledger } = await tempLedger();
+    const now = Date.now();
+    ledger.observeTopic({
+      chatId: CHAT,
+      threadId: 77,
+      name: null,
+      source: "message",
+      confidence: "observed",
+      nowMs: now,
+    });
+    expect(ledger.getTopicByThread(CHAT, 77)?.name).toBeNull();
+    ledger.applyTopicEdited(CHAT, 77, "nba", undefined, now + 1);
+    expect(ledger.getTopicByThread(CHAT, 77)?.name).toBe("nba");
+    ledger.applyTopicClosed(CHAT, 77, true, now + 2);
+    expect(ledger.getTopicByThread(CHAT, 77)?.isClosed).toBe(true);
+    ledger.applyTopicClosed(CHAT, 77, false, now + 3);
+    expect(ledger.getTopicByThread(CHAT, 77)?.isClosed).toBe(false);
+    ledger.close();
+  });
+
+  test("dedupe + meta persist across reopen; prune honours horizon", async () => {
+    const { ledger, dir } = await tempLedger();
+    ledger.markSeen(["a", "b"], 1000);
+    ledger.setMeta("offset", "12345");
+    ledger.close();
+    const reopened = new TickerLedger(join(dir, "ledger.sqlite"));
+    expect(reopened.hasSeen("a")).toBe(true);
+    expect(reopened.hasSeen("zzz")).toBe(false);
+    expect(reopened.getMeta("offset")).toBe("12345");
+    expect(reopened.pruneSeen(2000)).toBe(2);
+    expect(reopened.hasSeen("a")).toBe(false);
+    reopened.close();
+  });
+});
+
+describe("chat send queue", () => {
+  function fakeClock() {
+    let now = 0;
+    return {
+      now: () => now,
+      sleep: (ms: number) => {
+        now += ms;
+        return Promise.resolve();
+      },
+      get: () => now,
+    };
+  }
+
+  test("pacing: spacing and token bucket bound send starts", async () => {
+    const clock = fakeClock();
+    const q = new ChatSendQueue({ now: clock.now, sleep: clock.sleep });
+    const starts: number[] = [];
+    const tasks = Array.from({ length: 8 }, (_, i) =>
+      q.enqueue("chat1", "normal", async () => {
+        starts.push(clock.get());
+        return i;
+      }),
+    );
+    await Promise.all(tasks);
+    // capacity 3, refill 1/3s, spacing 1s: starts at 0,1,2 then 3,4,5... (token at 3s, spacing)
+    expect(starts.length).toBe(8);
+    for (let i = 1; i < starts.length; i++)
+      expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(1000);
+    expect(starts.filter((t) => t < 3000).length).toBeLessThanOrEqual(3);
+    expect(starts[7]).toBeGreaterThanOrEqual(7000);
+  });
+
+  test("priority: big jumps normal while first send is blocked", async () => {
+    const clock = fakeClock();
+    const q = new ChatSendQueue({ now: clock.now, sleep: clock.sleep });
+    const order: string[] = [];
+    let release: (() => void) | null = null;
+    const blocker = q.enqueue("c", "critical", async () => {
+      order.push("blocker-start");
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      order.push("blocker-end");
+    });
+    await Bun.sleep(5);
+    const normal = q.enqueue("c", "normal", async () => {
+      order.push("normal");
+    });
+    const big = q.enqueue("c", "big", async () => {
+      order.push("big");
+    });
+    await Bun.sleep(5);
+    release?.();
+    await Promise.all([blocker, normal, big]);
+    expect(order).toEqual(["blocker-start", "blocker-end", "big", "normal"]);
+  });
+
+  test("aging: a starved normal task is promoted ahead of fresh reminders (and big)", async () => {
+    const clock = fakeClock();
+    const q = new ChatSendQueue({
+      now: clock.now,
+      sleep: clock.sleep,
+      starveMs: 1000,
+    });
+    const order: string[] = [];
+    let release: (() => void) | null = null;
+    const blocker = q.enqueue("c", "critical", async () => {
+      await new Promise<void>((r) => {
+        release = r;
+      });
+    });
+    await Bun.sleep(5);
+    const aged = q.enqueue("c", "normal", async () => {
+      order.push("aged-normal");
+    });
+    clock.sleep(1500); // advance fake now beyond starveMs (sleep is the clock)
+    const big = q.enqueue("c", "big", async () => {
+      order.push("big");
+    });
+    await Bun.sleep(5);
+    release?.();
+    await Promise.all([blocker, aged, big]);
+    expect(order).toEqual(["aged-normal", "big"]);
+  });
+
+  test("separate chats pace independently", async () => {
+    const clock = fakeClock();
+    const q = new ChatSendQueue({ now: clock.now, sleep: clock.sleep });
+    const startsA: number[] = [];
+    const startsB: number[] = [];
+    const a = Promise.all(
+      Array.from({ length: 4 }, () =>
+        q.enqueue("A", "normal", async () => {
+          startsA.push(clock.get());
+        }),
+      ),
+    );
+    const b = Promise.all(
+      Array.from({ length: 4 }, () =>
+        q.enqueue("B", "normal", async () => {
+          startsB.push(clock.get());
+        }),
+      ),
+    );
+    await Promise.all([a, b]);
+    expect(startsA.length).toBe(4);
+    expect(startsB.length).toBe(4);
+    // Each chat got its own capacity-3 burst: 4th send in each waits for refill.
+    expect(startsA[3]).toBeGreaterThanOrEqual(3000);
+    expect(startsB[3]).toBeGreaterThanOrEqual(3000);
+  });
+});
