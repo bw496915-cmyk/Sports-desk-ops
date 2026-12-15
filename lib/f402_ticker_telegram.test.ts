@@ -1,5 +1,5 @@
 import { color } from "bun";
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -12,10 +12,27 @@ import { readPackedSha256Hex } from "./combo_identity.ts";
 import { parseShortDesc } from "./live_wagers.ts";
 import {
   RepeatedLogCoalescer,
+  RichFallbackLog,
   SessionBackoffProbe,
+  TELEGRAM_TICKER_DEFAULT_REPEAT_INTERVAL_MS,
+  TELEGRAM_TICKER_MAX_REMINDERS_PER_RUN,
+  TickerRichCapability,
   WatchedTickerTracker,
+  clearTickerMessageKeyboard,
   clipTickerHtml,
   discoverTelegramChats,
+  dueTickerReminders,
+  formatTickerReminderHtml,
+  formatTickerRowRichHtml,
+  inferTickerLeagueSource,
+  isRichPayloadRejection,
+  isTelegramMessageNotModified,
+  isTelegramMethodNotFound,
+  parseRichMessagesEnabled,
+  resetTickerRichCapability,
+  runTickerReminderBatch,
+  tickerRichCapability,
+  validateInputRichMessage,
   applyTickerConfirmations,
   applyTickerConfirmIntents,
   mergeConfirmIntents,
@@ -24,9 +41,15 @@ import {
   colorRgba,
   rgbaColorBytes,
   rgbaColorHex,
+  formatDurationMs,
   formatParlayTicketCard,
+  formatTickerIdentityFooter,
   formatTickerRowHtml,
+  formatTickerRowRichMessage,
+  inferTickerLeague,
   isTickerFieldLabel,
+  parseTickerNicknames,
+  tickerRotationNumbers,
   tickerWidgetRows,
   parlayComboLadder,
   tickerLegFields,
@@ -34,6 +57,7 @@ import {
   parseConfirmIntents,
   parseConfirmedTickerCards,
   parseOpenTickerCards,
+  parseRepeatLogins,
   parseTickerConfirmationCallback,
   serializeConfirmIntents,
   serializeConfirmedTickerCards,
@@ -41,6 +65,7 @@ import {
   tickerConfirmationKeyboard,
   parseWatchLogins,
   pollWatchedTickerOnce,
+  resolveTickerStatePath,
   resolveTelegramApiBase,
   sendTickerTelegramMessage,
   sessionRefreshBackoffMs,
@@ -57,9 +82,18 @@ import {
   parseGsliveSlashPayload,
   type BoardMatchupEntry,
   type ConfirmedTickerCard,
+  type InputRichBlock,
+  type InputRichMessage,
   type TelegramSendResult,
 } from "./f402_ticker_telegram.ts";
 import { TELEGRAM_CARD_SEPARATOR } from "./f402_ticker_telegram.ts";
+
+const PLACED_AT_HTML = `Placed: <tg-time unix="${Math.floor(Date.parse("2026-12-09T14:32:11") / 1000)}" format="wDT">2026-12-09 14:32:11</tg-time>`;
+const FOOTER_WATCH01 = "<code>#WATCH01</code>";
+
+beforeEach(() => {
+  resetTickerRichCapability();
+});
 
 function row(overrides: Partial<F402TickerRow> = {}): F402TickerRow {
   return {
@@ -140,6 +174,554 @@ function isWellFormedHtml(html: string): boolean {
   return true;
 }
 
+describe("resolveTickerStatePath", () => {
+  test("defaults under the per-user state dir, not the checkout", () => {
+    expect(resolveTickerStatePath("cards.json", {})).toBe(
+      join(homedir(), ".local", "state", "sportsdesk", "cards.json"),
+    );
+    // A blank override is "unset", not "write to the empty path".
+    expect(
+      resolveTickerStatePath("cards.json", { F402_TICKER_STATE_DIR: "  " }),
+    ).toBe(resolveTickerStatePath("cards.json", {}));
+  });
+
+  test("honors an explicit state directory", () => {
+    expect(
+      resolveTickerStatePath("cards.json", {
+        F402_TICKER_STATE_DIR: " /tmp/ticker-state ",
+      }),
+    ).toBe("/tmp/ticker-state/cards.json");
+  });
+});
+describe("parseRepeatLogins", () => {
+  test("normalizes and de-duplicates, and empty disables repeats", () => {
+    expect(parseRepeatLogins(undefined)).toEqual([]);
+    expect(parseRepeatLogins("   ")).toEqual([]);
+    expect(parseRepeatLogins(" ccc88412, WATCH01 ccc88412 ")).toEqual([
+      "CCC88412",
+      "WATCH01",
+    ]);
+    expect(parseRepeatLogins(["a1,b2", "C3"])).toEqual(["A1", "B2", "C3"]);
+    expect(() => parseRepeatLogins("BAD LOGIN!")).toThrow(
+      "invalid repeat login",
+    );
+  });
+});
+
+function openCard(
+  wagerNumber: string,
+  login: string,
+  messageId: number,
+  lastNotifiedAtMs?: number,
+  reminderCount?: number,
+  firstNotifiedAtMs?: number,
+  reminderIntervalMs?: number,
+) {
+  return {
+    messageId,
+    row: row({ login, wagerNumber }),
+    ...(firstNotifiedAtMs === undefined ? {} : { firstNotifiedAtMs }),
+    ...(lastNotifiedAtMs === undefined ? {} : { lastNotifiedAtMs }),
+    ...(reminderCount === undefined ? {} : { reminderCount }),
+    ...(reminderIntervalMs === undefined ? {} : { reminderIntervalMs }),
+  };
+}
+
+describe("unacknowledged repeat scheduling", () => {
+  test("default repeat cadence is 60 seconds", () => {
+    expect(TELEGRAM_TICKER_DEFAULT_REPEAT_INTERVAL_MS).toBe(60_000);
+  });
+
+  test("returns due cards only for repeat logins and after the interval", () => {
+    const cards = new Map([
+      ["9101", openCard("9101", "CCC88412", 30, 1_000)],
+      ["9102", openCard("9102", "CCC88412", 29, 40_001)],
+      ["9103", openCard("9103", "CC109", 28, 1_000)],
+      ["9104", openCard("9104", "CCC88412", 27)],
+    ]);
+    // 61s after 1_000 is due; 40_001 is not yet; other login skipped; legacy
+    // card without a timestamp waits for its first tracked interval.
+    expect(
+      dueTickerReminders(cards, [" ccc88412 "], 61_000, 60_000).map(
+        (due) => due.wagerNumber,
+      ),
+    ).toEqual(["9101"]);
+    expect(
+      dueTickerReminders(cards, ["CCC88412"], 100_001, 60_000).map(
+        (due) => due.wagerNumber,
+      ),
+    ).toEqual(["9102", "9101"]);
+    expect(dueTickerReminders(cards, [], 100_001, 60_000)).toEqual([]);
+    expect(() => dueTickerReminders(cards, ["CCC88412"], 1, 0)).toThrow(
+      "invalid reminder interval",
+    );
+  });
+
+  test("open cards preserve reminder timing fields across a round-trip", () => {
+    const cards = new Map([
+      ["9101", openCard("9101", "CCC88412", 30, 12_345, 2, 11_000)],
+      ["9102", openCard("9102", "WATCH01", 31)],
+    ]);
+    const parsed = parseOpenTickerCards(serializeOpenTickerCards(cards));
+    expect(parsed.get("9101")).toEqual(cards.get("9101"));
+    expect(parsed.get("9102")).toEqual(cards.get("9102"));
+    const malformed = parseOpenTickerCards(
+      JSON.stringify({
+        "9101": {
+          ...openCard("9101", "CCC88412", 30),
+          firstNotifiedAtMs: "soon",
+          lastNotifiedAtMs: "soon",
+          reminderCount: -1,
+        },
+      }),
+    );
+    expect(malformed.get("9101")).toEqual({
+      messageId: 30,
+      row: row({ login: "CCC88412", wagerNumber: "9101" }),
+    });
+  });
+
+  test("parses customer nicknames with CCC88412 GREAT_DANES default and env overrides", () => {
+    const defaults = parseTickerNicknames(undefined);
+    expect(defaults.get("CCC88412")).toBe("GREAT_DANES");
+    const custom = parseTickerNicknames(
+      "ccc88412=[Great Danes], TOWN507=town hall; G440 = G-440",
+    );
+    expect(custom.get("CCC88412")).toBe("GREAT_DANES");
+    expect(custom.get("TOWN507")).toBe("TOWN_HALL");
+    expect(custom.get("G440")).toBe("G_440");
+    // Raw input with only another login still keeps the CCC88412 default.
+    const merged = parseTickerNicknames("TOWN507=town hall");
+    expect(merged.get("CCC88412")).toBe("GREAT_DANES");
+    expect(merged.get("TOWN507")).toBe("TOWN_HALL");
+    expect(() => parseTickerNicknames("CCC88412")).toThrow(
+      "expected LOGIN=NICKNAME",
+    );
+    expect(() => parseTickerNicknames("BAD LOGIN!=X")).toThrow(
+      "invalid nickname login",
+    );
+    expect(() => parseTickerNicknames("TOWN507=[]")).toThrow(
+      "must contain a letter or digit",
+    );
+    expect(() => parseTickerNicknames("TOWN507=")).toThrow(
+      "must contain a letter or digit",
+    );
+  });
+
+  test.each([
+    ["GREAT DANES", "GREAT_DANES"],
+    ["J. Smith", "J_SMITH"],
+    ["A/B", "A_B"],
+    ["123 TEAM", "_123_TEAM"],
+  ])("nickname slug %j becomes %s", (raw, expected) => {
+    expect(parseTickerNicknames(`TESTLOGIN=${raw}`).get("TESTLOGIN")).toBe(
+      expected,
+    );
+  });
+
+  test("infers league from raw ticker ShortDesc teams/leagues, not a missing raw field", () => {
+    const raw = (shortDesc: string) => row({ shortDesc });
+    expect(
+      inferTickerLeagueSource(
+        raw("S.Football #408 Commanders -5&#189; -115 - For Game"),
+      ),
+    ).toMatchObject({ league: "NFL", source: "registry" });
+    expect(
+      inferTickerLeagueSource(
+        raw(
+          "L.Basketball #570 Pelicans/Lakers U 110&#189; -110 - For 2nd Half",
+        ),
+      ),
+    ).toMatchObject({ league: "NBA", source: "registry" });
+    expect(inferTickerLeague(raw("S.Football #124 UCLA -425 - For Game"))).toBe(
+      "CFB",
+    );
+    expect(
+      inferTickerLeagueSource(
+        raw(
+          "C:FOOTBALL - #NCAAF Futures - #To Reach CFP Semi Final - #Team to Reach CFP Semi Final - Texas -125 for Game",
+        ),
+      ),
+    ).toMatchObject({ league: "CFB", source: "token" });
+    expect(
+      inferTickerLeagueSource(raw("C:FOOTBALL - #NCAAB Futures - Team -125"))
+        .league,
+    ).toBe("CBB");
+    expect(
+      inferTickerLeagueSource(raw("C:FOOTBALL - #CBB Futures - Team -125"))
+        .league,
+    ).toBe("CBB");
+    // Sport-only rows never guess a league; the League line is omitted.
+    const noLeague = inferTickerLeagueSource(
+      raw("M.Hockey #14 Canadiens -105 - For Game"),
+    );
+    expect(noLeague).toEqual({
+      league: null,
+      source: "sport",
+      sport: "Hockey",
+    });
+    expect(
+      inferTickerLeagueSource(
+        raw("S.Football #900 Generic -3 -105 - For Game"),
+      ),
+    ).toEqual({
+      league: null,
+      source: "sport",
+      sport: "Football",
+    });
+    expect(
+      formatTickerRowHtml(raw("S.Football #900 Generic -3 -105 - For Game")),
+    ).not.toContain("<b>League:</b>");
+    // Word boundaries: NFLX / CFBALL are not league tokens.
+    expect(
+      inferTickerLeague(raw("C:FOOTBALL - #NFLX Futures - Team -125")),
+    ).toBe(null);
+    expect(
+      inferTickerLeague(raw("C:FOOTBALL - #CFBALL Futures - Team -125")),
+    ).toBe(null);
+    expect(
+      inferTickerLeague(
+        raw(
+          "P.Football #1101 Chiefs -2.25 -110 - For 1st Half Basketball #523 Mavericks O 107.5 -115 - For Game",
+        ),
+      ),
+    ).toBe("NFL · NBA");
+    expect(
+      tickerRotationNumbers(raw("S.Football #125 Rams +3 -110 - For Game")),
+    ).toEqual(["125"]);
+  });
+
+  test("identity footer separates ROT #, code-styled login #, and nickname hashtag", () => {
+    const ccc = row({
+      login: "CCC88412",
+      shortDesc: "S.Football #125 Rams +3 -110 - For 2nd Half",
+    });
+    expect(
+      formatTickerIdentityFooter(ccc, parseTickerNicknames(undefined)),
+    ).toBe("<b>ROT #125</b> · <code>#CCC88412</code> · #GREAT_DANES");
+    const prop = row({
+      login: "CCC88412",
+      shortDesc:
+        "L.Football #1101151 Rhamondre Stevenson/Rushing Yards O 56&#189; -125 - For Game",
+    });
+    expect(
+      formatTickerIdentityFooter(prop, parseTickerNicknames(undefined)),
+    ).toBe("<code>#CCC88412</code> · #GREAT_DANES");
+    // A login without a nickname omits the hashtag segment cleanly.
+    const unset = row({
+      login: "WATCH01",
+      shortDesc: "S.Football #125 Rams +3 -110 - For 2nd Half",
+    });
+    expect(
+      formatTickerIdentityFooter(unset, parseTickerNicknames(undefined)),
+    ).toBe("<b>ROT #125</b> · <code>#WATCH01</code>");
+    // Multi-leg cards carry ROT per leg heading, never in the footer.
+    expect(
+      formatTickerIdentityFooter(
+        row({ login: "CCC88412" }),
+        parseTickerNicknames(undefined),
+      ),
+    ).toBe("<code>#CCC88412</code> · #GREAT_DANES");
+
+    const rich = formatTickerRowRichMessage(ccc, {
+      nicknames: parseTickerNicknames(undefined),
+    });
+    const serialized = JSON.stringify(rich);
+    expect(serialized).toContain("League");
+    expect(serialized).toContain("NFL");
+    expect(serialized).toContain("ROT #125");
+    expect(serialized).toContain("#CCC88412");
+    expect(serialized).toContain("#GREAT_DANES");
+    expect(serialized).toContain('"type":"code"');
+
+    const html = formatTickerRowHtml(
+      ccc,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      parseTickerNicknames(undefined),
+    );
+    expect(html).toContain("<b>League:</b> NFL");
+    expect(html).toContain(
+      "<b>ROT #125</b> · <code>#CCC88412</code> · #GREAT_DANES",
+    );
+  });
+
+  test("formatDurationMs renders compact readable response times", () => {
+    expect(formatDurationMs(0)).toBe("0s");
+    expect(formatDurationMs(-5)).toBe("0s");
+    expect(formatDurationMs(45_000)).toBe("45s");
+    expect(formatDurationMs(60_000)).toBe("1m");
+    expect(formatDurationMs(134_000)).toBe("2m 14s");
+    expect(formatDurationMs(3_600_000)).toBe("1h");
+    expect(formatDurationMs(3_780_000)).toBe("1h 3m");
+    expect(formatDurationMs(90_000_000)).toBe("1d 1h");
+  });
+
+  test("reminder card adds a clear unacknowledged banner and stays bounded", () => {
+    const card = formatTickerReminderHtml(
+      row({ login: "CCC88412", wagerNumber: "9101" }),
+      { attempt: 2, intervalMs: 60_000, waitingMs: 134_000 },
+    );
+    const lines = card.split("\n");
+    expect(lines[0]).toBe("⏰ <b>UNACKNOWLEDGED · REMINDER 2</b>");
+    expect(lines[1]).toBe("");
+    expect(lines[2]).toBe("<code>#CCC88412</code>");
+    expect(lines[3]).toBe("");
+    expect(lines[4]).toBe("Wager #9101");
+    expect(lines[5]).toBe("");
+    expect(lines[6]).toBe("No Rebet/Pass yet after 2m 14s.");
+    expect(lines[7]).toBe("");
+    expect(lines[8]).toBe("Repeats every 60s until acknowledged.");
+    expect(card).not.toContain("WATCH01");
+    expect(card).toContain("<code>#CCC88412</code>");
+    expect(card).toContain("<b>Leg 1 · ROT #540</b>");
+    expect(card).toContain("<b>Leg 2 · ROT #12</b>");
+    expect(card).toContain("<code>#CCC88412</code> · #GREAT_DANES");
+    expect(card).not.toContain("<b>ROT #540, #12</b>");
+    expect(card).toContain("<b>Risk:</b> $3,500 · <b>To win:</b> $2,188");
+    expect(card).toContain(PLACED_AT_HTML);
+    expect(isWellFormedHtml(card)).toBe(true);
+    const long = formatTickerReminderHtml(
+      row({
+        login: "CCC88412",
+        wagerNumber: "9101",
+        shortDesc: "X".repeat(6000),
+      }),
+      { attempt: 1, intervalMs: 60_000 },
+    );
+    expect(long.length).toBeLessThanOrEqual(3800);
+    expect(long.startsWith("⏰ <b>UNACKNOWLEDGED · REMINDER 1</b>")).toBe(true);
+    expect(
+      isWellFormedHtml(long.endsWith("…") ? long.slice(0, -1) : long),
+    ).toBe(true);
+  });
+
+  test("clearTickerMessageKeyboard removes buttons on the superseded card", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    expect(
+      await clearTickerMessageKeyboard({
+        botToken: "TESTTOKEN",
+        chatId: "123",
+        messageId: 32,
+        fetchFn,
+      }),
+    ).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url.endsWith("/editMessageReplyMarkup")).toBe(true);
+    expect(calls[0]?.body).toEqual({
+      chat_id: "123",
+      message_id: 32,
+      reply_markup: { inline_keyboard: [] },
+    });
+    expect(
+      await clearTickerMessageKeyboard({
+        botToken: "",
+        chatId: "123",
+        messageId: 32,
+        fetchFn,
+      }),
+    ).toBe(false);
+  });
+
+  test("runTickerReminderBatch persists the new card before clearing old buttons", async () => {
+    const events: string[] = [];
+    const cards = new Map([
+      ["9101", openCard("9101", "CCC88412", 30, 1_000, undefined, 10_000)],
+      ["9102", openCard("9102", "WATCH01", 29, 1_000)],
+    ]);
+    const sent: { html: string; markup: unknown; rich: unknown }[] = [];
+    const logs: string[] = [];
+    const summary = await runTickerReminderBatch({
+      cards,
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 61_000,
+      send: async (html, markup, richMessage) => {
+        sent.push({ html, markup, rich: richMessage });
+        return { ok: true, messageId: 99 };
+      },
+      persist: async () => {
+        events.push("persist");
+      },
+      clearKeyboard: async (messageId) => {
+        events.push(`clear:${messageId}`);
+        return true;
+      },
+      log: (line) => logs.push(line),
+    });
+    expect(summary).toEqual({
+      sent: 1,
+      failed: 0,
+      skipped: 0,
+      stopped: false,
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.html).toContain("UNACKNOWLEDGED · REMINDER 1");
+    expect(sent[0]?.html).toContain("No Rebet/Pass yet after 51s.");
+    expect(JSON.stringify(sent[0]?.rich)).toContain(
+      "UNACKNOWLEDGED · REMINDER 1",
+    );
+    expect(sent[0]?.markup).toEqual(tickerConfirmationKeyboard("9101"));
+    expect(events).toEqual(["persist", "clear:30"]);
+    expect(cards.get("9101")).toEqual({
+      messageId: 99,
+      row: row({ login: "CCC88412", wagerNumber: "9101" }),
+      firstNotifiedAtMs: 10_000,
+      lastNotifiedAtMs: 61_000,
+      reminderCount: 1,
+      reminderIntervalMs: 60_000,
+    });
+    expect(cards.get("9102")?.messageId).toBe(29);
+    expect(logs).toEqual(["reminder=1 login=CCC88412 wager=9101 messageId=99"]);
+  });
+
+  test("a content failure skips to the next card; transport failure stops and scrubs", async () => {
+    const cards = new Map([
+      ["9101", openCard("9101", "CCC88412", 30, 1_000)],
+      ["9102", openCard("9102", "CCC88412", 31, 1_000)],
+      ["9103", openCard("9103", "CCC88412", 32, 1_000)],
+    ]);
+    const attempted: string[] = [];
+    const logs: string[] = [];
+    const content = await runTickerReminderBatch({
+      cards,
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 61_000,
+      send: async (html) => {
+        const wager = /#(\d+)/.exec(html)?.[1] ?? "";
+        attempted.push(wager);
+        if (html.includes("#9101")) {
+          return {
+            ok: false,
+            error: "Bad Request: can't parse entities",
+            failureClass: "content",
+          };
+        }
+        return { ok: true, messageId: 200 + Number(wager) };
+      },
+    });
+    expect(content).toEqual({
+      sent: 2,
+      failed: 1,
+      skipped: 0,
+      stopped: false,
+    });
+    expect(attempted).toEqual(["9101", "9102", "9103"]);
+    // Failed card is throttled to the next interval; sent cards advanced.
+    expect(cards.get("9101")?.lastNotifiedAtMs).toBe(61_000);
+    expect(cards.get("9101")?.reminderCount).toBeUndefined();
+    expect(cards.get("9102")?.reminderCount).toBe(1);
+
+    const outage = new Map([
+      ["9101", openCard("9101", "CCC88412", 30, 1_000)],
+      ["9102", openCard("9102", "CCC88412", 31, 1_000)],
+    ]);
+    let sleeps = 0;
+    const stopped = await runTickerReminderBatch({
+      cards: outage,
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 70_000,
+      send: async () => {
+        throw new Error(
+          "POST https://api.telegram.org/bot123456:SECRETTOKEN/sendMessage failed",
+        );
+      },
+      sleep: async (ms) => {
+        sleeps += ms;
+      },
+      log: (line) => logs.push(line),
+    });
+    expect(stopped).toEqual({
+      sent: 0,
+      failed: 1,
+      skipped: 1,
+      stopped: true,
+    });
+    expect(sleeps).toBe(0);
+    expect(outage.get("9101")?.lastNotifiedAtMs).toBe(70_000);
+    expect(outage.get("9102")?.lastNotifiedAtMs).toBe(1_000);
+    expect(logs.join("\n")).not.toContain("SECRETTOKEN");
+    expect(logs.join("\n")).toContain("reminder failed");
+
+    const limited = await runTickerReminderBatch({
+      cards: new Map([["9101", openCard("9101", "CCC88412", 30, 1_000)]]),
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 70_000,
+      send: async () => ({
+        ok: false,
+        error: "rate_limited",
+        retryAfterSec: 7,
+        failureClass: "rate_limited",
+      }),
+      sleep: async (ms) => {
+        sleeps += ms;
+      },
+    });
+    expect(limited.stopped).toBe(true);
+    expect(sleeps).toBe(7_000);
+  });
+
+  test("runTickerReminderBatch caps one cycle and honors stopping", async () => {
+    const cards = new Map<string, ReturnType<typeof openCard>>();
+    for (let i = 0; i < 5; i += 1) {
+      cards.set(
+        String(9200 + i),
+        openCard(String(9200 + i), "CCC88412", 30 + i, 1_000),
+      );
+    }
+    const attempts: string[] = [];
+    const capped = await runTickerReminderBatch({
+      cards,
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 70_000,
+      maxPerRun: 2,
+      send: async (html) => {
+        attempts.push(/#(\d+)/.exec(html)?.[1] ?? "");
+        return { ok: true, messageId: 500 + attempts.length };
+      },
+    });
+    expect(capped).toEqual({
+      sent: 2,
+      failed: 0,
+      skipped: 3,
+      stopped: false,
+    });
+    expect(attempts).toEqual(["9200", "9201"]);
+    expect(TELEGRAM_TICKER_MAX_REMINDERS_PER_RUN).toBeGreaterThan(0);
+
+    const stopping = await runTickerReminderBatch({
+      cards: new Map([["9200", openCard("9200", "CCC88412", 30, 1_000)]]),
+      repeatLogins: ["CCC88412"],
+      intervalMs: 60_000,
+      now: () => 70_000,
+      send: async () => ({ ok: true, messageId: 1 }),
+      isStopping: () => true,
+    });
+    expect(stopping).toEqual({
+      sent: 0,
+      failed: 0,
+      skipped: 1,
+      stopped: true,
+    });
+  });
+});
+
 describe("parseWatchLogins", () => {
   test("normalizes case, trims, and de-duplicates", () => {
     expect(parseWatchLogins(" watch01, WATCH02 ,WATCH01  watch03 ")).toEqual([
@@ -185,7 +767,7 @@ describe("formatTickerRowHtml", () => {
     const html = formatTickerRowHtml(row());
     expect(
       html.startsWith(
-        `<b>WATCH01 · #9101</b>\n\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1</b>`,
+        `<b>#WATCH01 · #9101</b>\n\n<b>League:</b> NBA\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1 · ROT #540</b>`,
       ),
     ).toBe(true);
     expect(html).not.toContain("<blockquote");
@@ -194,8 +776,8 @@ describe("formatTickerRowHtml", () => {
     expect(html).toContain("Hockey · #12 · Game · Moneyline");
     expect(html).toContain("<b>Selection:</b> Lakers");
     expect(html).toContain("<b>Line:</b> -5.5");
-    expect(html).toContain("<b>Leg 1</b>");
-    expect(html).toContain("<b>Leg 2</b>");
+    expect(html).toContain("<b>Leg 1 · ROT #540</b>");
+    expect(html).toContain("<b>Leg 2 · ROT #12</b>");
     expect(html.indexOf("<b>Selection:</b> Lakers")).toBeLessThan(
       html.indexOf("<b>Risk:</b>"),
     );
@@ -266,12 +848,12 @@ describe("formatTickerRowHtml", () => {
     );
     expect(
       html.startsWith(
-        `<b>WATCH01 · #9101</b>\n\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1</b>`,
+        `<b>#WATCH01 · #9101</b>\n\n<b>League:</b> NBA\n<b>Type:</b> Parlay\n${TELEGRAM_CARD_SEPARATOR}\nBasketball · #540 · Home · Game · Spread\n<b>Leg 1 · ROT #540</b>`,
       ),
     ).toBe(true);
     expect(html).not.toContain("<blockquote");
-    expect(html).toContain("<b>Leg 1</b>");
-    expect(html).toContain("<b>Leg 2</b>");
+    expect(html).toContain("<b>Leg 1 · ROT #540</b>");
+    expect(html).toContain("<b>Leg 2 · ROT #12</b>");
     expect(html).toContain("<b>Risk:</b> —");
   });
 
@@ -280,6 +862,8 @@ describe("formatTickerRowHtml", () => {
       name: "live 9000-series moneyline keeps the price and has no board parent",
       wagerType: "M",
       shortDesc: "M.LIVE #9038 Sabres (Live) +210 - For Game",
+      league: undefined,
+      footer: "<b>ROT #9038</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $7,350",
       card: [
         "<b>Type:</b> Moneyline",
@@ -296,6 +880,8 @@ describe("formatTickerRowHtml", () => {
       wagerType: "L",
       shortDesc:
         "L.Football #1101151 Rhamondre Stevenson/Rushing Yards O 56&#189; -125 - buying &#189; For Game",
+      league: undefined,
+      footer: "<code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $2,800",
       card: [
         "<b>Type:</b> Total",
@@ -314,6 +900,8 @@ describe("formatTickerRowHtml", () => {
       name: "1H rotation, Asian quarter, and the board line before the buy",
       wagerType: "S",
       shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+      league: "NFL",
+      footer: "<b>ROT #1101</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $3,181.82",
       card: [
         "<b>Type:</b> Spread",
@@ -333,6 +921,8 @@ describe("formatTickerRowHtml", () => {
       name: "alt series keeps the quarter split and the home board number",
       wagerType: "S",
       shortDesc: "S.Football #5102 Eagles +2.75 -115 - For Game",
+      league: "NFL",
+      footer: "<b>ROT #5102</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $3,043.48",
       card: [
         "<b>Type:</b> Spread",
@@ -350,6 +940,8 @@ describe("formatTickerRowHtml", () => {
       name: "a written comma split stays the pair the book sent",
       wagerType: "L",
       shortDesc: "L.Soccer #22 Fulham/Brentford O 2½,3 -130 - For Game",
+      league: "EPL",
+      footer: "<b>ROT #22</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $2,692.31",
       card: [
         "<b>Type:</b> Total",
@@ -365,6 +957,8 @@ describe("formatTickerRowHtml", () => {
       name: "pick'em is PK and an even main-board rotation is home",
       wagerType: "S",
       shortDesc: "S.Football #540 Eagles PK -105 - For Game",
+      league: "NFL",
+      footer: "<b>ROT #540</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $3,333.33",
       card: [
         "<b>Type:</b> Spread",
@@ -381,6 +975,8 @@ describe("formatTickerRowHtml", () => {
       name: "2H number whose text already says 2H shows the board, and a sell",
       wagerType: "S",
       shortDesc: "S.Football #2102 Chiefs -3 -110 - selling .5 For 2nd Half",
+      league: "NFL",
+      footer: "<b>ROT #2102</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $3,181.82",
       card: [
         "<b>Type:</b> Spread",
@@ -398,6 +994,8 @@ describe("formatTickerRowHtml", () => {
       name: "2H number on a Game period surfaces Kind 2H",
       wagerType: "S",
       shortDesc: "S.Football #2102 Chiefs -3 -110 - For Game",
+      league: "NFL",
+      footer: "<b>ROT #2102</b> · <code>#WATCH01</code>",
       atPrice: "<b>At price:</b> $3,181.82",
       card: [
         "<b>Type:</b> Spread",
@@ -410,17 +1008,20 @@ describe("formatTickerRowHtml", () => {
         "<b>Implied:</b> 52.4%",
       ],
     },
-  ])("$name", ({ wagerType, shortDesc, card, atPrice }) => {
+  ])("$name", ({ wagerType, shortDesc, card, atPrice, league, footer }) => {
     const html = formatTickerRowHtml(row({ wagerType, shortDesc }));
     const lines = html.split("\n");
     const expected = [
-      "<b>WATCH01 · #9101</b>",
+      "<b>#WATCH01 · #9101</b>",
       "",
+      ...(league === undefined ? [] : [`<b>League:</b> ${league}`]),
       ...card,
       atPrice,
       TELEGRAM_CARD_SEPARATOR,
       "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
-      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
+      PLACED_AT_HTML,
+      "Channel: Internet · Agent: AGENT01",
+      footer,
     ];
     expect(lines).toStrictEqual(expected);
     expect(Bun.deepEquals(lines, expected, true)).toBe(true);
@@ -439,7 +1040,7 @@ describe("formatTickerRowHtml", () => {
       }),
     );
     const expected = [
-      "<b>WATCH01 · #9101</b>",
+      "<b>#WATCH01 · #9101</b>",
       "",
       "<b>Type:</b> Moneyline",
       TELEGRAM_CARD_SEPARATOR,
@@ -450,7 +1051,8 @@ describe("formatTickerRowHtml", () => {
       "<b>Implied:</b> 32.3%",
       TELEGRAM_CARD_SEPARATOR,
       "<b>Risk:</b> $3,500 · <b>To win:</b> $7,350",
-      "2026-12-09 14:32:11",
+      PLACED_AT_HTML,
+      "<b>ROT #9038</b> · <code>#WATCH01</code>",
     ];
     const lines = html.split("\n");
     expect(lines).toStrictEqual(expected);
@@ -482,8 +1084,9 @@ describe("formatTickerRowHtml", () => {
       }),
     );
     expect(team.split("\n")).toStrictEqual([
-      "<b>WATCH01 · #9101</b>",
+      "<b>#WATCH01 · #9101</b>",
       "",
+      "<b>League:</b> NBA",
       "<b>Type:</b> Total",
       TELEGRAM_CARD_SEPARATOR,
       "Basketball · #523 · Away · Game · Team Total",
@@ -495,10 +1098,12 @@ describe("formatTickerRowHtml", () => {
       "<b>At price:</b> $3,043.48",
       TELEGRAM_CARD_SEPARATOR,
       "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
-      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
+      PLACED_AT_HTML,
+      "Channel: Internet · Agent: AGENT01",
+      "<b>ROT #523</b> · <code>#WATCH01</code>",
     ]);
     expect(steals.split("\n")).toStrictEqual([
-      "<b>WATCH01 · #9101</b>",
+      "<b>#WATCH01 · #9101</b>",
       "",
       "<b>Type:</b> Total",
       TELEGRAM_CARD_SEPARATOR,
@@ -512,15 +1117,18 @@ describe("formatTickerRowHtml", () => {
       "<b>At price:</b> $2,692.31",
       TELEGRAM_CARD_SEPARATOR,
       "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
-      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
+      PLACED_AT_HTML,
+      "Channel: Internet · Agent: AGENT01",
+      "<b>ROT #88</b> · <code>#WATCH01</code>",
     ]);
     const parlayExpected = [
-      "<b>WATCH01 · #9101</b>",
+      "<b>#WATCH01 · #9101</b>",
       "",
+      "<b>League:</b> NFL · NBA",
       "<b>Type:</b> Parlay",
       TELEGRAM_CARD_SEPARATOR,
       "Football · #1101 · 101 · Away · 1H · Spread",
-      "<b>Leg 1</b>",
+      "<b>Leg 1 · ROT #1101</b>",
       "<b>Selection:</b> Chiefs",
       "<b>Line:</b> -2.25",
       "<b>Asian:</b> -2,-2.5",
@@ -531,7 +1139,7 @@ describe("formatTickerRowHtml", () => {
       "<b>Board line:</b> -2.75",
       TELEGRAM_CARD_SEPARATOR,
       "Basketball · #523 · Away · Game · Team Total",
-      "<b>Leg 2</b>",
+      "<b>Leg 2 · ROT #523</b>",
       "<b>Selection:</b> Mavericks",
       "<b>Line:</b> O 107.5",
       "<b>Price:</b> -115",
@@ -542,7 +1150,9 @@ describe("formatTickerRowHtml", () => {
       "<b>At price:</b> $8,992.09",
       TELEGRAM_CARD_SEPARATOR,
       "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
-      "2026-12-09 14:32:11 · Internet · Agent AGENT01",
+      PLACED_AT_HTML,
+      "Channel: Internet · Agent: AGENT01",
+      "<code>#WATCH01</code>",
     ];
     const parlayLines = parlay.split("\n");
     expect(parlayLines).toStrictEqual(parlayExpected);
@@ -728,6 +1338,8 @@ describe("formatTickerRowHtml", () => {
     for (const [index, label] of labels.entries()) {
       if (index === 0) continue;
       if (/^Leg \d+$/u.test(label)) continue;
+      if (label === "League") continue;
+      if (/^ROT #/u.test(label)) continue;
       expect(isTickerFieldLabel(label)).toBe(true);
       expect(widget.some((row) => row.includes(`${label} ·`))).toBe(true);
     }
@@ -830,13 +1442,16 @@ describe("formatTickerRowHtml", () => {
     expect(rebet.indexOf("<b>Selection:</b> Lakers")).toBeLessThan(
       rebet.indexOf("<b>Confirmed REBET</b>"),
     );
+    const timed = formatTickerRowHtml(row(), "passed", undefined, 134_000);
+    expect(timed).toContain("<b>Confirmed PASSED</b> · Responded in 2m 14s");
+    expect(
+      timed.endsWith("<b>Confirmed PASSED</b> · Responded in 2m 14s"),
+    ).toBe(true);
     expect(tickerConfirmationKeyboard("9101")).toEqual({
       inline_keyboard: [
-        [
-          { text: "Rebet", callback_data: "c:r:9101" },
-          { text: "Pass", callback_data: "c:p:9101" },
-        ],
-        [{ text: "Copy #9101", copy_text: { text: "9101" } }],
+        [{ text: "✅ Rebet", callback_data: "c:r:9101" }],
+        [{ text: "❌ Pass", callback_data: "c:p:9101" }],
+        [{ text: "📋 Copy #9101", copy_text: { text: "9101" } }],
       ],
     });
     expect(tickerConfirmationKeyboard("ABC")).toBeNull();
@@ -896,6 +1511,439 @@ describe("formatTickerRowHtml", () => {
   });
 });
 
+describe("formatTickerRowRichMessage", () => {
+  test("builds native heading, table, details, and date_time audit blocks", () => {
+    const message = formatTickerRowRichMessage(row());
+    expect(Object.keys(message)).toEqual(["blocks"]);
+    const blocks = message.blocks;
+    expect(blocks.length).toBeLessThanOrEqual(500);
+    expect(blocks[0]).toEqual({
+      type: "heading",
+      size: 2,
+      text: { type: "bold", text: "#WATCH01 · #9101" },
+    });
+    const table = blocks.find((block) => block.type === "table");
+    expect(table).toEqual({
+      type: "table",
+      is_bordered: true,
+      is_compact: true,
+      cells: [
+        [
+          {
+            text: { type: "bold", text: "Risk" },
+            is_header: true,
+            align: "left",
+          },
+          {
+            text: { type: "bold", text: "To win" },
+            is_header: true,
+            align: "right",
+          },
+        ],
+        [
+          { text: "$3,500", align: "left" },
+          { text: "$2,188", align: "right" },
+        ],
+      ],
+    });
+    const details = blocks.find((block) => block.type === "details");
+    if (details?.type !== "details") throw new Error("expected details block");
+    expect(details.summary).toEqual([
+      { type: "bold", text: "Audit metadata" },
+      " · AGENT01 · 14:32",
+    ]);
+    expect(details.is_open).toBeUndefined();
+    const serialized = JSON.stringify(details.blocks);
+    expect(serialized).toContain('"type":"date_time"');
+    expect(serialized).toContain('"date_time_format":"wDT"');
+    expect(serialized).toContain(
+      `"unix_time":${Math.floor(Date.parse("2026-12-09T14:32:11") / 1000)}`,
+    );
+    expect(serialized).not.toContain('"offset"');
+    expect(serialized).not.toContain('"length"');
+    const footers = blocks.filter((block) => block.type === "footer");
+    expect(footers.length).toBeGreaterThanOrEqual(2);
+    const footerText = JSON.stringify(footers);
+    expect(footerText).toContain("Channel:");
+    expect(footerText).toContain("Internet");
+    expect(footerText).toContain("Agent:");
+    expect(footerText).toContain("AGENT01");
+    expect(footerText).toContain("#WATCH01");
+    expect(footerText).not.toContain("CUST9");
+    expect(footerText).not.toContain("ROT #540, #12");
+    expect(JSON.stringify(blocks)).not.toContain("<b>");
+    expect(
+      blocks.some(
+        (block) =>
+          block.type === "heading" &&
+          block.size === 3 &&
+          JSON.stringify(block.text).includes("Leg 1 · ROT #540"),
+      ),
+    ).toBe(true);
+    expect(
+      blocks.some(
+        (block) =>
+          block.type === "heading" &&
+          block.size === 3 &&
+          JSON.stringify(block.text).includes("Leg 2 · ROT #12"),
+      ),
+    ).toBe(true);
+  });
+
+  test("large Risk/To win values stay in the aligned 2x2 table", () => {
+    const message = formatTickerRowRichMessage(
+      row({ amountWagered: 1_100_000, toWinAmount: 1_000_000 }),
+    );
+    const table = message.blocks.find((block) => block.type === "table");
+    if (table?.type !== "table") throw new Error("expected table block");
+    expect(table.cells[1]).toEqual([
+      { text: "$1,100,000", align: "left" },
+      { text: "$1,000,000", align: "right" },
+    ]);
+  });
+
+  test("reminder, confirmation status, and long cards stay valid rich blocks", () => {
+    const reminder = formatTickerRowRichMessage(
+      row({ login: "CCC88412", wagerNumber: "9101" }),
+      {
+        reminder: { attempt: 2, intervalMs: 60_000, waitingMs: 134_000 },
+      },
+    );
+    expect(reminder.blocks[0]).toMatchObject({
+      type: "heading",
+      size: 3,
+    });
+    expect(JSON.stringify(reminder.blocks[0])).toContain(
+      "UNACKNOWLEDGED · REMINDER 2",
+    );
+    expect(JSON.stringify(reminder.blocks[1])).toBe(
+      JSON.stringify({
+        type: "paragraph",
+        text: { type: "code", text: "#CCC88412" },
+      }),
+    );
+    expect(JSON.stringify(reminder.blocks[2])).toBe(
+      JSON.stringify({
+        type: "paragraph",
+        text: "Wager #9101",
+      }),
+    );
+    expect(JSON.stringify(reminder.blocks[3])).toBe(
+      JSON.stringify({
+        type: "paragraph",
+        text: "No Rebet/Pass yet after 2m 14s.",
+      }),
+    );
+    expect(JSON.stringify(reminder.blocks[4])).toBe(
+      JSON.stringify({
+        type: "paragraph",
+        text: "Repeats every 60s until acknowledged.",
+      }),
+    );
+
+    const confirmed = formatTickerRowRichMessage(row(), {
+      confirmation: "rebet",
+      respondedInMs: 134_000,
+    });
+    const status = confirmed.blocks.find(
+      (block) =>
+        block.type === "heading" &&
+        JSON.stringify(block.text).includes("Confirmed REBET"),
+    );
+    expect(status).toBeDefined();
+    const quote = confirmed.blocks.find(
+      (block) => block.type === "expandable_blockquote",
+    );
+    if (quote?.type !== "expandable_blockquote") {
+      throw new Error("expected expandable_blockquote block");
+    }
+    const quoteText = JSON.stringify(quote.blocks);
+    expect(quoteText).toContain("Responded in 2m 14s");
+    expect(quoteText).not.toContain("Confirmed REBET");
+
+    const acknowledged = formatTickerRowRichMessage(
+      row({ login: "CCC88412", wagerNumber: "9101" }),
+      {
+        reminder: {
+          attempt: 2,
+          intervalMs: 60_000,
+          waitingMs: 134_000,
+          acknowledged: true,
+        },
+      },
+    );
+    expect(JSON.stringify(acknowledged.blocks[0])).toContain(
+      "REMINDER 2 · ACKNOWLEDGED",
+    );
+    expect(JSON.stringify(acknowledged.blocks[1])).toContain("CCC88412");
+    expect(JSON.stringify(acknowledged.blocks[2])).toContain("#9101");
+    expect(JSON.stringify(acknowledged.blocks[3])).toContain(
+      "Response recorded after 2m 14s.",
+    );
+
+    const long = formatTickerRowRichMessage(
+      row({ shortDesc: "X".repeat(6000) }),
+    );
+    expect(long.blocks.length).toBeLessThanOrEqual(500);
+    expect(JSON.stringify(long).length).toBeLessThan(32_768);
+  });
+
+  test("emoji, accented, and CJK text keep date_time block-level (no UTF-16 offsets)", () => {
+    const sample = row({
+      wagerType: "M",
+      shortDesc: "🏒 Montréal 東京 Canadiens",
+    });
+    const message = formatTickerRowRichMessage(sample);
+    const serialized = JSON.stringify(message);
+    expect(serialized).toContain("🏒 Montréal 東京 Canadiens");
+    expect(serialized).toContain('"type":"date_time"');
+    expect(serialized).not.toContain('"offset"');
+    expect(serialized).not.toContain('"length"');
+    const html = formatTickerRowHtml(sample);
+    expect(html).toContain("🏒 Montréal 東京 Canadiens");
+    expect(html).toContain("<tg-time unix=");
+  });
+
+  test("rich HTML fallback renders native rich tags from the same card", () => {
+    const html = formatTickerRowRichHtml(
+      row({
+        wagerType: "S",
+        shortDesc:
+          "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+      }),
+      {
+        confirmation: "rebet",
+        respondedInMs: 134_000,
+        nicknames: parseTickerNicknames(undefined),
+      },
+    );
+    expect(html).toContain("<h2>#WATCH01 · #9101</h2>");
+    expect(html).toContain("<h3>Confirmed REBET</h3>");
+    expect(html).toContain(
+      "<blockquote expandable>Responded in 2m 14s</blockquote>",
+    );
+    expect(html).toContain("<table bordered compact>");
+    expect(html).toContain('<th align="left">Risk</th>');
+    expect(html).toContain("$3,500");
+    expect(html).toContain("$2,188");
+    expect(html).toContain("<details><summary>");
+    expect(html).toContain("<tg-time unix=");
+    expect(html).toContain("<footer>");
+    expect(html).toContain("<code>#WATCH01</code>");
+    expect(html).not.toContain("is_open");
+    expect(validateInputRichMessage({ html }).ok).toBe(true);
+  });
+
+  test("rich and HTML fallback preserve the same required fields", () => {
+    const sample = row({
+      wagerType: "S",
+      shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
+    });
+    const richText = JSON.stringify(
+      formatTickerRowRichMessage(sample, {
+        confirmation: "rebet",
+        respondedInMs: 134_000,
+      }),
+    );
+    const html = formatTickerRowHtml(sample, "rebet", undefined, 134_000);
+    const required = [
+      "Chiefs",
+      "-2.25",
+      "-110",
+      "$3,500",
+      "$2,188",
+      "Risk",
+      "To win",
+      "Placed",
+      "2026-12-09 14:32:11",
+      "Channel",
+      "Internet",
+      "Agent",
+      "AGENT01",
+      "Confirmed REBET",
+      "Responded in 2m 14s",
+    ];
+    for (const value of required) {
+      expect(richText).toContain(value);
+      expect(html).toContain(value);
+    }
+    expect(html).toContain("<tg-time unix=");
+  });
+});
+
+describe("rich message preflight + drift guards", () => {
+  test("validates block, byte, nesting, quote, and single-field limits", () => {
+    const valid = validateInputRichMessage(formatTickerRowRichMessage(row()));
+    expect(valid.ok).toBe(true);
+    expect(valid.blockCount).toBeGreaterThan(0);
+    expect(valid.maxDepth).toBeLessThanOrEqual(16);
+
+    const huge: InputRichMessage = {
+      blocks: [{ type: "paragraph", text: "x".repeat(33_000) }],
+    };
+    const hugeResult = validateInputRichMessage(huge);
+    expect(hugeResult.ok).toBe(false);
+    expect(hugeResult.errors.join(" ")).toContain("exceeds 32768");
+
+    const many: InputRichMessage = {
+      blocks: Array.from({ length: 501 }, () => ({ type: "divider" })),
+    };
+    expect(validateInputRichMessage(many).ok).toBe(false);
+
+    let deep: readonly InputRichBlock[] = [{ type: "paragraph", text: "leaf" }];
+    for (let i = 0; i < 17; i += 1) {
+      deep = [{ type: "details", summary: `level ${i}`, blocks: deep }];
+    }
+    const deepResult = validateInputRichMessage({ blocks: deep });
+    expect(deepResult.ok).toBe(false);
+    expect(deepResult.errors.join(" ")).toContain("nesting");
+
+    const nestedQuote: InputRichMessage = {
+      blocks: [
+        {
+          type: "expandable_blockquote",
+          blocks: [
+            {
+              type: "expandable_blockquote",
+              blocks: [{ type: "paragraph", text: "nested" }],
+            },
+          ],
+        },
+      ],
+    };
+    expect(validateInputRichMessage(nestedQuote).errors.join(" ")).toContain(
+      "cannot be nested",
+    );
+
+    expect(
+      validateInputRichMessage({
+        blocks: [{ type: "paragraph", text: "x" }],
+        html: "<b>x</b>",
+      }).ok,
+    ).toBe(false);
+
+    const manyLegs = Array.from(
+      { length: 80 },
+      (_, i) => `Football #${1101 + i} Team${i} -2.5 -110 - For Game`,
+    ).join(" ");
+    const oversizedCard = formatTickerRowRichMessage(
+      row({ wagerType: "P", shortDesc: manyLegs }),
+    );
+    const oversizedResult = validateInputRichMessage(oversizedCard);
+    expect(oversizedResult.ok).toBe(false);
+    expect(oversizedResult.errors.join(" ")).toContain("limit 500");
+  });
+
+  test("classifies only rich-payload rejections, not benign edit errors", () => {
+    expect(
+      isRichPayloadRejection("Bad Request: can't parse rich message"),
+    ).toBe(true);
+    expect(isRichPayloadRejection("Bad Request: invalid rich_message")).toBe(
+      true,
+    );
+    expect(isRichPayloadRejection("Not Found", 404)).toBe(false);
+    expect(isRichPayloadRejection("HTTP 404")).toBe(false);
+    expect(isTelegramMethodNotFound("Not Found", 404)).toBe(true);
+    expect(isTelegramMethodNotFound("HTTP 404")).toBe(true);
+    expect(
+      isTelegramMessageNotModified("Bad Request: message is not modified"),
+    ).toBe(true);
+    expect(isRichPayloadRejection("Bad Request: message is not modified")).toBe(
+      false,
+    );
+    expect(
+      isRichPayloadRejection("Bad Request: message to edit not found"),
+    ).toBe(false);
+    expect(isRichPayloadRejection("Bad Request: message can't be edited")).toBe(
+      false,
+    );
+    expect(isRichPayloadRejection("Bad Request: chat not found")).toBe(false);
+  });
+
+  test("rich feature flag defaults on and allows quick HTML-only rollback", () => {
+    expect(parseRichMessagesEnabled(undefined)).toBe(true);
+    expect(parseRichMessagesEnabled("")).toBe(true);
+    expect(parseRichMessagesEnabled("1")).toBe(true);
+    expect(parseRichMessagesEnabled("0")).toBe(false);
+    expect(parseRichMessagesEnabled("off")).toBe(false);
+    expect(parseRichMessagesEnabled("FALSE")).toBe(false);
+  });
+
+  test("fallback log records once per dedupe key and counts events", () => {
+    const log = new RichFallbackLog();
+    const lines: string[] = [];
+    expect(log.noteOnce("alert:772832902:v1", (line) => lines.push(line))).toBe(
+      true,
+    );
+    expect(log.noteOnce("alert:772832902:v1", (line) => lines.push(line))).toBe(
+      false,
+    );
+    expect(
+      log.noteOnce("reminder:772832902:1:v1", (line) => lines.push(line)),
+    ).toBe(true);
+    expect(log.count).toBe(2);
+    expect(lines).toEqual([
+      "rich message rejected; using HTML fallback key=alert:772832902:v1",
+      "rich message rejected; using HTML fallback key=reminder:772832902:1:v1",
+    ]);
+  });
+
+  test("locally invalid rich payload falls back to HTML without calling sendRichMessage", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const result = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      richMessage: {
+        blocks: [{ type: "paragraph", text: "x".repeat(33_000) }],
+      },
+      fallbackText: "<b>fallback</b>",
+      fetchFn: (async (input: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >,
+        });
+        return Response.json({ ok: true, result: { message_id: 91 } });
+      }) as unknown as typeof fetch,
+    });
+    expect(result).toEqual({
+      ok: true,
+      messageId: 91,
+      richFallback: true,
+    });
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendMessage",
+    ]);
+  });
+
+  test("429 on rich send does not trigger HTML fallback", async () => {
+    const calls: string[] = [];
+    const result = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      richMessage: formatTickerRowRichMessage(row()),
+      fallbackText: "<b>fallback</b>",
+      fetchFn: (async (input: string | URL | Request) => {
+        calls.push(String(input));
+        return new Response(
+          JSON.stringify({ ok: false, parameters: { retry_after: 4 } }),
+          { status: 429 },
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.endsWith("/sendRichMessage")).toBe(true);
+    expect(result).toMatchObject({
+      ok: false,
+      error: "rate_limited",
+      retryAfterSec: 4,
+      failureClass: "rate_limited",
+    });
+  });
+});
+
 describe("ticker confirmation cards", () => {
   test("open cards round-trip and drop a bad file", () => {
     const cards = new Map([["9101", { messageId: 32, row: row() }]]);
@@ -941,9 +1989,10 @@ describe("ticker confirmation cards", () => {
     expect(applied).toEqual({ offset: 5, confirmed: 1 });
     expect(cards.size).toBe(0);
     const edit = calls.find((call) => call.url.endsWith("/editMessageText"));
-    expect(edit?.body.text).toContain("<b>Confirmed REBET</b>");
-    expect(edit?.body.text).toContain("<b>Selection:</b> Lakers");
-    expect(edit?.body.text).toContain("<b>Line:</b> -5.5");
+    const rich = JSON.stringify(edit?.body.rich_message);
+    expect(rich).toContain("Confirmed REBET");
+    expect(rich).toContain("Lakers");
+    expect(rich).toContain("-5.5");
     expect(edit?.body.reply_markup).toEqual({ inline_keyboard: [] });
     const answer = calls.find((call) =>
       call.url.endsWith("/answerCallbackQuery"),
@@ -983,6 +2032,268 @@ describe("ticker confirmation cards", () => {
     expect(cards.size).toBe(1);
     expect(methods).not.toContain("editMessageText");
     expect(methods).toContain("answerCallbackQuery");
+  });
+
+  test("a confirmed reminder keeps its banner and edits one live message in place", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      calls.push({
+        url,
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      if (url.endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 7,
+              callback_query: {
+                id: "q7",
+                data: "c:r:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([
+      [
+        "9101",
+        {
+          messageId: 32,
+          row: row({ login: "CCC88412" }),
+          firstNotifiedAtMs: 1_000,
+          lastNotifiedAtMs: 60_000,
+          reminderCount: 1,
+          reminderIntervalMs: 60_000,
+        },
+      ],
+    ]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+      now: () => 61_000,
+    });
+    expect(applied).toEqual({ offset: 8, confirmed: 1 });
+    expect(cards.size).toBe(0);
+    expect(calls.some((call) => call.url.endsWith("/sendMessage"))).toBe(false);
+    const edits = calls.filter((call) => call.url.endsWith("/editMessageText"));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.body.message_id).toBe(32);
+    const rich = JSON.stringify(edits[0]?.body.rich_message);
+    expect(rich).toContain("REMINDER 1 · ACKNOWLEDGED");
+    expect(rich).toContain("Confirmed REBET");
+    expect(rich).toContain("Responded in 1m");
+  });
+
+  test.each([
+    {
+      name: "message is not modified is idempotent success",
+      description:
+        "Bad Request: message is not modified: specified new message content and reply markup are exactly the same",
+      confirmed: 1,
+    },
+    {
+      name: "message to edit not found does not fall back",
+      description: "Bad Request: message to edit not found",
+      confirmed: 0,
+    },
+    {
+      name: "message can't be edited does not fall back",
+      description: "Bad Request: message can't be edited",
+      confirmed: 0,
+    },
+  ])("$name", async ({ description, confirmed }) => {
+    const methods: string[] = [];
+    const edits: Record<string, unknown>[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      methods.push(url.split("/").pop() ?? "");
+      if (url.endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 4,
+              callback_query: {
+                id: "q1",
+                data: "c:r:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/editMessageText")) {
+        edits.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(JSON.stringify({ ok: false, description }), {
+          status: 400,
+        });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+    });
+    expect(applied.confirmed).toBe(confirmed);
+    expect(edits).toHaveLength(1);
+    expect(methods.filter((m) => m === "editMessageText")).toHaveLength(1);
+    expect(cards.size).toBe(confirmed === 1 ? 0 : 1);
+  });
+
+  test("editMessageText method-not-found latches rich off and falls back to legacy text", async () => {
+    const edits: Record<string, unknown>[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 4,
+              callback_query: {
+                id: "q1",
+                data: "c:r:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/editMessageText")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        edits.push(body);
+        if (body.rich_message !== undefined) {
+          return Response.json(
+            { ok: false, description: "Not Found" },
+            { status: 404 },
+          );
+        }
+        return Response.json({ ok: true, result: true });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([["9101", { messageId: 32, row: row() }]]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+      log: () => {},
+    });
+    expect(applied.confirmed).toBe(1);
+    expect(cards.size).toBe(0);
+    expect(edits).toHaveLength(2);
+    expect(edits[0]?.rich_message).toBeDefined();
+    expect(edits[1]?.parse_mode).toBe("HTML");
+    expect(edits[1]?.message_id).toBe(32);
+    expect(tickerRichCapability.latched).toBe(true);
+    expect(tickerRichCapability.latchKey).toBe(
+      "editMessageText_method_not_found",
+    );
+  });
+
+  test("a content-invalid rich edit falls back to HTML in place and keeps its banner", async () => {
+    const edits: Record<string, unknown>[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/getUpdates")) {
+        return Response.json({
+          ok: true,
+          result: [
+            {
+              update_id: 4,
+              callback_query: {
+                id: "q1",
+                data: "c:p:9101",
+                message: { message_id: 32, chat: { id: 123 } },
+              },
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/editMessageText")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        edits.push(body);
+        const rich =
+          typeof body.rich_message === "object" && body.rich_message !== null
+            ? (body.rich_message as Record<string, unknown>)
+            : null;
+        if (rich?.blocks !== undefined) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              description: "Bad Request: can't parse rich message",
+            }),
+            { status: 400 },
+          );
+        }
+        return Response.json({ ok: true, result: true });
+      }
+      return Response.json({ ok: true, result: true });
+    }) as unknown as typeof fetch;
+    const cards = new Map([
+      [
+        "9101",
+        {
+          messageId: 32,
+          row: row({ login: "CCC88412" }),
+          firstNotifiedAtMs: 1_000,
+          lastNotifiedAtMs: 60_000,
+          reminderCount: 1,
+          reminderIntervalMs: 60_000,
+        },
+      ],
+    ]);
+    const applied = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      fetchFn,
+      now: () => 61_000,
+    });
+    expect(applied.confirmed).toBe(1);
+    expect(cards.size).toBe(0);
+    expect(edits).toHaveLength(2);
+    expect(edits[0]?.message_id).toBe(32);
+    expect(edits[0]?.rich_message).toBeDefined();
+    expect(edits[1]?.message_id).toBe(32);
+    expect(edits[1]?.parse_mode).toBeUndefined();
+    const richHtml = (edits[1]?.rich_message as Record<string, unknown>)?.html;
+    expect(typeof richHtml).toBe("string");
+    expect(String(richHtml)).toContain("REMINDER 1 · ACKNOWLEDGED");
+    expect(String(richHtml)).toContain("Confirmed PASSED");
+    expect(String(richHtml)).toContain("Responded in 1m");
+    expect(String(richHtml)).toContain("<tg-time unix=");
   });
 });
 
@@ -1169,10 +2480,59 @@ describe("desk confirm intents + confirmed ledger", () => {
     });
     const edits = calls.filter((call) => call.url.endsWith("/editMessageText"));
     expect(edits).toHaveLength(1);
-    expect(edits[0]?.body.text).toContain("Confirmed REBET");
+    expect(JSON.stringify(edits[0]?.body.rich_message)).toContain(
+      "Confirmed REBET",
+    );
     expect(edits[0]?.body.reply_markup).toEqual({ inline_keyboard: [] });
     expect(edits[0]?.body.chat_id).toBe("123");
     expect(edits[0]?.body.message_id).toBe(32);
+  });
+
+  test("applyTickerConfirmIntents records and renders the desk response time", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const cards = new Map([
+      [
+        "9101",
+        {
+          messageId: 32,
+          row: row(),
+          firstNotifiedAtMs: 1_000,
+        },
+      ],
+    ]);
+    const confirmed = new Map<string, ConfirmedTickerCard>();
+    const intents = new Map([
+      [
+        "9101",
+        {
+          decision: "passed" as const,
+          requestedAt: "2026-12-13T11:00:00.000Z",
+        },
+      ],
+    ]);
+    const result = await applyTickerConfirmIntents({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards,
+      confirmed,
+      intents,
+      fetchFn: editFetch(calls, true),
+      now: () => new Date(61_000),
+    });
+    expect(result).toEqual({ applied: 1, dropped: 0, failed: 0 });
+    expect(confirmed.get("9101")).toEqual({
+      messageId: 32,
+      decision: "passed",
+      confirmedAt: new Date(61_000).toISOString(),
+      source: "desk",
+      row: row(),
+      firstNotifiedAtMs: 1_000,
+      respondedInMs: 60_000,
+    });
+    const edit = calls.find((call) => call.url.endsWith("/editMessageText"));
+    const rich = JSON.stringify(edit?.body.rich_message);
+    expect(rich).toContain("Confirmed PASSED");
+    expect(rich).toContain("Responded in 1m");
   });
 
   test("applyTickerConfirmIntents drops already-confirmed and missing cards without editing", async () => {
@@ -1236,6 +2596,8 @@ describe("desk confirm intents + confirmed ledger", () => {
     expect(cards.size).toBe(1);
     expect(confirmed.size).toBe(0);
     expect(calls).toHaveLength(1);
+    expect(calls[0]?.url.endsWith("/editMessageText")).toBe(true);
+    expect(calls[0]?.body.rich_message).toBeDefined();
   });
 
   test("a permanently failing intent is dropped after bounded retries, and success resets the counter", async () => {
@@ -1518,6 +2880,75 @@ describe("desk confirm intents + confirmed ledger", () => {
     });
     expect(applied2).toEqual({ offset: 5, confirmed: 1 });
     expect(cards2.size).toBe(0);
+
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const responses: {
+      confirmedAtMs: number;
+      firstNotifiedAtMs?: number;
+      respondedInMs: number | null;
+    }[] = [];
+    const cards3 = new Map([
+      [
+        "9101",
+        {
+          messageId: 32,
+          row: row(),
+          firstNotifiedAtMs: 1_000,
+        },
+      ],
+    ]);
+    const applied3 = await applyTickerConfirmations({
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      cards: cards3,
+      fetchFn: (async (input: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >,
+        });
+        if (String(input).endsWith("/getUpdates")) {
+          return Response.json({
+            ok: true,
+            result: [
+              {
+                update_id: 4,
+                callback_query: {
+                  id: "q1",
+                  data: "c:r:9101",
+                  message: { message_id: 32, chat: { id: 123 } },
+                },
+              },
+            ],
+          });
+        }
+        return Response.json({ ok: true, result: true });
+      }) as unknown as typeof fetch,
+      now: () => 134_000,
+      onConfirmed: (entry) => {
+        responses.push({
+          confirmedAtMs: entry.confirmedAtMs,
+          ...(entry.firstNotifiedAtMs === undefined
+            ? {}
+            : { firstNotifiedAtMs: entry.firstNotifiedAtMs }),
+          respondedInMs: entry.respondedInMs,
+        });
+      },
+    });
+    expect(applied3).toEqual({ offset: 5, confirmed: 1 });
+    const edit = calls.find((call) => call.url.endsWith("/editMessageText"));
+    const rich = JSON.stringify(edit?.body.rich_message);
+    expect(rich).toContain("Confirmed REBET");
+    expect(rich).toContain("Responded in 2m 13s");
+    expect(responses).toEqual([
+      {
+        confirmedAtMs: 134_000,
+        firstNotifiedAtMs: 1_000,
+        respondedInMs: 133_000,
+      },
+    ]);
   });
 });
 
@@ -2060,6 +3491,221 @@ describe("sendTickerTelegramMessage", () => {
       chat_id: "123",
       parse_mode: "HTML",
     });
+  });
+
+  test("sends rich_message through sendRichMessage and falls back to HTML on content failure", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const rich = formatTickerRowRichMessage(row());
+    const richFetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      calls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      return Response.json({ ok: true, result: { message_id: 88 } });
+    }) as unknown as typeof fetch;
+    const sent = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      fetchFn: richFetch,
+      richMessage: rich,
+      fallbackText: "<b>fallback</b>",
+      replyMarkup: tickerConfirmationKeyboard("9101") ?? undefined,
+    });
+    expect(sent).toEqual({ ok: true, messageId: 88 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url.endsWith("/sendRichMessage")).toBe(true);
+    expect(calls[0]?.body.rich_message).toEqual(rich);
+    expect(calls[0]?.body.reply_markup).toEqual(
+      tickerConfirmationKeyboard("9101"),
+    );
+    expect(calls[0]?.body.parse_mode).toBeUndefined();
+
+    const fallbackCalls: { url: string; body: Record<string, unknown> }[] = [];
+    const fallbackFetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      fallbackCalls.push({ url, body });
+      if (url.endsWith("/sendRichMessage")) {
+        return Response.json(
+          { ok: false, description: "Bad Request: unsupported rich block" },
+          { status: 400 },
+        );
+      }
+      return Response.json({ ok: true, result: { message_id: 89 } });
+    }) as unknown as typeof fetch;
+    const degraded = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      fetchFn: fallbackFetch,
+      richMessage: rich,
+      fallbackText: "<b>fallback text</b>",
+    });
+    expect(degraded).toEqual({
+      ok: true,
+      messageId: 89,
+      richFallback: true,
+    });
+    // With no richHtml supplied, the last-resort legacy fallback is used.
+    expect(fallbackCalls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendRichMessage",
+      "sendMessage",
+    ]);
+    expect(fallbackCalls[1]?.body).toMatchObject({
+      text: "<b>fallback text</b>",
+      parse_mode: "HTML",
+    });
+
+    const richHtml = formatTickerRowRichHtml(row());
+    const richCalls: { url: string; body: Record<string, unknown> }[] = [];
+    const richHtmlFetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      richCalls.push({ url, body });
+      const message = body.rich_message as Record<string, unknown> | undefined;
+      if (message?.blocks !== undefined) {
+        return Response.json(
+          { ok: false, description: "Bad Request: can't parse rich message" },
+          { status: 400 },
+        );
+      }
+      return Response.json({ ok: true, result: { message_id: 90 } });
+    }) as unknown as typeof fetch;
+    const richDegraded = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      fetchFn: richHtmlFetch,
+      richMessage: rich,
+      richHtml,
+      fallbackText: "<b>fallback text</b>",
+    });
+    expect(richDegraded).toEqual({
+      ok: true,
+      messageId: 90,
+      richFallback: true,
+    });
+    expect(richCalls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendRichMessage",
+      "sendRichMessage",
+    ]);
+    expect(richCalls[1]?.body.rich_message).toEqual({ html: richHtml });
+  });
+
+  test("sendRichMessage method-not-found latches rich capability off once", async () => {
+    const logs: string[] = [];
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchFn = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      calls.push({ url, body });
+      if (url.endsWith("/sendRichMessage")) {
+        return Response.json(
+          { ok: false, description: "Not Found" },
+          { status: 404 },
+        );
+      }
+      return Response.json({ ok: true, result: { message_id: 92 } });
+    }) as unknown as typeof fetch;
+    const rich = formatTickerRowRichMessage(row());
+    const richHtml = formatTickerRowRichHtml(row());
+    const first = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      fetchFn,
+      richMessage: rich,
+      richHtml,
+      fallbackText: "<b>fallback</b>",
+      log: (line) => logs.push(line),
+    });
+    expect(first).toEqual({ ok: true, messageId: 92 });
+    expect(tickerRichCapability.latched).toBe(true);
+    expect(tickerRichCapability.latchKey).toBe(
+      "sendRichMessage_method_not_found",
+    );
+    expect(logs).toEqual([
+      "rich capability latched off key=sendRichMessage_method_not_found",
+    ]);
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendRichMessage",
+      "sendMessage",
+    ]);
+
+    const second = await sendTickerTelegramMessage("<b>fallback2</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      fetchFn,
+      richMessage: rich,
+      richHtml,
+      fallbackText: "<b>fallback2</b>",
+      log: (line) => logs.push(line),
+    });
+    expect(second).toEqual({ ok: true, messageId: 92 });
+    expect(calls.map((call) => call.url.split("/").pop())).toEqual([
+      "sendRichMessage",
+      "sendMessage",
+      "sendMessage",
+    ]);
+    expect(logs).toHaveLength(1);
+    const capability = new TickerRichCapability();
+    expect(capability.available).toBe(true);
+    expect(capability.latchOff("test_key", () => {})).toBe(true);
+    expect(capability.latchOff("test_key", () => {})).toBe(false);
+    expect(capability.latchKey).toBe("test_key");
+  });
+
+  test("content-invalid rich HTML stays in the rich path (no legacy sendMessage)", async () => {
+    const calls: string[] = [];
+    const result = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      richMessage: formatTickerRowRichMessage(row()),
+      richHtml: formatTickerRowRichHtml(row()),
+      fallbackText: "<b>fallback</b>",
+      fetchFn: (async (input: string | URL | Request) => {
+        calls.push(String(input).split("/").pop() ?? "");
+        return Response.json(
+          { ok: false, description: "Bad Request: can't parse rich message" },
+          { status: 400 },
+        );
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toEqual(["sendRichMessage", "sendRichMessage"]);
+    expect(result.ok).toBe(false);
+    expect(result.failureClass).toBe("content");
+  });
+
+  test("rich send does not fall back on a transport failure", async () => {
+    let calls = 0;
+    const result = await sendTickerTelegramMessage("<b>fallback</b>", {
+      botToken: "TESTTOKEN",
+      chatId: "123",
+      richMessage: formatTickerRowRichMessage(row()),
+      fallbackText: "<b>fallback</b>",
+      fetchFn: (async () => {
+        calls += 1;
+        throw new Error("offline");
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toBe(1);
+    expect(result.ok).toBe(false);
+    expect(result.failureClass).toBe("transport");
   });
 
   test("429 surfaces retry_after; missing credentials fail closed without a request", async () => {

@@ -23,36 +23,55 @@
  * The bot token and the F402 session are never printed; logs carry counts and codes only.
  */
 
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
   TELEGRAM_TICKER_BOT_TOKEN_ENV,
   TELEGRAM_TICKER_CHAT_ID_ENV,
   TELEGRAM_TICKER_DEFAULT_INTERVAL_MS,
+  TELEGRAM_TICKER_DEFAULT_REPEAT_INTERVAL_MS,
   TELEGRAM_TICKER_INTERVAL_MS_ENV,
   TELEGRAM_TICKER_MIN_INTERVAL_MS,
+  TELEGRAM_TICKER_MIN_REPEAT_INTERVAL_MS,
+  TELEGRAM_TICKER_NICKNAMES_ENV,
+  TELEGRAM_TICKER_REPEAT_INTERVAL_MS_ENV,
+  TELEGRAM_TICKER_REPEAT_LOGINS_ENV,
+  TELEGRAM_TICKER_RICH_MESSAGES_ENV,
   TELEGRAM_TICKER_WATCH_LOGINS_ENV,
   MatchupBoardIndex,
   RepeatedLogCoalescer,
+  RichFallbackLog,
   SessionBackoffProbe,
   WatchedTickerTracker,
   applyTickerConfirmIntents,
+  clearTickerMessageKeyboard,
+  formatDurationMs,
+  formatTickerRowHtml,
+  formatTickerRowRichHtml,
+  formatTickerRowRichMessage,
+  inferTickerLeagueSource,
   mergeConfirmIntents,
   applyTickerConfirmations,
   discoverTelegramChats,
-  formatTickerRowHtml,
   isValidTelegramChatId,
   parseConfirmIntents,
   parseConfirmedTickerCards,
   parseOpenTickerCards,
+  parseRepeatLogins,
+  parseRichMessagesEnabled,
+  parseTickerNicknames,
   parseWatchLogins,
   pollWatchedTickerOnce,
+  resolveTickerStatePath,
+  runTickerReminderBatch,
   sendTickerTelegramMessage,
   serializeConfirmIntents,
   serializeConfirmedTickerCards,
   serializeOpenTickerCards,
   tickerConfirmationKeyboard,
+  tickerRichCapability,
   type ConfirmIntent,
   type ConfirmedTickerCard,
   type OpenTickerCard,
@@ -82,6 +101,9 @@ const HELP = [
   `  (no --logins/--agent flags: watched logins and the agent come from the env only —
    $${TELEGRAM_TICKER_WATCH_LOGINS_ENV} and F402_AGENT_ID — because argv is visible in ps)`,
   `  --interval-ms <n>    poll every n ms, min ${TELEGRAM_TICKER_MIN_INTERVAL_MS} (default $${TELEGRAM_TICKER_INTERVAL_MS_ENV} or ${TELEGRAM_TICKER_DEFAULT_INTERVAL_MS})`,
+  `  unacknowledged repeats: $${TELEGRAM_TICKER_REPEAT_LOGINS_ENV} every $${TELEGRAM_TICKER_REPEAT_INTERVAL_MS_ENV} ms (default ${TELEGRAM_TICKER_DEFAULT_REPEAT_INTERVAL_MS}, min ${TELEGRAM_TICKER_MIN_REPEAT_INTERVAL_MS})`,
+  `  rich cards: $${TELEGRAM_TICKER_RICH_MESSAGES_ENV}=0 disables Bot API rich messages and forces HTML`,
+  `  footer nicknames: $${TELEGRAM_TICKER_NICKNAMES_ENV}="LOGIN=NICKNAME,..." (e.g. CCC88412=GREAT_DANES)`,
   "  --once               run one poll and exit",
   "  --dry-run            one poll; print the cards that would be sent, send nothing",
   "  --from-body <path>   replay a saved getBetTicker body instead of the live API (requires --dry-run; never sends)",
@@ -135,6 +157,7 @@ async function writeOpenTickerCards(
   path: string,
   cards: ReadonlyMap<string, OpenTickerCard>,
 ): Promise<void> {
+  mkdirSync(dirname(path), { recursive: true });
   await Bun.write(path, serializeOpenTickerCards(cards));
 }
 
@@ -394,6 +417,31 @@ async function main(): Promise<number> {
     return usage(error instanceof Error ? error.message : String(error));
   }
 
+  let repeatLogins: readonly string[];
+  try {
+    repeatLogins = parseRepeatLogins(
+      Bun.env[TELEGRAM_TICKER_REPEAT_LOGINS_ENV],
+    );
+  } catch (error) {
+    return usage(error instanceof Error ? error.message : String(error));
+  }
+  const watchedSet = new Set(watchLogins);
+  for (const login of repeatLogins) {
+    if (!watchedSet.has(login)) {
+      return usage(
+        `repeat login ${login} is not in ${TELEGRAM_TICKER_WATCH_LOGINS_ENV}`,
+      );
+    }
+  }
+  let tickerNicknames: ReturnType<typeof parseTickerNicknames>;
+  try {
+    tickerNicknames = parseTickerNicknames(
+      Bun.env[TELEGRAM_TICKER_NICKNAMES_ENV],
+    );
+  } catch (error) {
+    return usage(error instanceof Error ? error.message : String(error));
+  }
+
   const dryRun = values["dry-run"];
   const fromBody = values["from-body"];
   // A fixture replay must never reach Telegram: captured bodies carry real customer
@@ -427,6 +475,18 @@ async function main(): Promise<number> {
     return Math.max(TELEGRAM_TICKER_MIN_INTERVAL_MS, parsed);
   })();
 
+  const repeatIntervalMs = (() => {
+    const raw = Bun.env[TELEGRAM_TICKER_REPEAT_INTERVAL_MS_ENV];
+    if (raw === undefined || raw.trim() === "") {
+      return TELEGRAM_TICKER_DEFAULT_REPEAT_INTERVAL_MS;
+    }
+    const parsed = Number(raw);
+    if (!Number.isSafeInteger(parsed)) {
+      usage(`${TELEGRAM_TICKER_REPEAT_INTERVAL_MS_ENV} must be an integer`);
+    }
+    return Math.max(TELEGRAM_TICKER_MIN_REPEAT_INTERVAL_MS, parsed);
+  })();
+
   const agentId = (Bun.env.F402_AGENT_ID ?? "").trim();
   if (agentId === "" && fromBody === undefined) {
     usage("no agent: set F402_AGENT_ID");
@@ -457,54 +517,167 @@ async function main(): Promise<number> {
   const boardIndex = new MatchupBoardIndex();
   const intentFailures = new Map<string, number>();
 
-  const openCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
-    "f402-ticker-open-cards.json",
-  );
-  const confirmedCardsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
+  const openCardsPath = resolveTickerStatePath("f402-ticker-open-cards.json");
+  const confirmedCardsPath = resolveTickerStatePath(
     "f402-ticker-confirmed-cards.json",
   );
-  const confirmIntentsPath = join(
-    import.meta.dir,
-    "..",
-    "scratch",
+  const confirmIntentsPath = resolveTickerStatePath(
     "f402-ticker-confirm-intents.json",
   );
   const openCards = new Map<string, OpenTickerCard>();
   const confirmedCards = new Map<string, ConfirmedTickerCard>();
   if (!dryRun) {
+    const loadedAtMs = Date.now();
+    let initializedLegacyReminders = false;
     for (const [wagerNumber, card] of await readOpenTickerCards(
       openCardsPath,
     )) {
-      openCards.set(wagerNumber, card);
+      // Legacy cards predate repeat/response tracking: start their next
+      // repeat one interval from load instead of blasting every old card on
+      // restart, and approximate the original alert time from the recorded
+      // repeat count when only lastNotifiedAtMs exists.
+      const reminderCount = card.reminderCount ?? 0;
+      const firstNotifiedAtMs =
+        card.firstNotifiedAtMs ??
+        (card.lastNotifiedAtMs !== undefined
+          ? Math.max(
+              0,
+              card.lastNotifiedAtMs - reminderCount * repeatIntervalMs,
+            )
+          : loadedAtMs);
+      const lastNotifiedAtMs = card.lastNotifiedAtMs ?? loadedAtMs;
+      if (
+        card.firstNotifiedAtMs === undefined ||
+        card.lastNotifiedAtMs === undefined
+      ) {
+        openCards.set(wagerNumber, {
+          ...card,
+          firstNotifiedAtMs,
+          lastNotifiedAtMs,
+        });
+        initializedLegacyReminders = true;
+      } else {
+        openCards.set(wagerNumber, card);
+      }
     }
     for (const [wagerNumber, card] of await readConfirmedCards(
       confirmedCardsPath,
     )) {
       confirmedCards.set(wagerNumber, card);
     }
+    if (initializedLegacyReminders) {
+      try {
+        await writeOpenTickerCards(openCardsPath, openCards);
+      } catch {
+        // Best effort: the in-memory timestamps still govern this process.
+      }
+    }
   }
   let updateOffset: number | undefined;
+  const richMessagesEnabled = parseRichMessagesEnabled(
+    Bun.env[TELEGRAM_TICKER_RICH_MESSAGES_ENV],
+  );
+  const richFallbackLog = new RichFallbackLog();
+  const sendMetrics = {
+    rich_send_ok: 0,
+    rich_content_invalid_fallback: 0,
+    rate_limit_retry: 0,
+    transport_error: 0,
+    league_derived_by_sport_fallback: 0,
+  };
+  const telegramLog = (line: string): void => {
+    console.error(`[f402-ticker-telegram] ${line}`);
+  };
+  if (!richMessagesEnabled) {
+    tickerRichCapability.latchOff("disabled_by_flag", telegramLog);
+  }
+  const noteLeagueSource = (row: F402TickerRow): void => {
+    if (inferTickerLeagueSource(row).source === "sport") {
+      sendMetrics.league_derived_by_sport_fallback += 1;
+    }
+  };
+  const recordSendMetrics = (
+    result: TelegramSendResult,
+    richAttempted: boolean,
+  ): void => {
+    if (
+      result.ok &&
+      richAttempted &&
+      result.richFallback !== true &&
+      tickerRichCapability.available
+    ) {
+      sendMetrics.rich_send_ok += 1;
+    }
+    if (result.richFallback === true) {
+      sendMetrics.rich_content_invalid_fallback += 1;
+    }
+    if (!result.ok && result.failureClass === "rate_limited") {
+      sendMetrics.rate_limit_retry += 1;
+    }
+    if (!result.ok && result.failureClass === "transport") {
+      sendMetrics.transport_error += 1;
+    }
+  };
+  const noteRichFallback = (
+    dedupeKey: string,
+    result: TelegramSendResult,
+  ): void => {
+    if (result.richFallback !== true) return;
+    richFallbackLog.noteOnce(dedupeKey, (line) => {
+      console.error(
+        `[f402-ticker-telegram] ${line} metrics=${JSON.stringify(sendMetrics)}`,
+      );
+    });
+  };
 
   const send = async (row: F402TickerRow): Promise<TelegramSendResult> => {
-    const html = formatTickerRowHtml(row, undefined, boardIndex);
+    const html = formatTickerRowHtml(
+      row,
+      undefined,
+      boardIndex,
+      undefined,
+      undefined,
+      tickerNicknames,
+    );
     if (dryRun) {
       console.log(`--- would send (wager ${row.wagerNumber}) ---\n${html}`);
       return { ok: true };
     }
     const replyMarkup = tickerConfirmationKeyboard(row.wagerNumber);
+    noteLeagueSource(row);
+    const richOptions = {
+      boardIndex,
+      nicknames: tickerNicknames,
+    };
+    const richMessage = richMessagesEnabled
+      ? formatTickerRowRichMessage(row, richOptions)
+      : undefined;
+    const richHtml = richMessagesEnabled
+      ? formatTickerRowRichHtml(row, richOptions)
+      : undefined;
     const result = await sendTickerTelegramMessage(html, {
       botToken,
       chatId,
+      ...(richMessage === undefined
+        ? {}
+        : {
+            richMessage,
+            richHtml,
+            fallbackText: html,
+            log: telegramLog,
+          }),
       ...(replyMarkup === null ? {} : { replyMarkup }),
     });
+    recordSendMetrics(result, richMessage !== undefined);
+    noteRichFallback(`alert:${row.wagerNumber}:v1`, result);
     if (result.ok && result.messageId !== undefined && replyMarkup !== null) {
-      openCards.set(row.wagerNumber, { messageId: result.messageId, row });
+      const sentAtMs = Date.now();
+      openCards.set(row.wagerNumber, {
+        messageId: result.messageId,
+        row,
+        firstNotifiedAtMs: sentAtMs,
+        lastNotifiedAtMs: sentAtMs,
+      });
       try {
         await writeOpenTickerCards(openCardsPath, openCards);
       } catch {
@@ -522,7 +695,9 @@ async function main(): Promise<number> {
   if (sessionProbe !== null) {
     console.error(
       `[f402-ticker-telegram] session: ${describeF402Session(readF402Session())} ` +
-        `watching=${watchLogins.length} intervalMs=${intervalMs}`,
+        `watching=${watchLogins.length} intervalMs=${intervalMs} ` +
+        `repeat=${repeatLogins.length > 0 ? `${repeatLogins.join(",")}@${repeatIntervalMs}ms` : "off"} ` +
+        `rich=${richMessagesEnabled ? "on" : "off"}`,
     );
   } else {
     console.error(
@@ -631,17 +806,35 @@ async function main(): Promise<number> {
             chatId,
             cards: openCards,
             boardIndex,
+            nicknames: tickerNicknames,
+            log: telegramLog,
             ...(updateOffset === undefined ? {} : { offset: updateOffset }),
-            onConfirmed: async ({ wagerNumber, messageId, decision, row }) => {
+            onConfirmed: async ({
+              wagerNumber,
+              messageId,
+              decision,
+              row,
+              confirmedAtMs,
+              firstNotifiedAtMs,
+              respondedInMs,
+            }) => {
               confirmedCards.set(wagerNumber, {
                 messageId,
                 decision,
-                confirmedAt: new Date().toISOString(),
+                confirmedAt: new Date(confirmedAtMs).toISOString(),
                 source: "telegram",
                 row,
+                ...(firstNotifiedAtMs === undefined
+                  ? {}
+                  : { firstNotifiedAtMs }),
+                ...(respondedInMs === null ? {} : { respondedInMs }),
               });
+              const response =
+                respondedInMs === null
+                  ? ""
+                  : ` responded=${formatDurationMs(respondedInMs)}`;
               telegramConfirmations.push(
-                `[f402-ticker-telegram] confirmed=1 login=${row.login} wager=${wagerNumber} decision=${decision} source=telegram`,
+                `[f402-ticker-telegram] confirmed=1 login=${row.login} wager=${wagerNumber} decision=${decision} source=telegram${response}`,
               );
               await writeConfirmedCards(confirmedCardsPath, confirmedCards);
             },
@@ -687,6 +880,8 @@ async function main(): Promise<number> {
               intents,
               intentFailures,
               boardIndex,
+              nicknames: tickerNicknames,
+              log: telegramLog,
             });
             // Close the write-back race: a desk intent POSTed between the
             // read above and this write would otherwise be overwritten.
@@ -714,10 +909,14 @@ async function main(): Promise<number> {
               );
               for (const [wagerNumber, detail] of before) {
                 if (intents.has(wagerNumber)) continue;
-                if (confirmedCards.get(wagerNumber)?.source !== "desk")
-                  continue;
+                const confirmed = confirmedCards.get(wagerNumber);
+                if (confirmed?.source !== "desk") continue;
+                const response =
+                  confirmed.respondedInMs === undefined
+                    ? ""
+                    : ` responded=${formatDurationMs(confirmed.respondedInMs)}`;
                 console.error(
-                  `[f402-ticker-telegram] confirmed=1 login=${detail.login} wager=${wagerNumber} decision=${detail.decision} source=desk`,
+                  `[f402-ticker-telegram] confirmed=1 login=${detail.login} wager=${wagerNumber} decision=${detail.decision} source=desk${response}`,
                 );
               }
             }
@@ -727,6 +926,49 @@ async function main(): Promise<number> {
           for (const line of errorLog.record(key)) {
             console.error(`[f402-ticker-telegram] ${line}`);
           }
+        }
+        // Repeat unacknowledged cards from the configured logins every
+        // repeatIntervalMs until a Rebet/Pass tap or desk intent removes the
+        // card from openCards. Runs after confirmations so an ack on this same
+        // poll stops its reminder immediately.
+        if (repeatLogins.length > 0) {
+          const reminders = await runTickerReminderBatch({
+            cards: openCards,
+            repeatLogins,
+            intervalMs: repeatIntervalMs,
+            boardIndex,
+            nicknames: tickerNicknames,
+            now: () => Date.now(),
+            send: async (html, replyMarkup, richMessage, richHtml, context) => {
+              const cardRow = openCards.get(context.wagerNumber)?.row;
+              if (cardRow !== undefined) noteLeagueSource(cardRow);
+              const result = await sendTickerTelegramMessage(html, {
+                botToken,
+                chatId,
+                ...(richMessagesEnabled
+                  ? {
+                      richMessage,
+                      richHtml,
+                      fallbackText: html,
+                      log: telegramLog,
+                    }
+                  : {}),
+                ...(replyMarkup === null ? {} : { replyMarkup }),
+              });
+              recordSendMetrics(result, richMessagesEnabled);
+              noteRichFallback(context.dedupeKey, result);
+              return result;
+            },
+            clearKeyboard: (messageId) =>
+              clearTickerMessageKeyboard({ botToken, chatId, messageId }),
+            persist: () => writeOpenTickerCards(openCardsPath, openCards),
+            log: (line) => {
+              console.error(`[f402-ticker-telegram] ${line}`);
+            },
+            isStopping: () => stopping,
+            sleep: (ms) => Bun.sleep(ms),
+          });
+          if (reminders.sent > 0) flushErrorLog();
         }
       }
       if (values.once || dryRun || stopping) break;
