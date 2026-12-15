@@ -491,7 +491,124 @@ describe("f402 session doctor CLI", () => {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
   });
+
+  // Table-driven verdict matrix: each row isolates ONE failure mode so the
+  // exact issue set (not just "contains") is pinned per case.
+  test("verdict matrix: each broken setup yields exactly its issue code", () => {
+    const fixture = writeFixtureRepo();
+    try {
+      const home = join(fixture.dir, "home");
+      const baseArgs = [
+        "--json",
+        "--tree",
+        fixture.tree,
+        "--journal",
+        fixture.journal,
+        "--session",
+        fixture.session,
+      ];
+      const malformed = join(fixture.dir, "malformed.plist");
+      writeFileSync(malformed, "not a plist <<<\n");
+      const wrongLabel = join(fixture.dir, "wrong-label.plist");
+      writePlistVariant(
+        wrongLabel,
+        "com.example.not-the-refresher",
+        fixture.tree,
+      );
+      const staleState = join(fixture.dir, "stale-state.plist");
+      writePlistVariant(staleState, LABEL, join(fixture.dir, "gone-tree"));
+
+      const CASES = [
+        {
+          name: "healthy default",
+          args: ["--plist", fixture.plist, ...baseArgs],
+          verdict: "healthy",
+          codes: [] as string[],
+          exit: 0,
+        },
+        {
+          name: "plist missing",
+          args: ["--plist", join(fixture.dir, "nope.plist"), ...baseArgs],
+          verdict: "broken",
+          codes: ["agent-not-installed"],
+          exit: 2,
+        },
+        {
+          name: "plist malformed",
+          args: ["--plist", malformed, ...baseArgs],
+          verdict: "broken",
+          codes: ["agent-plist-unparseable"],
+          exit: 2,
+        },
+        {
+          name: "plist wrong label",
+          args: ["--plist", wrongLabel, ...baseArgs],
+          verdict: "broken",
+          codes: ["agent-plist-label-mismatch"],
+          exit: 2,
+        },
+        {
+          name: "plist stale state env",
+          args: ["--plist", staleState, ...baseArgs],
+          verdict: "broken",
+          codes: ["agent-state-path-stale"],
+          exit: 2,
+        },
+        {
+          name: "tree missing",
+          args: [
+            "--plist",
+            fixture.plist,
+            "--tree",
+            join(fixture.dir, "no-tree"),
+            "--journal",
+            fixture.journal,
+            "--session",
+            fixture.session,
+            "--json",
+          ],
+          verdict: "broken",
+          codes: ["tree-not-found"],
+          exit: 2,
+        },
+      ] as const;
+
+      for (const c of CASES) {
+        const report = parseReport(run(c.args, home), c.exit);
+        expect(report.verdict, c.name).toBe(c.verdict);
+        expect(
+          report.issues.map((i) => i.code),
+          c.name,
+        ).toEqual(c.codes);
+        for (const issue of report.issues) {
+          expect(issue.detail.length, c.name).toBeGreaterThan(0);
+        }
+      }
+    } finally {
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
 });
+
+/** Plist writer with caller-chosen Label/WorkingDirectory (matrix fixtures). */
+function writePlistVariant(
+  path: string,
+  label: string,
+  workingDirectory: string,
+): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>${label}</string>
+  <key>WorkingDirectory</key><string>${workingDirectory}</string>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+`,
+  );
+}
 
 interface DoctorReportJson {
   readonly verdict: string;

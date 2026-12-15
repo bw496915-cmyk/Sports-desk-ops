@@ -29,6 +29,12 @@ export interface DoctorAgentFacts {
   readonly workingDirectory: string | null;
   readonly startIntervalSeconds: number | null;
   readonly runAtLoad: boolean | null;
+  /** Plist file exists but could not be parsed as a property list. */
+  readonly unparseable?: boolean | undefined;
+  /** Label key from the plist; null when absent/unparseable. */
+  readonly label?: string | null | undefined;
+  /** Whether WorkingDirectory exists on disk; undefined when not gathered. */
+  readonly workingDirectoryExists?: boolean | undefined;
 }
 
 export interface DoctorTreeFacts {
@@ -37,6 +43,8 @@ export interface DoctorTreeFacts {
   readonly renewalPresent: boolean;
   readonly branch: string | null;
   readonly dirty: boolean;
+  /** Whether the tree directory exists; undefined when not gathered. */
+  readonly exists?: boolean | undefined;
 }
 
 export interface DoctorSessionFacts {
@@ -212,10 +220,14 @@ function nextActionFor(
     return "tail the ticker daemon log and fix session minting (bun run session:login), then re-run this doctor";
   }
   if (
+    has("agent-plist-unparseable") ||
+    has("agent-plist-label-mismatch") ||
+    has("agent-state-path-stale") ||
     has("tree-refresher-missing") ||
     has("tree-pre-renewal") ||
     has("tree-not-main") ||
-    has("tree-dirty")
+    has("tree-dirty") ||
+    has("tree-not-found")
   ) {
     return "scripts/install_session_refresh_agent.sh install --repo-path <clean checkout of main>";
   }
@@ -259,16 +271,49 @@ export function assessSessionDoctor(
       "agent-not-installed",
       `no LaunchAgent plist at ${facts.agent.plistPath}`,
     );
-  } else if (facts.agent.workingDirectory === null) {
+  } else if (facts.agent.unparseable === true) {
     add(
       "broken",
-      "agent-working-directory-missing",
-      `plist ${facts.agent.plistPath} has no WorkingDirectory`,
+      "agent-plist-unparseable",
+      `plist ${facts.agent.plistPath} is not a parseable property list; reinstall the agent`,
     );
+  } else {
+    if (
+      facts.agent.label !== undefined &&
+      facts.agent.label !== SESSION_REFRESH_LABEL
+    ) {
+      add(
+        "broken",
+        "agent-plist-label-mismatch",
+        `plist Label is ${JSON.stringify(facts.agent.label ?? null)}, expected ${SESSION_REFRESH_LABEL}; launchd will not load it as the refresher`,
+      );
+    } else if (facts.agent.workingDirectory === null) {
+      add(
+        "broken",
+        "agent-working-directory-missing",
+        `plist ${facts.agent.plistPath} has no WorkingDirectory`,
+      );
+    }
+    if (
+      facts.agent.workingDirectory !== null &&
+      facts.agent.workingDirectoryExists === false
+    ) {
+      add(
+        "broken",
+        "agent-state-path-stale",
+        `plist WorkingDirectory ${facts.agent.workingDirectory} does not exist (stale checkout path); reinstall the agent from a current tree`,
+      );
+    }
   }
 
   const treePath = facts.tree.path;
-  if (treePath !== null) {
+  if (treePath !== null && facts.tree.exists === false) {
+    add(
+      "broken",
+      "tree-not-found",
+      `agent tree ${treePath} does not exist (moved or deleted checkout); reinstall the agent from a current tree`,
+    );
+  } else if (treePath !== null) {
     if (!facts.tree.refresherPresent) {
       add(
         "broken",

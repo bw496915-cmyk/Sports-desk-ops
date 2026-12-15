@@ -232,6 +232,9 @@ function readPlistFacts(path: string): SessionDoctorFacts["agent"] {
       workingDirectory: null,
       startIntervalSeconds: null,
       runAtLoad: null,
+      unparseable: false,
+      label: null,
+      workingDirectoryExists: false,
     };
   }
   let xml = "";
@@ -248,6 +251,9 @@ function readPlistFacts(path: string): SessionDoctorFacts["agent"] {
       workingDirectory: null,
       startIntervalSeconds: null,
       runAtLoad: null,
+      unparseable: false,
+      label: null,
+      workingDirectoryExists: false,
     };
   }
   let dict: PlistDict;
@@ -264,6 +270,9 @@ function readPlistFacts(path: string): SessionDoctorFacts["agent"] {
       workingDirectory: null,
       startIntervalSeconds: null,
       runAtLoad: null,
+      unparseable: true,
+      label: null,
+      workingDirectoryExists: false,
     };
   }
   const workingDirectory =
@@ -282,6 +291,10 @@ function readPlistFacts(path: string): SessionDoctorFacts["agent"] {
         ? interval
         : null,
     runAtLoad: dict["RunAtLoad"] === true,
+    unparseable: false,
+    label: typeof dict["Label"] === "string" ? dict["Label"] : null,
+    workingDirectoryExists:
+      workingDirectory !== null && existsSync(workingDirectory),
   };
 }
 
@@ -307,6 +320,17 @@ function readTreeFacts(
       renewalPresent: false,
       branch: null,
       dirty: false,
+      exists: false,
+    };
+  }
+  if (!existsSync(path)) {
+    return {
+      path,
+      refresherPresent: false,
+      renewalPresent: false,
+      branch: null,
+      dirty: false,
+      exists: false,
     };
   }
   const refreshScript = join(path, "scripts", "f402_session_refresh.ts");
@@ -329,6 +353,7 @@ function readTreeFacts(
     renewalPresent,
     branch: branch === "" ? null : branch,
     dirty: status !== null && status !== "",
+    exists: true,
   };
 }
 
