@@ -15,7 +15,7 @@
  * (telegram:ticker:ctl) can both call ensure; BEGIN IMMEDIATE + the
  * UNIQUE(chat_id, slug) constraint serialize claims.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { Database } from "bun:sqlite";
@@ -311,6 +311,12 @@ export class TickerLedger {
 
   close(): void {
     this.#db.close();
+  }
+
+  /** Consistent single-file snapshot (sqlite serialize, WAL-safe) for backup. */
+  snapshotTo(path: string): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, this.#db.serialize());
   }
 
   // ---- topics ------------------------------------------------------------

@@ -163,6 +163,19 @@ describe("ticker ledger ensure protocol", () => {
     ledger.close();
   });
 
+  test("snapshotTo writes a reopenable copy with the same data", async () => {
+    const { ledger, dir } = await tempLedger();
+    ledger.markSeen(["snap-key"], 42);
+    ledger.setMeta("k", "v");
+    const snap = join(dir, "snap.sqlite");
+    ledger.snapshotTo(snap);
+    ledger.close();
+    const copy = new TickerLedger(snap);
+    expect(copy.hasSeen("snap-key")).toBe(true);
+    expect(copy.getMeta("k")).toBe("v");
+    copy.close();
+  });
+
   test("dedupe + meta persist across reopen; prune honours horizon", async () => {
     const { ledger, dir } = await tempLedger();
     ledger.markSeen(["a", "b"], 1000);

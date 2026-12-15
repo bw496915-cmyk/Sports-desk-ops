@@ -4536,7 +4536,7 @@ function confirmedReminderDisplay(
   };
 }
 
-async function editTickerCardMessage(options: {
+export async function editTickerCardMessage(options: {
   readonly fetcher: typeof fetch;
   readonly base: string;
   readonly botToken: string;
