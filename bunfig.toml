@@ -1,3 +1,10 @@
+# Disable implicit .env auto-loading (token-bleed defense); scripts that
+# need file-based env pass explicit --env-file layers. System/shell env
+# still reaches process.env. Mirrors the Bun-terminal-profiles policy.
+# NOTE: top-level placement is load-bearing — `[test] env = false` does
+# NOT stop .env.test loading on Bun 1.4.5 (verified empirically).
+env = false
+
 # Preserve the repository's existing Prettier-compatible formatting. Where Prettier would
 # change meaning (CSS escapes/selectors, Handlebars doctype/script comments), bun fmt keeps
 # the source; tests/bun_fmt_semantics.test.ts pins those cases, and CI runs

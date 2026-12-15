@@ -286,12 +286,16 @@ describe("root bunfig.toml contract", () => {
   test("top-level section allowlist and property-matcher schema", () => {
     expect(Object.keys(bunfig).sort()).toEqual([
       "console",
+      "env",
       "fmt",
       "install",
       "lint",
       "run",
       "test",
     ]);
+    // env=false: no implicit .env auto-loading (token-bleed defense);
+    // entrypoints pass explicit --env-file layers.
+    expect(bunfig.env).toBe(false);
 
     // Clone before toMatchObject: bun:test replaces matched properties on the received
     // object in place with asymmetric matchers (e.g. `expect.any(...)`).

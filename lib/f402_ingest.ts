@@ -171,6 +171,8 @@ export async function probeF402BetTicker(
   options: F402ProbeOptions,
 ): Promise<F402Probe> {
   const startedAt = Date.now();
+  // Monotonic clock for durations (wall-clock Date.now() can jump).
+  const startedNs = Bun.nanoseconds();
   const fetchedAtIso = new Date(startedAt).toISOString();
   const baseUrl = (options.baseUrl ?? "https://fantasy402.com").replace(
     /\/$/,
@@ -211,7 +213,7 @@ export async function probeF402BetTicker(
       redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
     } as RequestInit);
-    const durationMs = Date.now() - startedAt;
+    const durationMs = (Bun.nanoseconds() - startedNs) / 1e6;
     if (
       response.status === 301 ||
       response.status === 302 ||
@@ -296,7 +298,7 @@ export async function probeF402BetTicker(
       rows: 0,
       fields: [],
       ticks: [],
-      durationMs: Date.now() - startedAt,
+      durationMs: (Bun.nanoseconds() - startedNs) / 1e6,
       fetchedAtIso,
       error: message,
     };
