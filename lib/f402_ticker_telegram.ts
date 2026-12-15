@@ -330,6 +330,10 @@ export function watchedRowKey(row: F402TickerRow): string {
 export interface WatchedTickerTrackerOptions {
   /** Emit the first drain's watched rows as alerts instead of a silent baseline. */
   readonly publishBaseline?: boolean;
+  /** Persisted seen-set from a previous process. When non-empty the tracker
+   * resumes alerting immediately (no silent baseline) — rows placed during
+   * downtime that are not in this set will alert on the first drain. */
+  readonly seededSeen?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -349,6 +353,15 @@ export class WatchedTickerTracker {
   ) {
     this.#watch = new Set(watchLogins.map((login) => login.toUpperCase()));
     this.#publishBaseline = options.publishBaseline ?? false;
+    if (options.seededSeen !== undefined && options.seededSeen.size > 0) {
+      for (const key of options.seededSeen) this.#seen.add(key);
+      this.#baselineEstablished = true;
+    }
+  }
+
+  /** Snapshot of committed row keys, for persistence across restarts. */
+  seenKeys(): readonly string[] {
+    return [...this.#seen];
   }
 
   get baselineEstablished(): boolean {
@@ -402,8 +415,10 @@ export class WatchedTickerTracker {
 
 function usd(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
-  const fractionDigits = Number.isInteger(value) ? 0 : 2;
-  return `$${value.toLocaleString("en-US", {
+  // Wire money is cents (lib/wire_money.ts, measured): display converts once here.
+  const dollars = value / 100;
+  const fractionDigits = Number.isInteger(dollars) ? 0 : 2;
+  return `$${dollars.toLocaleString("en-US", {
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
   })}`;
@@ -1315,7 +1330,8 @@ function atPriceAmount(
       priceType: F402_ODDS.AMERICAN,
       americanPrice: first,
     });
-    return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;
+    // Wire money is integer cents: round to the cent, not to 2 decimals.
+    return Number.isFinite(amount) ? Math.round(amount) : null;
   }
   const product = decimalProduct(prices);
   if (product === null) return null;
@@ -1324,7 +1340,7 @@ function atPriceAmount(
     priceType: F402_ODDS.DECIMAL,
     decimalPrice: product,
   });
-  return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;
+  return Number.isFinite(amount) ? Math.round(amount) : null;
 }
 
 function fieldLine(label: TickerFieldLabel, value: string): string {
@@ -2202,7 +2218,7 @@ function ticketCardLines(
   if (
     priced !== null &&
     row.toWinAmount !== null &&
-    Math.round(row.toWinAmount * 100) / 100 !== priced
+    Math.round(row.toWinAmount) !== priced
   ) {
     lines.push(fieldLine("At price", usd(priced)));
   }
@@ -3516,6 +3532,7 @@ export type TelegramFailureClass =
   | "not_configured"
   | "invalid_chat_id"
   | "transport"
+  | "thread_not_found"
   | "content";
 
 export interface TelegramSendResult {
@@ -3545,6 +3562,12 @@ export interface TelegramSendOptions {
   readonly fallbackText?: string | undefined;
   /** Optional daemon logger for the one-time capability latch line. */
   readonly log?: ((line: string) => void) | undefined;
+  /** Forum topic to post into. Omit/null for General topic or non-forum chats
+   * (explicit thread 1 for General is rejected by Telegram — omit instead). */
+  readonly messageThreadId?: number | null | undefined;
+  /** Reply threading (reminders reply to the original card message). */
+  readonly replyParameters?:
+    { readonly messageId: number; readonly chatId?: string } | undefined;
 }
 
 /**
@@ -3640,6 +3663,21 @@ export async function sendTickerTelegramMessage(
     };
   }
   const fetcher = options.fetchFn ?? fetch;
+  const threadParams =
+    options.messageThreadId !== null && options.messageThreadId !== undefined
+      ? { message_thread_id: options.messageThreadId }
+      : {};
+  const replyParams =
+    options.replyParameters !== undefined
+      ? {
+          reply_parameters: {
+            message_id: options.replyParameters.messageId,
+            ...(options.replyParameters.chatId !== undefined
+              ? { chat_id: options.replyParameters.chatId }
+              : {}),
+          },
+        }
+      : {};
   const post = async (
     method: string,
     payload: Record<string, unknown>,
@@ -3686,7 +3724,11 @@ export async function sendTickerTelegramMessage(
         return {
           ok: false,
           error: scrubSenderError(description),
-          failureClass: "content",
+          failureClass: description
+            .toLowerCase()
+            .includes("message thread not found")
+            ? "thread_not_found"
+            : "content",
           httpStatus: res.status,
         };
       }
@@ -3741,6 +3783,8 @@ export async function sendTickerTelegramMessage(
       text: fallback,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      ...threadParams,
+      ...replyParams,
       ...markup,
     });
     return markRichFallback && result.ok
@@ -3754,6 +3798,8 @@ export async function sendTickerTelegramMessage(
       const rich = await post("sendRichMessage", {
         chat_id: chatId,
         rich_message: options.richMessage,
+        ...threadParams,
+        ...replyParams,
         ...markup,
       });
       if (rich.ok) return stripTelegramHttpStatus(rich);
@@ -3784,6 +3830,8 @@ export async function sendTickerTelegramMessage(
       const rich = await post("sendRichMessage", {
         chat_id: chatId,
         rich_message: { html: options.richHtml },
+        ...threadParams,
+        ...replyParams,
         ...markup,
       });
       if (rich.ok) {
@@ -3812,6 +3860,8 @@ export async function sendTickerTelegramMessage(
       text,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      ...threadParams,
+      ...replyParams,
       ...markup,
     }),
   );
@@ -3854,9 +3904,97 @@ export async function clearTickerMessageKeyboard(options: {
   return result.ok;
 }
 
+/**
+ * Create a forum topic. Returns the thread id from the ForumTopic result —
+ * the only record of a bot-created topic (no list method, no self-echo).
+ * Network/timeout failures return ok:false with no httpStatus so callers
+ * can classify the outcome as uncertain (never blindly retry a create).
+ */
+export async function createTickerForumTopic(options: {
+  readonly botToken: string;
+  readonly chatId: string;
+  readonly name: string;
+  readonly iconColor?: number | null | undefined;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly apiBaseUrl?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<
+  | { readonly ok: true; readonly threadId: number }
+  | {
+      readonly ok: false;
+      readonly httpStatus?: number;
+      readonly description?: string;
+    }
+> {
+  const botToken = options.botToken.trim();
+  const chatId = options.chatId.trim();
+  if (botToken === "" || !isValidTelegramChatId(chatId)) {
+    return { ok: false, description: "telegram_not_configured" };
+  }
+  const base = resolveTelegramApiBase(options.apiBaseUrl);
+  if (base === null) return { ok: false, description: "invalid_api_base_url" };
+  const fetcher = options.fetchFn ?? fetch;
+  try {
+    const res = await fetcher(`${base}/bot${botToken}/createForumTopic`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        name: options.name,
+        ...(options.iconColor !== null && options.iconColor !== undefined
+          ? { icon_color: options.iconColor }
+          : {}),
+      }),
+      signal: options.signal ?? AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const payload: unknown = await res.json().catch(() => null);
+    if (
+      isRecord(payload) &&
+      payload.ok === true &&
+      res.ok &&
+      isRecord(payload.result)
+    ) {
+      const threadId = payload.result.message_thread_id;
+      if (typeof threadId === "number" && Number.isSafeInteger(threadId)) {
+        return { ok: true, threadId };
+      }
+      return {
+        ok: false,
+        httpStatus: res.status,
+        description: "missing message_thread_id in result",
+      };
+    }
+    const description =
+      isRecord(payload) && typeof payload.description === "string"
+        ? payload.description
+        : `HTTP ${res.status}`;
+    return {
+      ok: false,
+      httpStatus: res.status,
+      description: scrubSenderError(description),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      description: scrubSenderError(
+        error instanceof Error ? error.message : String(error),
+      ),
+    };
+  }
+}
+
+/** Frozen delivery destination of a card. threadId null = DM or General (omit). */
+export interface TickerCardDest {
+  readonly chatId: string;
+  readonly threadId: number | null;
+  readonly routeKey: string;
+}
+
 export interface OpenTickerCard {
   readonly messageId: number;
   readonly row: F402TickerRow;
+  /** Frozen destination at send time; absent on legacy DM-only cards. */
+  readonly dest?: TickerCardDest | undefined;
   /** Time the original alert for this bet was sent; starts response-time tracking. */
   readonly firstNotifiedAtMs?: number;
   /** Last time the original alert or a repeat for this card was sent. */
@@ -3934,7 +4072,10 @@ export interface TickerReminderBatchOptions {
     richHtml: string,
     context: TickerReminderContext,
   ) => Promise<TelegramSendResult>;
-  readonly clearKeyboard?: (messageId: number) => Promise<boolean>;
+  readonly clearKeyboard?: (
+    messageId: number,
+    wagerNumber: string,
+  ) => Promise<boolean>;
   readonly persist?: () => Promise<void>;
   readonly log?: (line: string) => void;
   readonly maxPerRun?: number;
@@ -4056,7 +4197,7 @@ export async function runTickerReminderBatch(
       }
       if (options.clearKeyboard !== undefined) {
         try {
-          await options.clearKeyboard(card.messageId);
+          await options.clearKeyboard(card.messageId, wagerNumber);
         } catch {
           // Best effort: the state already points at the newest copy, so a
           // stale button on the old message answers "no longer open".
@@ -4121,6 +4262,31 @@ export interface ConfirmedTickerCard {
   readonly firstNotifiedAtMs?: number;
   /** Time from the original alert to this Rebet/Pass decision. */
   readonly respondedInMs?: number;
+  /** Frozen destination the card lived in; absent on legacy DM-only cards. */
+  readonly dest?: TickerCardDest | undefined;
+  /** Telegram user id that pressed the deciding tap, when source is telegram. */
+  readonly decidedByUserId?: number | undefined;
+}
+
+function parseCardDest(value: unknown): TickerCardDest | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.chatId !== "string" || !isValidTelegramChatId(value.chatId))
+    return undefined;
+  if (typeof value.routeKey !== "string" || value.routeKey === "")
+    return undefined;
+  const threadId = value.threadId;
+  if (
+    threadId !== null &&
+    !(
+      typeof threadId === "number" &&
+      Number.isSafeInteger(threadId) &&
+      threadId > 0
+    )
+  ) {
+    return undefined;
+  }
+  const thread = threadId === 1 ? null : threadId;
+  return { chatId: value.chatId, threadId: thread, routeKey: value.routeKey };
 }
 
 export interface ConfirmIntent {
@@ -4202,9 +4368,11 @@ export function parseOpenTickerCards(
     const lastNotifiedAtMs = value.lastNotifiedAtMs;
     const reminderCount = value.reminderCount;
     const reminderIntervalMs = value.reminderIntervalMs;
+    const dest = parseCardDest(value.dest);
     cards.set(wagerNumber, {
       messageId,
       row,
+      ...(dest !== undefined ? { dest } : {}),
       ...(typeof firstNotifiedAtMs === "number" &&
       Number.isSafeInteger(firstNotifiedAtMs) &&
       firstNotifiedAtMs >= 0
@@ -4305,6 +4473,14 @@ export function parseConfirmedTickerCards(
       Number.isFinite(respondedInMs) &&
       respondedInMs >= 0
         ? { respondedInMs }
+        : {}),
+      ...(parseCardDest(value.dest) !== undefined
+        ? { dest: parseCardDest(value.dest) }
+        : {}),
+      ...(typeof value.decidedByUserId === "number" &&
+      Number.isSafeInteger(value.decidedByUserId) &&
+      value.decidedByUserId > 0
+        ? { decidedByUserId: value.decidedByUserId }
         : {}),
     });
   }
@@ -4477,11 +4653,48 @@ export interface ApplyTickerConfirmationsResult {
 }
 
 /**
- * Reads callback taps, and for a tap in the configured chat rewrites that card
- * to `Confirmed REBET` or `Confirmed PASSED` and removes the buttons. Other
- * chats are answered and ignored. The open-card map loses a wager only after
- * the edit succeeds.
+ * Reads callback taps, and for a tap in the card's recorded destination
+ * rewrites that card to `Confirmed REBET` or `Confirmed PASSED` and removes
+ * the buttons. Other chats/threads/users are answered and ignored. The
+ * open-card map loses a wager only after the edit succeeds. Message and
+ * my_chat_member updates are routed to `onUpdate` (topic lifecycle,
+ * membership) — the caller must persist the returned offset, because the
+ * next poll's offset confirms everything below it, seen or not.
  */
+export type TickerIngestedUpdate =
+  | {
+      readonly kind: "service_message";
+      readonly updateId: number;
+      readonly chatId: string;
+      readonly threadId: number | null;
+      readonly isTopicMessage: boolean;
+      readonly messageId: number;
+      readonly fromId: number | null;
+      readonly forumTopicCreated?: {
+        readonly name: string;
+        readonly iconColor: number | null;
+        readonly iconCustomEmojiId: string | null;
+      };
+      readonly forumTopicEdited?: {
+        readonly name: string | null;
+        readonly iconCustomEmojiId: string | null | undefined;
+      };
+      readonly forumTopicClosed?: boolean;
+      readonly forumTopicReopened?: boolean;
+      readonly replyToMessageId: number | null;
+    }
+  | {
+      readonly kind: "chat_member";
+      readonly updateId: number;
+      readonly chatId: string;
+      readonly fromId: number | null;
+      readonly newStatus: string | null;
+      readonly oldStatus: string | null;
+    };
+
+function normalizeTapThread(v: unknown): number | null {
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 1 ? v : null;
+}
 export async function applyTickerConfirmations(options: {
   readonly botToken: string;
   readonly chatId: string;
@@ -4493,6 +4706,11 @@ export async function applyTickerConfirmations(options: {
   readonly apiBaseUrl?: string | undefined;
   readonly now?: (() => number) | undefined;
   readonly log?: ((line: string) => void) | undefined;
+  /** When non-empty, only these Telegram user ids may confirm a tap. */
+  readonly operatorUserIds?: ReadonlySet<number> | undefined;
+  /** Receives non-callback updates (service messages, membership changes). Isolated: handler errors never break tap flow. */
+  readonly onUpdate?:
+    ((event: TickerIngestedUpdate) => void | Promise<void>) | undefined;
   readonly onConfirmed?: (entry: {
     readonly wagerNumber: string;
     readonly messageId: number;
@@ -4501,6 +4719,8 @@ export async function applyTickerConfirmations(options: {
     readonly confirmedAtMs: number;
     readonly firstNotifiedAtMs?: number;
     readonly respondedInMs: number | null;
+    readonly decidedByUserId: number | null;
+    readonly dest: TickerCardDest | null;
   }) => void | Promise<void>;
 }): Promise<ApplyTickerConfirmationsResult> {
   const botToken = options.botToken.trim();
@@ -4514,7 +4734,7 @@ export async function applyTickerConfirmations(options: {
   const nowMs = options.now ?? Date.now;
   const updates = await postTelegram(fetcher, base, botToken, "getUpdates", {
     timeout: 0,
-    allowed_updates: ["callback_query"],
+    allowed_updates: ["callback_query", "message", "my_chat_member"],
     ...(options.offset === undefined ? {} : { offset: options.offset }),
   });
   if (!updates.ok || !Array.isArray(updates.result)) {
@@ -4528,6 +4748,89 @@ export async function applyTickerConfirmations(options: {
     if (typeof updateId === "number" && Number.isSafeInteger(updateId)) {
       offset = updateId + 1;
     }
+    // Non-callback updates: route to the ingestor hook, never to tap logic.
+    if (isRecord(update.message) && options.onUpdate !== undefined) {
+      const m = update.message;
+      const mChat = isRecord(m.chat) ? m.chat : null;
+      const mFrom = isRecord(m.from) ? m.from : null;
+      const created = isRecord(m.forum_topic_created)
+        ? m.forum_topic_created
+        : null;
+      const edited = isRecord(m.forum_topic_edited)
+        ? m.forum_topic_edited
+        : null;
+      const replyTo = isRecord(m.reply_to_message) ? m.reply_to_message : null;
+      const event: TickerIngestedUpdate = {
+        kind: "service_message",
+        updateId: typeof updateId === "number" ? updateId : 0,
+        chatId: typeof mChat?.id === "number" ? String(mChat.id) : "",
+        threadId: normalizeTapThread(m.message_thread_id),
+        isTopicMessage: m.is_topic_message === true,
+        messageId: typeof m.message_id === "number" ? m.message_id : 0,
+        fromId: typeof mFrom?.id === "number" ? mFrom.id : null,
+        ...(created !== null
+          ? {
+              forumTopicCreated: {
+                name: typeof created.name === "string" ? created.name : "",
+                iconColor:
+                  typeof created.icon_color === "number"
+                    ? created.icon_color
+                    : null,
+                iconCustomEmojiId:
+                  typeof created.icon_custom_emoji_id === "string"
+                    ? created.icon_custom_emoji_id
+                    : null,
+              },
+            }
+          : {}),
+        ...(edited !== null
+          ? {
+              forumTopicEdited: {
+                name:
+                  typeof edited.name === "string" && edited.name !== ""
+                    ? edited.name
+                    : null,
+                iconCustomEmojiId:
+                  typeof edited.icon_custom_emoji_id === "string"
+                    ? edited.icon_custom_emoji_id
+                    : undefined,
+              },
+            }
+          : {}),
+        ...(isRecord(m.forum_topic_closed) ? { forumTopicClosed: true } : {}),
+        ...(isRecord(m.forum_topic_reopened)
+          ? { forumTopicReopened: true }
+          : {}),
+        replyToMessageId:
+          typeof replyTo?.message_id === "number" ? replyTo.message_id : null,
+      };
+      try {
+        await options.onUpdate(event);
+      } catch {
+        // Ingestion errors must never break the tap flow.
+      }
+      continue;
+    }
+    if (isRecord(update.my_chat_member) && options.onUpdate !== undefined) {
+      const mc = update.my_chat_member;
+      const mcChat = isRecord(mc.chat) ? mc.chat : null;
+      const mcFrom = isRecord(mc.from) ? mc.from : null;
+      const newM = isRecord(mc.new_chat_member) ? mc.new_chat_member : null;
+      const oldM = isRecord(mc.old_chat_member) ? mc.old_chat_member : null;
+      try {
+        await options.onUpdate({
+          kind: "chat_member",
+          updateId: typeof updateId === "number" ? updateId : 0,
+          chatId: typeof mcChat?.id === "number" ? String(mcChat.id) : "",
+          fromId: typeof mcFrom?.id === "number" ? mcFrom.id : null,
+          newStatus: typeof newM?.status === "string" ? newM.status : null,
+          oldStatus: typeof oldM?.status === "string" ? oldM.status : null,
+        });
+      } catch {
+        // Ingestion errors must never break the tap flow.
+      }
+      continue;
+    }
     const query = update.callback_query;
     if (!isRecord(query)) continue;
     const queryId = typeof query.id === "string" ? query.id : "";
@@ -4538,10 +4841,13 @@ export async function applyTickerConfirmations(options: {
       message !== null && isRecord(message.chat) ? message.chat : null;
     const tapChat =
       typeof messageChat?.id === "number" ? String(messageChat.id) : "";
+    const tapThread = normalizeTapThread(message?.message_thread_id);
     const messageId =
       typeof message?.message_id === "number" ? message.message_id : null;
+    const tapFrom = isRecord(query.from) ? query.from : null;
+    const fromId = typeof tapFrom?.id === "number" ? tapFrom.id : null;
     if (queryId === "") continue;
-    if (parsed === null || tapChat !== chatId.trim() || messageId === null) {
+    if (parsed === null || messageId === null) {
       await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
         callback_query_id: queryId,
       });
@@ -4555,6 +4861,21 @@ export async function applyTickerConfirmations(options: {
       });
       continue;
     }
+    const dest: TickerCardDest = card.dest ?? {
+      chatId: chatId.trim(),
+      threadId: null,
+      routeKey: "dm",
+    };
+    const operatorOk =
+      options.operatorUserIds === undefined ||
+      options.operatorUserIds.size === 0 ||
+      (fromId !== null && options.operatorUserIds.has(fromId));
+    if (tapChat !== dest.chatId || tapThread !== dest.threadId || !operatorOk) {
+      await postTelegram(fetcher, base, botToken, "answerCallbackQuery", {
+        callback_query_id: queryId,
+      });
+      continue;
+    }
     const confirmedAtMs = nowMs();
     const respondedInMs =
       card.firstNotifiedAtMs === undefined
@@ -4565,7 +4886,7 @@ export async function applyTickerConfirmations(options: {
       fetcher,
       base,
       botToken,
-      chatId,
+      chatId: dest.chatId,
       messageId,
       row: card.row,
       confirmation: parsed.confirmation,
@@ -4599,6 +4920,8 @@ export async function applyTickerConfirmations(options: {
             ? {}
             : { firstNotifiedAtMs: card.firstNotifiedAtMs }),
           respondedInMs,
+          decidedByUserId: fromId,
+          dest: card.dest ?? null,
         });
       } catch {
         // ignore: a throwing hook must never break the tap flow
@@ -4715,7 +5038,7 @@ export async function applyTickerConfirmIntents(options: {
       fetcher,
       base,
       botToken,
-      chatId,
+      chatId: card.dest?.chatId ?? chatId,
       messageId: card.messageId,
       row: card.row,
       confirmation: intent.decision,
@@ -4762,6 +5085,7 @@ export async function applyTickerConfirmIntents(options: {
         ? {}
         : { firstNotifiedAtMs: card.firstNotifiedAtMs }),
       ...(respondedInMs === null ? {} : { respondedInMs }),
+      ...(card.dest !== undefined ? { dest: card.dest } : {}),
     });
     options.intents.delete(wagerNumber);
     applied += 1;

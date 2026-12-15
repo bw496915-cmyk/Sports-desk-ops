@@ -109,9 +109,10 @@ function row(overrides: Partial<F402TickerRow> = {}): F402TickerRow {
       "S:Basketball #540 Lakers -5.5 / Game / Spread / Lakers -5.5\r\nS:Hockey #12 Bruins ML / Game / Moneyline / Bruins",
     insertedAt: "2026-12-09 14:32:11",
     vip: "",
-    amountWagered: 3500,
-    toWinAmount: 2188,
-    volumeAmount: 3500,
+    // Wire amounts are cents (lib/wire_money.ts): $3,500.00 stake.
+    amountWagered: 350000,
+    toWinAmount: 218800,
+    volumeAmount: 350000,
     ...overrides,
   };
 }
@@ -1035,8 +1036,8 @@ describe("formatTickerRowHtml", () => {
         agentLogin: "WATCH01",
         customerId: "CUST9",
         ticketWriter: "not-a-channel",
-        volumeAmount: 9000,
-        toWinAmount: 7350,
+        volumeAmount: 900000,
+        toWinAmount: 735000,
       }),
     );
     const expected = [
@@ -1362,9 +1363,9 @@ describe("formatTickerRowHtml", () => {
       wagerType: "S",
       shortDesc: "S.Football #1101 Chiefs -2.25 -110 - buying .5 For 1st Half",
       insertedAt: "format check",
-      amountWagered: 23300,
-      toWinAmount: 21181.82,
-      volumeAmount: 23300,
+      amountWagered: 2330000,
+      toWinAmount: 2118182,
+      volumeAmount: 2330000,
     });
     const loom = await Bun.file(
       new URL("./f402_live_bet_card.loom", import.meta.url),
@@ -1592,7 +1593,7 @@ describe("formatTickerRowRichMessage", () => {
 
   test("large Risk/To win values stay in the aligned 2x2 table", () => {
     const message = formatTickerRowRichMessage(
-      row({ amountWagered: 1_100_000, toWinAmount: 1_000_000 }),
+      row({ amountWagered: 110_000_000, toWinAmount: 100_000_000 }),
     );
     const table = message.blocks.find((block) => block.type === "table");
     if (table?.type !== "table") throw new Error("expected table block");

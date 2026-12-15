@@ -68,7 +68,14 @@ import {
   parseConfirmedTickerCards,
   parseOpenTickerCards,
   resolveTickerStatePath,
+  createTickerForumTopic,
+  TELEGRAM_TICKER_BOT_TOKEN_ENV,
 } from "../lib/f402_ticker_telegram.ts";
+import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
+import {
+  parseSupergroupChatId,
+  topicIconColorFor,
+} from "../lib/ticker_rules.ts";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -91,6 +98,9 @@ Usage:
   bun run telegram:ticker:ctl logs [--follow] [--lines <n>] [--stdout] [--log-dir <path>]
   bun run telegram:ticker:ctl test-send|discover-chat
   bun run telegram:ticker:ctl dry-run [--from-body <path>]
+  bun run telegram:ticker:ctl topic list|health [--json]
+  bun run telegram:ticker:ctl topic ensure <slug>
+  bun run telegram:ticker:ctl topic reconcile <opId> <threadId>
   bun run telegram:ticker:ctl install [--create-env] [--no-load] [--dry-run] [--print]
   bun run telegram:ticker:ctl uninstall
 
@@ -786,6 +796,163 @@ function normalizeCliArgv(argv: readonly string[]): string[] {
   return out;
 }
 
+async function commandTopic(
+  action: string,
+  actionArgs: readonly string[],
+  envFile: string,
+  json: boolean,
+): Promise<number> {
+  const envText = readEnvFileText(envFile);
+  const envMap = parseTickerEnvText(envText);
+  const envObject = Object.fromEntries(envMap);
+  const supergroupChatId = parseSupergroupChatId(envObject);
+  const token = (envMap.get(TELEGRAM_TICKER_BOT_TOKEN_ENV) ?? "").trim();
+  const ledger = new TickerLedger(
+    resolveTickerStatePath("ticker-ledger.sqlite", envObject),
+  );
+  try {
+    if (action === "list") {
+      if (actionArgs.length > 0)
+        throw new CliUsageError("topic list takes no arguments");
+      if (supergroupChatId === null) {
+        console.error(
+          "topic list: TELEGRAM_TICKER_SUPERGROUP_CHAT_ID is not set in the env file",
+        );
+        return 1;
+      }
+      const topics = ledger.listTopics(supergroupChatId);
+      if (json)
+        console.log(
+          JSON.stringify({ chatId: supergroupChatId, topics }, null, 2),
+        );
+      else {
+        for (const t of topics) {
+          console.log(
+            `${t.slug} thread=${t.threadId}${t.isClosed ? " closed" : ""} name=${t.name ?? "-"} source=${t.source}`,
+          );
+        }
+        if (topics.length === 0) console.log("(no topics in ledger)");
+      }
+      return 0;
+    }
+    if (action === "health") {
+      if (actionArgs.length > 0)
+        throw new CliUsageError("topic health takes no arguments");
+      const counts = ledger.pendingCounts();
+      let probe: Record<string, unknown> = {
+        configured: supergroupChatId !== null,
+      };
+      if (supergroupChatId !== null && token !== "") {
+        const call = async (method: string, body: Record<string, unknown>) => {
+          const r = await fetch(
+            `https://api.telegram.org/bot${token}/${method}`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(6000),
+            },
+          );
+          return (await r.json().catch(() => ({}))) as Record<string, any>;
+        };
+        const me = await call("getMe", {});
+        const botId = me.result?.id as number | undefined;
+        const chat = await call("getChat", { chat_id: supergroupChatId });
+        const member =
+          botId !== undefined
+            ? await call("getChatMember", {
+                chat_id: supergroupChatId,
+                user_id: botId,
+              })
+            : null;
+        probe = {
+          configured: true,
+          isForum: chat.result?.is_forum === true,
+          botStatus: member?.result?.status ?? null,
+          canManageTopics: member?.result?.can_manage_topics === true,
+          canDeleteMessages: member?.result?.can_delete_messages === true,
+        };
+      }
+      const payload = {
+        ...probe,
+        pendingOps: counts.pending,
+        uncertainOps: counts.uncertain,
+      };
+      if (json) console.log(JSON.stringify(payload, null, 2));
+      else console.log(`topic health: ${JSON.stringify(payload)}`);
+      return counts.uncertain > 0 ? 1 : 0;
+    }
+    if (action === "ensure") {
+      if (actionArgs.length !== 1)
+        throw new CliUsageError("topic ensure <slug> takes exactly one slug");
+      const slug = actionArgs[0]!;
+      if (supergroupChatId === null || token === "") {
+        console.error(
+          "topic ensure needs TELEGRAM_TICKER_SUPERGROUP_CHAT_ID and the bot token in the env file",
+        );
+        return 1;
+      }
+      const result = await ensureTopicFlow(ledger, {
+        chatId: supergroupChatId,
+        slug,
+        name: slug,
+        iconColor: topicIconColorFor(slug),
+        timeoutMs: 20_000,
+        createFn: (signal) =>
+          createTickerForumTopic({
+            botToken: token,
+            chatId: supergroupChatId,
+            name: slug,
+            iconColor: topicIconColorFor(slug),
+            signal,
+          }),
+      });
+      console.log(
+        `topic ensure ${slug}: ${result.status}${result.status === "confirmed" || result.status === "exists" ? ` thread=${result.topic.threadId}` : ""}${"opId" in result ? ` op=${result.opId}` : ""}`,
+      );
+      if (result.status === "uncertain") {
+        console.error(
+          "Outcome unknown — do NOT retry. Find the topic in Telegram, then: topic reconcile <opId> <threadId>",
+        );
+        return 1;
+      }
+      return result.status === "exists" || result.status === "confirmed"
+        ? 0
+        : 1;
+    }
+    if (action === "reconcile") {
+      if (actionArgs.length !== 2)
+        throw new CliUsageError(
+          "topic reconcile <opId> <threadId> takes exactly two arguments",
+        );
+      const threadId = Number(actionArgs[1]);
+      if (!Number.isSafeInteger(threadId) || threadId <= 0) {
+        throw new CliUsageError(
+          "topic reconcile threadId must be a positive integer",
+        );
+      }
+      const op = ledger.getOp(actionArgs[0]!);
+      if (op === null) throw new CliUsageError(`unknown op ${actionArgs[0]}`);
+      const topic = ledger.reconcile(
+        op.opId,
+        threadId,
+        op.slug,
+        topicIconColorFor(op.slug),
+        Date.now(),
+      );
+      console.log(
+        `topic reconciled: slug=${topic.slug} thread=${topic.threadId}`,
+      );
+      return 0;
+    }
+    throw new CliUsageError(
+      "topic action must be list, health, ensure, or reconcile",
+    );
+  } finally {
+    ledger.close();
+  }
+}
+
 async function main(): Promise<number> {
   let parsed;
   try {
@@ -893,6 +1060,21 @@ async function main(): Promise<number> {
         args.push("--from-body", resolve(expandHome(fromBody.trim())));
       }
       return await runDaemonWithEnvFile(envFile, args);
+    }
+    case "topic": {
+      const topicAction = rest[0];
+      const topicArgs = rest.slice(1);
+      if (topicAction === undefined) {
+        throw new CliUsageError(
+          "topic action must be list, health, ensure, or reconcile",
+        );
+      }
+      return await commandTopic(
+        topicAction,
+        topicArgs,
+        envFile,
+        values.json === true,
+      );
     }
     case "install": {
       if (rest.length > 0) throw new CliUsageError("install uses flags only");

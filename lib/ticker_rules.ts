@@ -166,6 +166,58 @@ export function tickerRulesFromEnv(
   return { bigThresholdCents: parseBigThresholdCents(env) };
 }
 
+export const TELEGRAM_TICKER_SUPERGROUP_CHAT_ID_ENV =
+  "TELEGRAM_TICKER_SUPERGROUP_CHAT_ID" as const;
+export const TELEGRAM_TICKER_GROUP_ROUTE_KEYS_ENV =
+  "TELEGRAM_TICKER_GROUP_ROUTE_KEYS" as const;
+export const TELEGRAM_TICKER_OPERATOR_USER_IDS_ENV =
+  "TELEGRAM_TICKER_OPERATOR_USER_IDS" as const;
+
+/** Supergroup ids are `-100` + internal id. Anything else → null (DM-only mode). */
+export function parseSupergroupChatId(
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  const raw = (env[TELEGRAM_TICKER_SUPERGROUP_CHAT_ID_ENV] ?? "").trim();
+  return /^-100\d{5,}$/.test(raw) ? raw : null;
+}
+
+/** Comma-separated RouteKeys enabled for group routing; default empty (all DM). */
+export function parseGroupRouteKeys(
+  env: Readonly<Record<string, string | undefined>>,
+): ReadonlySet<string> {
+  const raw = env[TELEGRAM_TICKER_GROUP_ROUTE_KEYS_ENV] ?? "";
+  return new Set(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+/** Comma-separated Telegram numeric user ids allowed to tap-confirm. */
+export function parseOperatorUserIds(
+  env: Readonly<Record<string, string | undefined>>,
+): ReadonlySet<number> {
+  const raw = env[TELEGRAM_TICKER_OPERATOR_USER_IDS_ENV] ?? "";
+  const out = new Set<number>();
+  for (const part of raw.split(",")) {
+    const t = part.trim();
+    if (/^\d{1,20}$/.test(t)) out.add(Number(t));
+  }
+  return out;
+}
+
+/** Deterministic topic icon color per RouteKey (six API-allowed values). */
+const TOPIC_ICON_COLORS = [
+  7322096, 16766590, 13338331, 9367192, 16749490, 16478047,
+] as const;
+export function topicIconColorFor(routeKey: string): number {
+  let h = 0;
+  for (let i = 0; i < routeKey.length; i++)
+    h = (h * 31 + routeKey.charCodeAt(i)) >>> 0;
+  return TOPIC_ICON_COLORS[h % TOPIC_ICON_COLORS.length]!;
+}
+
 /** One shadow-mode log line. Pure; the daemon owns printing and error isolation. */
 export function formatShadowRouteLine(
   facts: TickerFacts,

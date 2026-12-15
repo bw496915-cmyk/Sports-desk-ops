@@ -121,11 +121,12 @@ describe("bounded demux", () => {
     );
   });
 
-  test("ALERT rows carry zero canonical volume; whole dollars convert exactly", () => {
+  test("ALERT rows carry zero canonical volume; wire cents pass through exactly", () => {
     expect(
       canonicalVolumeCents(row({ ticketWriter: "ALERT", volumeAmount: 3500 })),
     ).toBe(0);
-    expect(canonicalVolumeCents(row({ volumeAmount: 2188 }))).toBe(218800);
+    // Wire money is cents (lib/wire_money.ts measured): no ×100 conversion.
+    expect(canonicalVolumeCents(row({ volumeAmount: 2188 }))).toBe(2188);
     expect(canonicalVolumeCents(row({ volumeAmount: null }))).toBe(0);
     expect(canonicalVolumeCents(row({ volumeAmount: -1 }))).toBe(0);
   });
@@ -142,9 +143,9 @@ describe("projectF402TickerDelta", () => {
     const owner = row({
       wagerNumber: "500",
       ticketWriter: "GSLIVE",
-      volumeAmount: 2188,
+      volumeAmount: 218800,
       shortDesc: TWO_LEGS,
-      amountWagered: 3500,
+      amountWagered: 350000,
     });
     const event = projectF402TickerDelta(
       [],
@@ -315,9 +316,9 @@ describe("sentinel channels", () => {
     const accepted = row({
       wagerNumber: "803",
       ticketWriter: "GSLIVE",
-      volumeAmount: 1000,
-      amountWagered: 1000,
-      toWinAmount: 900,
+      volumeAmount: 100000,
+      amountWagered: 100000,
+      toWinAmount: 90000,
     });
     const event = projectF402TickerDelta(
       [],
@@ -366,7 +367,7 @@ describe("sentinel channels", () => {
         row({
           wagerNumber: "904",
           ticketWriter: "Internet",
-          volumeAmount: 100,
+          volumeAmount: 10000,
         }),
       ],
       "2026-11-03T18:00:00.000Z",
@@ -436,21 +437,22 @@ describe("assertSanitizedTickerArtifact", () => {
 
 describe("Int32Array overflow guard", () => {
   test("accepts valid amounts up to MAX_INT32_CENTS", () => {
-    expect(amountToCents(21_474_836)).toBe(2_147_483_600);
-    expect(amountToCents(21_474_836.47)).toBe(MAX_INT32_CENTS);
+    // Wire values are already cents: the boundary input is MAX_INT32_CENTS itself.
+    expect(amountToCents(2_147_483_647)).toBe(MAX_INT32_CENTS);
+    expect(amountToCents(2_147_483_647.47)).toBe(MAX_INT32_CENTS);
   });
 
   test("rejects amounts exceeding Int32Array boundary with RangeError", () => {
-    // $30M is 3,000,000,000 cents > 2,147,483,647
-    expect(() => amountToCents(30_000_000)).toThrow(RangeError);
+    // $30M is 3,000,000,000 wire cents > 2,147,483,647
+    expect(() => amountToCents(3_000_000_000)).toThrow(RangeError);
     expect(() =>
-      canonicalVolumeCents(row({ volumeAmount: 30_000_000 })),
+      canonicalVolumeCents(row({ volumeAmount: 3_000_000_000 })),
     ).toThrow(RangeError);
   });
 
   test("a batch containing a $30M wager skips the overflowing row without aborting valid tickets", () => {
     const valid1 = row({ wagerNumber: "101", volumeAmount: 500 });
-    const corrupt = row({ wagerNumber: "102", volumeAmount: 30_000_000 });
+    const corrupt = row({ wagerNumber: "102", volumeAmount: 3_000_000_000 });
     const valid2 = row({ wagerNumber: "103", volumeAmount: 700 });
 
     const store = new Bridge3aTicketColumnStore(16);
@@ -572,7 +574,7 @@ describe("column boundary and range assertions", () => {
 
   test("projectF402TickerDeltaWithDiagnostics surfaces batch diagnostics and overflow counts", () => {
     const valid1 = row({ wagerNumber: "101", amountWagered: 100 });
-    const overflow = row({ wagerNumber: "102", amountWagered: 30_000_000 });
+    const overflow = row({ wagerNumber: "102", amountWagered: 3_000_000_000 });
     const valid2 = row({ wagerNumber: "103", amountWagered: 250 });
 
     const result = projectF402TickerDeltaWithDiagnostics(

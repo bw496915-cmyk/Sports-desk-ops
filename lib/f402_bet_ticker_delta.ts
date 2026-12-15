@@ -154,7 +154,6 @@ if (
   );
 }
 
-const CENTS_PER_DOLLAR = 100;
 const MAX_ARTIFACT_BYTES = 256 * 1024;
 
 /** Demux `TicketWriter` to bounded channel ordinal; unknown writers map to `ORD_CHANNEL_UNKNOWN` (0). */
@@ -275,10 +274,15 @@ export function numericWagerNumber(row: F402TickerRow): number | null {
     : null;
 }
 
-/** Exact dollars→cents for a whole-dollar ticker amount; absent/negative reads as zero. */
+/**
+ * Ticker wire money is already cents (lib/wire_money.ts, measured on graded
+ * exports; reading it as dollars overstates by 100×). This normalizes to
+ * integer cents and guards the Int32 storage boundary. Absent/negative → 0.
+ * (Previously multiplied by 100 treating the wire as whole dollars — wrong.)
+ */
 export function amountToCents(value: number | null): number {
   if (value === null || !Number.isFinite(value) || value < 0) return 0;
-  const cents = Math.round(value * CENTS_PER_DOLLAR);
+  const cents = Math.round(value);
   if (!Number.isSafeInteger(cents) || cents > MAX_INT32_CENTS) {
     throw new RangeError(
       `amountToCents: amount ${value} (${cents} cents) overflows Int32Array boundary (${MAX_INT32_CENTS} cents / ~$21.47M)`,

@@ -24,6 +24,7 @@
  */
 
 import { mkdirSync } from "node:fs";
+import { chmod, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -72,6 +73,8 @@ import {
   serializeOpenTickerCards,
   tickerConfirmationKeyboard,
   tickerRichCapability,
+  createTickerForumTopic,
+  type TickerCardDest,
   watchedRowKey,
   type ConfirmIntent,
   type ConfirmedTickerCard,
@@ -85,10 +88,16 @@ import {
 import { deriveTickerFacts } from "../lib/ticker_facts.ts";
 import {
   formatShadowRouteLine,
+  parseGroupRouteKeys,
+  parseOperatorUserIds,
   parseRouteShadowEnabled,
+  parseSupergroupChatId,
   routeTickerFacts,
   tickerRulesFromEnv,
+  topicIconColorFor,
 } from "../lib/ticker_rules.ts";
+import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
+import { ChatSendQueue } from "../lib/ticker_queue.ts";
 import { checkVerboseFetchSecretSafety } from "./dx_run_control.ts";
 import {
   parseF402TickerRow,
@@ -165,12 +174,22 @@ async function readOpenTickerCards(
   }
 }
 
+/** Atomic JSON write (tmp + rename, 0600): a crash mid-write must never
+ * corrupt the card ledgers the desk and tap flow depend on. */
+async function writeJsonAtomic(path: string, text: string): Promise<void> {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
+  await writeFile(tmp, text, { mode: 0o600 });
+  await chmod(tmp, 0o600);
+  await rename(tmp, path);
+  await chmod(path, 0o600);
+}
+
 async function writeOpenTickerCards(
   path: string,
   cards: ReadonlyMap<string, OpenTickerCard>,
 ): Promise<void> {
-  mkdirSync(dirname(path), { recursive: true });
-  await Bun.write(path, serializeOpenTickerCards(cards));
+  await writeJsonAtomic(path, serializeOpenTickerCards(cards));
 }
 
 async function readConfirmedCards(
@@ -187,7 +206,7 @@ async function writeConfirmedCards(
   path: string,
   cards: ReadonlyMap<string, ConfirmedTickerCard>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmedTickerCards(cards));
+  await writeJsonAtomic(path, serializeConfirmedTickerCards(cards));
 }
 
 async function readConfirmIntents(
@@ -204,7 +223,7 @@ async function writeConfirmIntents(
   path: string,
   intents: ReadonlyMap<string, ConfirmIntent>,
 ): Promise<void> {
-  await Bun.write(path, serializeConfirmIntents(intents));
+  await writeJsonAtomic(path, serializeConfirmIntents(intents));
 }
 
 const { values } = (() => {
@@ -521,6 +540,8 @@ async function main(): Promise<number> {
   const routeShadow = parseRouteShadowEnabled(Bun.env);
   const tickerRules = tickerRulesFromEnv(Bun.env);
   const shadowSentinelKeys = new Set<string>();
+  let lastOpsSentinelCount = 0;
+  let lastOpsAtMs = 0;
 
   const sessionProbe =
     fromBody === undefined ? new SessionProbe(agentId, portalOrigin) : null;
@@ -548,9 +569,38 @@ async function main(): Promise<number> {
     return result;
   };
 
+  // Phase-2 persistence + destinations. Ledger exists only in live mode;
+  // dry runs/fixtures never touch dedupe state. Seeded seen-set resumes
+  // alerting across restarts instead of the silent baseline.
+  const liveMode = !dryRun && fromBody === undefined;
+  const supergroupChatId = parseSupergroupChatId(Bun.env);
+  const groupRouteKeys = parseGroupRouteKeys(Bun.env);
+  const operatorUserIds = parseOperatorUserIds(Bun.env);
+  const sendQueue = new ChatSendQueue();
+  const sendFailures = new Map<string, number>();
+  let ledger: TickerLedger | null = null;
+  let seededSeen: ReadonlySet<string> | undefined;
+  const persistedSeen = new Set<string>();
+  let supergroupDead = false;
+  if (liveMode) {
+    try {
+      ledger = new TickerLedger(resolveTickerStatePath("ticker-ledger.sqlite"));
+      ledger.pruneSeen(Date.now() - 48 * 3600_000);
+      const keys = ledger.seenKeys();
+      if (keys.length > 0) {
+        seededSeen = new Set(keys);
+        for (const k of keys) persistedSeen.add(k);
+      }
+      supergroupDead = ledger.getMeta("supergroup_dead") === "1";
+    } catch {
+      ledger = null;
+    }
+  }
+
   const tracker = new WatchedTickerTracker(watchLogins, {
     // A dry run previews the cards it would send, baseline included (as Bridge 3a does).
     publishBaseline: dryRun || values["publish-baseline"],
+    ...(seededSeen !== undefined ? { seededSeen } : {}),
   });
   const boardIndex = new MatchupBoardIndex();
   const intentFailures = new Map<string, number>();
@@ -611,7 +661,12 @@ async function main(): Promise<number> {
       }
     }
   }
-  let updateOffset: number | undefined;
+  let updateOffset: number | undefined = (() => {
+    const raw = ledger?.getMeta("telegram_update_offset");
+    if (raw === undefined || raw === null) return undefined;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  })();
   const richMessagesEnabled = parseRichMessagesEnabled(
     Bun.env[TELEGRAM_TICKER_RICH_MESSAGES_ENV],
   );
@@ -668,19 +723,77 @@ async function main(): Promise<number> {
     });
   };
 
+  const dmDest = (): TickerCardDest => ({
+    chatId,
+    threadId: null,
+    routeKey: "dm",
+  });
+
+  async function resolveCardDest(
+    routeKey: string,
+    allowRecreate = false,
+  ): Promise<TickerCardDest> {
+    if (
+      ledger === null ||
+      supergroupChatId === null ||
+      supergroupDead ||
+      !groupRouteKeys.has(routeKey)
+    ) {
+      return dmDest();
+    }
+    const flow = await ensureTopicFlow(ledger, {
+      chatId: supergroupChatId,
+      slug: routeKey,
+      name: routeKey,
+      iconColor: topicIconColorFor(routeKey),
+      allowRecreate,
+      timeoutMs: 20_000,
+      createFn: (signal) =>
+        createTickerForumTopic({
+          botToken,
+          chatId: supergroupChatId,
+          name: routeKey,
+          iconColor: topicIconColorFor(routeKey),
+          signal,
+        }),
+    });
+    if (flow.status === "exists" || flow.status === "confirmed") {
+      return {
+        chatId: supergroupChatId,
+        threadId: flow.topic.threadId === 1 ? null : flow.topic.threadId,
+        routeKey,
+      };
+    }
+    console.error(
+      `[f402-ticker-telegram] topic ensure ${flow.status} slug=${routeKey} — falling back to DM`,
+    );
+    return dmDest();
+  }
+
   const send = async (row: F402TickerRow): Promise<TelegramSendResult> => {
-    if (routeShadow) {
-      try {
-        const facts = deriveTickerFacts(row, {
-          firstSeenAtIso: new Date().toISOString(),
-        });
-        const decision = routeTickerFacts(facts, tickerRules);
+    let facts: ReturnType<typeof deriveTickerFacts> | null = null;
+    let decision: ReturnType<typeof routeTickerFacts> | null = null;
+    try {
+      facts = deriveTickerFacts(row, {
+        firstSeenAtIso: new Date().toISOString(),
+      });
+      decision = routeTickerFacts(facts, tickerRules);
+      if (routeShadow) {
         console.error(
           `[f402-ticker-telegram] ${formatShadowRouteLine(facts, decision, shadowSentinelKeys.size)}`,
         );
-      } catch {
-        // Shadow logging must never abort the send; destinations stay identical.
       }
+    } catch {
+      // Facts/shadow failures must never abort the send; fall back to DM dest.
+      facts = null;
+      decision = null;
+    }
+    if ((sendFailures.get(row.wagerNumber) ?? 0) >= 3) {
+      return {
+        ok: false,
+        error: "poison_pill_skipped",
+        failureClass: "content",
+      };
     }
     const html = formatTickerRowHtml(
       row,
@@ -706,19 +819,74 @@ async function main(): Promise<number> {
     const richHtml = richMessagesEnabled
       ? formatTickerRowRichHtml(row, richOptions)
       : undefined;
-    const result = await sendTickerTelegramMessage(html, {
-      botToken,
-      chatId,
-      ...(richMessage === undefined
-        ? {}
-        : {
-            richMessage,
-            richHtml,
-            fallbackText: html,
-            log: telegramLog,
-          }),
-      ...(replyMarkup === null ? {} : { replyMarkup }),
-    });
+    let dest: TickerCardDest =
+      decision !== null && decision.routeKey !== "suppressed"
+        ? await resolveCardDest(decision.routeKey)
+        : dmDest();
+    const priority: "big" | "live" | "normal" =
+      decision?.routeKey.startsWith("big") === true
+        ? "big"
+        : facts?.anyLiveText === true
+          ? "live"
+          : "normal";
+    const attempt = (d: TickerCardDest) =>
+      sendQueue.enqueue(d.chatId, priority, () =>
+        sendTickerTelegramMessage(html, {
+          botToken,
+          chatId: d.chatId,
+          ...(d.threadId !== null ? { messageThreadId: d.threadId } : {}),
+          ...(richMessage === undefined
+            ? {}
+            : {
+                richMessage,
+                richHtml,
+                fallbackText: html,
+                log: telegramLog,
+              }),
+          ...(replyMarkup === null ? {} : { replyMarkup }),
+        }),
+      );
+    let result = await attempt(dest);
+    // Stale-thread recovery: topic deleted externally → tombstone + recreate once.
+    if (
+      !result.ok &&
+      result.failureClass === "thread_not_found" &&
+      dest.threadId !== null &&
+      supergroupChatId !== null &&
+      ledger !== null &&
+      decision !== null
+    ) {
+      ledger.markTopicDeleted(supergroupChatId, dest.threadId, Date.now());
+      const recreated = await resolveCardDest(decision.routeKey, true);
+      if (recreated.threadId !== null && recreated.threadId !== dest.threadId) {
+        dest = recreated;
+        result = await attempt(dest);
+      }
+    }
+    // Dead-group fallback: bot kicked / chat gone → remember + DM once.
+    if (
+      !result.ok &&
+      supergroupChatId !== null &&
+      dest.chatId === supergroupChatId &&
+      /chat not found|bot was kicked|bot is not a member/i.test(
+        result.error ?? "",
+      )
+    ) {
+      supergroupDead = true;
+      try {
+        ledger?.setMeta("supergroup_dead", "1");
+      } catch {
+        // In-memory flag still suppresses group routing for this process.
+      }
+      dest = dmDest();
+      result = await attempt(dest);
+    }
+    if (result.ok) sendFailures.delete(row.wagerNumber);
+    else
+      sendFailures.set(
+        row.wagerNumber,
+        (sendFailures.get(row.wagerNumber) ?? 0) + 1,
+      );
     recordSendMetrics(result, richMessage !== undefined);
     noteRichFallback(`alert:${row.wagerNumber}:v1`, result);
     if (result.ok && result.messageId !== undefined && replyMarkup !== null) {
@@ -726,6 +894,7 @@ async function main(): Promise<number> {
       openCards.set(row.wagerNumber, {
         messageId: result.messageId,
         row,
+        dest,
         firstNotifiedAtMs: sentAtMs,
         lastNotifiedAtMs: sentAtMs,
       });
@@ -748,7 +917,9 @@ async function main(): Promise<number> {
       `[f402-ticker-telegram] session: ${describeF402Session(readF402Session())} ` +
         `watching=${watchLogins.length} intervalMs=${intervalMs} ` +
         `repeat=${repeatLogins.length > 0 ? `${repeatLogins.join(",")}@${repeatIntervalMs}ms` : "off"} ` +
-        `rich=${richMessagesEnabled ? "on" : "off"} routeShadow=${routeShadow ? "on" : "off"}`,
+        `rich=${richMessagesEnabled ? "on" : "off"} routeShadow=${routeShadow ? "on" : "off"} ` +
+        `group=${supergroupChatId ?? "off"} routes=${[...groupRouteKeys].join(",") || "-"} ` +
+        `operators=${operatorUserIds.size} seeded=${persistedSeen.size}`,
     );
   } else {
     console.error(
@@ -756,7 +927,12 @@ async function main(): Promise<number> {
     );
   }
 
-  let watermark = 0;
+  let watermark = (() => {
+    const raw = ledger?.getMeta("ticker_watermark");
+    if (raw === undefined || raw === null) return 0;
+    const n = Number(raw);
+    return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  })();
   let stopping = false;
   const onSignal = (): void => {
     stopping = true;
@@ -844,6 +1020,20 @@ async function main(): Promise<number> {
           break;
         }
       }
+      if (ledger !== null) {
+        try {
+          ledger.setMeta("ticker_watermark", String(watermark));
+          const freshSeen = tracker
+            .seenKeys()
+            .filter((k) => !persistedSeen.has(k));
+          if (freshSeen.length > 0) {
+            ledger.markSeen(freshSeen, Date.now());
+            for (const k of freshSeen) persistedSeen.add(k);
+          }
+        } catch {
+          // Persistence is best-effort per poll; in-memory state still governs.
+        }
+      }
       if (!dryRun && botToken !== "" && chatId !== "") {
         try {
           for (const [wagerNumber, card] of await readOpenTickerCards(
@@ -860,6 +1050,106 @@ async function main(): Promise<number> {
             nicknames: tickerNicknames,
             log: telegramLog,
             ...(updateOffset === undefined ? {} : { offset: updateOffset }),
+            ...(operatorUserIds.size > 0 ? { operatorUserIds } : {}),
+            onUpdate: async (ev) => {
+              const nowMs = Date.now();
+              if (ev.kind === "service_message") {
+                if (ev.chatId === "") return;
+                ledger?.recordEvent({
+                  chatId: ev.chatId,
+                  threadId: ev.threadId,
+                  type: ev.forumTopicCreated
+                    ? "forum_topic_created"
+                    : ev.forumTopicEdited
+                      ? "forum_topic_edited"
+                      : ev.forumTopicClosed
+                        ? "forum_topic_closed"
+                        : ev.forumTopicReopened
+                          ? "forum_topic_reopened"
+                          : "message",
+                  payload: JSON.stringify({
+                    fromId: ev.fromId,
+                    replyToMessageId: ev.replyToMessageId,
+                  }),
+                  source: "update",
+                  updateId: ev.updateId,
+                  nowMs,
+                });
+                if (
+                  ev.forumTopicCreated !== undefined &&
+                  ev.threadId !== null
+                ) {
+                  ledger?.observeTopic({
+                    chatId: ev.chatId,
+                    threadId: ev.threadId,
+                    name: ev.forumTopicCreated.name || null,
+                    iconColor: ev.forumTopicCreated.iconColor,
+                    iconCustomEmojiId: ev.forumTopicCreated.iconCustomEmojiId,
+                    createdBy: ev.fromId !== null ? `user:${ev.fromId}` : null,
+                    source: "update",
+                    confidence: "confirmed",
+                    nowMs,
+                  });
+                } else if (ev.isTopicMessage && ev.threadId !== null) {
+                  ledger?.observeTopic({
+                    chatId: ev.chatId,
+                    threadId: ev.threadId,
+                    name: null,
+                    source: "message",
+                    confidence: "observed",
+                    nowMs,
+                  });
+                }
+                if (ev.forumTopicEdited !== undefined && ev.threadId !== null) {
+                  ledger?.applyTopicEdited(
+                    ev.chatId,
+                    ev.threadId,
+                    ev.forumTopicEdited.name,
+                    ev.forumTopicEdited.iconCustomEmojiId,
+                    nowMs,
+                  );
+                }
+                if (ev.forumTopicClosed === true && ev.threadId !== null) {
+                  ledger?.applyTopicClosed(ev.chatId, ev.threadId, true, nowMs);
+                }
+                if (ev.forumTopicReopened === true && ev.threadId !== null) {
+                  ledger?.applyTopicClosed(
+                    ev.chatId,
+                    ev.threadId,
+                    false,
+                    nowMs,
+                  );
+                }
+              } else {
+                ledger?.recordEvent({
+                  chatId: ev.chatId,
+                  threadId: null,
+                  type: "my_chat_member",
+                  payload: JSON.stringify({
+                    newStatus: ev.newStatus,
+                    oldStatus: ev.oldStatus,
+                  }),
+                  source: "update",
+                  updateId: ev.updateId,
+                  nowMs,
+                });
+                if (
+                  supergroupChatId !== null &&
+                  ev.chatId === supergroupChatId &&
+                  (ev.newStatus === "left" || ev.newStatus === "kicked")
+                ) {
+                  supergroupDead = true;
+                  try {
+                    ledger?.setMeta("supergroup_dead", "1");
+                  } catch {
+                    // In-memory flag still applies for this process.
+                  }
+                  console.error(
+                    `[f402-ticker-telegram] bot ${ev.newStatus} supergroup — group routing disabled, DM fallback`,
+                  );
+                }
+              }
+            },
             onConfirmed: async ({
               wagerNumber,
               messageId,
@@ -868,6 +1158,8 @@ async function main(): Promise<number> {
               confirmedAtMs,
               firstNotifiedAtMs,
               respondedInMs,
+              decidedByUserId,
+              dest: confirmedDest,
             }) => {
               confirmedCards.set(wagerNumber, {
                 messageId,
@@ -879,6 +1171,8 @@ async function main(): Promise<number> {
                   ? {}
                   : { firstNotifiedAtMs }),
                 ...(respondedInMs === null ? {} : { respondedInMs }),
+                ...(confirmedDest !== null ? { dest: confirmedDest } : {}),
+                ...(decidedByUserId !== null ? { decidedByUserId } : {}),
               });
               const response =
                 respondedInMs === null
@@ -891,6 +1185,13 @@ async function main(): Promise<number> {
             },
           });
           updateOffset = applied.offset;
+          if (ledger !== null && applied.offset !== undefined) {
+            try {
+              ledger.setMeta("telegram_update_offset", String(applied.offset));
+            } catch {
+              // Offset persistence is best-effort; replay on restart is deduped by card state.
+            }
+          }
           if (applied.confirmed > 0) {
             console.error(
               `[f402-ticker-telegram] confirmed=${applied.confirmed}`,
@@ -991,27 +1292,54 @@ async function main(): Promise<number> {
             nicknames: tickerNicknames,
             now: () => Date.now(),
             send: async (html, replyMarkup, richMessage, richHtml, context) => {
-              const cardRow = openCards.get(context.wagerNumber)?.row;
+              const card = openCards.get(context.wagerNumber);
+              const cardRow = card?.row;
               if (cardRow !== undefined) noteLeagueSource(cardRow);
-              const result = await sendTickerTelegramMessage(html, {
-                botToken,
+              const dest: TickerCardDest = card?.dest ?? {
                 chatId,
-                ...(richMessagesEnabled
-                  ? {
-                      richMessage,
-                      richHtml,
-                      fallbackText: html,
-                      log: telegramLog,
-                    }
-                  : {}),
-                ...(replyMarkup === null ? {} : { replyMarkup }),
-              });
-              recordSendMetrics(result, richMessagesEnabled);
+                threadId: null,
+                routeKey: "dm",
+              };
+              const groupDest =
+                supergroupChatId !== null && dest.chatId === supergroupChatId;
+              const result = await sendQueue.enqueue(
+                dest.chatId,
+                "reminder",
+                () =>
+                  sendTickerTelegramMessage(html, {
+                    botToken,
+                    chatId: dest.chatId,
+                    ...(dest.threadId !== null
+                      ? { messageThreadId: dest.threadId }
+                      : {}),
+                    // Group reminders reply to the original card (threaded in
+                    // the client); rich payloads are skipped on that path.
+                    ...(groupDest && card !== undefined
+                      ? { replyParameters: { messageId: card.messageId } }
+                      : {}),
+                    ...(!groupDest && richMessagesEnabled
+                      ? {
+                          richMessage,
+                          richHtml,
+                          fallbackText: html,
+                          log: telegramLog,
+                        }
+                      : {}),
+                    ...(replyMarkup === null ? {} : { replyMarkup }),
+                  }),
+              );
+              recordSendMetrics(result, richMessagesEnabled && !groupDest);
               noteRichFallback(context.dedupeKey, result);
               return result;
             },
-            clearKeyboard: (messageId) =>
-              clearTickerMessageKeyboard({ botToken, chatId, messageId }),
+            clearKeyboard: (messageId, wagerNumber) => {
+              const dest = openCards.get(wagerNumber)?.dest;
+              return clearTickerMessageKeyboard({
+                botToken,
+                chatId: dest?.chatId ?? chatId,
+                messageId,
+              });
+            },
             persist: () => writeOpenTickerCards(openCardsPath, openCards),
             log: (line) => {
               console.error(`[f402-ticker-telegram] ${line}`);
@@ -1020,6 +1348,53 @@ async function main(): Promise<number> {
             sleep: (ms) => Bun.sleep(ms),
           });
           if (reminders.sent > 0) flushErrorLog();
+        }
+        // Sentinel OPS counter: at most hourly, only when the distinct count grew.
+        if (
+          ledger !== null &&
+          supergroupChatId !== null &&
+          !supergroupDead &&
+          shadowSentinelKeys.size > lastOpsSentinelCount &&
+          Date.now() - lastOpsAtMs >= 3600_000
+        ) {
+          lastOpsSentinelCount = shadowSentinelKeys.size;
+          lastOpsAtMs = Date.now();
+          try {
+            const opsFlow = await ensureTopicFlow(ledger, {
+              chatId: supergroupChatId,
+              slug: "ops",
+              name: "ops",
+              iconColor: topicIconColorFor("ops"),
+              timeoutMs: 20_000,
+              createFn: (signal) =>
+                createTickerForumTopic({
+                  botToken,
+                  chatId: supergroupChatId,
+                  name: "ops",
+                  iconColor: topicIconColorFor("ops"),
+                  signal,
+                }),
+            });
+            if (opsFlow.status === "exists" || opsFlow.status === "confirmed") {
+              const threadId =
+                opsFlow.topic.threadId === 1 ? null : opsFlow.topic.threadId;
+              await sendQueue.enqueue(supergroupChatId, "normal", () =>
+                sendTickerTelegramMessage(
+                  `Sentinels suppressed (distinct): ${shadowSentinelKeys.size}`,
+                  {
+                    botToken,
+                    chatId: supergroupChatId,
+                    ...(threadId !== null ? { messageThreadId: threadId } : {}),
+                  },
+                ),
+              );
+              console.error(
+                `[f402-ticker-telegram] sentinels suppressed distinct=${shadowSentinelKeys.size} (ops topic)`,
+              );
+            }
+          } catch {
+            // OPS counter is best-effort diagnostics.
+          }
         }
       }
       if (values.once || dryRun || stopping) break;
@@ -1030,6 +1405,7 @@ async function main(): Promise<number> {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     await sessionProbe?.close();
+    ledger?.close();
   }
   return exitCode;
 }

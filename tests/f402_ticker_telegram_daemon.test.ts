@@ -75,9 +75,9 @@ beforeAll(() => {
             "S:Basketball #540 Lakers -5.5 / Game / Spread / Lakers -5.5",
           InsertDateTime: "2026-12-09 14:32:11",
           VIP: "",
-          AmountWagered: 3500,
-          ToWinAmount: 2188,
-          VolumeAmount: 3500,
+          AmountWagered: 350000,
+          ToWinAmount: 218800,
+          VolumeAmount: 350000,
         },
         {
           Login: "OTHER9",
@@ -90,9 +90,9 @@ beforeAll(() => {
           ShortDesc: "S:Hockey #12 Bruins ML / Game / Moneyline / Bruins",
           InsertDateTime: "2026-12-09 14:32:20",
           VIP: "",
-          AmountWagered: 500,
-          ToWinAmount: 450,
-          VolumeAmount: 500,
+          AmountWagered: 50000,
+          ToWinAmount: 45000,
+          VolumeAmount: 50000,
         },
       ],
     }),
@@ -237,6 +237,7 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.stdout).toContain("<b>ROT #540</b> · <code>#WATCH1</code>");
     expect(result.stdout).toContain("<b>Selection:</b> Lakers");
     expect(result.stdout).toContain("<b>Line:</b> -5.5");
+    // Wire amounts are cents (measured, lib/wire_money.ts): 350000¢ = $3,500.
     expect(result.stdout).toContain(
       "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
     );

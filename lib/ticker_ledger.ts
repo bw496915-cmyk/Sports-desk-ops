@@ -15,6 +15,9 @@
  * (telegram:ticker:ctl) can both call ensure; BEGIN IMMEDIATE + the
  * UNIQUE(chat_id, slug) constraint serialize claims.
  */
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
 import { Database } from "bun:sqlite";
 
 export interface TopicRow {
@@ -174,6 +177,7 @@ export class TickerLedger {
   readonly #db: Database;
 
   constructor(path: string) {
+    mkdirSync(dirname(path), { recursive: true });
     this.#db = new Database(path, { create: true });
     this.#db.exec(SCHEMA);
   }
