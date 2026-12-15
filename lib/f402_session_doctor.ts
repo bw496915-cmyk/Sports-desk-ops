@@ -45,6 +45,9 @@ export interface DoctorTreeFacts {
   readonly dirty: boolean;
   /** Whether the tree directory exists; undefined when not gathered. */
   readonly exists?: boolean | undefined;
+  /** Content fingerprint of the tree (lib/tree_snapshot.ts); observability
+   * only — no verdict impact until a recorded baseline exists to compare. */
+  readonly fingerprint?: string | null | undefined;
 }
 
 export interface DoctorSessionFacts {

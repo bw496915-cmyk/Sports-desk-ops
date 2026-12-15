@@ -44,6 +44,7 @@ import {
   type SessionDoctorFacts,
   type SessionDoctorReport,
 } from "../lib/f402_session_doctor.ts";
+import { fingerprintTree, snapshotTree } from "../lib/tree_snapshot.ts";
 import {
   defaultTickerTelegramPlistPath,
   F402_TICKER_TELEGRAM_LABEL,
@@ -347,6 +348,18 @@ function readTreeFacts(
   }
   const branch = gitOutput(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const status = gitOutput(path, ["status", "--porcelain"]);
+  let fingerprint: string | null = null;
+  try {
+    // Scratch/dist churn (journal ticks, build output) must not flap the
+    // fingerprint — it fingerprints source content only.
+    fingerprint = fingerprintTree(
+      snapshotTree(path, {
+        excludeDirs: [".git", "node_modules", "scratch", "dist"],
+      }),
+    );
+  } catch {
+    fingerprint = null;
+  }
   return {
     path,
     refresherPresent,
@@ -354,6 +367,7 @@ function readTreeFacts(
     branch: branch === "" ? null : branch,
     dirty: status !== null && status !== "",
     exists: true,
+    fingerprint,
   };
 }
 
@@ -512,7 +526,7 @@ function renderHuman(report: SessionDoctorReport): string {
     `agent: installed=${facts.agent.installed} workingDirectory=${facts.agent.workingDirectory ?? "-"} interval=${facts.agent.startIntervalSeconds ?? "-"}s runAtLoad=${facts.agent.runAtLoad ?? "-"}`,
   );
   lines.push(
-    `tree: ${facts.tree.path ?? "-"} branch=${facts.tree.branch ?? "-"} dirty=${facts.tree.dirty} refresher=${facts.tree.refresherPresent} renewal=${facts.tree.renewalPresent}`,
+    `tree: ${facts.tree.path ?? "-"} branch=${facts.tree.branch ?? "-"} dirty=${facts.tree.dirty} refresher=${facts.tree.refresherPresent} renewal=${facts.tree.renewalPresent} fingerprint=${facts.tree.fingerprint ? facts.tree.fingerprint.slice(0, 12) : "-"}`,
   );
   lines.push(
     `session: ${facts.session.path} present=${facts.session.present} expires=${facts.session.expiresAtIso ?? "-"} bearer=${facts.session.hasBearer} renewalEligible=${facts.session.renewalEligible}`,
