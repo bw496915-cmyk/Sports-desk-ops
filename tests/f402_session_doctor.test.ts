@@ -22,6 +22,7 @@ import {
   parseEnvBaseUrl,
   type SessionDoctorFacts,
 } from "../lib/f402_session_doctor.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "f402_session_doctor.ts");
@@ -315,13 +316,18 @@ interface RunResult {
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly timedOut: boolean;
 }
 
 function run(args: readonly string[], home: string): RunResult {
-  const proc = Bun.spawnSync({
+  // Bounded spawn (SIGKILL on timeout via spawnSyncBounded), explicit env
+  // (Bun's spawn default env is the launch-time snapshot, not live
+  // process.env), --no-env-file so repo .env cannot contaminate the child.
+  const proc = spawnSyncBounded({
     // Hermetic: never probe the developer machine's launchd/env/log state.
     cmd: [
       process.execPath,
+      "--no-env-file",
       SCRIPT,
       "--skip-launchd",
       "--daemon-log",
@@ -336,9 +342,11 @@ function run(args: readonly string[], home: string): RunResult {
     env: { ...process.env, HOME: home, F402_AGENT_ID: "BILLY666" },
     stdout: "pipe",
     stderr: "pipe",
+    timeout: 10_000,
   });
   return {
     code: proc.exitCode ?? -1,
+    timedOut: proc.exitedDueToTimeout === true,
     stdout: new TextDecoder().decode(proc.stdout),
     stderr: new TextDecoder().decode(proc.stderr),
   };
@@ -486,7 +494,9 @@ describe("f402 session doctor CLI", () => {
       // deliberately excluded from this comparison).
       const again = parseReport(run(args, join(fixture.dir, "home")), 2);
       expect(again.verdict).toBe(report.verdict);
-      expect(again.issues).toEqual(report.issues);
+      // Strict equality: non-strict toEqual would ignore undefined-valued
+      // properties (e.g. a regressed-to-undefined detail field).
+      expect(Bun.deepEquals(again.issues, report.issues, true)).toBe(true);
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
@@ -628,6 +638,7 @@ function parseReport(
   result: RunResult,
   expectedCode: number,
 ): DoctorReportJson {
+  expect(result.timedOut).toBe(false);
   expect(result.code).toBe(expectedCode);
   const out = result.stdout.trim();
   expect(out.startsWith("{") && out.endsWith("}")).toBe(true);

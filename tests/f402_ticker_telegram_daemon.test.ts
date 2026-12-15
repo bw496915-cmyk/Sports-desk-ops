@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 import { describeOn } from "./fixtures.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -28,10 +29,12 @@ function runDaemon(
   args: readonly string[],
   env: Readonly<Record<string, string>>,
 ): CliResult {
-  const proc = Bun.spawnSync([process.execPath, DAEMON, ...args], {
+  const proc = spawnSyncBounded({
+    cmd: [process.execPath, "--no-env-file", DAEMON, ...args],
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: 30_000,
     env: {
       ...process.env,
       NO_COLOR: "1",
@@ -46,6 +49,7 @@ function runDaemon(
       ...env,
     },
   });
+  expect(proc.exitedDueToTimeout ?? false).toBe(false);
   return {
     exitCode: proc.exitCode,
     stdout: proc.stdout.toString(),
