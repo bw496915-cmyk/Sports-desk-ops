@@ -17,7 +17,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import {
+  assessDaemonLogTail,
   assessSessionDoctor,
+  parseEnvBaseUrl,
   type SessionDoctorFacts,
 } from "../lib/f402_session_doctor.ts";
 
@@ -193,6 +195,120 @@ describe("assessSessionDoctor", () => {
     expect(report.verdict).toBe("attention");
     expect(codes(report)).toContain("chrome-unavailable");
   });
+
+  test("installed-but-not-loaded agents are broken (refresher and ticker daemon)", () => {
+    const notLoaded = {
+      loaded: false,
+      state: null,
+      runs: null,
+      lastExitCode: null,
+    };
+    const refresher = assessSessionDoctor(facts({ agentLoaded: notLoaded }));
+    expect(refresher.verdict).toBe("broken");
+    expect(codes(refresher)).toContain("agent-not-loaded");
+    const daemon = assessSessionDoctor(facts({ tickerDaemon: notLoaded }));
+    expect(daemon.verdict).toBe("broken");
+    expect(codes(daemon)).toContain("ticker-daemon-not-loaded");
+  });
+
+  test("base-url mismatch between daemon and refresher env is broken", () => {
+    const report = assessSessionDoctor(
+      facts({
+        envAlignment: {
+          daemonBaseUrl: "https://www.fantasy402.com",
+          refresherBaseUrl: "https://www.fantasy402.net",
+          aligned: false,
+        },
+      }),
+    );
+    expect(report.verdict).toBe("broken");
+    expect(codes(report)).toContain("base-url-mismatch");
+    expect(report.nextAction).toContain("align F402_BASE_URL");
+  });
+
+  test("daemon log unauthorized after last good poll is broken; recovered tail is not", () => {
+    const bad = assessSessionDoctor(
+      facts({
+        daemonLog: {
+          present: true,
+          unauthorizedTail: 3,
+          unauthorizedAfterGood: true,
+        },
+      }),
+    );
+    expect(bad.verdict).toBe("broken");
+    expect(codes(bad)).toContain("daemon-unauthorized");
+    const recovered = assessSessionDoctor(
+      facts({
+        daemonLog: {
+          present: true,
+          unauthorizedTail: 9,
+          unauthorizedAfterGood: false,
+        },
+      }),
+    );
+    expect(recovered.verdict).toBe("healthy");
+  });
+
+  test("aligned + loaded + clean daemon tail stays healthy", () => {
+    const report = assessSessionDoctor(
+      facts({
+        agentLoaded: {
+          loaded: true,
+          state: "running",
+          runs: 3,
+          lastExitCode: 0,
+        },
+        tickerDaemon: {
+          loaded: true,
+          state: "running",
+          runs: 1,
+          lastExitCode: 0,
+        },
+        envAlignment: {
+          daemonBaseUrl: "https://www.fantasy402.com",
+          refresherBaseUrl: "https://www.fantasy402.com",
+          aligned: true,
+        },
+        daemonLog: {
+          present: true,
+          unauthorizedTail: 0,
+          unauthorizedAfterGood: false,
+        },
+      }),
+    );
+    expect(report.verdict).toBe("healthy");
+  });
+});
+
+describe("env/log tail parsing helpers", () => {
+  test("parseEnvBaseUrl: last wins, export/spaces tolerated, origin normalized", () => {
+    expect(parseEnvBaseUrl("F402_BASE_URL=https://www.fantasy402.net")).toBe(
+      "https://www.fantasy402.net",
+    );
+    expect(
+      parseEnvBaseUrl(
+        "F402_BASE_URL=https://www.fantasy402.net/\nexport F402_BASE_URL = https://www.fantasy402.com",
+      ),
+    ).toBe("https://www.fantasy402.com");
+    expect(parseEnvBaseUrl("OTHER=1")).toBeNull();
+    expect(parseEnvBaseUrl("F402_BASE_URL=not a url")).toBeNull();
+  });
+
+  test("assessDaemonLogTail: unauthorized after last good line counts as broken signal", () => {
+    const good =
+      "[f402-ticker-telegram] session: session cookies=[__cf_bm] watching=6";
+    const unauth =
+      "[f402-ticker-telegram] error: unauthorized: session refresh failed";
+    expect(assessDaemonLogTail([good, unauth]).unauthorizedAfterGood).toBe(
+      true,
+    );
+    expect(assessDaemonLogTail([unauth, good]).unauthorizedAfterGood).toBe(
+      false,
+    );
+    expect(assessDaemonLogTail([unauth, good]).unauthorizedTail).toBe(1);
+    expect(assessDaemonLogTail([]).unauthorizedAfterGood).toBe(false);
+  });
 });
 
 interface RunResult {
@@ -203,7 +319,19 @@ interface RunResult {
 
 function run(args: readonly string[], home: string): RunResult {
   const proc = Bun.spawnSync({
-    cmd: [process.execPath, SCRIPT, ...args],
+    // Hermetic: never probe the developer machine's launchd/env/log state.
+    cmd: [
+      process.execPath,
+      SCRIPT,
+      "--skip-launchd",
+      "--daemon-log",
+      join(home, "no-daemon.log"),
+      "--daemon-env",
+      join(home, "no-daemon.env"),
+      "--refresher-env",
+      join(home, "no-refresher.env"),
+      ...args,
+    ],
     cwd: ROOT,
     env: { ...process.env, HOME: home, F402_AGENT_ID: "BILLY666" },
     stdout: "pipe",

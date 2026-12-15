@@ -76,12 +76,88 @@ export interface DoctorChromeFacts {
   readonly failure: string | null;
 }
 
+export interface DoctorLaunchdFacts {
+  readonly loaded: boolean;
+  readonly state: string | null;
+  readonly runs: number | null;
+  readonly lastExitCode: number | null;
+}
+
+export interface DoctorEnvAlignmentFacts {
+  readonly daemonBaseUrl: string | null;
+  readonly refresherBaseUrl: string | null;
+  /** null when either side is missing/unparseable (cannot judge). */
+  readonly aligned: boolean | null;
+}
+
+export interface DoctorDaemonLogFacts {
+  readonly present: boolean;
+  readonly unauthorizedTail: number;
+  readonly unauthorizedAfterGood: boolean;
+}
+
 export interface SessionDoctorFacts {
   readonly agent: DoctorAgentFacts;
   readonly tree: DoctorTreeFacts;
   readonly session: DoctorSessionFacts;
   readonly journal: DoctorJournalFacts;
   readonly chrome: DoctorChromeFacts;
+  /** Optional launchd-loaded facts (refresher agent / ticker daemon). */
+  readonly agentLoaded?: DoctorLaunchdFacts | undefined;
+  readonly tickerDaemon?: DoctorLaunchdFacts | undefined;
+  /** Optional F402_BASE_URL alignment across daemon + refresher env files. */
+  readonly envAlignment?: DoctorEnvAlignmentFacts | undefined;
+  /** Optional ticker-daemon log tail assessment. */
+  readonly daemonLog?: DoctorDaemonLogFacts | undefined;
+}
+
+/** Last `F402_BASE_URL` assignment wins; normalized to URL origin. Null when absent/invalid. */
+export function parseEnvBaseUrl(text: string): string | null {
+  let found: string | null = null;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?F402_BASE_URL\s*=\s*(\S+)\s*$/.exec(line);
+    if (m !== null) found = m[1]!;
+  }
+  if (found === null) return null;
+  try {
+    return new URL(found).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Scan a daemon log tail: a good line (session established / sent / baseline /
+ * confirmed) after the last unauthorized line means polling recovered.
+ */
+export function assessDaemonLogTail(
+  lines: readonly string[],
+): DoctorDaemonLogFacts {
+  const tail = lines.slice(-100);
+  let unauthorizedTail = 0;
+  let lastUnauthorized = -1;
+  let lastGood = -1;
+  for (let i = 0; i < tail.length; i++) {
+    const line = tail[i]!;
+    if (line.includes("unauthorized")) {
+      unauthorizedTail += 1;
+      lastUnauthorized = i;
+    }
+    if (
+      line.includes("session: session cookies=") ||
+      line.includes("sent=") ||
+      line.includes("baseline watched=") ||
+      line.includes("confirmed=1")
+    ) {
+      lastGood = i;
+    }
+  }
+  return {
+    present: true,
+    unauthorizedTail,
+    unauthorizedAfterGood:
+      lastUnauthorized > lastGood && lastUnauthorized !== -1,
+  };
 }
 
 export type SessionDoctorVerdict = "healthy" | "attention" | "broken";
@@ -122,6 +198,18 @@ function nextActionFor(
 
   if (has("agent-not-installed") || has("agent-working-directory-missing")) {
     return `scripts/install_session_refresh_agent.sh install --repo-path ${facts.tree.path ?? "<checkout>"}`;
+  }
+  if (has("agent-not-loaded")) {
+    return `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${SESSION_REFRESH_LABEL}.plist`;
+  }
+  if (has("ticker-daemon-not-loaded")) {
+    return "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bookdeskops.sportsdesk.f402-ticker-telegram.plist";
+  }
+  if (has("base-url-mismatch")) {
+    return `align F402_BASE_URL in both env files (daemon=${facts.envAlignment?.daemonBaseUrl ?? "?"} refresher=${facts.envAlignment?.refresherBaseUrl ?? "?"}) — sessions must be minted for the origin the daemon polls`;
+  }
+  if (has("daemon-unauthorized")) {
+    return "tail the ticker daemon log and fix session minting (bun run session:login), then re-run this doctor";
   }
   if (
     has("tree-refresher-missing") ||
@@ -262,6 +350,45 @@ export function assessSessionDoctor(
         `${facts.journal.consecutiveFailures} consecutive ticks failed`,
       );
     }
+  }
+
+  // Live-state checks (added after the .net/.com split-brain incident):
+  // plist presence alone never proved the agent was loaded, env origins
+  // could silently diverge, and daemon-side mint failures were invisible.
+  if (
+    facts.agent.installed &&
+    facts.agentLoaded !== undefined &&
+    !facts.agentLoaded.loaded
+  ) {
+    add(
+      "broken",
+      "agent-not-loaded",
+      "refresher plist is installed but launchctl has no loaded service; it will never tick",
+    );
+  }
+  if (facts.tickerDaemon !== undefined && !facts.tickerDaemon.loaded) {
+    add(
+      "broken",
+      "ticker-daemon-not-loaded",
+      "ticker daemon LaunchAgent is not loaded; no wagers are being polled",
+    );
+  }
+  if (facts.envAlignment?.aligned === false) {
+    add(
+      "broken",
+      "base-url-mismatch",
+      `F402_BASE_URL differs: daemon=${facts.envAlignment.daemonBaseUrl ?? "?"} refresher=${facts.envAlignment.refresherBaseUrl ?? "?"} (sessions minted for one origin 403 against the other)`,
+    );
+  }
+  // A missing daemon log is NOT an issue by itself: the log path varies by
+  // install tree, and absence usually means "not assessable here" rather
+  // than a broken daemon (whose launchd fact above covers not-loaded).
+  if (facts.daemonLog?.unauthorizedAfterGood) {
+    add(
+      "broken",
+      "daemon-unauthorized",
+      `ticker daemon log tail has ${facts.daemonLog.unauthorizedTail} unauthorized line(s) after the last good poll — session minting against the daemon origin is failing`,
+    );
   }
 
   if (facts.chrome.probed && facts.chrome.available === false) {

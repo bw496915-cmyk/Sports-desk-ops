@@ -32,8 +32,10 @@ import {
   wantsHelp,
 } from "../lib/cli_args.ts";
 import {
+  assessDaemonLogTail,
   assessSessionDoctor,
   DEFAULT_JOURNAL_STALE_MINUTES,
+  parseEnvBaseUrl,
   SESSION_REFRESH_LABEL,
   type DoctorJournalFacts,
   type DoctorSessionFacts,
@@ -42,6 +44,12 @@ import {
   type SessionDoctorFacts,
   type SessionDoctorReport,
 } from "../lib/f402_session_doctor.ts";
+import {
+  defaultTickerTelegramPlistPath,
+  F402_TICKER_TELEGRAM_LABEL,
+  parseLaunchctlPrint,
+  tailLogLines,
+} from "../lib/f402_ticker_telegram_ctl.ts";
 import {
   readF402Session,
   resolveF402SessionPath,
@@ -68,10 +76,14 @@ const VALUE_FLAGS: readonly string[] = [
   "--journal",
   "--session",
   "--tree",
+  "--daemon-env",
+  "--refresher-env",
+  "--daemon-log",
 ];
 const SWITCH_FLAGS: readonly string[] = [
   "--json",
   "--probe-chrome",
+  "--skip-launchd",
   "--help",
   "-h",
 ];
@@ -83,7 +95,9 @@ Usage:
 
 Checks: the installed LaunchAgent (and the WorkingDirectory it runs), that tree's refresher
 (renewToken present? branch? dirty?), the session file's expiry and renewal eligibility, the last
-journal ticks and failure streak, and optionally the Chrome backend.
+journal ticks and failure streak, whether both agents are actually loaded in launchd, F402_BASE_URL
+alignment across the daemon/refresher env files, the ticker daemon log tail (recent unauthorized
+lines after the last good poll), and optionally the Chrome backend.
 
 Options:
   --json            Machine-readable report (verdict, issues, nextAction, facts).
@@ -93,6 +107,10 @@ Options:
   --tree <dir>      Checkout the agent runs (default: the plist's WorkingDirectory).
   --journal <path>  Refresh journal (default: <tree>/scratch/f402-session-refresh.jsonl).
   --session <path>  Session file (default: F402_SESSION_FILE or the standard cache path).
+  --daemon-env <path>    Ticker daemon env file for F402_BASE_URL alignment.
+  --refresher-env <path> Session refresher env file for F402_BASE_URL alignment.
+  --daemon-log <path>    Ticker daemon stderr log (default: its plist StandardErrorPath).
+  --skip-launchd    Skip launchctl loaded-state probes (hermetic runs).
   -h, --help        Show this help.
 
 Exit codes: 0 healthy, 1 attention, 2 broken, 64 usage error.
@@ -107,10 +125,14 @@ Examples:
 interface Options {
   readonly json: boolean;
   readonly probeChrome: boolean;
+  readonly skipLaunchd: boolean;
   readonly plistPath: string;
   readonly journalPath: string | null;
   readonly sessionPath: string;
   readonly treeOverride: string | null;
+  readonly daemonEnvPath: string;
+  readonly refresherEnvPath: string;
+  readonly daemonLogPath: string | null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -130,13 +152,76 @@ function parseOptions(argv: readonly string[]): Options | null {
   return {
     json: hasFlag(args, "--json"),
     probeChrome: hasFlag(args, "--probe-chrome"),
+    skipLaunchd: hasFlag(args, "--skip-launchd"),
     plistPath: resolve(flagValue(args, "--plist", "").trim() || DEFAULT_PLIST),
     journalPath: journal === "" ? null : resolve(journal),
     sessionPath: resolve(
       flagValue(args, "--session", "").trim() || resolveF402SessionPath(),
     ),
     treeOverride: tree === "" ? null : resolve(tree),
+    daemonEnvPath: resolve(
+      flagValue(args, "--daemon-env", "").trim() ||
+        join(
+          homedir(),
+          ".local",
+          "state",
+          "sportsdesk",
+          "f402-ticker-telegram.env",
+        ),
+    ),
+    refresherEnvPath: resolve(
+      flagValue(args, "--refresher-env", "").trim() ||
+        join(homedir(), ".local", "state", "sportsdesk", "f402-session.env"),
+    ),
+    daemonLogPath: (() => {
+      const v = flagValue(args, "--daemon-log", "").trim();
+      return v === "" ? null : resolve(v);
+    })(),
   };
+}
+
+function readLaunchdFacts(label: string): SessionDoctorFacts["agentLoaded"] {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 501;
+  try {
+    const proc = spawnSyncBounded({
+      cmd: ["launchctl", "print", `gui/${uid}/${label}`],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if ((proc.exitCode ?? -1) !== 0) {
+      return { loaded: false, state: null, runs: null, lastExitCode: null };
+    }
+    const parsed = parseLaunchctlPrint(new TextDecoder().decode(proc.stdout));
+    return {
+      loaded: parsed.loaded,
+      state: parsed.state,
+      runs: parsed.runs,
+      lastExitCode: parsed.lastExitCode,
+    };
+  } catch {
+    return { loaded: false, state: null, runs: null, lastExitCode: null };
+  }
+}
+
+function envBaseUrlAt(path: string): string | null {
+  try {
+    return parseEnvBaseUrl(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function defaultDaemonLogPath(): string {
+  try {
+    const xml = readFileSync(defaultTickerTelegramPlistPath(), "utf8");
+    const m = /<key>StandardErrorPath<\/key>\s*<string>([^<]+)<\/string>/.exec(
+      xml,
+    );
+    if (m !== null) return resolve(m[1]!);
+  } catch {
+    // Fall through to the conventional scratch location.
+  }
+  return join(ROOT, "scratch", "f402-ticker-telegram.stderr.log");
 }
 
 function readPlistFacts(path: string): SessionDoctorFacts["agent"] {
@@ -415,6 +500,15 @@ function renderHuman(report: SessionDoctorReport): string {
         : ` last=(reason=${last.reason ?? "?"} ok=${last.ok ?? "?"} method=${last.method ?? "-"} mintFailure=${last.mintFailure ?? "-"})`),
   );
   lines.push(
+    `launchd: refresherLoaded=${facts.agentLoaded?.loaded ?? "-"} tickerDaemonLoaded=${facts.tickerDaemon?.loaded ?? "-"}`,
+  );
+  lines.push(
+    `env: daemonBase=${facts.envAlignment?.daemonBaseUrl ?? "-"} refresherBase=${facts.envAlignment?.refresherBaseUrl ?? "-"} aligned=${facts.envAlignment?.aligned ?? "-"}`,
+  );
+  lines.push(
+    `daemonLog: present=${facts.daemonLog?.present ?? "-"} unauthorizedTail=${facts.daemonLog?.unauthorizedTail ?? "-"} afterGood=${facts.daemonLog?.unauthorizedAfterGood ?? "-"}`,
+  );
+  lines.push(
     `chrome: probed=${facts.chrome.probed} available=${facts.chrome.available ?? "-"} failure=${facts.chrome.failure ?? "-"}`,
   );
   return lines.join("\n");
@@ -445,12 +539,35 @@ async function main(argv: readonly string[]): Promise<number> {
     ...sessionFactsBase,
     agentIdAvailable,
   };
+  const daemonBaseUrl = envBaseUrlAt(options.daemonEnvPath);
+  const refresherBaseUrl = envBaseUrlAt(options.refresherEnvPath);
+  const daemonLogPath = options.daemonLogPath ?? defaultDaemonLogPath();
+  const daemonLogFacts = existsSync(daemonLogPath)
+    ? assessDaemonLogTail(
+        tailLogLines(readFileSync(daemonLogPath, "utf8"), 200).split("\n"),
+      )
+    : { present: false, unauthorizedTail: 0, unauthorizedAfterGood: false };
   const facts: SessionDoctorFacts = {
     agent,
     tree,
     session,
     journal: readJournalFacts(journalPath, nowMs),
     chrome: await readChromeFacts(options.probeChrome),
+    ...(options.skipLaunchd
+      ? {}
+      : {
+          agentLoaded: readLaunchdFacts(SESSION_REFRESH_LABEL),
+          tickerDaemon: readLaunchdFacts(F402_TICKER_TELEGRAM_LABEL),
+        }),
+    envAlignment: {
+      daemonBaseUrl,
+      refresherBaseUrl,
+      aligned:
+        daemonBaseUrl !== null && refresherBaseUrl !== null
+          ? daemonBaseUrl === refresherBaseUrl
+          : null,
+    },
+    daemonLog: { ...daemonLogFacts, present: existsSync(daemonLogPath) },
   };
   const report = assessSessionDoctor(facts);
 
