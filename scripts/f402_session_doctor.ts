@@ -14,9 +14,15 @@
  *
  * Exit codes: 0 healthy, 1 attention, 2 broken, 64 usage error.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   parseLaunchdPlist,
   PlistXmlParseError,
@@ -85,6 +91,7 @@ const SWITCH_FLAGS: readonly string[] = [
   "--json",
   "--probe-chrome",
   "--skip-launchd",
+  "--record-baseline",
   "--help",
   "-h",
 ];
@@ -112,6 +119,7 @@ Options:
   --refresher-env <path> Session refresher env file for F402_BASE_URL alignment.
   --daemon-log <path>    Ticker daemon stderr log (default: its plist StandardErrorPath).
   --skip-launchd    Skip launchctl loaded-state probes (hermetic runs).
+  --record-baseline Record the agent tree fingerprint as the drift baseline (the only writing mode).
   -h, --help        Show this help.
 
 Exit codes: 0 healthy, 1 attention, 2 broken, 64 usage error.
@@ -127,6 +135,7 @@ interface Options {
   readonly json: boolean;
   readonly probeChrome: boolean;
   readonly skipLaunchd: boolean;
+  readonly recordBaseline: boolean;
   readonly plistPath: string;
   readonly journalPath: string | null;
   readonly sessionPath: string;
@@ -154,6 +163,7 @@ function parseOptions(argv: readonly string[]): Options | null {
     json: hasFlag(args, "--json"),
     probeChrome: hasFlag(args, "--probe-chrome"),
     skipLaunchd: hasFlag(args, "--skip-launchd"),
+    recordBaseline: hasFlag(args, "--record-baseline"),
     plistPath: resolve(flagValue(args, "--plist", "").trim() || DEFAULT_PLIST),
     journalPath: journal === "" ? null : resolve(journal),
     sessionPath: resolve(
@@ -528,7 +538,7 @@ function renderHuman(report: SessionDoctorReport): string {
     `agent: installed=${facts.agent.installed} workingDirectory=${facts.agent.workingDirectory ?? "-"} interval=${facts.agent.startIntervalSeconds ?? "-"}s runAtLoad=${facts.agent.runAtLoad ?? "-"}`,
   );
   lines.push(
-    `tree: ${facts.tree.path ?? "-"} branch=${facts.tree.branch ?? "-"} dirty=${facts.tree.dirty} refresher=${facts.tree.refresherPresent} renewal=${facts.tree.renewalPresent} fingerprint=${facts.tree.fingerprint ? facts.tree.fingerprint.slice(0, 12) : "-"}`,
+    `tree: ${facts.tree.path ?? "-"} branch=${facts.tree.branch ?? "-"} dirty=${facts.tree.dirty} refresher=${facts.tree.refresherPresent} renewal=${facts.tree.renewalPresent} fingerprint=${facts.tree.fingerprint ? facts.tree.fingerprint.slice(0, 12) : "-"} baseline=${facts.tree.baselineFingerprint ? facts.tree.baselineFingerprint.slice(0, 12) : "-"}`,
   );
   lines.push(
     `session: ${facts.session.path} present=${facts.session.present} expires=${facts.session.expiresAtIso ?? "-"} bearer=${facts.session.hasBearer} renewalEligible=${facts.session.renewalEligible}`,
@@ -569,6 +579,37 @@ async function main(argv: readonly string[]): Promise<number> {
   const nowMs = Date.now();
   const agent = readPlistFacts(options.plistPath);
   const tree = readTreeFacts(options.treeOverride, agent);
+  const baselinePath = join(
+    homedir(),
+    ".local",
+    "state",
+    "sportsdesk",
+    "doctor-tree-baseline.json",
+  );
+  const baselineFingerprint = ((): string | null => {
+    if (tree.path === null) return null;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(baselinePath, "utf8"));
+      if (
+        isRecord(parsed) &&
+        parsed.treePath === tree.path &&
+        typeof parsed.fingerprint === "string"
+      ) {
+        return parsed.fingerprint;
+      }
+    } catch {
+      // No baseline recorded yet — drift cannot be assessed.
+    }
+    return null;
+  })();
+  const treeWithBaseline = {
+    ...tree,
+    baselineFingerprint,
+    fingerprintDrifted:
+      baselineFingerprint !== null && tree.fingerprint
+        ? baselineFingerprint !== tree.fingerprint
+        : undefined,
+  };
   const journalPath =
     options.journalPath ??
     (tree.path === null
@@ -590,7 +631,7 @@ async function main(argv: readonly string[]): Promise<number> {
     : { present: false, unauthorizedTail: 0, unauthorizedAfterGood: false };
   const facts: SessionDoctorFacts = {
     agent,
-    tree,
+    tree: treeWithBaseline,
     session,
     journal: readJournalFacts(journalPath, nowMs),
     chrome: await readChromeFacts(options.probeChrome),
@@ -615,6 +656,33 @@ async function main(argv: readonly string[]): Promise<number> {
   console.log(
     options.json ? JSON.stringify(report, null, 2) : renderHuman(report),
   );
+  if (options.recordBaseline && tree.fingerprint) {
+    try {
+      mkdirSync(dirname(baselinePath), { recursive: true });
+      writeFileSync(
+        baselinePath,
+        `${JSON.stringify(
+          {
+            treePath: tree.path,
+            fingerprint: tree.fingerprint,
+            recordedAtIso: new Date().toISOString(),
+          },
+          null,
+          2,
+        )}\n`,
+        { mode: 0o600 },
+      );
+      const note = `baseline recorded: ${baselinePath} fingerprint=${tree.fingerprint.slice(0, 12)}`;
+      // JSON mode: stdout stays a single machine-readable document.
+      if (options.json) console.error(note);
+      else console.log(note);
+    } catch (err) {
+      console.error(
+        `failed to record baseline: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 1;
+    }
+  }
   return report.verdict === "healthy"
     ? 0
     : report.verdict === "attention"

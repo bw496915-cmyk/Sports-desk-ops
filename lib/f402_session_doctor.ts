@@ -48,6 +48,10 @@ export interface DoctorTreeFacts {
   /** Content fingerprint of the tree (lib/tree_snapshot.ts); observability
    * only — no verdict impact until a recorded baseline exists to compare. */
   readonly fingerprint?: string | null | undefined;
+  /** Fingerprint from a previously recorded baseline for this same tree. */
+  readonly baselineFingerprint?: string | null | undefined;
+  /** True when a baseline exists for this tree and the fingerprint differs. */
+  readonly fingerprintDrifted?: boolean | undefined;
 }
 
 export interface DoctorSessionFacts {
@@ -222,6 +226,9 @@ function nextActionFor(
   if (has("daemon-unauthorized")) {
     return "tail the ticker daemon log and fix session minting (bun run session:login), then re-run this doctor";
   }
+  if (has("tree-drift")) {
+    return "agent tree content differs from the recorded fingerprint baseline; if expected, re-record with: bun run session:refresh:doctor --record-baseline";
+  }
   if (
     has("agent-plist-unparseable") ||
     has("agent-plist-label-mismatch") ||
@@ -339,6 +346,13 @@ export function assessSessionDoctor(
     }
     if (facts.tree.dirty) {
       add("attention", "tree-dirty", "agent tree has uncommitted changes");
+    }
+    if (facts.tree.fingerprintDrifted === true) {
+      add(
+        "attention",
+        "tree-drift",
+        `agent tree fingerprint ${(facts.tree.fingerprint ?? "?").slice(0, 12)} differs from recorded baseline ${(facts.tree.baselineFingerprint ?? "?").slice(0, 12)} (content changed outside git's view, or baseline is stale)`,
+      );
     }
   }
 

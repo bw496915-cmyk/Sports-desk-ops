@@ -7,6 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -250,6 +251,44 @@ describe("assessSessionDoctor", () => {
       }),
     );
     expect(recovered.verdict).toBe("healthy");
+  });
+
+  test("fingerprint drift vs recorded baseline is attention with re-record action", () => {
+    const report = assessSessionDoctor(
+      facts({
+        tree: {
+          path: "/tree",
+          refresherPresent: true,
+          renewalPresent: true,
+          branch: "main",
+          dirty: false,
+          exists: true,
+          fingerprint: "a".repeat(64),
+          baselineFingerprint: "b".repeat(64),
+          fingerprintDrifted: true,
+        },
+      }),
+    );
+    expect(report.verdict).toBe("attention");
+    expect(codes(report)).toEqual(["tree-drift"]);
+    expect(report.nextAction).toContain("--record-baseline");
+    // Matching baseline stays healthy.
+    const same = assessSessionDoctor(
+      facts({
+        tree: {
+          path: "/tree",
+          refresherPresent: true,
+          renewalPresent: true,
+          branch: "main",
+          dirty: false,
+          exists: true,
+          fingerprint: "a".repeat(64),
+          baselineFingerprint: "a".repeat(64),
+          fingerprintDrifted: false,
+        },
+      }),
+    );
+    expect(same.verdict).toBe("healthy");
   });
 
   test("aligned + loaded + clean daemon tail stays healthy", () => {
@@ -646,6 +685,49 @@ describe("f402 session doctor CLI", () => {
       expect(fingerprintTree(snapshotTree(fixture.tree))).toBe(
         snapshotBeforeFirst,
       );
+    } finally {
+      rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("--record-baseline: drift is attention, re-record clears it", () => {
+    const fixture = writeFixtureRepo();
+    try {
+      const home = join(fixture.dir, "home");
+      const base = [
+        "--json",
+        "--plist",
+        fixture.plist,
+        "--tree",
+        fixture.tree,
+        "--journal",
+        fixture.journal,
+        "--session",
+        fixture.session,
+      ];
+      const baselinePath = join(
+        home,
+        ".local",
+        "state",
+        "sportsdesk",
+        "doctor-tree-baseline.json",
+      );
+      const recorded = run([...base, "--record-baseline"], home);
+      parseReport(recorded, 0);
+      expect(existsSync(baselinePath)).toBe(true);
+
+      appendFileSync(
+        join(fixture.tree, "scripts", "f402_session_refresh.ts"),
+        "\n// drift\n",
+      );
+      const drifted = parseReport(run(base, home), 1);
+      expect(drifted.verdict).toBe("attention");
+      expect(drifted.issues.map((i) => i.code)).toEqual(["tree-drift"]);
+
+      parseReport(run([...base, "--record-baseline"], home), 1);
+      const cleared = parseReport(run(base, home), 0);
+      expect(cleared.verdict).toBe("healthy");
+      expect(cleared.issues).toEqual([]);
     } finally {
       rmSync(fixture.dir, { recursive: true, force: true });
     }
