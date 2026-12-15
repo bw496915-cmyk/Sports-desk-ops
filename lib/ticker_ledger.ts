@@ -40,7 +40,13 @@ export interface TopicRow {
 export type TopicOpState = "pending" | "confirmed" | "failed" | "uncertain";
 
 export type TicketState =
-  "seen" | "baselined" | "alerted" | "send_failed" | "poisoned" | "confirmed";
+  | "seen"
+  | "baselined"
+  | "alerted"
+  | "send_failed"
+  | "poisoned"
+  | "confirmed"
+  | "expired";
 
 export interface TicketRow {
   readonly rowKey: string;
@@ -65,6 +71,8 @@ export interface TicketRow {
   readonly alertedAt: number | null;
   readonly lastReminderAt: number | null;
   readonly confirmedAt: number | null;
+  /** Last poll drain that contained this row on the tape; null until observed live. */
+  readonly lastSeenAt: number | null;
   readonly updatedAt: number;
 }
 
@@ -92,6 +100,7 @@ interface TicketPatch {
   readonly alertedAt?: number | null | undefined;
   readonly lastReminderAt?: number | null | undefined;
   readonly confirmedAt?: number | null | undefined;
+  readonly lastSeenAt?: number | null | undefined;
 }
 
 function toTicket(r: Raw): TicketRow {
@@ -118,6 +127,7 @@ function toTicket(r: Raw): TicketRow {
     alertedAt: num(r.alerted_at),
     lastReminderAt: num(r.last_reminder_at),
     confirmedAt: num(r.confirmed_at),
+    lastSeenAt: num(r.last_seen_at),
     updatedAt: Number(r.updated_at ?? 0),
   };
 }
@@ -290,6 +300,13 @@ export class TickerLedger {
     mkdirSync(dirname(path), { recursive: true });
     this.#db = new Database(path, { create: true });
     this.#db.exec(SCHEMA);
+    // Migration for DBs created before last_seen_at existed.
+    const cols = this.#db.query("PRAGMA table_info(tickets)").all() as Array<
+      Record<string, unknown>
+    >;
+    if (!cols.some((c) => c.name === "last_seen_at")) {
+      this.#db.exec("ALTER TABLE tickets ADD COLUMN last_seen_at INTEGER");
+    }
   }
 
   close(): void {
@@ -630,6 +647,8 @@ export class TickerLedger {
     readonly sport: string | null;
     readonly leagues: string | null;
     readonly amountCents: number | null;
+    readonly reminderCount?: number | undefined;
+    readonly lastReminderAt?: number | null | undefined;
     readonly nowMs: number;
   }): TicketRow {
     return this.#upsertTicket({
@@ -674,10 +693,47 @@ export class TickerLedger {
       rowKey: input.rowKey,
       wagerNumber: input.wagerNumber,
       login: input.login,
+      // A reminder implies the card was alerted; never downgrades confirmed
+      // (upsert guard) and never leaves a legacy card at misleading "seen".
+      state: "alerted",
       reminderCount: input.reminderCount,
       lastReminderAt: input.nowMs,
       nowMs: input.nowMs,
     });
+  }
+
+  /** Touch last_seen_at for a row observed on the current tape. Creates a
+   * bare "seen" ticket on first observation; preserves any later state. */
+  noteTicketSeen(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly nowMs: number;
+  }): TicketRow {
+    return this.#upsertTicket({ ...input, lastSeenAt: input.nowMs });
+  }
+
+  /**
+   * Expire tickets whose row stopped appearing on the tape (settled bets
+   * leave the tape; last_seen_at stops advancing). Returns expired rows so
+   * the caller can drop their open cards (stopping reminders).
+   */
+  expireStaleTickets(
+    olderThanMs: number,
+    nowMs: number,
+  ): Array<{ rowKey: string; wagerNumber: string }> {
+    const rows = this.#db
+      .query(
+        `UPDATE tickets SET state = 'expired', updated_at = ?
+         WHERE state IN ('seen', 'baselined', 'alerted', 'send_failed')
+           AND last_seen_at IS NOT NULL AND last_seen_at < ?
+         RETURNING row_key, wager_number`,
+      )
+      .all(nowMs, olderThanMs) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      rowKey: String(r.row_key),
+      wagerNumber: String(r.wager_number),
+    }));
   }
 
   noteTicketConfirmed(input: {
@@ -742,16 +798,14 @@ export class TickerLedger {
 
   /** Deletes non-confirmed tickets older than the cutoff; confirmed audit rows are kept. */
   pruneTickets(olderThanMs: number): number {
+    // Currency is tape presence (last_seen_at), not last mutation: a futures
+    // ticket torn down by reminders alone must not be pruned while on tape.
+    const cond =
+      "state != 'confirmed' AND COALESCE(last_seen_at, updated_at) < ?";
     const before = this.#db
-      .query(
-        "SELECT COUNT(*) AS n FROM tickets WHERE state != 'confirmed' AND updated_at < ?",
-      )
+      .query(`SELECT COUNT(*) AS n FROM tickets WHERE ${cond}`)
       .get(olderThanMs) as Raw;
-    this.#db
-      .query(
-        "DELETE FROM tickets WHERE state != 'confirmed' AND updated_at < ?",
-      )
-      .run(olderThanMs);
+    this.#db.query(`DELETE FROM tickets WHERE ${cond}`).run(olderThanMs);
     return Number(before.n ?? 0);
   }
 
@@ -764,7 +818,11 @@ export class TickerLedger {
         rowKey: patch.rowKey,
         wagerNumber: patch.wagerNumber ?? existing?.wagerNumber ?? "",
         login: patch.login ?? existing?.login ?? "",
-        state: patch.state ?? existing?.state ?? "seen",
+        // A confirmed ticket never regresses (e.g. a late reminder upsert).
+        state:
+          existing?.state === "confirmed" && patch.state !== "confirmed"
+            ? "confirmed"
+            : (patch.state ?? existing?.state ?? "seen"),
         routeKey: patch.routeKey ?? existing?.routeKey ?? null,
         destChatId: patch.destChatId ?? existing?.destChatId ?? null,
         destThreadId:
@@ -795,14 +853,15 @@ export class TickerLedger {
         lastReminderAt:
           patch.lastReminderAt ?? existing?.lastReminderAt ?? null,
         confirmedAt: patch.confirmedAt ?? existing?.confirmedAt ?? null,
+        lastSeenAt: patch.lastSeenAt ?? existing?.lastSeenAt ?? null,
         updatedAt: patch.nowMs,
       };
       db.query(
         `INSERT INTO tickets (row_key, wager_number, login, state, route_key, dest_chat_id, dest_thread_id,
            message_id, family, subtype, sport, leagues, amount_cents, decision, decision_source,
            decided_by_user_id, reminder_count, send_failures, first_seen_at, alerted_at, last_reminder_at,
-           confirmed_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           confirmed_at, last_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET
            wager_number = excluded.wager_number, login = excluded.login, state = excluded.state,
            route_key = excluded.route_key, dest_chat_id = excluded.dest_chat_id,
@@ -813,7 +872,8 @@ export class TickerLedger {
            decided_by_user_id = excluded.decided_by_user_id,
            reminder_count = excluded.reminder_count, send_failures = excluded.send_failures,
            alerted_at = excluded.alerted_at, last_reminder_at = excluded.last_reminder_at,
-           confirmed_at = excluded.confirmed_at, updated_at = excluded.updated_at`,
+           confirmed_at = excluded.confirmed_at, last_seen_at = excluded.last_seen_at,
+           updated_at = excluded.updated_at`,
       ).run(
         merged.rowKey,
         merged.wagerNumber,
@@ -837,6 +897,7 @@ export class TickerLedger {
         merged.alertedAt,
         merged.lastReminderAt,
         merged.confirmedAt,
+        merged.lastSeenAt,
         merged.updatedAt,
       );
       db.exec("COMMIT");
@@ -885,13 +946,22 @@ export class TickerLedger {
     ).map((r) => String(r.row_key));
   }
 
+  /**
+   * Aligned dedupe prune: a seen key is only prunable when its ticket (if
+   * any) is itself stale — confirmed long ago, or last seen on tape long
+   * ago. Keys with live/recent tickets are kept regardless of seen_at, so
+   * long-lived futures still on the tape can never re-alert after a prune.
+   */
   pruneSeen(olderThanMs: number): number {
+    const cond = `seen_at < ?1 AND NOT EXISTS (
+      SELECT 1 FROM tickets t WHERE t.row_key = dedupe_seen.row_key AND (
+        (t.state != 'confirmed' AND COALESCE(t.last_seen_at, t.first_seen_at) >= ?1) OR
+        (t.state = 'confirmed' AND COALESCE(t.confirmed_at, t.updated_at) >= ?1)
+      ))`;
     const before = this.#db
-      .query("SELECT COUNT(*) AS n FROM dedupe_seen WHERE seen_at < ?")
+      .query(`SELECT COUNT(*) AS n FROM dedupe_seen WHERE ${cond}`)
       .get(olderThanMs) as Raw;
-    this.#db
-      .query("DELETE FROM dedupe_seen WHERE seen_at < ?")
-      .run(olderThanMs);
+    this.#db.query(`DELETE FROM dedupe_seen WHERE ${cond}`).run(olderThanMs);
     return Number(before.n ?? 0);
   }
 

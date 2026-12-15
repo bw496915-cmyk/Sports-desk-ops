@@ -306,6 +306,35 @@ describe("baseline callback", () => {
     expect(sent).toEqual(["9101"]);
     expect(published).toEqual([]);
   });
+
+  test("onRowSeen fires for watched rows on every drain, including already-seen", async () => {
+    const a = row({ wagerNumber: "9101" });
+    const b = row({ wagerNumber: "9102", login: "OTHER9" });
+    const probe = async () => ({
+      endpoint: "test",
+      httpStatus: 200,
+      rows: 2,
+      fields: [],
+      ticks: [a, b],
+      durationMs: 0,
+      fetchedAtIso: new Date().toISOString(),
+      error: null,
+    });
+    const seen: string[] = [];
+    const tracker = new WatchedTickerTracker(["G440"]);
+    const opts = {
+      probe,
+      tracker,
+      send: async () => ({ ok: true, messageId: 1 }),
+      onRowSeen: (r: F402TickerRow) => {
+        seen.push(r.wagerNumber);
+      },
+    };
+    const first = await pollWatchedTickerOnce({ ...opts, watermark: 0 });
+    await pollWatchedTickerOnce({ ...opts, watermark: first.watermark });
+    // Watched row observed on both drains; unwatched never.
+    expect(seen).toEqual(["9101", "9101"]);
+  });
 });
 
 describe("card destination persistence + tracker seeding", () => {

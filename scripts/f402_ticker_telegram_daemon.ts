@@ -585,8 +585,10 @@ async function main(): Promise<number> {
   if (liveMode) {
     try {
       ledger = new TickerLedger(resolveTickerStatePath("ticker-ledger.sqlite"));
-      ledger.pruneSeen(Date.now() - 48 * 3600_000);
-      ledger.pruneTickets(Date.now() - 30 * 24 * 3600_000);
+      // Aligned retention: dedupe keys survive while their ticket is live
+      // on tape (futures can sit for months); tickets prune on last-seen.
+      ledger.pruneSeen(Date.now() - 90 * 24 * 3600_000);
+      ledger.pruneTickets(Date.now() - 90 * 24 * 3600_000);
       const keys = ledger.seenKeys();
       if (keys.length > 0) {
         seededSeen = new Set(keys);
@@ -659,6 +661,64 @@ async function main(): Promise<number> {
         await writeOpenTickerCards(openCardsPath, openCards);
       } catch {
         // Best effort: the in-memory timestamps still govern this process.
+      }
+    }
+  }
+  // Backfill ticket state for cards that predate the tickets table (or were
+  // alerted before this process): open cards → alerted, confirmed → confirmed.
+  if (ledger !== null) {
+    for (const [wagerNumber, card] of openCards) {
+      try {
+        const key = watchedRowKey(card.row);
+        if (ledger.getTicketByKey(key) !== null) continue;
+        let facts: ReturnType<typeof deriveTickerFacts> | null = null;
+        try {
+          facts = deriveTickerFacts(card.row);
+        } catch {
+          facts = null;
+        }
+        ledger.noteTicketAlerted({
+          rowKey: key,
+          wagerNumber,
+          login: card.row.login.trim().toUpperCase(),
+          routeKey: card.dest?.routeKey ?? "dm",
+          destChatId: card.dest?.chatId ?? chatId,
+          destThreadId: card.dest?.threadId ?? null,
+          messageId: card.messageId,
+          family: facts?.structureFamily ?? null,
+          subtype: facts?.structureSubtype ?? null,
+          sport: facts?.sportCategories[0] ?? null,
+          leagues:
+            facts !== null && facts.provenLeagues.length > 0
+              ? facts.provenLeagues.join(",")
+              : null,
+          amountCents: facts?.amountWageredCents ?? null,
+          reminderCount: card.reminderCount ?? 0,
+          lastReminderAt: card.lastNotifiedAtMs ?? null,
+          nowMs: card.firstNotifiedAtMs ?? card.lastNotifiedAtMs ?? Date.now(),
+        });
+      } catch {
+        // Backfill is best-effort; live transitions will create the row.
+      }
+    }
+    for (const [wagerNumber, card] of confirmedCards) {
+      try {
+        const key = watchedRowKey(card.row);
+        if (ledger.getTicketByKey(key) !== null) continue;
+        const confirmedMs = Date.parse(card.confirmedAt);
+        ledger.noteTicketConfirmed({
+          rowKey: key,
+          wagerNumber,
+          login: card.row.login.trim().toUpperCase(),
+          decision: card.decision,
+          source: card.source,
+          decidedByUserId: card.decidedByUserId ?? null,
+          destChatId: card.dest?.chatId,
+          destThreadId: card.dest?.threadId,
+          nowMs: Number.isFinite(confirmedMs) ? confirmedMs : Date.now(),
+        });
+      } catch {
+        // Backfill is best-effort; live transitions will create the row.
       }
     }
   }
@@ -884,24 +944,24 @@ async function main(): Promise<number> {
     }
     if (result.ok) {
       sendFailures.delete(row.wagerNumber);
-      if (ledger !== null && facts !== null && result.messageId !== undefined) {
+      if (ledger !== null && result.messageId !== undefined) {
         try {
           ledger.noteTicketAlerted({
-            rowKey: facts.rowKey,
+            rowKey: facts?.rowKey ?? watchedRowKey(row),
             wagerNumber: row.wagerNumber,
-            login: facts.login,
+            login: facts?.login ?? row.login.trim().toUpperCase(),
             routeKey: dest.routeKey,
             destChatId: dest.chatId,
             destThreadId: dest.threadId,
             messageId: result.messageId,
-            family: facts.structureFamily,
-            subtype: facts.structureSubtype,
-            sport: facts.sportCategories[0] ?? null,
+            family: facts?.structureFamily ?? null,
+            subtype: facts?.structureSubtype ?? null,
+            sport: facts?.sportCategories[0] ?? null,
             leagues:
-              facts.provenLeagues.length > 0
+              facts !== null && facts.provenLeagues.length > 0
                 ? facts.provenLeagues.join(",")
                 : null,
-            amountCents: facts.amountWageredCents,
+            amountCents: facts?.amountWageredCents ?? null,
             nowMs: Date.now(),
           });
         } catch {
@@ -911,19 +971,21 @@ async function main(): Promise<number> {
     } else {
       const fails = (sendFailures.get(row.wagerNumber) ?? 0) + 1;
       sendFailures.set(row.wagerNumber, fails);
-      if (ledger !== null && facts !== null) {
+      if (ledger !== null) {
         try {
+          const failedKey = facts?.rowKey ?? watchedRowKey(row);
+          const failedLogin = facts?.login ?? row.login.trim().toUpperCase();
           ledger.noteTicketSendFailed({
-            rowKey: facts.rowKey,
+            rowKey: failedKey,
             wagerNumber: row.wagerNumber,
-            login: facts.login,
+            login: failedLogin,
             nowMs: Date.now(),
           });
           if (fails >= 3) {
             ledger.noteTicketPoisoned({
-              rowKey: facts.rowKey,
+              rowKey: failedKey,
               wagerNumber: row.wagerNumber,
-              login: facts.login,
+              login: failedLogin,
               nowMs: Date.now(),
             });
           }
@@ -978,6 +1040,8 @@ async function main(): Promise<number> {
     const n = Number(raw);
     return Number.isSafeInteger(n) && n >= 0 ? n : 0;
   })();
+  let lastPollOkAtMs = 0;
+  let lastExpirySweepAtMs = 0;
   let stopping = false;
   const onSignal = (): void => {
     stopping = true;
@@ -1004,6 +1068,18 @@ async function main(): Promise<number> {
           watermark,
           send,
           boardIndex,
+          onRowSeen: (seenRow) => {
+            try {
+              ledger?.noteTicketSeen({
+                rowKey: watchedRowKey(seenRow),
+                wagerNumber: seenRow.wagerNumber,
+                login: seenRow.login.trim().toUpperCase(),
+                nowMs: Date.now(),
+              });
+            } catch {
+              // Ticket-state persistence is best-effort.
+            }
+          },
           onBaselinedRow: (baselinedRow) => {
             try {
               ledger?.noteTicketBaselined({
@@ -1075,6 +1151,43 @@ async function main(): Promise<number> {
           }
           exitCode = 1;
           break;
+        }
+      }
+      if (
+        outcome.status === "sent" ||
+        outcome.status === "baseline" ||
+        outcome.status === "noop"
+      ) {
+        lastPollOkAtMs = Date.now();
+      }
+      // Expiry sweep (hourly, only while polls succeed): tickets whose rows
+      // left the tape >6h ago are settled — expire them and drop their open
+      // cards so repeats stop. Guarded by recent poll success so a long
+      // F402 outage cannot mass-expire live futures.
+      if (
+        ledger !== null &&
+        Date.now() - lastExpirySweepAtMs >= 3600_000 &&
+        lastPollOkAtMs > 0 &&
+        Date.now() - lastPollOkAtMs < 30 * 60_000
+      ) {
+        lastExpirySweepAtMs = Date.now();
+        try {
+          const expired = ledger.expireStaleTickets(
+            Date.now() - 6 * 3600_000,
+            Date.now(),
+          );
+          let removed = 0;
+          for (const e of expired) {
+            if (openCards.delete(e.wagerNumber)) removed += 1;
+          }
+          if (removed > 0) {
+            await writeOpenTickerCards(openCardsPath, openCards);
+            console.error(
+              `[f402-ticker-telegram] expired ${removed} stale open cards (off tape >6h)`,
+            );
+          }
+        } catch {
+          // Expiry sweep is best-effort.
         }
       }
       if (ledger !== null) {

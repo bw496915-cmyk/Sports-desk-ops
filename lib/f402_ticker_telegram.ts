@@ -5317,6 +5317,9 @@ export interface PollWatchedTickerOptions {
   /** Fired once per row silently committed by a true first-drain baseline
    * (not for seeded resumes, not for publishBaseline sends). Persistence hook. */
   readonly onBaselinedRow?: ((row: F402TickerRow) => void) | undefined;
+  /** Fired for every watched non-sentinel row in each drain (including
+   * already-seen rows). Tape-presence hook for last-seen tracking/expiry. */
+  readonly onRowSeen?: ((row: F402TickerRow) => void) | undefined;
   readonly pageLimit?: number;
   readonly maxPages?: number;
 }
@@ -5391,6 +5394,15 @@ export async function pollWatchedTickerOnce(
   }
 
   options.boardIndex?.learnFromRows(drain.rows);
+  if (options.onRowSeen !== undefined) {
+    for (const row of options.tracker.watchedRows(drain.rows)) {
+      try {
+        options.onRowSeen(row);
+      } catch {
+        // Persistence hooks must never break the poll.
+      }
+    }
+  }
   const wasBaseline = !options.tracker.baselineEstablished;
   const fresh = options.tracker.newWatchedRows(drain.rows);
   if (wasBaseline && fresh.length === 0) {

@@ -266,6 +266,131 @@ describe("per-ticket lifecycle state", () => {
   });
 });
 
+describe("per-ticket last-seen, aligned prune, expiry", () => {
+  test("noteTicketSeen touches lastSeenAt without regressing state", async () => {
+    const { ledger } = await tempLedger();
+    const key = "k-seen";
+    ledger.noteTicketSeen({
+      rowKey: key,
+      wagerNumber: "9301",
+      login: "G440",
+      nowMs: 1000,
+    });
+    expect(ledger.getTicketByKey(key)?.state).toBe("seen");
+    expect(ledger.getTicketByKey(key)?.lastSeenAt).toBe(1000);
+    ledger.noteTicketAlerted({
+      rowKey: key,
+      wagerNumber: "9301",
+      login: "G440",
+      routeKey: "dm",
+      destChatId: "123",
+      destThreadId: null,
+      messageId: 9,
+      family: "single",
+      subtype: "spread",
+      sport: "Basketball",
+      leagues: null,
+      amountCents: 100,
+      nowMs: 2000,
+    });
+    ledger.noteTicketSeen({
+      rowKey: key,
+      wagerNumber: "9301",
+      login: "G440",
+      nowMs: 5000,
+    });
+    const t = ledger.getTicketByKey(key);
+    expect(t?.state).toBe("alerted");
+    expect(t?.lastSeenAt).toBe(5000);
+    ledger.close();
+  });
+
+  test("reminder after confirmation never downgrades confirmed state", async () => {
+    const { ledger } = await tempLedger();
+    const key = "k-conf";
+    ledger.noteTicketConfirmed({
+      rowKey: key,
+      wagerNumber: "9302",
+      login: "G440",
+      decision: "passed",
+      source: "telegram",
+      decidedByUserId: 1,
+      nowMs: 1000,
+    });
+    ledger.noteTicketReminder({
+      rowKey: key,
+      wagerNumber: "9302",
+      login: "G440",
+      reminderCount: 1,
+      nowMs: 2000,
+    });
+    expect(ledger.getTicketByKey(key)?.state).toBe("confirmed");
+    ledger.close();
+  });
+
+  test("aligned prune keeps seen keys whose ticket is live on tape", async () => {
+    const { ledger } = await tempLedger();
+    // Future bet: seen long ago, ticket last seen recently → key must survive.
+    ledger.markSeen(["future-key", "dead-key"], 1000);
+    ledger.noteTicketSeen({
+      rowKey: "future-key",
+      wagerNumber: "9303",
+      login: "G440",
+      nowMs: 900_000,
+    });
+    const pruned = ledger.pruneSeen(500_000);
+    expect(pruned).toBe(1); // only dead-key (no ticket) pruned
+    expect(ledger.hasSeen("future-key")).toBe(true);
+    expect(ledger.hasSeen("dead-key")).toBe(false);
+    ledger.close();
+  });
+
+  test("expireStaleTickets expires only stale unconfirmed tickets and returns wagers", async () => {
+    const { ledger } = await tempLedger();
+    ledger.noteTicketSeen({
+      rowKey: "k-old",
+      wagerNumber: "9304",
+      login: "G440",
+      nowMs: 1000,
+    });
+    ledger.noteTicketAlerted({
+      rowKey: "k-old",
+      wagerNumber: "9304",
+      login: "G440",
+      routeKey: "dm",
+      destChatId: "123",
+      destThreadId: null,
+      messageId: 3,
+      family: "single",
+      subtype: "spread",
+      sport: null,
+      leagues: null,
+      amountCents: 1,
+      nowMs: 2000,
+    });
+    ledger.noteTicketSeen({
+      rowKey: "k-old",
+      wagerNumber: "9304",
+      login: "G440",
+      nowMs: 3000,
+    });
+    ledger.noteTicketConfirmed({
+      rowKey: "k-done",
+      wagerNumber: "9305",
+      login: "G440",
+      decision: "rebet",
+      source: "desk",
+      decidedByUserId: null,
+      nowMs: 1000,
+    });
+    const expired = ledger.expireStaleTickets(10_000, 20_000);
+    expect(expired).toEqual([{ rowKey: "k-old", wagerNumber: "9304" }]);
+    expect(ledger.getTicketByKey("k-old")?.state).toBe("expired");
+    expect(ledger.getTicketByKey("k-done")?.state).toBe("confirmed");
+    ledger.close();
+  });
+});
+
 describe("chat send queue", () => {
   function fakeClock() {
     let now = 0;
