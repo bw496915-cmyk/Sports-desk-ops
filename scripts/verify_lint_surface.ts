@@ -54,6 +54,7 @@ export const DOMAIN_TARGETS = [
 export const REQUIRED_ACTIVE_RULES = [
   "unicorn/require-module-attributes",
   "unicorn/prefer-array-flat-map",
+  "oxc/bad-bitwise-operator",
   "eqeqeq",
   "@typescript-eslint/no-explicit-any",
   "@typescript-eslint/no-require-imports",

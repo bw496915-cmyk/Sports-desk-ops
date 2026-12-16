@@ -4,6 +4,7 @@
     "correctness": "warn"
   },
   "rules": {
+    "oxc/bad-bitwise-operator": "error",
     "eqeqeq": ["error", "smart"],
     "typescript/no-explicit-any": "error",
     "typescript/no-require-imports": "error",

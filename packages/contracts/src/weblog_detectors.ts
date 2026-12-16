@@ -273,6 +273,7 @@ export function classifyBotRingAccountMask(
   let mask: BotRingReasonMask = BotRingReasonBit.NONE;
 
   if (hasKnownBotPrefix) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     mask |= BotRingReasonBit.KNOWN_PREFIX;
   }
 
@@ -284,6 +285,7 @@ export function classifyBotRingAccountMask(
       cv !== null &&
       cv <= WEBLOG_DETECTOR_THRESHOLDS.BOT_RING_MAX_CADENCE_CV
     ) {
+      // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
       mask |= BotRingReasonBit.CADENCE_CV;
     }
   }

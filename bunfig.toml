@@ -138,6 +138,8 @@ correctness = "warn"
 # with a probe: `.map(fn).flat()` and `.flat(1)` are reported and fixed to `.flatMap(fn)`;
 # `.flat(2)`/`.flat(Infinity)` are not (different semantics), and this repo has zero hits.
 "unicorn/prefer-array-flat-map" = "error" # https://bun.com/docs/lint/rules/unicorn/prefer-array-flat-map
+# `&`/`|` used where `&&`/`||` was meant silently coerce to 32-bit integers.
+"oxc/bad-bitwise-operator" = "error" # https://bun.com/docs/lint/rules/oxc/bad-bitwise-operator
 "eqeqeq" = ["error", "smart"] # same policy as .oxlintrc.json; "smart" keeps the `x == null` guards
 "@typescript-eslint/no-explicit-any" = "error"
 "@typescript-eslint/no-require-imports" = "error"
