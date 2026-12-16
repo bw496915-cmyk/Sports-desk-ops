@@ -63,6 +63,8 @@ export interface TicketRow {
   readonly subtype: string | null;
   readonly sport: string | null;
   readonly leagues: string | null;
+  /** Canonical period label frozen at alert time ("Game", "1H", …); null when unrecorded. */
+  readonly period: string | null;
   readonly amountCents: number | null;
   readonly decision: string | null;
   readonly decisionSource: string | null;
@@ -92,6 +94,7 @@ interface TicketPatch {
   readonly subtype?: string | null | undefined;
   readonly sport?: string | null | undefined;
   readonly leagues?: string | null | undefined;
+  readonly period?: string | null | undefined;
   readonly amountCents?: number | null | undefined;
   readonly decision?: string | null | undefined;
   readonly decisionSource?: string | null | undefined;
@@ -119,6 +122,7 @@ function toTicket(r: Raw): TicketRow {
     subtype: str(r.subtype),
     sport: str(r.sport),
     leagues: str(r.leagues),
+    period: str(r.period),
     amountCents: num(r.amount_cents),
     decision: str(r.decision),
     decisionSource: str(r.decision_source),
@@ -272,6 +276,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   subtype TEXT,
   sport TEXT,
   leagues TEXT,
+  period TEXT,
   amount_cents INTEGER,
   decision TEXT,
   decision_source TEXT,
@@ -302,12 +307,15 @@ export class TickerLedger {
     mkdirSync(dirname(path), { recursive: true });
     this.#db = new Database(path, { create: true });
     this.#db.exec(SCHEMA);
-    // Migration for DBs created before last_seen_at existed.
+    // Migrations for DBs created before last_seen_at / period existed.
     const cols = this.#db.query("PRAGMA table_info(tickets)").all() as Array<
       Record<string, unknown>
     >;
     if (!cols.some((c) => c.name === "last_seen_at")) {
       this.#db.exec("ALTER TABLE tickets ADD COLUMN last_seen_at INTEGER");
+    }
+    if (!cols.some((c) => c.name === "period")) {
+      this.#db.exec("ALTER TABLE tickets ADD COLUMN period TEXT");
     }
   }
 
@@ -654,6 +662,7 @@ export class TickerLedger {
     readonly subtype: string | null;
     readonly sport: string | null;
     readonly leagues: string | null;
+    readonly period?: string | null | undefined;
     readonly amountCents: number | null;
     readonly reminderCount?: number | undefined;
     readonly lastReminderAt?: number | null | undefined;
@@ -664,6 +673,26 @@ export class TickerLedger {
       state: "alerted",
       alertedAt: input.nowMs,
       sendFailures: 0,
+    });
+  }
+
+  /** Fill a missing period label on an existing ticket (startup backfill for
+   * tickets alerted before period was recorded). Never overwrites a value. */
+  backfillTicketPeriod(input: {
+    readonly rowKey: string;
+    readonly wagerNumber: string;
+    readonly login: string;
+    readonly period: string;
+    readonly nowMs: number;
+  }): void {
+    const existing = this.getTicketByKey(input.rowKey);
+    if (existing === null || existing.period !== null) return;
+    this.#upsertTicket({
+      rowKey: input.rowKey,
+      wagerNumber: input.wagerNumber,
+      login: input.login,
+      period: input.period,
+      nowMs: input.nowMs,
     });
   }
 
@@ -842,6 +871,7 @@ export class TickerLedger {
         subtype: patch.subtype ?? existing?.subtype ?? null,
         sport: patch.sport ?? existing?.sport ?? null,
         leagues: patch.leagues ?? existing?.leagues ?? null,
+        period: patch.period ?? existing?.period ?? null,
         amountCents: patch.amountCents ?? existing?.amountCents ?? null,
         decision: patch.decision ?? existing?.decision ?? null,
         decisionSource:
@@ -866,16 +896,16 @@ export class TickerLedger {
       };
       db.query(
         `INSERT INTO tickets (row_key, wager_number, login, state, route_key, dest_chat_id, dest_thread_id,
-           message_id, family, subtype, sport, leagues, amount_cents, decision, decision_source,
+           message_id, family, subtype, sport, leagues, period, amount_cents, decision, decision_source,
            decided_by_user_id, reminder_count, send_failures, first_seen_at, alerted_at, last_reminder_at,
            confirmed_at, last_seen_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET
            wager_number = excluded.wager_number, login = excluded.login, state = excluded.state,
            route_key = excluded.route_key, dest_chat_id = excluded.dest_chat_id,
            dest_thread_id = excluded.dest_thread_id, message_id = excluded.message_id,
            family = excluded.family, subtype = excluded.subtype, sport = excluded.sport,
-           leagues = excluded.leagues, amount_cents = excluded.amount_cents,
+           leagues = excluded.leagues, period = excluded.period, amount_cents = excluded.amount_cents,
            decision = excluded.decision, decision_source = excluded.decision_source,
            decided_by_user_id = excluded.decided_by_user_id,
            reminder_count = excluded.reminder_count, send_failures = excluded.send_failures,
@@ -895,6 +925,7 @@ export class TickerLedger {
         merged.subtype,
         merged.sport,
         merged.leagues,
+        merged.period,
         merged.amountCents,
         merged.decision,
         merged.decisionSource,

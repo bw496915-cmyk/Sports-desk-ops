@@ -86,7 +86,7 @@ import {
   demuxChannel,
   isSentinelChannel,
 } from "../lib/f402_bet_ticker_delta.ts";
-import { deriveTickerFacts } from "../lib/ticker_facts.ts";
+import { deriveTickerFacts, periodLabelForFacts } from "../lib/ticker_facts.ts";
 import {
   formatShadowRouteLine,
   parseGroupRouteKeys,
@@ -729,7 +729,28 @@ async function main(): Promise<number> {
     for (const [wagerNumber, card] of openCards) {
       try {
         const key = watchedRowKey(card.row);
-        if (ledger.getTicketByKey(key) !== null) continue;
+        const existingTicket = ledger.getTicketByKey(key);
+        if (existingTicket !== null) {
+          // Tickets alerted before period was recorded: fill it from the
+          // open card's facts once, never overwrite.
+          if (existingTicket.period === null) {
+            try {
+              const label = periodLabelForFacts(deriveTickerFacts(card.row));
+              if (label !== null) {
+                ledger.backfillTicketPeriod({
+                  rowKey: key,
+                  wagerNumber,
+                  login: existingTicket.login,
+                  period: label,
+                  nowMs: Date.now(),
+                });
+              }
+            } catch {
+              // Best-effort fill; live alerts record period directly.
+            }
+          }
+          continue;
+        }
         let facts: ReturnType<typeof deriveTickerFacts> | null = null;
         try {
           facts = deriveTickerFacts(card.row);
@@ -751,6 +772,7 @@ async function main(): Promise<number> {
             facts !== null && facts.provenLeagues.length > 0
               ? facts.provenLeagues.join(",")
               : null,
+          period: facts !== null ? periodLabelForFacts(facts) : null,
           amountCents: facts?.amountWageredCents ?? null,
           reminderCount: card.reminderCount ?? 0,
           lastReminderAt: card.lastNotifiedAtMs ?? null,
@@ -1076,6 +1098,7 @@ async function main(): Promise<number> {
               facts !== null && facts.provenLeagues.length > 0
                 ? facts.provenLeagues.join(",")
                 : null,
+            period: facts !== null ? periodLabelForFacts(facts) : null,
             amountCents: facts?.amountWageredCents ?? null,
             nowMs: Date.now(),
           });

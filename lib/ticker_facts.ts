@@ -19,7 +19,7 @@ import {
   type RotationKind,
 } from "./rotation_normalizer.ts";
 import { sportCategoryFor, type SportCategory } from "./sport_taxonomy.ts";
-import { wagerTypeLabel } from "./bet_ticker_labels.ts";
+import { periodCode, wagerTypeLabel } from "./bet_ticker_labels.ts";
 import { boardScopeKey, watchedRowKey } from "./f402_ticker_telegram.ts";
 import { getUnifiedTeamRegistry } from "./unified_team_registry.ts";
 import type { F402TickerRow } from "./f402_ingest.ts";
@@ -227,6 +227,22 @@ function propGameIdOf(
   const gn = leg.gameNumber;
   if (gn !== null && /^\d{6,}$/.test(gn) && !/#\d/.test(leg.raw)) return gn;
   return null;
+}
+
+/**
+ * Canonical period label(s) for a wager's legs (periodCode-mapped, distinct,
+ * comma-joined), or null when no leg carries period text. Stored on the
+ * ledger ticket at alert time so display surfaces never re-parse ShortDesc.
+ */
+export function periodLabelForFacts(facts: TickerFacts): string | null {
+  const labels: string[] = [];
+  for (const leg of facts.legs) {
+    const raw = leg.periodRaw.trim();
+    if (raw === "") continue;
+    const label = periodCode(raw);
+    if (label !== "" && !labels.includes(label)) labels.push(label);
+  }
+  return labels.length > 0 ? labels.join(", ") : null;
 }
 
 export function deriveTickerFacts(

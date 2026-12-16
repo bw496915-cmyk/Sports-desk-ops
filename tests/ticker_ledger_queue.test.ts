@@ -243,6 +243,7 @@ describe("per-ticket lifecycle state", () => {
       subtype: "prop",
       sport: "Football",
       leagues: "NFL",
+      period: "Game",
       amountCents: 45445,
       nowMs: 2000,
     });
@@ -251,6 +252,7 @@ describe("per-ticket lifecycle state", () => {
     expect(t?.firstSeenAt).toBe(1000);
     expect(t?.alertedAt).toBe(2000);
     expect(t?.routeKey).toBe("single/props");
+    expect(t?.period).toBe("Game"); // frozen at alert time
     ledger.noteTicketReminder({
       rowKey: key,
       wagerNumber: "9101",
@@ -262,6 +264,7 @@ describe("per-ticket lifecycle state", () => {
     expect(t?.reminderCount).toBe(2);
     expect(t?.state).toBe("alerted"); // reminder must not resurrect/lose state
     expect(t?.routeKey).toBe("single/props"); // frozen facts preserved
+    expect(t?.period).toBe("Game"); // period survives reminder upserts
     ledger.noteTicketConfirmed({
       rowKey: key,
       wagerNumber: "9101",
@@ -279,6 +282,53 @@ describe("per-ticket lifecycle state", () => {
     expect(t?.decidedByUserId).toBe(8013171035);
     expect(t?.confirmedAt).toBe(4000);
     expect(ledger.getTicketsByWager("9101").length).toBe(1);
+    ledger.close();
+  });
+
+  test("backfillTicketPeriod fills only a missing period, never overwrites", async () => {
+    const { ledger } = await tempLedger();
+    const key = "9102-9102|Internet";
+    ledger.noteTicketAlerted({
+      rowKey: key,
+      wagerNumber: "9102",
+      login: "G440",
+      routeKey: "dm",
+      destChatId: "555",
+      destThreadId: null,
+      messageId: 5,
+      family: "single",
+      subtype: "spread",
+      sport: "Hockey",
+      leagues: null,
+      amountCents: 100,
+      nowMs: 1000,
+    });
+    expect(ledger.getTicketByKey(key)?.period).toBeNull();
+    ledger.backfillTicketPeriod({
+      rowKey: key,
+      wagerNumber: "9102",
+      login: "G440",
+      period: "Game",
+      nowMs: 2000,
+    });
+    expect(ledger.getTicketByKey(key)?.period).toBe("Game");
+    expect(ledger.getTicketByKey(key)?.state).toBe("alerted"); // state preserved
+    ledger.backfillTicketPeriod({
+      rowKey: key,
+      wagerNumber: "9102",
+      login: "G440",
+      period: "1H",
+      nowMs: 3000,
+    });
+    expect(ledger.getTicketByKey(key)?.period).toBe("Game"); // not overwritten
+    ledger.backfillTicketPeriod({
+      rowKey: "missing-key",
+      wagerNumber: "9999",
+      login: "G440",
+      period: "Game",
+      nowMs: 3000,
+    });
+    expect(ledger.getTicketByKey("missing-key")).toBeNull(); // no phantom ticket
     ledger.close();
   });
 
