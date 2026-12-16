@@ -73,7 +73,9 @@ import {
 } from "../lib/f402_ticker_telegram.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
 import {
+  BUILTIN_ROUTE_KEYS,
   parseSupergroupChatId,
+  topicDisplayName,
   topicIconColorFor,
 } from "../lib/ticker_rules.ts";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
@@ -102,6 +104,7 @@ Usage:
   bun run telegram:ticker:ctl tickets [state] [--json]
   bun run telegram:ticker:ctl topic list|health [--json]
   bun run telegram:ticker:ctl topic ensure <slug>
+  bun run telegram:ticker:ctl topic ensure-all
   bun run telegram:ticker:ctl topic reconcile <opId> <threadId>
   bun run telegram:ticker:ctl install [--create-env] [--no-load] [--dry-run] [--print]
   bun run telegram:ticker:ctl uninstall
@@ -884,27 +887,19 @@ async function commandTopic(
       else console.log(`topic health: ${JSON.stringify(payload)}`);
       return counts.uncertain > 0 ? 1 : 0;
     }
-    if (action === "ensure") {
-      if (actionArgs.length !== 1)
-        throw new CliUsageError("topic ensure <slug> takes exactly one slug");
-      const slug = actionArgs[0]!;
-      if (supergroupChatId === null || token === "") {
-        console.error(
-          "topic ensure needs TELEGRAM_TICKER_SUPERGROUP_CHAT_ID and the bot token in the env file",
-        );
-        return 1;
-      }
+    const ensureOne = async (slug: string) => {
+      const displayName = topicDisplayName(slug);
       const result = await ensureTopicFlow(ledger, {
-        chatId: supergroupChatId,
+        chatId: supergroupChatId!,
         slug,
-        name: slug,
+        name: displayName,
         iconColor: topicIconColorFor(slug),
         timeoutMs: 20_000,
         createFn: (signal) =>
           createTickerForumTopic({
             botToken: token,
-            chatId: supergroupChatId,
-            name: slug,
+            chatId: supergroupChatId!,
+            name: displayName,
             iconColor: topicIconColorFor(slug),
             signal,
           }),
@@ -916,11 +911,45 @@ async function commandTopic(
         console.error(
           "Outcome unknown — do NOT retry. Find the topic in Telegram, then: topic reconcile <opId> <threadId>",
         );
+      }
+      return result;
+    };
+    if (action === "ensure") {
+      if (actionArgs.length !== 1)
+        throw new CliUsageError("topic ensure <slug> takes exactly one slug");
+      if (supergroupChatId === null || token === "") {
+        console.error(
+          "topic ensure needs TELEGRAM_TICKER_SUPERGROUP_CHAT_ID and the bot token in the env file",
+        );
         return 1;
       }
+      const result = await ensureOne(actionArgs[0]!);
       return result.status === "exists" || result.status === "confirmed"
         ? 0
         : 1;
+    }
+    if (action === "ensure-all") {
+      if (actionArgs.length > 0)
+        throw new CliUsageError("topic ensure-all takes no arguments");
+      if (supergroupChatId === null || token === "") {
+        console.error(
+          "topic ensure-all needs TELEGRAM_TICKER_SUPERGROUP_CHAT_ID and the bot token in the env file",
+        );
+        return 1;
+      }
+      const slugs = [
+        ...BUILTIN_ROUTE_KEYS.filter((k) => k !== "suppressed"),
+        "ops",
+      ];
+      let ready = 0;
+      for (const slug of slugs) {
+        const result = await ensureOne(slug);
+        if (result.status === "exists" || result.status === "confirmed") {
+          ready += 1;
+        }
+      }
+      console.log(`topic ensure-all: ${ready}/${slugs.length} topics ready`);
+      return ready === slugs.length ? 0 : 1;
     }
     if (action === "reconcile") {
       if (actionArgs.length !== 2)
@@ -938,7 +967,7 @@ async function commandTopic(
       const topic = ledger.reconcile(
         op.opId,
         threadId,
-        op.slug,
+        topicDisplayName(op.slug),
         topicIconColorFor(op.slug),
         Date.now(),
       );

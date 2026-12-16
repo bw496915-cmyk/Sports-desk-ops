@@ -207,6 +207,31 @@ export function parseOperatorUserIds(
   return out;
 }
 
+/** Human-facing Telegram topic names per RouteKey (slug stays the ledger key). */
+const TOPIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "single/spread": "Spread",
+  "single/moneyline": "Moneyline",
+  "single/total": "Total",
+  "single/team-total": "Team total",
+  "single/props": "Props",
+  "single/live-manual": "Live / manual",
+  "parlay/sgp": "Parlay · SGP",
+  "parlay/xgame": "Parlay · cross-game",
+  "parlay/unsplit": "Parlay · unsplit",
+  teaser: "Teasers",
+  "if-bet": "If-bets",
+  "big/singles": "Big singles",
+  "big/multi": "Big parlays",
+  unclassified: "Unclassified",
+  suppressed: "Suppressed",
+  ops: "Ops",
+};
+
+/** Display name for a RouteKey topic; unknown slugs fall back to themselves. */
+export function topicDisplayName(routeKey: string): string {
+  return TOPIC_DISPLAY_NAMES[routeKey] ?? routeKey;
+}
+
 /** Deterministic topic icon color per RouteKey (six API-allowed values). */
 const TOPIC_ICON_COLORS = [
   7322096, 16766590, 13338331, 9367192, 16749490, 16478047,

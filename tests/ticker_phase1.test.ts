@@ -11,8 +11,10 @@ import { describe, expect, test } from "bun:test";
 import type { F402TickerRow } from "../lib/f402_ingest.ts";
 import { cleanSportToken, deriveTickerFacts } from "../lib/ticker_facts.ts";
 import {
+  BUILTIN_ROUTE_KEYS,
   formatShadowRouteLine,
   routeTickerFacts,
+  topicDisplayName,
   type TickerRulesConfig,
 } from "../lib/ticker_rules.ts";
 
@@ -372,5 +374,21 @@ describe("ticker rules engine", () => {
     expect(line).toContain("amountCents=525000");
     expect(line).toContain("sentinelDistinct=3");
     expect(line).toContain("leagues=(unproven,sport-tier)");
+  });
+});
+
+describe("topic display names", () => {
+  test("every builtin RouteKey (plus ops) has a distinct display name within Telegram's 128-char topic limit", () => {
+    const slugs = [...BUILTIN_ROUTE_KEYS, "ops"];
+    const names = slugs.map((s) => topicDisplayName(s));
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of names) {
+      expect(name.length).toBeGreaterThan(0);
+      expect(name.length).toBeLessThanOrEqual(128);
+    }
+    expect(topicDisplayName("ops")).toBe("Ops");
+    expect(topicDisplayName("single/props")).toBe("Props");
+    // Unknown slugs fall back to themselves (ledger key == display).
+    expect(topicDisplayName("custom/route")).toBe("custom/route");
   });
 });

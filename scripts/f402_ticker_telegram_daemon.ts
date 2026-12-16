@@ -95,6 +95,7 @@ import {
   routeTickerFacts,
   tickerRulesFromEnv,
   topicIconColorFor,
+  topicDisplayName,
 } from "../lib/ticker_rules.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
 import {
@@ -852,7 +853,7 @@ async function main(): Promise<number> {
     const flow = await ensureTopicFlow(ledger, {
       chatId: supergroupChatId,
       slug: routeKey,
-      name: routeKey,
+      name: topicDisplayName(routeKey),
       iconColor: topicIconColorFor(routeKey),
       allowRecreate,
       timeoutMs: 20_000,
@@ -860,7 +861,7 @@ async function main(): Promise<number> {
         createTickerForumTopic({
           botToken,
           chatId: supergroupChatId,
-          name: routeKey,
+          name: topicDisplayName(routeKey),
           iconColor: topicIconColorFor(routeKey),
           signal,
         }),
@@ -1699,14 +1700,14 @@ async function main(): Promise<number> {
             const opsFlow = await ensureTopicFlow(ledger, {
               chatId: supergroupChatId,
               slug: "ops",
-              name: "ops",
+              name: topicDisplayName("ops"),
               iconColor: topicIconColorFor("ops"),
               timeoutMs: 20_000,
               createFn: (signal) =>
                 createTickerForumTopic({
                   botToken,
                   chatId: supergroupChatId,
-                  name: "ops",
+                  name: topicDisplayName("ops"),
                   iconColor: topicIconColorFor("ops"),
                   signal,
                 }),
