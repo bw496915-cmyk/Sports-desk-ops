@@ -12,6 +12,7 @@ import type { F402TickerRow } from "../lib/f402_ingest.ts";
 import {
   cleanSportToken,
   deriveTickerFacts,
+  periodLabelForRaws,
   structureMarketForFacts,
 } from "../lib/ticker_facts.ts";
 import {
@@ -186,6 +187,23 @@ describe("ticker facts derivation", () => {
     expect(deriveTickerFacts(SINGLE_G).structureSubtype).toBe("live-manual");
     expect(deriveTickerFacts(SINGLE_A).structureSubtype).toBe("live-manual");
     expect(deriveTickerFacts(SINGLE_TOTAL).wireLabel).toBe("Total");
+  });
+
+  test("periodLabelForRaws dedupes, caps at 3 labels + overflow, bounds label length", () => {
+    expect(periodLabelForRaws(["Game", "Game"])).toBe("Game");
+    expect(periodLabelForRaws(["", "  "])).toBeNull();
+    expect(
+      periodLabelForRaws([
+        "Game",
+        "1st Half",
+        "2nd Half",
+        "1st Quarter",
+        "Game",
+      ]),
+    ).toBe("Game, 1H, 2H +1");
+    const long = periodLabelForRaws(["x".repeat(200)]);
+    expect(long).not.toBeNull();
+    expect(long!.length).toBeLessThanOrEqual(64);
   });
 
   test("structureMarketForFacts splits singles into structure+market; multi has no market", () => {

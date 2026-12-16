@@ -235,14 +235,27 @@ function propGameIdOf(
  * ledger ticket at alert time so display surfaces never re-parse ShortDesc.
  */
 export function periodLabelForFacts(facts: TickerFacts): string | null {
+  return periodLabelForRaws(facts.legs.map((leg) => leg.periodRaw));
+}
+
+/**
+ * Canonical period label(s) from raw leg period texts: periodCode-mapped,
+ * distinct, comma-joined. Bounded for storage/display: each label sliced to
+ * 64 chars (unmapped labels pass wire text through), at most 3 distinct
+ * labels kept with a `+N` overflow marker. Null when no leg has period text.
+ */
+export function periodLabelForRaws(raws: readonly string[]): string | null {
   const labels: string[] = [];
-  for (const leg of facts.legs) {
-    const raw = leg.periodRaw.trim();
+  for (const rawText of raws) {
+    const raw = rawText.trim();
     if (raw === "") continue;
-    const label = periodCode(raw);
+    const label = periodCode(raw).slice(0, 64);
     if (label !== "" && !labels.includes(label)) labels.push(label);
   }
-  return labels.length > 0 ? labels.join(", ") : null;
+  if (labels.length === 0) return null;
+  const shown = labels.slice(0, 3);
+  const extra = labels.length - shown.length;
+  return shown.join(", ") + (extra > 0 ? ` +${extra}` : "");
 }
 
 export type TicketStructure =

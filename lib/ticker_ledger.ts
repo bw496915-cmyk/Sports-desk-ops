@@ -696,7 +696,8 @@ export class TickerLedger {
 
   /** Fill missing display facts (period/structure/market) on an existing
    * ticket (startup backfill for tickets alerted before they were recorded).
-   * Each field fills only when currently null; never overwrites a value. */
+   * Each field fills only when currently null; never overwrites a value.
+   * Returns true when at least one field was filled. */
   backfillTicketFacts(input: {
     readonly rowKey: string;
     readonly wagerNumber: string;
@@ -705,9 +706,9 @@ export class TickerLedger {
     readonly structure?: string | null | undefined;
     readonly market?: string | null | undefined;
     readonly nowMs: number;
-  }): void {
+  }): boolean {
     const existing = this.getTicketByKey(input.rowKey);
-    if (existing === null) return;
+    if (existing === null) return false;
     const patch: TicketPatch = {
       rowKey: input.rowKey,
       wagerNumber: input.wagerNumber,
@@ -728,6 +729,7 @@ export class TickerLedger {
       fills = true;
     }
     if (fills) this.#upsertTicket(patch);
+    return fills;
   }
 
   noteTicketSendFailed(input: {

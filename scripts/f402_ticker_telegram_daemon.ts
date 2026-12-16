@@ -730,6 +730,7 @@ async function main(): Promise<number> {
   // Backfill ticket state for cards that predate the tickets table (or were
   // alerted before this process): open cards → alerted, confirmed → confirmed.
   if (ledger !== null) {
+    let ticketFactsBackfilled = 0;
     for (const [wagerNumber, card] of openCards) {
       try {
         const key = watchedRowKey(card.row);
@@ -745,15 +746,19 @@ async function main(): Promise<number> {
             try {
               const facts = deriveTickerFacts(card.row);
               const sm = structureMarketForFacts(facts);
-              ledger.backfillTicketFacts({
-                rowKey: key,
-                wagerNumber,
-                login: existingTicket.login,
-                period: periodLabelForFacts(facts),
-                structure: sm.structure,
-                market: sm.market,
-                nowMs: Date.now(),
-              });
+              if (
+                ledger.backfillTicketFacts({
+                  rowKey: key,
+                  wagerNumber,
+                  login: existingTicket.login,
+                  period: periodLabelForFacts(facts),
+                  structure: sm.structure,
+                  market: sm.market,
+                  nowMs: Date.now(),
+                })
+              ) {
+                ticketFactsBackfilled += 1;
+              }
             } catch {
               // Best-effort fill; live alerts record these facts directly.
             }
@@ -793,6 +798,11 @@ async function main(): Promise<number> {
       } catch {
         // Backfill is best-effort; live transitions will create the row.
       }
+    }
+    if (ticketFactsBackfilled > 0) {
+      console.error(
+        `[f402-ticker-telegram] ticket facts backfilled n=${ticketFactsBackfilled}`,
+      );
     }
     for (const [wagerNumber, card] of confirmedCards) {
       try {
