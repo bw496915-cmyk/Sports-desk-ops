@@ -832,13 +832,19 @@ async function commandTopic(
         console.log(
           JSON.stringify({ chatId: supergroupChatId, topics }, null, 2),
         );
+      else if (topics.length === 0) console.log("(no topics in ledger)");
       else {
-        for (const t of topics) {
-          console.log(
-            `${t.slug} thread=${t.threadId}${t.isClosed ? " closed" : ""} name=${t.name ?? "-"} source=${t.source}`,
-          );
-        }
-        if (topics.length === 0) console.log("(no topics in ledger)");
+        console.log(
+          Bun.inspect.table(
+            topics.map((t) => ({
+              slug: t.slug,
+              thread: t.threadId,
+              name: t.name ?? "-",
+              state: t.isClosed ? "closed" : "open",
+              source: t.source,
+            })),
+          ),
+        );
       }
       return 0;
     }
@@ -1077,13 +1083,20 @@ async function commandTicketList(
   try {
     const tickets = ledger.listTickets(state, 50);
     if (json) console.log(JSON.stringify({ tickets }, null, 2));
+    else if (tickets.length === 0) console.log("(no tickets recorded)");
     else {
-      for (const t of tickets) {
-        console.log(
-          `${t.wagerNumber} ${t.login} ${t.state} route=${t.routeKey ?? "-"} amountCents=${t.amountCents ?? "-"} updated=${new Date(t.updatedAt).toISOString()}`,
-        );
-      }
-      if (tickets.length === 0) console.log("(no tickets recorded)");
+      console.log(
+        Bun.inspect.table(
+          tickets.map((t) => ({
+            wager: t.wagerNumber,
+            login: t.login,
+            state: t.state,
+            route: t.routeKey ?? "-",
+            amountCents: t.amountCents ?? "-",
+            updated: new Date(t.updatedAt).toISOString(),
+          })),
+        ),
+      );
     }
     return 0;
   } finally {
