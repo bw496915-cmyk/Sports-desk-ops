@@ -13,8 +13,10 @@ import { cleanSportToken, deriveTickerFacts } from "../lib/ticker_facts.ts";
 import {
   BUILTIN_ROUTE_KEYS,
   formatShadowRouteLine,
+  isValidTopicSlug,
   routeTickerFacts,
   topicDisplayName,
+  validateTopicDisplayName,
   type TickerRulesConfig,
 } from "../lib/ticker_rules.ts";
 
@@ -388,7 +390,56 @@ describe("topic display names", () => {
     }
     expect(topicDisplayName("ops")).toBe("Ops");
     expect(topicDisplayName("single/props")).toBe("Props");
+    expect(topicDisplayName("single/live-manual")).toBe("Live & manual");
     // Unknown slugs fall back to themselves (ledger key == display).
     expect(topicDisplayName("custom/route")).toBe("custom/route");
+  });
+
+  test("slug grammar: lowercase kebab with at most one family separator", () => {
+    for (const ok of [
+      "single/props",
+      "parlay/sgp",
+      "big/multi",
+      "teaser",
+      "if-bet",
+      "ops",
+      "custom-route/x1",
+    ]) {
+      expect(isValidTopicSlug(ok), ok).toBe(true);
+    }
+    for (const bad of [
+      "",
+      "Single/Props",
+      "single props",
+      "single//props",
+      "/leading",
+      "trailing/",
+      "single/",
+      "a".repeat(65),
+      "single/props/extra",
+      "single_props",
+    ]) {
+      expect(isValidTopicSlug(bad), bad).toBe(false);
+    }
+    for (const slug of [...BUILTIN_ROUTE_KEYS, "ops"]) {
+      expect(isValidTopicSlug(slug), slug).toBe(true);
+    }
+  });
+
+  test("display-name validation: no slash, no controls, 1..128 trimmed", () => {
+    expect(validateTopicDisplayName("  Props  ")).toBe("Props");
+    expect(validateTopicDisplayName("Parlay · SGP")).toBe("Parlay · SGP");
+    expect(() => validateTopicDisplayName("Live / manual")).toThrow(
+      /must not contain "\/"/u,
+    );
+    expect(() => validateTopicDisplayName("")).toThrow(/non-empty/);
+    expect(() => validateTopicDisplayName("x".repeat(129))).toThrow(/128/);
+    expect(() => validateTopicDisplayName("bad\u0001name")).toThrow(/control/);
+    // Every shipped display name passes its own standard.
+    for (const slug of [...BUILTIN_ROUTE_KEYS, "ops"]) {
+      expect(validateTopicDisplayName(topicDisplayName(slug))).toBe(
+        topicDisplayName(slug),
+      );
+    }
   });
 });

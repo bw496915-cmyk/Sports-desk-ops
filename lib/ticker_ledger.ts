@@ -20,6 +20,8 @@ import { dirname } from "node:path";
 
 import { Database } from "bun:sqlite";
 
+import { isValidTopicSlug, validateTopicDisplayName } from "./ticker_rules.ts";
+
 export interface TopicRow {
   readonly chatId: string;
   readonly threadId: number;
@@ -1016,6 +1018,14 @@ export async function ensureTopicFlow(
     readonly createFn: (signal: AbortSignal) => Promise<CreateTopicOutcome>;
   },
 ): Promise<EnsureResult> {
+  // Naming standard (lib/ticker_rules.ts): invalid slug/display name is a
+  // caller bug — fail before any ledger write or API call.
+  if (!isValidTopicSlug(input.slug)) {
+    throw new Error(
+      `invalid topic slug ${JSON.stringify(input.slug)}: expected lowercase kebab with optional single "/" family separator, ≤64 chars`,
+    );
+  }
+  validateTopicDisplayName(input.name);
   const nowMs = input.nowMs ?? Date.now();
   const requestHash = `${input.name}|${input.iconColor ?? ""}`;
   const begin = ledger.beginEnsure(

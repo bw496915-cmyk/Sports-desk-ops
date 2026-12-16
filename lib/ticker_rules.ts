@@ -207,6 +207,46 @@ export function parseOperatorUserIds(
   return out;
 }
 
+/**
+ * Topic naming standard (enforced at ensure time, see isValidTopicSlug /
+ * validateTopicDisplayName):
+ *
+ * SLUG (ledger key, ≤64 chars): lowercase kebab segments with at most one
+ *   "/" family separator — `^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)?$`
+ *   Families: `single/<market>` · `parlay/<split>` · `big/<family>` ·
+ *   standalone specials (`teaser`, `if-bet`, `unclassified`, `ops`).
+ * DISPLAY NAME (Telegram topic title, 1–128 chars): plain text, no "/",
+ *   no control characters, trimmed. Family/qualifier separator is " · ".
+ *   Bet-type topics are plural (Teasers, If-bets); no emoji in names
+ *   (icon_color carries identity); ASCII plus "·" only.
+ */
+export const TOPIC_SLUG_PATTERN =
+  /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/;
+
+export function isValidTopicSlug(slug: string): boolean {
+  return slug.length <= 64 && TOPIC_SLUG_PATTERN.test(slug);
+}
+
+/** Validate a Telegram topic display name; returns it trimmed, throws on violation. */
+export function validateTopicDisplayName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0)
+    throw new Error("topic display name must be non-empty");
+  if (trimmed.length > 128) {
+    throw new Error(`topic display name exceeds 128 chars (${trimmed.length})`);
+  }
+  if (trimmed.includes("/")) {
+    throw new Error(
+      `topic display name must not contain "/": ${JSON.stringify(name)}`,
+    );
+  }
+  // eslint-disable-next-line no-control-regex -- intentional control-char check
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error("topic display name must not contain control characters");
+  }
+  return trimmed;
+}
+
 /** Human-facing Telegram topic names per RouteKey (slug stays the ledger key). */
 const TOPIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "single/spread": "Spread",
@@ -214,7 +254,7 @@ const TOPIC_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   "single/total": "Total",
   "single/team-total": "Team total",
   "single/props": "Props",
-  "single/live-manual": "Live / manual",
+  "single/live-manual": "Live & manual",
   "parlay/sgp": "Parlay · SGP",
   "parlay/xgame": "Parlay · cross-game",
   "parlay/unsplit": "Parlay · unsplit",

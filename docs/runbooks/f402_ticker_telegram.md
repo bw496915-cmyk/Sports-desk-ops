@@ -68,7 +68,10 @@ bun --env-file ~/.local/state/sportsdesk/f402-ticker-telegram.env run \
 #   TELEGRAM_TICKER_CHAT_ID=123456789
 #   TELEGRAM_TICKER_WATCH_LOGINS=LOGIN1,LOGIN2
 #   F402_AGENT_ID=<your agent, e.g. YOURAGENT>
-#   F402_BASE_URL=https://www.fantasy402.net  # portal origin the session was minted for
+#   F402_BASE_URL=https://www.fantasy402.com  # portal origin the session was minted for
+#   (2026-12-15: .net stopped setting cookies scoped to itself — login there
+#   mints zero scoped cookies and every refresh fails; .com mints cleanly.
+#   Session origin and polling origin MUST match or every poll 403s.)
 # optional: TELEGRAM_TICKER_INTERVAL_MS=5000
 # optional unacknowledged repeats (default cadence 60s, floor 10s):
 #   TELEGRAM_TICKER_REPEAT_LOGINS=CCC88412
@@ -202,6 +205,31 @@ expandable>`, `<footer>`, `<tg-time unix="…" format="wDT">`, `<code>`). Legacy
   hammering the portal login. For 24h coverage keep the session-refresh agent installed
   ([f402_session_refresh.md](./f402_session_refresh.md)); a dead session surfaces as a
   log line here, never as silence you can mistake for "no bets".
+
+## Forum topics (supergroup routing)
+
+With `TELEGRAM_TICKER_SUPERGROUP_CHAT_ID` set and RouteKeys listed in
+`TELEGRAM_TICKER_GROUP_ROUTE_KEYS`, cards route into a forum supergroup
+instead of the DM (per-key cutover; unset = all DM, today's behaviour).
+Provision the full topic set once with
+`bun run telegram:ticker:ctl topic ensure-all` (requires bot admin with
+`can_manage_topics`); the daemon also creates topics lazily on first use.
+The SQLite ledger (`ticker-ledger.sqlite` in the state dir) is the source
+of truth for topic ids — Telegram has no list-topics API and the bot gets
+no echo of its own creates. General is addressed by _omitting_
+`message_thread_id` (explicit `1` is rejected on send); hide it in the
+group settings after cutover if desired.
+
+**Topic naming standard** (enforced in `ensureTopicFlow`, code-adjacent
+definition in `lib/ticker_rules.ts`):
+
+- **Slug** (ledger key, ≤64 chars): lowercase kebab with at most one `/`
+  family separator — `single/<market>`, `parlay/<split>`, `big/<family>`,
+  or standalone specials (`teaser`, `if-bet`, `unclassified`, `ops`).
+- **Display name** (topic title, 1–128 chars): plain text, no `/`, no
+  control characters, trimmed; `·` separates family from qualifier
+  (`Parlay · SGP`); bet-type topics plural (`Teasers`, `If-bets`); no
+  emoji (icon colour carries identity).
 
 ## Operating
 

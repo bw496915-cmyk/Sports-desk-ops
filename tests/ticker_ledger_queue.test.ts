@@ -30,7 +30,7 @@ const flow = (
   ensureTopicFlow(ledger, {
     chatId: CHAT,
     slug: "single/props",
-    name: "single/props",
+    name: "Props",
     iconColor: 7322096,
     timeoutMs: 50,
     createFn,
@@ -51,6 +51,35 @@ describe("ticker ledger ensure protocol", () => {
     const second = await flow(ledger, created);
     expect(second.status).toBe("exists");
     expect(calls).toBe(1);
+    ledger.close();
+  });
+
+  test("naming standard enforced before any API call", async () => {
+    const { ledger } = await tempLedger();
+    let calls = 0;
+    const createFn = async () => {
+      calls += 1;
+      return { ok: true as const, threadId: 1 };
+    };
+    await expect(
+      ensureTopicFlow(ledger, {
+        chatId: CHAT,
+        slug: "Bad Slug",
+        name: "x",
+        iconColor: null,
+        createFn,
+      }),
+    ).rejects.toThrow(/invalid topic slug/u);
+    await expect(
+      ensureTopicFlow(ledger, {
+        chatId: CHAT,
+        slug: "single/props",
+        name: "Bad/Name",
+        iconColor: null,
+        createFn,
+      }),
+    ).rejects.toThrow(/must not contain "\/"/u);
+    expect(calls).toBe(0);
     ledger.close();
   });
 
