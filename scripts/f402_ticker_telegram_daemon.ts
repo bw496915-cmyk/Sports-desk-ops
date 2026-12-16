@@ -97,6 +97,9 @@ import {
   tickerRulesFromEnv,
   topicIconColorFor,
   topicDisplayName,
+  SentinelCounter,
+  parseSentinelCounter,
+  serializeSentinelCounter,
 } from "../lib/ticker_rules.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
 import {
@@ -570,9 +573,8 @@ async function main(): Promise<number> {
       : alertTemplates.byRoute.size +
         (alertTemplates.defaultTemplate !== null ? 1 : 0) +
         (alertTemplates.reminderTemplate !== null ? 1 : 0);
-  const shadowSentinelKeys = new Set<string>();
+  let sentinelCounter = new SentinelCounter();
   let lastOpsSentinelCount = 0;
-  let sentinelBase = 0;
   let lastOpsAtMs = 0;
 
   const sessionProbe =
@@ -590,10 +592,9 @@ async function main(): Promise<number> {
             isSentinelChannel(demuxChannel(tick.ticketWriter)) &&
             watchedSet.has(tick.login.trim().toUpperCase())
           ) {
-            shadowSentinelKeys.add(watchedRowKey(tick));
+            sentinelCounter.record(tick.wagerType, watchedRowKey(tick));
           }
         }
-        if (shadowSentinelKeys.size > 20_000) shadowSentinelKeys.clear();
       } catch {
         // Shadow diagnostics only; never disturb the poll.
       }
@@ -627,9 +628,18 @@ async function main(): Promise<number> {
         for (const k of keys) persistedSeen.add(k);
       }
       supergroupDead = ledger.getMeta("supergroup_dead") === "1";
-      const sb = Number(ledger.getMeta("sentinel_distinct") ?? 0);
-      sentinelBase = Number.isSafeInteger(sb) && sb >= 0 ? sb : 0;
-      lastOpsSentinelCount = sentinelBase;
+      const persisted = parseSentinelCounter(
+        ledger.getMeta("sentinel_counter"),
+      );
+      if (persisted.total > 0) {
+        sentinelCounter = persisted;
+      } else {
+        const legacy = Number(ledger.getMeta("sentinel_distinct") ?? 0);
+        if (Number.isSafeInteger(legacy) && legacy > 0) {
+          sentinelCounter = new SentinelCounter({ RESUMED: legacy });
+        }
+      }
+      lastOpsSentinelCount = sentinelCounter.total;
       // Daily snapshot backup of the ledger (dedupe/topics/offsets recovery).
       // statSync, not Bun.file().exists() (caches state; false for dirs).
       try {
@@ -920,7 +930,7 @@ async function main(): Promise<number> {
       decision = routeTickerFacts(facts, tickerRules);
       if (routeShadow) {
         console.error(
-          `[f402-ticker-telegram] ${formatShadowRouteLine(facts, decision, sentinelBase + shadowSentinelKeys.size)}`,
+          `[f402-ticker-telegram] ${formatShadowRouteLine(facts, decision, sentinelCounter.total)}`,
         );
       }
     } catch {
@@ -1721,10 +1731,10 @@ async function main(): Promise<number> {
           ledger !== null &&
           supergroupChatId !== null &&
           !supergroupDead &&
-          sentinelBase + shadowSentinelKeys.size > lastOpsSentinelCount &&
+          sentinelCounter.total > lastOpsSentinelCount &&
           Date.now() - lastOpsAtMs >= 3600_000
         ) {
-          const sentinelDisplayed = sentinelBase + shadowSentinelKeys.size;
+          const sentinelDisplayed = sentinelCounter.total;
           lastOpsSentinelCount = sentinelDisplayed;
           lastOpsAtMs = Date.now();
           try {
@@ -1747,22 +1757,23 @@ async function main(): Promise<number> {
               const threadId =
                 opsFlow.topic.threadId === 1 ? null : opsFlow.topic.threadId;
               await sendQueue.enqueue(supergroupChatId, "normal", () =>
-                sendTickerTelegramMessage(
-                  `Sentinels suppressed (distinct): ${sentinelDisplayed}`,
-                  {
-                    botToken,
-                    chatId: supergroupChatId,
-                    ...(threadId !== null ? { messageThreadId: threadId } : {}),
-                  },
-                ),
+                sendTickerTelegramMessage(Bun.inspect(sentinelCounter), {
+                  botToken,
+                  chatId: supergroupChatId,
+                  ...(threadId !== null ? { messageThreadId: threadId } : {}),
+                }),
               );
               try {
+                ledger.setMeta(
+                  "sentinel_counter",
+                  serializeSentinelCounter(sentinelCounter),
+                );
                 ledger.setMeta("sentinel_distinct", String(sentinelDisplayed));
               } catch {
                 // Counter persistence is best-effort.
               }
               console.error(
-                `[f402-ticker-telegram] sentinels suppressed distinct=${sentinelDisplayed} (ops topic)`,
+                `[f402-ticker-telegram] ${Bun.inspect(sentinelCounter)} (ops topic)`,
               );
             }
           } catch {

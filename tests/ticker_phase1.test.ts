@@ -372,13 +372,19 @@ describe("ticker rules engine", () => {
       routeTickerFacts(facts, plain),
       3,
     );
-    // Bun.inspect compact+sorted rendering: keys sorted, strings quoted.
-    expect(line).toContain('route: "single/spread"');
-    expect(line).toContain("key:");
-    expect(line).toContain("amountCents: 525000");
-    expect(line).toContain("sentinelDistinct: 3");
-    expect(line).toContain('leagues: "(unproven,sport-tier)"');
+    // JSON Lines: machine-stable across Bun versions (inspect punctuation
+    // is not a contract). Parse it back and assert fields directly.
     expect(line.startsWith("route-shadow {")).toBe(true);
+    const parsed = JSON.parse(line.slice("route-shadow ".length)) as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.route).toBe("single/spread");
+    expect(parsed.key).toContain("770000001");
+    expect(parsed.amountCents).toBe(525000);
+    expect(parsed.sentinelDistinct).toBe(3);
+    expect(parsed.leagues).toBe("(unproven,sport-tier)");
+    expect(parsed.vip).toBe(false);
   });
 });
 

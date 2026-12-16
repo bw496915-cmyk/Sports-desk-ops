@@ -74,6 +74,7 @@ import {
   TELEGRAM_TICKER_BOT_TOKEN_ENV,
 } from "../lib/f402_ticker_telegram.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
+import { formatTable, inspectPretty } from "../lib/debug.ts";
 import {
   BUILTIN_ROUTE_KEYS,
   parseSupergroupChatId,
@@ -849,7 +850,7 @@ async function commandTopic(
                 } as Record<number, string>
               )[iconColor] ?? String(iconColor));
         console.log(
-          Bun.inspect.table(
+          formatTable(
             topics.map((t) => ({
               slug: t.slug,
               family: t.slug.split("/")[0] ?? t.slug,
@@ -859,10 +860,7 @@ async function commandTopic(
               state: t.isClosed ? "closed" : "open",
               source: t.source,
             })),
-            undefined,
-            // TTY-aware: ANSI only when a human is watching; redirected
-            // output (pipes, logs, tests) stays plain.
-            { colors: process.stdout.isTTY === true },
+            ["slug", "family", "color", "thread", "name", "state", "source"],
           ),
         );
       }
@@ -1098,20 +1096,21 @@ async function commandInspect(
     console.log(JSON.stringify({ wagerNumber, card, tickets }, null, 2));
     return 0;
   }
-  const inspectOpts = {
-    colors: process.stdout.isTTY === true,
-    compact: false,
-    depth: 3,
-    sorted: true,
-    customInspect: false,
-  } as const;
   if (card !== null) {
     console.log(`open card row (message ${card.messageId}):`);
-    console.log(Bun.inspect(card.row, inspectOpts));
+    // Bun.inspect has no maxStringLength — cap the wire ShortDesc ourselves.
+    const rowForInspect =
+      card.row.shortDesc.length > 500
+        ? {
+            ...card.row,
+            shortDesc: `${card.row.shortDesc.slice(0, 500)}…(truncated)`,
+          }
+        : card.row;
+    console.log(inspectPretty(rowForInspect));
   }
   for (const t of tickets) {
     console.log(`ticket ${t.wagerNumber} (${t.state}):`);
-    console.log(Bun.inspect(t, inspectOpts));
+    console.log(inspectPretty(t));
   }
   return 0;
 }
@@ -1159,7 +1158,7 @@ async function commandTicketList(
     else if (tickets.length === 0) console.log("(no tickets recorded)");
     else {
       console.log(
-        Bun.inspect.table(
+        formatTable(
           tickets.map((t) => ({
             wager: t.wagerNumber,
             login: t.login,
@@ -1168,8 +1167,7 @@ async function commandTicketList(
             amountCents: t.amountCents ?? "-",
             updated: new Date(t.updatedAt).toISOString(),
           })),
-          undefined,
-          { colors: process.stdout.isTTY === true },
+          ["wager", "login", "state", "route", "amountCents", "updated"],
         ),
       );
     }

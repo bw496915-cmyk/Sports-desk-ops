@@ -308,27 +308,128 @@ export function formatShadowRouteLine(
   const leagues = facts.provenLeagues.length
     ? facts.provenLeagues.join(",")
     : "(unproven,sport-tier)";
-  // Bun.inspect compact+sorted: deterministic one-liner (insertion-order
-  // and ANSI independent). customInspect:false — facts are plain data, and
-  // inspect must never execute hooks on principle (best-effort in 1.4.5).
-  const rendered = Bun.inspect(
-    {
-      route: decision.routeKey,
-      reason: decision.reason,
-      family: decision.family,
-      subtype: decision.subtype,
-      evidence: facts.structureEvidence,
-      key: facts.rowKey,
-      login: facts.login,
-      wire: facts.wireCode || "-",
-      channel: facts.channel,
-      amountCents: facts.amountWageredCents,
-      vip: facts.vipActive,
-      live: facts.anyLiveText,
-      leagues,
-      sentinelDistinct,
-    },
-    { colors: false, compact: true, sorted: true, customInspect: false },
-  );
-  return `route-shadow ${rendered}`;
+  // JSON Lines, deliberately NOT Bun.inspect: the shadow log is compared
+  // machine-to-machine across runs (and possibly Bun versions), where
+  // inspect punctuation is not a stable contract. Key order here is the
+  // sorted order, written literally so output is byte-stable. All values
+  // are JSON-safe primitives (booleans always present — never undefined,
+  // which JSON would silently drop).
+  const line = {
+    amountCents: facts.amountWageredCents,
+    channel: facts.channel,
+    evidence: facts.structureEvidence,
+    family: decision.family,
+    key: facts.rowKey,
+    leagues,
+    live: facts.anyLiveText,
+    login: facts.login,
+    reason: decision.reason,
+    route: decision.routeKey,
+    sentinelDistinct,
+    subtype: decision.subtype,
+    vip: facts.vipActive,
+    wire: facts.wireCode || "-",
+  };
+  return `route-shadow ${JSON.stringify(line)}`;
+}
+
+/**
+ * Distinct sentinel sightings by wire code, with a custom inspect form
+ * shared by the daemon log line and the OPS-topic message (one format,
+ * two consumers — the §H pattern). Pure: no I/O; persistence is via
+ * serialize/parse helpers the daemon stores in ledger meta.
+ */
+export class SentinelCounter {
+  readonly #seen = new Set<string>();
+  readonly #byCode = new Map<string, number>();
+  #lastAtMs: number | null = null;
+
+  constructor(counts?: Readonly<Record<string, number>>) {
+    if (counts !== undefined) {
+      for (const [code, n] of Object.entries(counts)) {
+        if (Number.isSafeInteger(n) && n > 0) this.#byCode.set(code, n);
+      }
+    }
+  }
+
+  get total(): number {
+    let n = 0;
+    for (const v of this.#byCode.values()) n += v;
+    return n;
+  }
+
+  get lastAt(): Date | null {
+    return this.#lastAtMs === null ? null : new Date(this.#lastAtMs);
+  }
+
+  /** Record one sighting; returns true only for a newly-seen rowKey. */
+  record(
+    wireCode: string,
+    rowKey: string,
+    nowMs: number = Date.now(),
+  ): boolean {
+    if (this.#seen.size > 20_000) this.#seen.clear();
+    if (this.#seen.has(rowKey)) return false;
+    this.#seen.add(rowKey);
+    const code = wireCode.trim().toUpperCase() || "?";
+    this.#byCode.set(code, (this.#byCode.get(code) ?? 0) + 1);
+    this.#lastAtMs = nowMs;
+    return true;
+  }
+
+  byCode(): ReadonlyMap<string, number> {
+    return new Map(this.#byCode);
+  }
+
+  [Bun.inspect.custom](): string {
+    const parts = [...this.#byCode.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([code, n]) => `${code}=${n}`)
+      .join(" ");
+    const at =
+      this.#lastAtMs === null
+        ? ""
+        : ` last=${new Date(this.#lastAtMs).toISOString()}`;
+    return `SentinelCounter total=${this.total} (${parts || "none"})${at}`;
+  }
+}
+
+export function serializeSentinelCounter(counter: SentinelCounter): string {
+  return JSON.stringify({
+    byCode: Object.fromEntries(counter.byCode()),
+    lastAtMs: counter.lastAt?.getTime() ?? null,
+  });
+}
+
+/** Parse a persisted counter; invalid input yields an empty counter (never throws). */
+export function parseSentinelCounter(
+  raw: string | null | undefined,
+): SentinelCounter {
+  if (raw === null || raw === undefined) return new SentinelCounter();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return new SentinelCounter();
+    }
+    const byCode = (parsed as { byCode?: unknown }).byCode;
+    if (
+      typeof byCode !== "object" ||
+      byCode === null ||
+      Array.isArray(byCode)
+    ) {
+      return new SentinelCounter();
+    }
+    const counts: Record<string, number> = {};
+    for (const [k, v] of Object.entries(byCode)) {
+      if (typeof v === "number" && Number.isSafeInteger(v) && v > 0)
+        counts[k] = v;
+    }
+    return new SentinelCounter(counts);
+  } catch {
+    return new SentinelCounter();
+  }
 }
