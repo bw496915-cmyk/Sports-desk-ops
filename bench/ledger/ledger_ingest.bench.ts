@@ -27,6 +27,7 @@ import {
 import { resolveF402BetsJsonlPath } from "../../lib/f402_bets_corpus_path.ts";
 
 const STREAM_TAIL_BYTES = 4 * 1024 * 1024;
+const WINDOW_MS = 60 * 60 * 1000;
 const MAX_BENCH_ITERATIONS = 1_000;
 const DEFAULT_ITERATIONS = 2;
 
@@ -271,7 +272,30 @@ const streamBytes =
     `${stream.rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
   );
 
+// Bounded-window probe: the cutoff is anchored to the latest mapped stream
+// timestamp so the window is deterministic regardless of wall-clock time.
+const baseStreamProbe = parseStreamText(streamBytes);
+const sinceMs = baseStreamProbe.maxMs - WINDOW_MS;
+const windowProbe = parseStreamText(streamBytes, { sinceMs });
+const windowRows = windowProbe.mapped.length;
+const windowDropped = windowProbe.outOfWindow;
+const expectsDropped =
+  Number.isFinite(baseStreamProbe.minMs) && baseStreamProbe.minMs < sinceMs;
+
+function assertWindowDropped(label: string, outOfWindow: number): void {
+  if (expectsDropped && !(outOfWindow > 0)) {
+    throw new Error(
+      `window invariant violated for ${label}: expected outOfWindow > 0 ` +
+        `(minMs=${baseStreamProbe.minMs}, maxMs=${baseStreamProbe.maxMs}, ` +
+        `sinceMs=${sinceMs}), got ${outOfWindow}`,
+    );
+  }
+}
+assertWindowDropped("parseStreamText(window) probe", windowDropped);
+
 let sink = 0;
+let textWindowOutOfWindow = 0;
+let fileWindowOutOfWindow = 0;
 const results: BenchResult[] = [
   measureBench("mapPendingWagerRow", iterations, games.length, () => {
     let count = 0;
@@ -289,6 +313,11 @@ const results: BenchResult[] = [
   }),
   measureBench("parseStreamText", iterations, stream.rows.length, () => {
     sink += parseStreamText(streamBytes).mapped.length;
+  }),
+  measureBench("parseStreamText(window)", iterations, windowRows, () => {
+    const parsed = parseStreamText(streamBytes, { sinceMs });
+    textWindowOutOfWindow = parsed.outOfWindow;
+    sink += parsed.mapped.length;
   }),
   measureBench("dedupeLedgerWagers", iterations, pendingRows.length, () => {
     sink += dedupeLedgerWagers([], pendingRows).length;
@@ -309,6 +338,24 @@ if (stream.tailFile !== null) {
       },
     ),
   );
+  results.splice(
+    5,
+    0,
+    await measureAsyncBench(
+      "parseStreamFile(window)",
+      iterations,
+      windowRows,
+      async () => {
+        const parsed = await parseStreamFile(tailFile, { sinceMs });
+        fileWindowOutOfWindow = parsed.outOfWindow;
+        sink += parsed.mapped.length;
+      },
+    ),
+  );
+}
+assertWindowDropped("parseStreamText(window)", textWindowOutOfWindow);
+if (stream.tailFile !== null) {
+  assertWindowDropped("parseStreamFile(window)", fileWindowOutOfWindow);
 }
 
 if (json) {
@@ -320,6 +367,8 @@ if (json) {
         iterations,
         pendingRows: games.length,
         streamRows: stream.rows.length,
+        windowRows,
+        windowDropped,
         streamSource: stream.source,
         checksum: sink,
         results,
@@ -347,6 +396,6 @@ if (json) {
     `${Bun.inspect.table(table, { colors: Bun.enableANSIColors })}\n`,
   );
   console.log(
-    `Bun ${Bun.version} · ${process.platform}/${process.arch} · iterations=${iterations} · pending=${games.length} · stream=${stream.rows.length} (${stream.source}) · checksum=${sink}`,
+    `Bun ${Bun.version} · ${process.platform}/${process.arch} · iterations=${iterations} · pending=${games.length} · stream=${stream.rows.length} (${stream.source}) · windowRows=${windowRows} dropped=${windowDropped} · checksum=${sink}`,
   );
 }

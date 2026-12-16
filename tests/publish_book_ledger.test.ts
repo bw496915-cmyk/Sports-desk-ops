@@ -1362,6 +1362,36 @@ describe("period/line/price extraction", () => {
     });
   });
 
+  test("harden: oversized descriptions fail closed in sport detection", () => {
+    // Sport word buried past the head slice must not be found.
+    expect(sportOfWagerDescription("x".repeat(5000) + " Football")).toBeNull();
+    // Graded builder: oversized desc skips the shared parser entirely, so a
+    // structured tail past the cap cannot set the sport.
+    const hugeDesc =
+      "x".repeat(9000) + "Hockey - A vs B / Match / Winner (2 way) / A +100";
+    const rows = buildGradedWagers(
+      [
+        {
+          CustomerID: "GP300",
+          TicketNumber: "9087000001",
+          WagerNumber: "1",
+          WagerType: "M",
+          WagerStatus: "W",
+          AmountWagered: 10000,
+          AmountWon: 9000,
+          AmountLost: 0,
+          AmountRefunded: 0,
+          Description: hugeDesc,
+          AcceptedDateTime: "2026-12-11 10:00:00.000",
+          TicketWriter: "GSLIVE",
+        },
+      ],
+      new Map(),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.sport).toBeNull();
+  });
+
   test("normalizeWagerPeriod canonical tokens incl. F5/hockey/null cases", () => {
     expect(normalizeWagerPeriod("Game")).toBe("GAME");
     expect(normalizeWagerPeriod("1st Half")).toBe("1H");

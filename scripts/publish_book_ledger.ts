@@ -158,9 +158,12 @@ const SPORT_CATEGORY_PATTERNS: ReadonlyArray<{
 
 export function sportOfWagerDescription(desc: string | null): string | null {
   if (desc === null) return null;
-  if (/\bmma\b/i.test(desc)) return "Martial Arts";
+  // Sport words live at the head of a description; bound the scan so
+  // oversized capture text cannot smuggle a late sport word into the label.
+  const head = desc.slice(0, 4096);
+  if (/\bmma\b/i.test(head)) return "Martial Arts";
   for (const { category, pattern } of SPORT_CATEGORY_PATTERNS) {
-    if (pattern.test(desc)) return category;
+    if (pattern.test(head)) return category;
   }
   return null;
 }
@@ -1029,12 +1032,22 @@ function pendingAgentId(row: Record<string, unknown>): string | null {
   );
 }
 
+export type WagerSourceKind = "stream" | "pending";
+
+export type WagerNormalizeResult =
+  | { readonly ok: true; readonly row: LedgerWagerRow }
+  | { readonly ok: false; readonly reason: "invalid_id" | "invalid_shape" };
+
+function isRecordObject(raw: unknown): raw is Record<string, unknown> {
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw);
+}
+
 /** Map one raw f402-bets.jsonl / LIST row. Login fields are never copied. */
-export function mapStreamWager(
+function normalizeStreamWagerRecord(
   row: Record<string, unknown>,
-): LedgerWagerRow | null {
+): WagerNormalizeResult {
   const rawWagerId = firstNonEmptyId(row["WagerNumber"], row["wagerNumber"]);
-  if (rawWagerId === null) return null;
+  if (rawWagerId === null) return { ok: false, reason: "invalid_id" };
   const wagerId = rawWagerId.slice(0, MAX_LEDGER_ID_CHARS);
   const descriptionRaw = firstNonEmptyString(
     row["ShortDesc"],
@@ -1063,7 +1076,7 @@ export function mapStreamWager(
   const marketSegment = parsedSeg?.marketSegment ?? null;
   const stakeUsd = centsFrom(row["AmountWagered"], row["amountWagered"]);
   const toWinUsd = centsFrom(row["ToWinAmount"], row["toWinAmount"]);
-  return {
+  const mapped: LedgerWagerRow = {
     wagerId,
     customerId: boundedFirstText(
       MAX_LEDGER_ID_CHARS,
@@ -1121,12 +1134,13 @@ export function mapStreamWager(
     netUsd: null,
     gradedAt: null,
   };
+  return { ok: true, row: mapped };
 }
 
 /** Map one pending-capture game row (data/live-bets.json shape). */
-export function mapPendingWagerRow(
+function normalizePendingWagerRecord(
   row: Record<string, unknown>,
-): LedgerWagerRow | null {
+): WagerNormalizeResult {
   // Pending captures carry the unique ticket id in `ticketNumber`; `wagerNumber`
   // is the leg number (usually "1"), so preferring it collapses every pending
   // row onto the same canonical wager id. A ticketKey-only row is normalized
@@ -1135,7 +1149,7 @@ export function mapPendingWagerRow(
     firstNonEmptyId(row["ticketNumber"], row["TicketNumber"]) ??
     canonicalTicketIdFromKey(row["ticketKey"], row["TicketKey"]) ??
     firstNonEmptyId(row["wagerNumber"], row["WagerNumber"]);
-  if (rawWagerId === null) return null;
+  if (rawWagerId === null) return { ok: false, reason: "invalid_id" };
   const wagerId = rawWagerId.slice(0, MAX_LEDGER_ID_CHARS);
   const descriptionRaw = firstNonEmptyString(
     row["description"],
@@ -1217,7 +1231,7 @@ export function mapPendingWagerRow(
     selectionKeyFromDescription(descriptionRaw),
     512,
   );
-  return {
+  const mapped: LedgerWagerRow = {
     wagerId,
     customerId: boundedFirstText(
       MAX_LEDGER_ID_CHARS,
@@ -1297,6 +1311,40 @@ export function mapPendingWagerRow(
     netUsd: null,
     gradedAt: null,
   };
+  return { ok: true, row: mapped };
+}
+
+/**
+ * Single normalization boundary for raw stream and pending wager rows:
+ * shape validation, schema aliases, field bounds and the PII allowlist all
+ * live behind this call. Returns a typed result instead of throwing on
+ * non-object input.
+ */
+export function normalizeWagerRecord(
+  source: WagerSourceKind,
+  raw: unknown,
+): WagerNormalizeResult {
+  if (!isRecordObject(raw)) return { ok: false, reason: "invalid_shape" };
+  switch (source) {
+    case "stream":
+      return normalizeStreamWagerRecord(raw);
+    case "pending":
+      return normalizePendingWagerRecord(raw);
+  }
+}
+
+export function mapStreamWager(
+  row: Record<string, unknown>,
+): LedgerWagerRow | null {
+  const result = normalizeWagerRecord("stream", row);
+  return result.ok ? result.row : null;
+}
+
+export function mapPendingWagerRow(
+  row: Record<string, unknown>,
+): LedgerWagerRow | null {
+  const result = normalizeWagerRecord("pending", row);
+  return result.ok ? result.row : null;
 }
 
 export interface GradedOutcome {
@@ -1776,6 +1824,16 @@ export interface StreamParseResult {
   readonly maxMs: number;
   readonly minMs: number;
   readonly skippedRecords: number;
+  /** Object-valued parsed records processed, including unmappable ones. */
+  readonly records: number;
+  /** Mapped rows dropped for `placedAt` earlier than `sinceMs`. */
+  readonly outOfWindow: number;
+  /** Rows whose normalization threw (also counted in skippedRecords). */
+  readonly mappingErrors: number;
+}
+
+export interface StreamParseOptions {
+  readonly sinceMs?: number | null;
 }
 
 function nextJsonlRecordOffset(input: JsonlInput, read: number): number {
@@ -1793,15 +1851,19 @@ function nextJsonlRecordOffset(input: JsonlInput, read: number): number {
   return -1;
 }
 
-function createStreamAccumulator(): {
+function createStreamAccumulator(opts: StreamParseOptions = {}): {
   accept(value: unknown): void;
   addSkipped(count?: number): void;
   finish(): StreamParseResult;
 } {
+  const sinceMs = opts.sinceMs ?? null;
   const mapped: LedgerWagerRow[] = [];
   let maxMs = 0;
   let minMs = Number.POSITIVE_INFINITY;
   let skippedRecords = 0;
+  let records = 0;
+  let outOfWindow = 0;
+  let mappingErrors = 0;
   const addSkipped = (count = 1) => {
     skippedRecords += count;
     if (skippedRecords > MAX_JSONL_MALFORMED_RECORDS) {
@@ -1814,29 +1876,50 @@ function createStreamAccumulator(): {
     addSkipped,
     accept(value: unknown) {
       if (value === null || typeof value !== "object") return;
+      records += 1;
       try {
-        const wager = mapStreamWager(value as Record<string, unknown>);
-        if (wager === null) return;
-        mapped.push(wager);
+        const result = normalizeWagerRecord("stream", value);
+        if (!result.ok) return;
+        const wager = result.row;
         const ms = wager.placedAt ? Date.parse(wager.placedAt) : NaN;
+        if (sinceMs !== null && Number.isFinite(ms) && ms < sinceMs) {
+          outOfWindow += 1;
+          return;
+        }
+        mapped.push(wager);
         if (Number.isFinite(ms)) {
           if (ms > maxMs) maxMs = ms;
           if (ms < minMs) minMs = ms;
         }
       } catch {
+        mappingErrors += 1;
         addSkipped();
       }
     },
     finish() {
-      return { mapped, maxMs, minMs, skippedRecords };
+      return {
+        mapped,
+        maxMs,
+        minMs,
+        skippedRecords,
+        records,
+        outOfWindow,
+        mappingErrors,
+      };
     },
   };
 }
 
-function parseJsonlWithStats(input: JsonlInput): {
-  readonly values: unknown[];
-  readonly skippedRecords: number;
-} {
+/**
+ * Shared text-JSONL parsing core: UTF-8 byte bound, string BOM parity with
+ * Bun.JSONL's byte path, fail-closed malformed-line cap and next-record
+ * recovery. `parseJsonlValues` and `parseStreamText` both fold through here.
+ */
+function scanJsonlText(
+  input: JsonlInput,
+  onValue: (value: unknown) => void,
+  onMalformed: () => void,
+): void {
   // Bun.JSONL skips a UTF-8 BOM for Uint8Array input; mirror that for strings
   // so the first valid record is not misclassified as a malformed line.
   const parseInput =
@@ -1852,21 +1935,14 @@ function parseJsonlWithStats(input: JsonlInput): {
       `ERR_JSONL_INPUT_TOO_LARGE: ${byteLength} bytes (max ${MAX_JSONL_INPUT_BYTES})`,
     );
   }
-  const values: unknown[] = [];
-  let skippedRecords = 0;
   let offset = 0;
   while (offset < parseInput.length) {
     const chunk = Bun.JSONL.parseChunk(parseInput, offset);
     if (chunk.values.length > 0) {
-      for (const value of chunk.values) values.push(value);
+      for (const value of chunk.values) onValue(value);
     }
     if (chunk.error) {
-      skippedRecords += 1;
-      if (skippedRecords > MAX_JSONL_MALFORMED_RECORDS) {
-        throw new Error(
-          `ERR_JSONL_MALFORMED_RECORD_LIMIT: skipped more than ${MAX_JSONL_MALFORMED_RECORDS} malformed stream records`,
-        );
-      }
+      onMalformed();
       const nextOffset = nextJsonlRecordOffset(parseInput, chunk.read);
       if (nextOffset === -1 || nextOffset <= offset) break;
       offset = nextOffset;
@@ -1876,6 +1952,28 @@ function parseJsonlWithStats(input: JsonlInput): {
     if (chunk.read <= offset) break;
     offset = chunk.read;
   }
+}
+
+function parseJsonlWithStats(input: JsonlInput): {
+  readonly values: unknown[];
+  readonly skippedRecords: number;
+} {
+  const values: unknown[] = [];
+  let skippedRecords = 0;
+  scanJsonlText(
+    input,
+    (value) => {
+      values.push(value);
+    },
+    () => {
+      skippedRecords += 1;
+      if (skippedRecords > MAX_JSONL_MALFORMED_RECORDS) {
+        throw new Error(
+          `ERR_JSONL_MALFORMED_RECORD_LIMIT: skipped more than ${MAX_JSONL_MALFORMED_RECORDS} malformed stream records`,
+        );
+      }
+    },
+  );
   return { values, skippedRecords };
 }
 
@@ -1889,11 +1987,16 @@ export function parseJsonlValues(input: JsonlInput): unknown[] {
   return parseJsonlWithStats(input).values;
 }
 
-export function parseStreamText(input: JsonlInput): StreamParseResult {
-  const parsed = parseJsonlWithStats(input);
-  const accumulator = createStreamAccumulator();
-  accumulator.addSkipped(parsed.skippedRecords);
-  for (const value of parsed.values) accumulator.accept(value);
+export function parseStreamText(
+  input: JsonlInput,
+  opts: StreamParseOptions = {},
+): StreamParseResult {
+  const accumulator = createStreamAccumulator(opts);
+  scanJsonlText(
+    input,
+    (value) => accumulator.accept(value),
+    () => accumulator.addSkipped(),
+  );
   return accumulator.finish();
 }
 
@@ -1905,8 +2008,9 @@ export function parseStreamText(input: JsonlInput): StreamParseResult {
  */
 export async function parseStreamFile(
   file: ReturnType<typeof Bun.file>,
+  opts: StreamParseOptions = {},
 ): Promise<StreamParseResult> {
-  const accumulator = createStreamAccumulator();
+  const accumulator = createStreamAccumulator(opts);
   const reader = file.stream().getReader();
   let carry: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   try {
@@ -1986,6 +2090,7 @@ export async function parseStreamFile(
 async function loadStreamWagers(windowDays: number): Promise<{
   readonly wagers: LedgerWagerRow[];
   readonly skippedRecords: number;
+  readonly outOfWindow: number;
 }> {
   const path = resolveF402BetsJsonlPath();
   const file = Bun.file(path);
@@ -1998,7 +2103,9 @@ async function loadStreamWagers(windowDays: number): Promise<{
   let parsed = await parseStreamFile(tailFile);
   const cutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
   if (file.size > STREAM_TAIL_BYTES && parsed.minMs > cutoffMs) {
-    parsed = await parseStreamFile(file);
+    // Bound the fallback while streaming: rows older than the tail-derived
+    // cutoff are dropped as they are mapped and never retained.
+    parsed = await parseStreamFile(file, { sinceMs: cutoffMs });
   }
   const finalCutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
   const byId = new Map<string, LedgerWagerRow>();
@@ -2010,6 +2117,7 @@ async function loadStreamWagers(windowDays: number): Promise<{
   return {
     wagers: [...byId.values()],
     skippedRecords: parsed.skippedRecords,
+    outOfWindow: parsed.outOfWindow,
   };
 }
 
@@ -2084,6 +2192,7 @@ export async function buildLedgerPayload(
   readonly pendingCount: number;
   readonly gradedMatched: number;
   readonly streamSkippedRecords: number;
+  readonly streamOutOfWindow: number;
 }> {
   if (opts.gradedOnly === true) {
     const [mergedRows, roster] = await Promise.all([
@@ -2102,6 +2211,7 @@ export async function buildLedgerPayload(
       pendingCount: 0,
       gradedMatched: 0,
       streamSkippedRecords: 0,
+      streamOutOfWindow: 0,
     };
   }
   if (opts.wagersOnly === true) {
@@ -2126,6 +2236,7 @@ export async function buildLedgerPayload(
       pendingCount: pendingWagers.length,
       gradedMatched: matched,
       streamSkippedRecords: streamResult.skippedRecords,
+      streamOutOfWindow: streamResult.outOfWindow,
     };
   }
   const [roster, treeNodes, sources, streamResult, pendingWagers] =
@@ -2167,6 +2278,7 @@ export async function buildLedgerPayload(
     pendingCount: pendingWagers.length,
     gradedMatched: matched,
     streamSkippedRecords: streamResult.skippedRecords,
+    streamOutOfWindow: streamResult.outOfWindow,
   };
 }
 
@@ -2443,6 +2555,7 @@ async function main(): Promise<void> {
       wagers: payload.wagers.length,
       streamWagers: payload.streamCount,
       streamSkippedRecords: payload.streamSkippedRecords,
+      streamOutOfWindow: payload.streamOutOfWindow,
       pendingWagers: payload.pendingCount,
       liveWagers: payload.wagers.filter((w) => w.source === "live").length,
       pendingWagersInLedger: payload.wagers.filter(
