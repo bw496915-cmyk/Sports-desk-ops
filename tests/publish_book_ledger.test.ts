@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   applyGradedOutcomes,
@@ -12,7 +15,12 @@ import {
   mapStreamWager,
   normalizeWagerPeriod,
   parseGradedOutcomes,
+  parseJsonlValues,
   parseLedgerWindowDays,
+  parseStreamFile,
+  parseStreamText,
+  MAX_JSONL_INPUT_BYTES,
+  MAX_LEDGER_REQUEST_BYTES,
   selectionKeyFromDescription,
   classifyWagerMarket,
   computeBreakdownFillRates,
@@ -129,6 +137,355 @@ describe("ledger wager mapping", () => {
     expect(deduped[0]?.source).toBe("live");
     expect(deduped[0]?.stakeUsd).toBe(999);
   });
+
+  test("pending mapper extracts ticket id, nested agent id and description rotation", () => {
+    const a = mapPendingWagerRow({
+      ticketNumber: "772852098",
+      wagerNumber: "1",
+      ticketKey: "772852098-1",
+      agent: { key: "RODDY", id: "1RODDY.", level: 4, agentType: "A" },
+      customerID: "TTN97",
+      sport: "Football",
+      subSport: "PREGAME",
+      period: "Game",
+      wagerType: "S",
+      description: "S.Football #199 N Texas -13 -110 - For Game",
+      wagered: 1650,
+      toWin: 1500,
+      acceptedAt: "2026-12-15 13:25:15.110",
+    });
+    const b = mapPendingWagerRow({
+      ticketNumber: "772852099",
+      wagerNumber: "1",
+      agent: { key: "", id: "", level: null, agentType: null },
+      customerID: "TTN97",
+      description: "S.Football #200 Utah -3 -110 - For Game",
+      wagered: 100,
+      toWin: 90,
+    });
+    expect(a?.wagerId).toBe("772852098");
+    expect(a?.agentId).toBe("1RODDY.");
+    expect(a?.rotation).toBe("#199");
+    expect(b?.wagerId).toBe("772852099");
+    expect(b?.agentId).toBeNull();
+    expect(b?.rotation).toBe("#200");
+    expect(dedupeLedgerWagers([], [a!, b!])).toHaveLength(2);
+  });
+
+  test("empty preferred aliases fall through and ticketKey-only rows normalize", () => {
+    const stream = mapStreamWager({
+      WagerNumber: 772852098,
+      CustomerID: "   ",
+      customerID: "LV20",
+      AgentID: "",
+      agentID: "LAKEVIEW",
+      WagerType: "S",
+      AmountWagered: 10000,
+      ToWinAmount: 9000,
+      InsertDateTime: "",
+      insertDateTime: "2026-12-11 12:00:00.000",
+      TicketWriter: "Internet",
+      ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+    });
+    expect(stream?.customerId).toBe("LV20");
+    expect(stream?.agentId).toBe("LAKEVIEW");
+    expect(stream?.placedAt).toBe("2026-12-11T12:00:00.000");
+
+    const pending = mapPendingWagerRow({
+      ticketKey: "772852098-1",
+      description: "S.Football #199 N Texas -13 -110 - For Game",
+      wagerType: "S",
+      wagered: 1650,
+      toWin: 1500,
+      acceptedAt: "",
+      placed_at: "2026-12-15 13:25:15.110",
+      rotation: 199,
+      customerID: "",
+      customerId: "TTN97",
+    });
+    expect(pending?.wagerId).toBe("772852098");
+    expect(pending?.rotation).toBe("#199");
+    expect(pending?.placedAt).toBe("2026-12-15T13:25:15.110");
+    expect(pending?.customerId).toBe("TTN97");
+    const deduped = dedupeLedgerWagers([stream!], [pending!]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]?.wagerId).toBe("772852098");
+    expect(deduped[0]?.source).toBe("live");
+  });
+
+  test("pending mapper extends raw Report/Pending and artifact legs/rotation fields", () => {
+    const raw = mapPendingWagerRow({
+      TicketNumber: "1072983884",
+      WagerNumber: "2",
+      AgentID: "AG1",
+      CustomerID: "H1716",
+      SportType: "Soccer",
+      SportSubType: "ENG PREM",
+      PeriodDescription: "Game",
+      WagerType: "S",
+      TotalPicks: "2",
+      Description: "Soccer #200153 Arsenal PK,-&#189; +100 - For Game",
+      AmountWagered: "6500",
+      ToWinAmount: "6500",
+      AcceptedDateTime: "2026-10-31 21:26:44.917",
+      Team1ID: "Arsenal",
+      Team2ID: "Liverpool",
+      Team1RotNum: "200153",
+      Team2RotNum: "200154",
+      ChosenTeamID: "Liverpool",
+    });
+    expect(raw?.wagerId).toBe("1072983884");
+    expect(raw?.customerId).toBe("H1716");
+    expect(raw?.agentId).toBe("AG1");
+    expect(raw?.sport).toBe("Soccer");
+    expect(raw?.subSport).toBe("ENG PREM");
+    expect(raw?.placedAt).toBe("2026-10-31T21:26:44.917");
+    expect(raw?.legCount).toBe(2);
+    expect(raw?.rotNum).toBe(200153);
+    expect(raw?.rotation).toBe("#200153");
+    expect(raw?.stakeUsd).toBe(65);
+    expect(raw?.toWinUsd).toBe(65);
+
+    const artifact = mapPendingWagerRow({
+      ticketNumber: "772852098",
+      wagerNumber: "1",
+      agent: { key: "RODDY", id: "1RODDY." },
+      customerID: "TTN97",
+      sport: "Soccer",
+      period: "1st Half",
+      picks: 2,
+      description:
+        "Soccer - Wadi Degla vs Ceramika Cleopatra / 1st Half / Total / Over 0.5 +144",
+      wagered: 5000,
+      toWin: 7200,
+      acceptedAt: "2026-12-15 13:24:41.710",
+      chosenTeam: "Over 0.5 +144",
+      team1: {
+        name: "Wadi Degla",
+        shortName: "Wadi Degla",
+        rotationNumber: 326414285,
+      },
+      team2: {
+        name: "Ceramika Cleopatra",
+        shortName: "Ceramika Cleopatra",
+        rotationNumber: 326414286,
+      },
+    });
+    expect(artifact?.legCount).toBe(2);
+    expect(artifact?.rotNum).toBe(326414285);
+    expect(artifact?.rotation).toBe("#326414285");
+    expect(artifact?.eventLabel).toBe("Wadi Degla vs Ceramika Cleopatra");
+  });
+
+  test("pending mapper maps raw Report/Pending rows incl. PlacedOn writer and Adj line/price fallback", () => {
+    const spread = mapPendingWagerRow({
+      agentID: "BREHERB50",
+      customerID: "WALFIN1739",
+      NameFirst: "",
+      Password: "1739",
+      TicketNumber: 1094476012,
+      WagerNumber: 1,
+      WagerStatus: "P",
+      AmountWagered: 22000,
+      ToWinAmount: 20000,
+      WagerType: "S",
+      Description: "Football #287 Fresno St -3 -110 - For Game",
+      AcceptedDateTime: "2026-12-16 12:04:53.803",
+      totalPicks: 1,
+      ChosenTeamID: "Fresno St",
+      AdjSpread: -3,
+      FinalMoney: -110,
+      AdjTotalPoints: 0,
+      PeriodDescription: "Game                ",
+      PlacedOn: "Internet",
+      Team1ID: "Fresno St",
+      Team1RotNum: 287,
+      Team2ID: "South Alabama",
+      Team2RotNum: 288,
+      ShortName1: "Fresno St",
+      ShortName2: "So Alabama",
+      SportType: "Football            ",
+      SportSubType: "College             ",
+      Login: "WALFIN1739",
+      AgentLogin: "BREHERB50 ",
+    });
+    expect(spread).toMatchObject({
+      wagerId: "1094476012",
+      customerId: "WALFIN1739",
+      agentId: "BREHERB50",
+      sport: "Football",
+      subSport: "College",
+      writer: "Internet",
+      period: "GAME",
+      line: -3,
+      price: -110,
+      rotNum: 287,
+      rotation: "#287",
+      legCount: 1,
+      stakeUsd: 220,
+      toWinUsd: 200,
+    });
+    expect(JSON.stringify(spread)).not.toContain("Password");
+    expect(JSON.stringify(spread)).not.toContain("NameFirst");
+    expect(JSON.stringify(spread)).not.toContain("AgentLogin");
+
+    const total = mapPendingWagerRow({
+      agentID: "BREHERB50",
+      customerID: "WALFIN1739",
+      TicketNumber: 1094280290,
+      WagerNumber: 1,
+      AmountWagered: 27500,
+      ToWinAmount: 25000,
+      WagerType: "L",
+      Description:
+        "Football #288 Fresno St/So Alabama U 55&#189; -110 - For Game",
+      AcceptedDateTime: "2026-12-15 19:34:08.363",
+      totalPicks: 1,
+      ChosenTeamID: "Fresno St/South Alabama",
+      FinalMoney: -110,
+      TotalPointsOU: "U",
+      AdjTotalPoints: 55.5,
+      PeriodDescription: "Game                ",
+      PlacedOn: "Internet",
+      Team1RotNum: 287,
+      Team2RotNum: 288,
+      SportType: "Football            ",
+      SportSubType: "College             ",
+    });
+    expect(total?.line).toBe(55.5);
+    expect(total?.price).toBe(-110);
+    expect(total?.rotation).toBe("#288");
+    expect(total?.writer).toBe("Internet");
+
+    const noDescription = mapPendingWagerRow({
+      TicketNumber: 1094280291,
+      WagerNumber: 1,
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      WagerType: "L",
+      FinalMoney: -105,
+      TotalPointsOU: "U",
+      AdjTotalPoints: 47.5,
+      Team1RotNum: 301,
+      PlacedOn: "GSLIVE",
+    });
+    expect(noDescription?.line).toBe(47.5);
+    expect(noDescription?.price).toBe(-105);
+    expect(noDescription?.writer).toBe("GSLIVE");
+    expect(noDescription?.isLive).toBe(1);
+
+    const moneyline = mapPendingWagerRow({
+      TicketNumber: 1094280292,
+      WagerNumber: 1,
+      WagerType: "M",
+      Description: "Football #287 Fresno St -110 - For Game",
+      FinalMoney: -110,
+      AdjSpread: 0,
+      OrigSpread: 0,
+      AdjTotalPoints: 0,
+      PlacedOn: "Internet",
+    });
+    expect(moneyline?.marketType).toBe("moneyline");
+    expect(moneyline?.line).toBeNull();
+    expect(moneyline?.price).toBe(-110);
+
+    const moneylineNoDesc = mapPendingWagerRow({
+      TicketNumber: 1094280293,
+      WagerNumber: 1,
+      WagerType: "M",
+      FinalMoney: -110,
+      AdjSpread: 0,
+      OrigSpread: 0,
+      AdjTotalPoints: 0,
+      PlacedOn: "Internet",
+    });
+    expect(moneylineNoDesc?.line).toBeNull();
+
+    const invalidFinalMoney = mapPendingWagerRow({
+      TicketNumber: 1094280294,
+      WagerNumber: 1,
+      WagerType: "S",
+      Description: "Football #287 Fresno St -3",
+      AmountWagered: 11000,
+      ToWinAmount: 10000,
+      FinalMoney: 5,
+      AdjSpread: -3,
+      PlacedOn: "Internet",
+    });
+    expect(invalidFinalMoney?.price).toBe(-110);
+
+    const zeroAdjTotalSpread = mapPendingWagerRow({
+      TicketNumber: 1094280295,
+      WagerNumber: 1,
+      WagerType: "S",
+      AdjSpread: null,
+      AdjTotalPoints: 0,
+      FinalMoney: -110,
+      PlacedOn: "Internet",
+    });
+    expect(zeroAdjTotalSpread?.line).toBeNull();
+
+    const settledCases = [
+      ["W", "WON"],
+      ["L", "LOST"],
+      ["X", "VOID"],
+      ["T", "PUSH"],
+      ["WagerStatus", "PENDING"],
+    ] as const;
+    for (const [code, expected] of settledCases) {
+      const row = mapPendingWagerRow({
+        TicketNumber: 1094280296,
+        WagerNumber: 1,
+        WagerType: "S",
+        ...(code === "WagerStatus"
+          ? { WagerStatus: "P", Outcome: "P" }
+          : { WagerStatus: code }),
+        Description: "Football #287 Fresno St -3 -110 - For Game",
+        PlacedOn: "Internet",
+      });
+      expect(row?.status).toBe(expected);
+    }
+  });
+
+  test("enhance: untrusted pending fields are bounded, control-stripped and oversized descriptions fail closed", () => {
+    const huge =
+      "x".repeat(9000) + " Football #287 Fresno St -3 -110 - For Game";
+    expect(parseTicketFields(huge, "S")).toEqual({
+      period: null,
+      line: null,
+      price: null,
+      legCount: null,
+      isLive: 0,
+      rotNum: null,
+      sport: null,
+    });
+    expect(selectionKeyFromDescription(huge)).toBeNull();
+
+    const row = mapPendingWagerRow({
+      ticketNumber: "9".repeat(100),
+      customerID: "C".repeat(100) + "\u0000\n",
+      agent: { id: "A".repeat(100) + "\u0007" },
+      SportType: "Football" + " ".repeat(300) + "\u0001",
+      Description:
+        "Football - Fresno St vs South Alabama / Game / Point spread / Fresno St -3 -110",
+      PlacedOn: "GSLIVE" + " ".repeat(200) + "\u0002",
+      WagerType: "S".repeat(100),
+      WagerStatus: "W".repeat(100) + "\u0003",
+      Team1RotNum: 0x1_0000_0000,
+      FinalMoney: -110,
+    });
+    expect(row?.wagerId.length).toBeLessThanOrEqual(64);
+    expect(row?.customerId?.length).toBeLessThanOrEqual(64);
+    expect(row?.agentId?.length).toBeLessThanOrEqual(64);
+    expect(row?.sport?.length).toBeLessThanOrEqual(160);
+    expect(row?.writer?.length).toBeLessThanOrEqual(64);
+    expect(row?.wagerType?.length).toBeLessThanOrEqual(16);
+    expect(row?.status?.length).toBeLessThanOrEqual(16);
+    expect(row?.rotNum).toBeNull();
+    expect(JSON.stringify(row)).not.toMatch(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/,
+    );
+  });
 });
 
 describe("buildStubCustomers (wagers-only tick)", () => {
@@ -219,6 +576,186 @@ describe("postLedgerBatch acknowledgement validation", () => {
     await expect(
       postLedgerBatch("tok", {}, { fetchImpl: unauthorized }),
     ).rejects.toThrow(/HTTP 401/);
+  });
+
+  test("oversized HTML acknowledgement is bounded and rejected", async () => {
+    const hugeFetch = (async () =>
+      new Response("x".repeat(2 * 1024 * 1024), {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      })) as unknown as typeof fetch;
+    let message = "";
+    try {
+      await postLedgerBatch("tok", {}, { fetchImpl: hugeFetch });
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toContain("not acknowledged");
+    expect(message).toContain("response truncated at 262144 bytes");
+    expect(message.length).toBeLessThan(1_000);
+  });
+
+  test("Blob chunk decoding preserves split UTF-8 response bytes", async () => {
+    const body = new TextEncoder().encode("bad ✓ response");
+    const checkIndex = body.indexOf(0xe2);
+    const split = checkIndex + 1; // split inside the 3-byte check mark
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(body.slice(0, split));
+        controller.enqueue(body.slice(split));
+        controller.close();
+      },
+    });
+    const chunkedFetch = (async () =>
+      new Response(stream, { status: 200 })) as unknown as typeof fetch;
+    let message = "";
+    try {
+      await postLedgerBatch("tok", {}, { fetchImpl: chunkedFetch });
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toContain("not acknowledged");
+    expect(message).toContain("bad ✓ response");
+  });
+
+  test("oversized request body fails closed before fetch", async () => {
+    let fetched = false;
+    const failFetch = (async () => {
+      fetched = true;
+      return Response.json({ ok: true });
+    }) as unknown as typeof fetch;
+    const huge = "x".repeat(MAX_LEDGER_REQUEST_BYTES + 1);
+    await expect(
+      postLedgerBatch("tok", { data: huge }, { fetchImpl: failFetch }),
+    ).rejects.toThrow(/ERR_LEDGER_BATCH_TOO_LARGE/);
+    expect(fetched).toBe(false);
+  });
+});
+
+describe("stream JSONL parsing", () => {
+  test("skips partial/corrupt lines and resumes from the next record", () => {
+    const row = (id: number, placedAt: string) =>
+      JSON.stringify({
+        WagerNumber: id,
+        WagerType: "S",
+        AmountWagered: 10000,
+        ToWinAmount: 9000,
+        InsertDateTime: placedAt,
+        TicketWriter: "Internet",
+        ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+      });
+    const bytes = new TextEncoder().encode(
+      `${row(1, "2026-12-11 10:00:00.000").slice(0, 40)}\n` +
+        `${row(2, "2026-12-11 10:01:00.000")}\n` +
+        "{broken\n" +
+        `${row(3, "2026-12-11 10:02:00.000")}\n`,
+    );
+    const parsed = parseStreamText(bytes);
+    expect(parsed.mapped.map((w) => w.wagerId)).toEqual(["2", "3"]);
+    expect(parsed.skippedRecords).toBe(2);
+    expect(Number.isFinite(parsed.minMs)).toBe(true);
+    expect(Number.isFinite(parsed.maxMs)).toBe(true);
+    expect(parseStreamText("").mapped).toEqual([]);
+  });
+
+  test("parseStreamFile matches buffered parse across chunk boundaries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-stream-"));
+    try {
+      const rows: string[] = [];
+      for (let i = 0; i < 1200; i++) {
+        rows.push(
+          JSON.stringify({
+            WagerNumber: 800_000 + i,
+            WagerType: "S",
+            AmountWagered: 10000,
+            ToWinAmount: 9000,
+            InsertDateTime: "2026-12-11 10:00:00.000",
+            TicketWriter: "Internet",
+            ShortDesc: `S.Football #${i} Mississippi St +6 -110 - For Game ${"x".repeat(120)}`,
+          }),
+        );
+        if (i === 600) rows.push("{broken");
+      }
+      const bytes = new TextEncoder().encode(`${rows.join("\n")}\n`);
+      const path = join(dir, "stream.jsonl");
+      await Bun.write(path, bytes);
+      const buffered = parseStreamText(bytes);
+      const streamed = await parseStreamFile(Bun.file(path));
+      expect(streamed.mapped).toEqual(buffered.mapped);
+      expect(streamed.mapped).toHaveLength(1200);
+      expect(streamed.skippedRecords).toBe(1);
+      expect(streamed.minMs).toBe(buffered.minMs);
+      expect(streamed.maxMs).toBe(buffered.maxMs);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("malformed-record recovery is capped fail-closed", () => {
+    const bad = `${Array.from({ length: 1001 }, () => "{broken").join("\n")}\n`;
+    expect(() => parseJsonlValues(bad)).toThrow(
+      /ERR_JSONL_MALFORMED_RECORD_LIMIT/,
+    );
+  });
+
+  test("stream recovery keeps error lines across chunk boundaries without duplicating prior rows", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-stream-boundary-"));
+    try {
+      const row = (id: number) =>
+        JSON.stringify({
+          WagerNumber: id,
+          WagerType: "S",
+          AmountWagered: 10000,
+          ToWinAmount: 9000,
+          InsertDateTime: "2026-12-11 10:00:00.000",
+          TicketWriter: "Internet",
+          ShortDesc: "S.Football #190 Mississippi St +6 -110 - For Game",
+        });
+      // A control-character line larger than a stream chunk forces chunk.error
+      // with no newline, then completion across later chunks.
+      const badLine = `\u0001${"x".repeat(200_000)}`;
+      const payload = `${row(1)}\n${row(2)}\n${badLine}\n${row(3)}\n`;
+      const path = join(dir, "boundary.jsonl");
+      await Bun.write(path, payload);
+      const parsed = await parseStreamFile(Bun.file(path));
+      expect(parsed.mapped.map((w) => w.wagerId)).toEqual(["1", "2", "3"]);
+      expect(parsed.skippedRecords).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("JSONL input bound measures UTF-8 bytes for strings", () => {
+    const nonAscii = "\u0800";
+    const chars = Math.floor(MAX_JSONL_INPUT_BYTES / 3) + 1;
+    expect(chars).toBeLessThan(MAX_JSONL_INPUT_BYTES);
+    expect(() => parseJsonlValues(nonAscii.repeat(chars))).toThrow(
+      /ERR_JSONL_INPUT_TOO_LARGE/,
+    );
+  });
+
+  test("string JSONL strips a leading UTF-8 BOM like Uint8Array input", () => {
+    const text = '\uFEFF{"a":1}\n{"b":2}\n';
+    expect(parseJsonlValues(text)).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(parseJsonlValues(new TextEncoder().encode(text))).toEqual([
+      { a: 1 },
+      { b: 2 },
+    ]);
+    const row = (id: number) =>
+      JSON.stringify({
+        WagerNumber: id,
+        WagerType: "S",
+        AmountWagered: 100,
+        ToWinAmount: 90,
+        ShortDesc: "S.Football #1 Team +1 -110",
+      });
+    const streamText = `\uFEFF${row(1)}\n${row(2)}\n`;
+    const fromString = parseStreamText(streamText);
+    const fromBytes = parseStreamText(new TextEncoder().encode(streamText));
+    expect(fromString.mapped.map((w) => w.wagerId)).toEqual(["1", "2"]);
+    expect(fromString.skippedRecords).toBe(0);
+    expect(fromBytes.mapped.map((w) => w.wagerId)).toEqual(["1", "2"]);
+    expect(fromBytes.skippedRecords).toBe(0);
   });
 });
 
