@@ -308,11 +308,27 @@ export function formatShadowRouteLine(
   const leagues = facts.provenLeagues.length
     ? facts.provenLeagues.join(",")
     : "(unproven,sport-tier)";
-  return (
-    `route-shadow route=${decision.routeKey} reason=${decision.reason} ` +
-    `family=${decision.family} subtype=${decision.subtype} evidence=${facts.structureEvidence} ` +
-    `key=${facts.rowKey} login=${facts.login} wire=${facts.wireCode || "-"} channel=${facts.channel} ` +
-    `amountCents=${facts.amountWageredCents ?? "-"} vip=${facts.vipActive ? 1 : 0} ` +
-    `live=${facts.anyLiveText ? 1 : 0} leagues=${leagues} sentinelDistinct=${sentinelDistinct}`
+  // Bun.inspect compact+sorted: deterministic one-liner (insertion-order
+  // and ANSI independent). customInspect:false — facts are plain data, and
+  // inspect must never execute hooks on principle (best-effort in 1.4.5).
+  const rendered = Bun.inspect(
+    {
+      route: decision.routeKey,
+      reason: decision.reason,
+      family: decision.family,
+      subtype: decision.subtype,
+      evidence: facts.structureEvidence,
+      key: facts.rowKey,
+      login: facts.login,
+      wire: facts.wireCode || "-",
+      channel: facts.channel,
+      amountCents: facts.amountWageredCents,
+      vip: facts.vipActive,
+      live: facts.anyLiveText,
+      leagues,
+      sentinelDistinct,
+    },
+    { colors: false, compact: true, sorted: true, customInspect: false },
   );
+  return `route-shadow ${rendered}`;
 }

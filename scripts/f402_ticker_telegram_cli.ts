@@ -843,6 +843,8 @@ async function commandTopic(
               state: t.isClosed ? "closed" : "open",
               source: t.source,
             })),
+            undefined,
+            { colors: false },
           ),
         );
       }
@@ -1095,6 +1097,8 @@ async function commandTicketList(
             amountCents: t.amountCents ?? "-",
             updated: new Date(t.updatedAt).toISOString(),
           })),
+          undefined,
+          { colors: false },
         ),
       );
     }

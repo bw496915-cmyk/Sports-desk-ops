@@ -372,11 +372,13 @@ describe("ticker rules engine", () => {
       routeTickerFacts(facts, plain),
       3,
     );
-    expect(line).toContain("route=single/spread");
-    expect(line).toContain("key=");
-    expect(line).toContain("amountCents=525000");
-    expect(line).toContain("sentinelDistinct=3");
-    expect(line).toContain("leagues=(unproven,sport-tier)");
+    // Bun.inspect compact+sorted rendering: keys sorted, strings quoted.
+    expect(line).toContain('route: "single/spread"');
+    expect(line).toContain("key:");
+    expect(line).toContain("amountCents: 525000");
+    expect(line).toContain("sentinelDistinct: 3");
+    expect(line).toContain('leagues: "(unproven,sport-tier)"');
+    expect(line.startsWith("route-shadow {")).toBe(true);
   });
 });
 
