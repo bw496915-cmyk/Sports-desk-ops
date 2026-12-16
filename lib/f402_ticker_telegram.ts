@@ -3983,6 +3983,91 @@ export async function createTickerForumTopic(options: {
   }
 }
 
+/** Shared close/reopen call: POST {method} with chat_id + message_thread_id. */
+async function callTopicLifecycle(
+  method: "closeForumTopic" | "reopenForumTopic",
+  options: {
+    readonly botToken: string;
+    readonly chatId: string;
+    readonly threadId: number;
+    readonly fetchFn?: typeof fetch | undefined;
+    readonly apiBaseUrl?: string | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly httpStatus?: number;
+      readonly description?: string;
+    }
+> {
+  const botToken = options.botToken.trim();
+  const chatId = options.chatId.trim();
+  if (
+    botToken === "" ||
+    !isValidTelegramChatId(chatId) ||
+    !Number.isSafeInteger(options.threadId) ||
+    options.threadId <= 0
+  ) {
+    return { ok: false, description: "telegram_not_configured" };
+  }
+  const base = resolveTelegramApiBase(options.apiBaseUrl);
+  if (base === null) return { ok: false, description: "invalid_api_base_url" };
+  const fetcher = options.fetchFn ?? fetch;
+  try {
+    const res = await fetcher(`${base}/bot${botToken}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_thread_id: options.threadId,
+      }),
+      signal: options.signal ?? AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    const payload: unknown = await res.json().catch(() => null);
+    if (isRecord(payload) && payload.ok === true && res.ok) return { ok: true };
+    const description =
+      isRecord(payload) && typeof payload.description === "string"
+        ? payload.description
+        : `HTTP ${res.status}`;
+    return {
+      ok: false,
+      httpStatus: res.status,
+      description: scrubSenderError(description),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      description: scrubSenderError(
+        error instanceof Error ? error.message : String(error),
+      ),
+    };
+  }
+}
+
+export function closeTickerForumTopic(options: {
+  readonly botToken: string;
+  readonly chatId: string;
+  readonly threadId: number;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly apiBaseUrl?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}) {
+  return callTopicLifecycle("closeForumTopic", options);
+}
+
+export function reopenTickerForumTopic(options: {
+  readonly botToken: string;
+  readonly chatId: string;
+  readonly threadId: number;
+  readonly fetchFn?: typeof fetch | undefined;
+  readonly apiBaseUrl?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}) {
+  return callTopicLifecycle("reopenForumTopic", options);
+}
+
 /** Frozen delivery destination of a card. threadId null = DM or General (omit). */
 export interface TickerCardDest {
   readonly chatId: string;

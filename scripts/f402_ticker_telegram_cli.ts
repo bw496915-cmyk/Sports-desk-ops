@@ -69,6 +69,8 @@ import {
   parseOpenTickerCards,
   resolveTickerStatePath,
   createTickerForumTopic,
+  closeTickerForumTopic,
+  reopenTickerForumTopic,
   TELEGRAM_TICKER_BOT_TOKEN_ENV,
 } from "../lib/f402_ticker_telegram.ts";
 import { TickerLedger, ensureTopicFlow } from "../lib/ticker_ledger.ts";
@@ -950,6 +952,49 @@ async function commandTopic(
       }
       console.log(`topic ensure-all: ${ready}/${slugs.length} topics ready`);
       return ready === slugs.length ? 0 : 1;
+    }
+    if (action === "close" || action === "reopen") {
+      if (actionArgs.length !== 1)
+        throw new CliUsageError(
+          `topic ${action} <slug> takes exactly one slug`,
+        );
+      const slug = actionArgs[0]!;
+      if (supergroupChatId === null || token === "") {
+        console.error(
+          `topic ${action} needs TELEGRAM_TICKER_SUPERGROUP_CHAT_ID and the bot token in the env file`,
+        );
+        return 1;
+      }
+      const topic = ledger.getTopicBySlug(supergroupChatId, slug);
+      if (topic === null || topic.deletedAt !== null) {
+        console.error(`topic ${action} ${slug}: no such ledger topic`);
+        return 1;
+      }
+      const helpers = {
+        botToken: token,
+        chatId: supergroupChatId,
+        threadId: topic.threadId,
+      };
+      const result =
+        action === "close"
+          ? await closeTickerForumTopic(helpers)
+          : await reopenTickerForumTopic(helpers);
+      if (!result.ok) {
+        console.error(
+          `topic ${action} ${slug} failed: ${result.description ?? `HTTP ${result.httpStatus ?? "?"}`}`,
+        );
+        return 1;
+      }
+      ledger.applyTopicClosed(
+        supergroupChatId,
+        topic.threadId,
+        action === "close",
+        Date.now(),
+      );
+      console.log(
+        `topic ${action} ${slug}: thread=${topic.threadId} closed=${action === "close"}`,
+      );
+      return 0;
     }
     if (action === "reconcile") {
       if (actionArgs.length !== 2)

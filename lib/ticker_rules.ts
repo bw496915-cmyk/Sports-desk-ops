@@ -272,11 +272,27 @@ export function topicDisplayName(routeKey: string): string {
   return TOPIC_DISPLAY_NAMES[routeKey] ?? routeKey;
 }
 
-/** Deterministic topic icon color per RouteKey (six API-allowed values). */
+/**
+ * Topic icon color encodes FAMILY at a glance (six API-allowed values):
+ * single=blue, parlay=violet, big=red, teaser/if-bet=yellow,
+ * unclassified=rose, ops=green. Unknown/custom slugs hash deterministically.
+ */
 const TOPIC_ICON_COLORS = [
   7322096, 16766590, 13338331, 9367192, 16749490, 16478047,
 ] as const;
+const TOPIC_FAMILY_COLORS: Readonly<Record<string, number>> = {
+  single: 7322096,
+  parlay: 13338331,
+  big: 16478047,
+  teaser: 16766590,
+  "if-bet": 16766590,
+  unclassified: 16749490,
+  ops: 9367192,
+};
 export function topicIconColorFor(routeKey: string): number {
+  const family = routeKey.split("/")[0] ?? "";
+  const byFamily = TOPIC_FAMILY_COLORS[family];
+  if (byFamily !== undefined) return byFamily;
   let h = 0;
   for (let i = 0; i < routeKey.length; i++)
     h = (h * 31 + routeKey.charCodeAt(i)) >>> 0;

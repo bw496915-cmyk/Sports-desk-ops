@@ -9,7 +9,9 @@ import { describe, expect, test } from "bun:test";
 import type { F402TickerRow } from "../lib/f402_ingest.ts";
 import {
   WatchedTickerTracker,
+  closeTickerForumTopic,
   pollWatchedTickerOnce,
+  reopenTickerForumTopic,
   applyTickerConfirmations,
   parseConfirmedTickerCards,
   parseOpenTickerCards,
@@ -127,6 +129,47 @@ describe("sender threading + classification", () => {
     });
     expect(r.ok).toBe(false);
     expect(r.failureClass).toBe("thread_not_found");
+  });
+});
+
+describe("forum topic lifecycle helpers", () => {
+  test("close/reopen post chat_id + message_thread_id and map failures", async () => {
+    const ok = mockFetch([], () => Response.json({ ok: true, result: true }));
+    const closed = await closeTickerForumTopic({
+      botToken: "TESTTOKEN",
+      chatId: String(GROUP_CHAT),
+      threadId: 42,
+      fetchFn: ok.fetchFn,
+    });
+    expect(closed.ok).toBe(true);
+    const closeCall = ok.calls.find((c) => c.method === "closeForumTopic");
+    expect(closeCall?.body).toEqual({
+      chat_id: String(GROUP_CHAT),
+      message_thread_id: 42,
+    });
+
+    const bad = mockFetch([], () =>
+      Response.json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: not enough rights",
+        },
+        { status: 400 },
+      ),
+    );
+    const reopened = await reopenTickerForumTopic({
+      botToken: "TESTTOKEN",
+      chatId: String(GROUP_CHAT),
+      threadId: 42,
+      fetchFn: bad.fetchFn,
+    });
+    expect(reopened.ok).toBe(false);
+    if (!reopened.ok) {
+      expect(reopened.httpStatus).toBe(400);
+      expect(reopened.description).toContain("not enough rights");
+    }
+    expect(bad.calls.some((c) => c.method === "reopenForumTopic")).toBe(true);
   });
 });
 

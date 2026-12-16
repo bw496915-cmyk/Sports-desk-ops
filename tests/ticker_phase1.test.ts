@@ -16,6 +16,7 @@ import {
   isValidTopicSlug,
   routeTickerFacts,
   topicDisplayName,
+  topicIconColorFor,
   validateTopicDisplayName,
   type TickerRulesConfig,
 } from "../lib/ticker_rules.ts";
@@ -441,5 +442,24 @@ describe("topic display names", () => {
         topicDisplayName(slug),
       );
     }
+  });
+
+  test("icon color encodes family: single=blue parlay=violet big=red ops=green", () => {
+    expect(topicIconColorFor("single/props")).toBe(7322096);
+    expect(topicIconColorFor("single/spread")).toBe(7322096);
+    expect(topicIconColorFor("parlay/sgp")).toBe(13338331);
+    expect(topicIconColorFor("parlay/xgame")).toBe(13338331);
+    expect(topicIconColorFor("big/singles")).toBe(16478047);
+    expect(topicIconColorFor("big/multi")).toBe(16478047);
+    expect(topicIconColorFor("teaser")).toBe(16766590);
+    expect(topicIconColorFor("if-bet")).toBe(16766590);
+    expect(topicIconColorFor("unclassified")).toBe(16749490);
+    expect(topicIconColorFor("ops")).toBe(9367192);
+    // Custom slugs fall back to the deterministic hash palette.
+    const custom = topicIconColorFor("custom/route");
+    expect([
+      7322096, 16766590, 13338331, 9367192, 16749490, 16478047,
+    ]).toContain(custom);
+    expect(topicIconColorFor("custom/route")).toBe(custom);
   });
 });

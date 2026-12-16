@@ -74,6 +74,7 @@ import {
   tickerConfirmationKeyboard,
   tickerRichCapability,
   createTickerForumTopic,
+  reopenTickerForumTopic,
   type TickerCardDest,
   watchedRowKey,
   type ConfirmIntent,
@@ -867,9 +868,39 @@ async function main(): Promise<number> {
         }),
     });
     if (flow.status === "exists" || flow.status === "confirmed") {
+      const threadId = flow.topic.threadId === 1 ? null : flow.topic.threadId;
+      // A topic closed in the client rejects sends; daemon-owned topics
+      // auto-reopen on first use after closure (failure → DM fallback).
+      if (flow.topic.isClosed && threadId !== null) {
+        const reopened = await reopenTickerForumTopic({
+          botToken,
+          chatId: supergroupChatId,
+          threadId,
+        });
+        if (reopened.ok) {
+          try {
+            ledger.applyTopicClosed(
+              supergroupChatId,
+              threadId,
+              false,
+              Date.now(),
+            );
+          } catch {
+            // Ledger sync is best-effort; the API state is already open.
+          }
+          console.error(
+            `[f402-ticker-telegram] reopened closed topic slug=${routeKey} thread=${threadId}`,
+          );
+        } else {
+          console.error(
+            `[f402-ticker-telegram] reopen closed topic slug=${routeKey} failed (${reopened.description ?? "?"}) — falling back to DM`,
+          );
+          return dmDest();
+        }
+      }
       return {
         chatId: supergroupChatId,
-        threadId: flow.topic.threadId === 1 ? null : flow.topic.threadId,
+        threadId,
         routeKey,
       };
     }
