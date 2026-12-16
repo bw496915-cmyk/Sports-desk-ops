@@ -244,6 +244,8 @@ describe("per-ticket lifecycle state", () => {
       sport: "Football",
       leagues: "NFL",
       period: "Game",
+      structure: "single",
+      market: "prop",
       amountCents: 45445,
       nowMs: 2000,
     });
@@ -253,6 +255,8 @@ describe("per-ticket lifecycle state", () => {
     expect(t?.alertedAt).toBe(2000);
     expect(t?.routeKey).toBe("single/props");
     expect(t?.period).toBe("Game"); // frozen at alert time
+    expect(t?.structure).toBe("single");
+    expect(t?.market).toBe("prop");
     ledger.noteTicketReminder({
       rowKey: key,
       wagerNumber: "9101",
@@ -285,7 +289,7 @@ describe("per-ticket lifecycle state", () => {
     ledger.close();
   });
 
-  test("backfillTicketPeriod fills only a missing period, never overwrites", async () => {
+  test("backfillTicketFacts fills only missing display facts, never overwrites", async () => {
     const { ledger } = await tempLedger();
     const key = "9102-9102|Internet";
     ledger.noteTicketAlerted({
@@ -304,24 +308,34 @@ describe("per-ticket lifecycle state", () => {
       nowMs: 1000,
     });
     expect(ledger.getTicketByKey(key)?.period).toBeNull();
-    ledger.backfillTicketPeriod({
+    expect(ledger.getTicketByKey(key)?.structure).toBeNull();
+    expect(ledger.getTicketByKey(key)?.market).toBeNull();
+    ledger.backfillTicketFacts({
       rowKey: key,
       wagerNumber: "9102",
       login: "G440",
       period: "Game",
+      structure: "single",
+      market: "spread",
       nowMs: 2000,
     });
     expect(ledger.getTicketByKey(key)?.period).toBe("Game");
+    expect(ledger.getTicketByKey(key)?.structure).toBe("single");
+    expect(ledger.getTicketByKey(key)?.market).toBe("spread");
     expect(ledger.getTicketByKey(key)?.state).toBe("alerted"); // state preserved
-    ledger.backfillTicketPeriod({
+    ledger.backfillTicketFacts({
       rowKey: key,
       wagerNumber: "9102",
       login: "G440",
       period: "1H",
+      structure: "parlay",
+      market: "prop",
       nowMs: 3000,
     });
     expect(ledger.getTicketByKey(key)?.period).toBe("Game"); // not overwritten
-    ledger.backfillTicketPeriod({
+    expect(ledger.getTicketByKey(key)?.structure).toBe("single");
+    expect(ledger.getTicketByKey(key)?.market).toBe("spread");
+    ledger.backfillTicketFacts({
       rowKey: "missing-key",
       wagerNumber: "9999",
       login: "G440",

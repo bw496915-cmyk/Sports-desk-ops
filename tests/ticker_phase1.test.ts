@@ -9,7 +9,11 @@
 import { describe, expect, test } from "bun:test";
 
 import type { F402TickerRow } from "../lib/f402_ingest.ts";
-import { cleanSportToken, deriveTickerFacts } from "../lib/ticker_facts.ts";
+import {
+  cleanSportToken,
+  deriveTickerFacts,
+  structureMarketForFacts,
+} from "../lib/ticker_facts.ts";
 import {
   BUILTIN_ROUTE_KEYS,
   formatShadowRouteLine,
@@ -182,6 +186,28 @@ describe("ticker facts derivation", () => {
     expect(deriveTickerFacts(SINGLE_G).structureSubtype).toBe("live-manual");
     expect(deriveTickerFacts(SINGLE_A).structureSubtype).toBe("live-manual");
     expect(deriveTickerFacts(SINGLE_TOTAL).wireLabel).toBe("Total");
+  });
+
+  test("structureMarketForFacts splits singles into structure+market; multi has no market", () => {
+    expect(
+      structureMarketForFacts(deriveTickerFacts(SINGLE_SPREAD)),
+    ).toStrictEqual({
+      structure: "single",
+      market: "spread",
+    });
+    expect(
+      structureMarketForFacts(deriveTickerFacts(SINGLE_PROP_CODE)),
+    ).toStrictEqual({ structure: "single", market: "prop" });
+    expect(
+      structureMarketForFacts(deriveTickerFacts(PARLAY_SGP)),
+    ).toStrictEqual({
+      structure: "parlay",
+      market: null,
+    });
+    expect(structureMarketForFacts(deriveTickerFacts(TEASER))).toStrictEqual({
+      structure: "teaser",
+      market: null,
+    });
   });
 
   test("G-id prop row: prop subtype, propGameId EventRef, garbled sport repaired", () => {

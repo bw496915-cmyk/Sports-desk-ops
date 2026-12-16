@@ -65,6 +65,10 @@ export interface TicketRow {
   readonly leagues: string | null;
   /** Canonical period label frozen at alert time ("Game", "1H", …); null when unrecorded. */
   readonly period: string | null;
+  /** Display structure ("single"/"parlay"/"teaser"/"if-bet"/"round-robin"); null when unrecorded. */
+  readonly structure: string | null;
+  /** Display market ("prop"/"spread"/"total"/"moneyline"/"team-total"); null for multi-leg/unrecorded. */
+  readonly market: string | null;
   readonly amountCents: number | null;
   readonly decision: string | null;
   readonly decisionSource: string | null;
@@ -95,6 +99,8 @@ interface TicketPatch {
   readonly sport?: string | null | undefined;
   readonly leagues?: string | null | undefined;
   readonly period?: string | null | undefined;
+  readonly structure?: string | null | undefined;
+  readonly market?: string | null | undefined;
   readonly amountCents?: number | null | undefined;
   readonly decision?: string | null | undefined;
   readonly decisionSource?: string | null | undefined;
@@ -123,6 +129,8 @@ function toTicket(r: Raw): TicketRow {
     sport: str(r.sport),
     leagues: str(r.leagues),
     period: str(r.period),
+    structure: str(r.structure),
+    market: str(r.market),
     amountCents: num(r.amount_cents),
     decision: str(r.decision),
     decisionSource: str(r.decision_source),
@@ -277,6 +285,8 @@ CREATE TABLE IF NOT EXISTS tickets (
   sport TEXT,
   leagues TEXT,
   period TEXT,
+  structure TEXT,
+  market TEXT,
   amount_cents INTEGER,
   decision TEXT,
   decision_source TEXT,
@@ -316,6 +326,12 @@ export class TickerLedger {
     }
     if (!cols.some((c) => c.name === "period")) {
       this.#db.exec("ALTER TABLE tickets ADD COLUMN period TEXT");
+    }
+    if (!cols.some((c) => c.name === "structure")) {
+      this.#db.exec("ALTER TABLE tickets ADD COLUMN structure TEXT");
+    }
+    if (!cols.some((c) => c.name === "market")) {
+      this.#db.exec("ALTER TABLE tickets ADD COLUMN market TEXT");
     }
   }
 
@@ -663,6 +679,8 @@ export class TickerLedger {
     readonly sport: string | null;
     readonly leagues: string | null;
     readonly period?: string | null | undefined;
+    readonly structure?: string | null | undefined;
+    readonly market?: string | null | undefined;
     readonly amountCents: number | null;
     readonly reminderCount?: number | undefined;
     readonly lastReminderAt?: number | null | undefined;
@@ -676,24 +694,40 @@ export class TickerLedger {
     });
   }
 
-  /** Fill a missing period label on an existing ticket (startup backfill for
-   * tickets alerted before period was recorded). Never overwrites a value. */
-  backfillTicketPeriod(input: {
+  /** Fill missing display facts (period/structure/market) on an existing
+   * ticket (startup backfill for tickets alerted before they were recorded).
+   * Each field fills only when currently null; never overwrites a value. */
+  backfillTicketFacts(input: {
     readonly rowKey: string;
     readonly wagerNumber: string;
     readonly login: string;
-    readonly period: string;
+    readonly period?: string | null | undefined;
+    readonly structure?: string | null | undefined;
+    readonly market?: string | null | undefined;
     readonly nowMs: number;
   }): void {
     const existing = this.getTicketByKey(input.rowKey);
-    if (existing === null || existing.period !== null) return;
-    this.#upsertTicket({
+    if (existing === null) return;
+    const patch: TicketPatch = {
       rowKey: input.rowKey,
       wagerNumber: input.wagerNumber,
       login: input.login,
-      period: input.period,
       nowMs: input.nowMs,
-    });
+    };
+    let fills = false;
+    if (existing.period === null && input.period != null) {
+      patch.period = input.period;
+      fills = true;
+    }
+    if (existing.structure === null && input.structure != null) {
+      patch.structure = input.structure;
+      fills = true;
+    }
+    if (existing.market === null && input.market != null) {
+      patch.market = input.market;
+      fills = true;
+    }
+    if (fills) this.#upsertTicket(patch);
   }
 
   noteTicketSendFailed(input: {
@@ -872,6 +906,8 @@ export class TickerLedger {
         sport: patch.sport ?? existing?.sport ?? null,
         leagues: patch.leagues ?? existing?.leagues ?? null,
         period: patch.period ?? existing?.period ?? null,
+        structure: patch.structure ?? existing?.structure ?? null,
+        market: patch.market ?? existing?.market ?? null,
         amountCents: patch.amountCents ?? existing?.amountCents ?? null,
         decision: patch.decision ?? existing?.decision ?? null,
         decisionSource:
@@ -896,16 +932,17 @@ export class TickerLedger {
       };
       db.query(
         `INSERT INTO tickets (row_key, wager_number, login, state, route_key, dest_chat_id, dest_thread_id,
-           message_id, family, subtype, sport, leagues, period, amount_cents, decision, decision_source,
+           message_id, family, subtype, sport, leagues, period, structure, market, amount_cents, decision, decision_source,
            decided_by_user_id, reminder_count, send_failures, first_seen_at, alerted_at, last_reminder_at,
            confirmed_at, last_seen_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(row_key) DO UPDATE SET
            wager_number = excluded.wager_number, login = excluded.login, state = excluded.state,
            route_key = excluded.route_key, dest_chat_id = excluded.dest_chat_id,
            dest_thread_id = excluded.dest_thread_id, message_id = excluded.message_id,
            family = excluded.family, subtype = excluded.subtype, sport = excluded.sport,
-           leagues = excluded.leagues, period = excluded.period, amount_cents = excluded.amount_cents,
+           leagues = excluded.leagues, period = excluded.period, structure = excluded.structure,
+           market = excluded.market, amount_cents = excluded.amount_cents,
            decision = excluded.decision, decision_source = excluded.decision_source,
            decided_by_user_id = excluded.decided_by_user_id,
            reminder_count = excluded.reminder_count, send_failures = excluded.send_failures,
@@ -926,6 +963,8 @@ export class TickerLedger {
         merged.sport,
         merged.leagues,
         merged.period,
+        merged.structure,
+        merged.market,
         merged.amountCents,
         merged.decision,
         merged.decisionSource,

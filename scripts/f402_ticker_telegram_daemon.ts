@@ -86,7 +86,11 @@ import {
   demuxChannel,
   isSentinelChannel,
 } from "../lib/f402_bet_ticker_delta.ts";
-import { deriveTickerFacts, periodLabelForFacts } from "../lib/ticker_facts.ts";
+import {
+  deriveTickerFacts,
+  periodLabelForFacts,
+  structureMarketForFacts,
+} from "../lib/ticker_facts.ts";
 import {
   formatShadowRouteLine,
   parseGroupRouteKeys,
@@ -731,22 +735,27 @@ async function main(): Promise<number> {
         const key = watchedRowKey(card.row);
         const existingTicket = ledger.getTicketByKey(key);
         if (existingTicket !== null) {
-          // Tickets alerted before period was recorded: fill it from the
-          // open card's facts once, never overwrite.
-          if (existingTicket.period === null) {
+          // Tickets alerted before period/structure/market were recorded:
+          // fill missing display facts from the open card once, never overwrite.
+          if (
+            existingTicket.period === null ||
+            existingTicket.structure === null ||
+            existingTicket.market === null
+          ) {
             try {
-              const label = periodLabelForFacts(deriveTickerFacts(card.row));
-              if (label !== null) {
-                ledger.backfillTicketPeriod({
-                  rowKey: key,
-                  wagerNumber,
-                  login: existingTicket.login,
-                  period: label,
-                  nowMs: Date.now(),
-                });
-              }
+              const facts = deriveTickerFacts(card.row);
+              const sm = structureMarketForFacts(facts);
+              ledger.backfillTicketFacts({
+                rowKey: key,
+                wagerNumber,
+                login: existingTicket.login,
+                period: periodLabelForFacts(facts),
+                structure: sm.structure,
+                market: sm.market,
+                nowMs: Date.now(),
+              });
             } catch {
-              // Best-effort fill; live alerts record period directly.
+              // Best-effort fill; live alerts record these facts directly.
             }
           }
           continue;
@@ -773,6 +782,9 @@ async function main(): Promise<number> {
               ? facts.provenLeagues.join(",")
               : null,
           period: facts !== null ? periodLabelForFacts(facts) : null,
+          structure:
+            facts !== null ? structureMarketForFacts(facts).structure : null,
+          market: facts !== null ? structureMarketForFacts(facts).market : null,
           amountCents: facts?.amountWageredCents ?? null,
           reminderCount: card.reminderCount ?? 0,
           lastReminderAt: card.lastNotifiedAtMs ?? null,
@@ -1099,6 +1111,10 @@ async function main(): Promise<number> {
                 ? facts.provenLeagues.join(",")
                 : null,
             period: facts !== null ? periodLabelForFacts(facts) : null,
+            structure:
+              facts !== null ? structureMarketForFacts(facts).structure : null,
+            market:
+              facts !== null ? structureMarketForFacts(facts).market : null,
             amountCents: facts?.amountWageredCents ?? null,
             nowMs: Date.now(),
           });

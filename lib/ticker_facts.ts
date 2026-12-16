@@ -245,6 +245,47 @@ export function periodLabelForFacts(facts: TickerFacts): string | null {
   return labels.length > 0 ? labels.join(", ") : null;
 }
 
+export type TicketStructure =
+  "single" | "parlay" | "teaser" | "if-bet" | "round-robin";
+export type TicketMarket =
+  "prop" | "spread" | "total" | "moneyline" | "team-total";
+
+/**
+ * Display-grade structure + market split of the facts verdict, frozen onto
+ * the ledger ticket at alert time. Structure governs leg cardinality/payout;
+ * market governs the pricing surface. Multi-leg wagers have no single
+ * market (null). "round-robin" is in the value set but no current wire/facts
+ * signal distinguishes it from a parlay, so nothing emits it yet.
+ */
+export function structureMarketForFacts(facts: TickerFacts): {
+  readonly structure: TicketStructure | null;
+  readonly market: TicketMarket | null;
+} {
+  switch (facts.structureSubtype) {
+    case "teaser":
+      return { structure: "teaser", market: null };
+    case "if-bet":
+      return { structure: "if-bet", market: null };
+    case "parlay-sgp":
+    case "parlay-xgame":
+    case "parlay-unsplit":
+      return { structure: "parlay", market: null };
+    case "prop":
+    case "spread":
+    case "total":
+    case "moneyline":
+    case "team-total":
+      return { structure: "single", market: facts.structureSubtype };
+    case "live-manual":
+      return { structure: "single", market: null };
+    case "unknown":
+      return {
+        structure: facts.structureFamily === "single" ? "single" : null,
+        market: null,
+      };
+  }
+}
+
 export function deriveTickerFacts(
   row: F402TickerRow,
   options: { readonly firstSeenAtIso?: string | undefined } = {},
