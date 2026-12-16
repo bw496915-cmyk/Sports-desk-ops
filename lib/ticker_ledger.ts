@@ -709,26 +709,27 @@ export class TickerLedger {
   }): boolean {
     const existing = this.getTicketByKey(input.rowKey);
     if (existing === null) return false;
-    const patch: TicketPatch = {
-      rowKey: input.rowKey,
-      wagerNumber: input.wagerNumber,
-      login: input.login,
-      nowMs: input.nowMs,
-    };
-    let fills = false;
-    if (existing.period === null && input.period != null) {
-      patch.period = input.period;
-      fills = true;
-    }
+    let period: string | undefined;
+    let structure: string | undefined;
+    let market: string | undefined;
+    if (existing.period === null && input.period != null) period = input.period;
     if (existing.structure === null && input.structure != null) {
-      patch.structure = input.structure;
-      fills = true;
+      structure = input.structure;
     }
-    if (existing.market === null && input.market != null) {
-      patch.market = input.market;
-      fills = true;
+    if (existing.market === null && input.market != null) market = input.market;
+    const fills =
+      period !== undefined || structure !== undefined || market !== undefined;
+    if (fills) {
+      this.#upsertTicket({
+        rowKey: input.rowKey,
+        wagerNumber: input.wagerNumber,
+        login: input.login,
+        nowMs: input.nowMs,
+        period,
+        structure,
+        market,
+      });
     }
-    if (fills) this.#upsertTicket(patch);
     return fills;
   }
 

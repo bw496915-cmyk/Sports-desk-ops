@@ -5,6 +5,7 @@
  * priority/aging under a fake clock.
  */
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -347,6 +348,76 @@ describe("per-ticket lifecycle state", () => {
       nowMs: 3000,
     });
     expect(ledger.getTicketByKey("missing-key")).toBeNull(); // no phantom ticket
+    ledger.close();
+  });
+
+  test("migration: pre-period schema upgrades in place, legacy row preserved", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ticker-ledger-migration-"));
+    const path = join(dir, "ledger.sqlite");
+    // DB shaped like the schema before period/structure/market/last_seen_at.
+    const raw = new Database(path, { create: true });
+    raw.exec(`CREATE TABLE tickets (
+      row_key TEXT PRIMARY KEY,
+      wager_number TEXT NOT NULL,
+      login TEXT NOT NULL,
+      state TEXT NOT NULL,
+      route_key TEXT,
+      dest_chat_id TEXT,
+      dest_thread_id INTEGER,
+      message_id INTEGER,
+      family TEXT,
+      subtype TEXT,
+      sport TEXT,
+      leagues TEXT,
+      amount_cents INTEGER,
+      decision TEXT,
+      decision_source TEXT,
+      decided_by_user_id INTEGER,
+      reminder_count INTEGER NOT NULL DEFAULT 0,
+      send_failures INTEGER NOT NULL DEFAULT 0,
+      first_seen_at INTEGER NOT NULL,
+      alerted_at INTEGER,
+      last_reminder_at INTEGER,
+      confirmed_at INTEGER,
+      updated_at INTEGER NOT NULL
+    )`);
+    raw
+      .query(
+        "INSERT INTO tickets (row_key, wager_number, login, state, sport, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("legacy-1", "9103", "G440", "alerted", "Hockey", 1000, 1000);
+    raw.close();
+
+    const ledger = new TickerLedger(path);
+    const legacy = ledger.getTicketByKey("legacy-1");
+    expect(legacy?.sport).toBe("Hockey");
+    expect(legacy?.period).toBeNull();
+    expect(legacy?.structure).toBeNull();
+    expect(legacy?.market).toBeNull();
+    expect(legacy?.lastSeenAt).toBeNull();
+
+    ledger.noteTicketAlerted({
+      rowKey: "9103-9103|Internet",
+      wagerNumber: "9103",
+      login: "G440",
+      routeKey: "single/props",
+      destChatId: "-100999",
+      destThreadId: null,
+      messageId: 9,
+      family: "single",
+      subtype: "prop",
+      sport: "Hockey",
+      leagues: "NHL",
+      period: "Game",
+      structure: "single",
+      market: "prop",
+      amountCents: 500,
+      nowMs: 2000,
+    });
+    const upgraded = ledger.getTicketByKey("9103-9103|Internet");
+    expect(upgraded?.period).toBe("Game");
+    expect(upgraded?.structure).toBe("single");
+    expect(upgraded?.market).toBe("prop");
     ledger.close();
   });
 
