@@ -1162,12 +1162,21 @@ async function commandTicketList(
           tickets.map((t) => ({
             wager: t.wagerNumber,
             login: t.login,
+            sport: t.sport ?? "-",
             state: t.state,
             route: t.routeKey ?? "-",
             amountCents: t.amountCents ?? "-",
             updated: new Date(t.updatedAt).toISOString(),
           })),
-          ["wager", "login", "state", "route", "amountCents", "updated"],
+          [
+            "wager",
+            "login",
+            "sport",
+            "state",
+            "route",
+            "amountCents",
+            "updated",
+          ],
         ),
       );
     }

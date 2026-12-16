@@ -799,6 +799,11 @@ describeOn("darwin", "linux")("ticker ctl service management", () => {
     expect(found.stdout).toContain("Trevor Lawrence");
     expect(found.stdout).toContain("alerted");
 
+    const listed = runCli(["tickets", "--env-file", envPath], env);
+    expect(listed.code).toBe(0);
+    expect(listed.stdout).toContain("sport");
+    expect(listed.stdout).toContain("Football");
+
     const missing = runCli(
       ["inspect", "999999999", "--env-file", envPath],
       env,
