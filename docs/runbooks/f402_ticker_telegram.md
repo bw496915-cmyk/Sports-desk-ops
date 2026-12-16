@@ -220,6 +220,21 @@ no echo of its own creates. General is addressed by _omitting_
 `message_thread_id` (explicit `1` is rejected on send); hide it in the
 group settings after cutover if desired.
 
+**Cutover verification & rollback.** The daemon session/boot line prints
+`group=<chatId|off> routes=<keys|->` — confirm the flip there (one line)
+and with `telegram:ticker:ctl topic health` (expect `configured:true`,
+`isForum:true`, `canManageTopics:true`) before trusting message behavior.
+Cut over one route key at a time. Rollback is config-only: remove
+`TELEGRAM_TICKER_SUPERGROUP_CHAT_ID` and `TELEGRAM_TICKER_GROUP_ROUTE_KEYS`
+from the env file and restart the daemon
+(`launchctl kickstart -k gui/$(id -u)/com.bookdeskops.sportsdesk.f402-ticker-telegram`);
+cards return to DM routing immediately. No group re-creation or ledger
+migration is involved — ledger topic rows are keyed by chat id and simply
+stop being used. Rehearse on a throwaway supergroup first (set id + one
+route key → restart → session line + `topic health` → revert env →
+restart → `group=off`) — done 2026-12-16 against the throwaway group;
+production flip is the identical procedure with the production chat id.
+
 **Topic naming standard** (enforced in `ensureTopicFlow`, code-adjacent
 definition in `lib/ticker_rules.ts`):
 
