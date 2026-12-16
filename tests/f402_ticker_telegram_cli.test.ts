@@ -43,6 +43,8 @@ import {
   TELEGRAM_TICKER_REPEAT_LOGINS_ENV,
   TELEGRAM_TICKER_RICH_MESSAGES_ENV,
 } from "../lib/f402_ticker_telegram.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
+import { TickerLedger } from "../lib/ticker_ledger.ts";
 import { describeOn } from "./fixtures.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -94,13 +96,16 @@ function runCli(
   args: readonly string[],
   env: Readonly<Record<string, string>> = {},
 ): CliResult {
-  const proc = Bun.spawnSync({
-    cmd: [process.execPath, SCRIPT, ...args],
+  const proc = spawnSyncBounded({
+    cmd: [process.execPath, "--no-env-file", SCRIPT, ...args],
     cwd: ROOT,
     env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...env },
     stdout: "pipe",
     stderr: "pipe",
+    timeout: 30_000,
   });
+  expect(proc.exitedDueToTimeout ?? false).toBe(false);
+  expect(proc.exitedDueToMaxBuffer ?? false).toBe(false);
   return {
     code: proc.exitCode ?? -1,
     stdout: new TextDecoder().decode(proc.stdout),
@@ -736,5 +741,69 @@ describeOn("darwin", "linux")("ticker ctl service management", () => {
     expect(result.stdout).toContain(F402_TICKER_TELEGRAM_LABEL);
     expect(result.stdout).toContain(`--env-file=${envPath}`);
     expect(existsSync(join(dir, "Library"))).toBe(false);
+  });
+
+  test("inspect dumps the open-card row and ticket state; unknown wager exits 1", () => {
+    const dir = makeTempDir("f402-ticker-ctl-inspect-");
+    const home = join(dir, "home");
+    const stateDir = join(dir, "state");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+    const envPath = join(dir, "ticker.env");
+    writeEnvFile(envPath, baseEnvText(`F402_TICKER_STATE_DIR=${stateDir}`));
+
+    const row = {
+      login: "G440",
+      customerId: "CUST1",
+      agentId: "A1",
+      agentLogin: "G4T",
+      ticketWriter: "Internet",
+      wagerNumber: "774000002",
+      ticketNumber: "",
+      wagerType: "M",
+      shortDesc:
+        "M.G17162701Football - Pittsburgh Steelers vs Jacksonville Jaguars / Game / total player touchdowns / Trevor Lawrence Over 0.5 +500",
+      insertedAt: "2026-12-15 16:00:00",
+      vip: "0",
+      amountWagered: 45445,
+      toWinAmount: 22722,
+      volumeAmount: 45445,
+    };
+    writeFileSync(
+      join(stateDir, "f402-ticker-open-cards.json"),
+      JSON.stringify({ "774000002": { messageId: 39, row } }),
+    );
+    const ledger = new TickerLedger(join(stateDir, "ticker-ledger.sqlite"));
+    ledger.noteTicketAlerted({
+      rowKey: "774000002-774000002|Internet",
+      wagerNumber: "774000002",
+      login: "G440",
+      routeKey: "dm",
+      destChatId: "555000111",
+      destThreadId: null,
+      messageId: 39,
+      family: "single",
+      subtype: "prop",
+      sport: "Football",
+      leagues: "NFL",
+      amountCents: 45445,
+      nowMs: Date.now(),
+    });
+    ledger.close();
+
+    const env = { HOME: home, PATH: process.env.PATH ?? "" };
+    const found = runCli(["inspect", "774000002", "--env-file", envPath], env);
+    expect(found.code).toBe(0);
+    expect(found.stdout).toContain("774000002");
+    expect(found.stdout).toContain("G440");
+    expect(found.stdout).toContain("Trevor Lawrence");
+    expect(found.stdout).toContain("alerted");
+
+    const missing = runCli(
+      ["inspect", "999999999", "--env-file", envPath],
+      env,
+    );
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("no open card or ticket state");
   });
 });

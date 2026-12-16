@@ -103,6 +103,7 @@ Usage:
   bun run telegram:ticker:ctl test-send|discover-chat
   bun run telegram:ticker:ctl dry-run [--from-body <path>]
   bun run telegram:ticker:ctl ticket <wagerNumber>
+  bun run telegram:ticker:ctl inspect <wagerNumber> [--json]
   bun run telegram:ticker:ctl tickets [state] [--json]
   bun run telegram:ticker:ctl topic list|health [--json]
   bun run telegram:ticker:ctl topic ensure <slug>
@@ -1062,6 +1063,59 @@ function openTickerLedger(envFile: string) {
   );
 }
 
+/**
+ * Debug dump for one wager: the open-card row (if any) and ledger ticket
+ * state via Bun.inspect (sorted, depth-capped, no custom hooks — the row
+ * is wire data). Operator-invoked only; daemon logs stay counts-only.
+ */
+async function commandInspect(
+  envFile: string,
+  wagerNumber: string,
+  json: boolean,
+): Promise<number> {
+  const envText = readEnvFileText(envFile);
+  const envObject = Object.fromEntries(parseTickerEnvText(envText));
+  const openPath = resolveTickerStatePath(
+    "f402-ticker-open-cards.json",
+    envObject,
+  );
+  const openText = existsSync(openPath) ? readFileSync(openPath, "utf8") : "";
+  const card = parseOpenTickerCards(openText).get(wagerNumber) ?? null;
+  const ledger = openTickerLedger(envFile);
+  let tickets: ReturnType<TickerLedger["getTicketsByWager"]>;
+  try {
+    tickets = ledger.getTicketsByWager(wagerNumber);
+  } finally {
+    ledger.close();
+  }
+  if (card === null && tickets.length === 0) {
+    console.error(
+      `inspect ${wagerNumber}: no open card or ticket state recorded`,
+    );
+    return 1;
+  }
+  if (json) {
+    console.log(JSON.stringify({ wagerNumber, card, tickets }, null, 2));
+    return 0;
+  }
+  const inspectOpts = {
+    colors: process.stdout.isTTY === true,
+    compact: false,
+    depth: 3,
+    sorted: true,
+    customInspect: false,
+  } as const;
+  if (card !== null) {
+    console.log(`open card row (message ${card.messageId}):`);
+    console.log(Bun.inspect(card.row, inspectOpts));
+  }
+  for (const t of tickets) {
+    console.log(`ticket ${t.wagerNumber} (${t.state}):`);
+    console.log(Bun.inspect(t, inspectOpts));
+  }
+  return 0;
+}
+
 async function commandTicketShow(
   envFile: string,
   wagerNumber: string,
@@ -1232,6 +1286,13 @@ async function main(): Promise<number> {
         args.push("--from-body", resolve(expandHome(fromBody.trim())));
       }
       return await runDaemonWithEnvFile(envFile, args);
+    }
+    case "inspect": {
+      if (rest.length !== 1)
+        throw new CliUsageError(
+          "inspect <wagerNumber> takes exactly one argument",
+        );
+      return await commandInspect(envFile, rest[0]!, values.json === true);
     }
     case "ticket": {
       if (rest.length !== 1)
