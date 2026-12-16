@@ -834,17 +834,34 @@ async function commandTopic(
         );
       else if (topics.length === 0) console.log("(no topics in ledger)");
       else {
+        const colorName = (iconColor: number | null): string =>
+          iconColor === null
+            ? "-"
+            : ((
+                {
+                  7322096: "blue",
+                  16766590: "yellow",
+                  13338331: "violet",
+                  9367192: "green",
+                  16749490: "rose",
+                  16478047: "red",
+                } as Record<number, string>
+              )[iconColor] ?? String(iconColor));
         console.log(
           Bun.inspect.table(
             topics.map((t) => ({
               slug: t.slug,
+              family: t.slug.split("/")[0] ?? t.slug,
+              color: colorName(t.iconColor),
               thread: t.threadId,
               name: t.name ?? "-",
               state: t.isClosed ? "closed" : "open",
               source: t.source,
             })),
             undefined,
-            { colors: false },
+            // TTY-aware: ANSI only when a human is watching; redirected
+            // output (pipes, logs, tests) stays plain.
+            { colors: process.stdout.isTTY === true },
           ),
         );
       }
@@ -1098,7 +1115,7 @@ async function commandTicketList(
             updated: new Date(t.updatedAt).toISOString(),
           })),
           undefined,
-          { colors: false },
+          { colors: process.stdout.isTTY === true },
         ),
       );
     }
