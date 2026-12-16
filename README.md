@@ -125,8 +125,16 @@ bun run sim
 ```
 
 Repository lint uses native `bun lint`, which ships on the canary (1.4.5+) but
-not on the pinned Bun 1.4.4. `bun run lint:check` is the read-only gate and
-`bun run lint` applies safe fixes; both resolve a canary binary (`BUN_LINT_BIN`,
+not on the pinned Bun 1.4.4. `bun run lint:check` is the raw read-only report and is
+expected to be red on the legacy findings captured in `config/known-lint-warnings.json`.
+`bun run lint:check:baseline` runs that same type-aware lint report, diffs grouped findings
+(file + rule + severity + message + count), exits 0 only on an exact snapshot match and 1 on new
+or stale entries; `bun run lint:check:baseline:update` refreshes the snapshot after intentional
+cleanup. The snapshot matches both the default type-aware report and the CI
+`.oxlintrc.type-aware.json` configuration (same 61 diagnostics). The non-type-aware CI lint report
+is covered separately by `bun run lint:native:baseline` and
+`config/known-lint-warnings-native.json` (40 diagnostics; `lint:native:baseline:update` refreshes
+it). `bun run lint` applies safe fixes; both resolve a canary binary (`BUN_LINT_BIN`,
 `bun-canary`, or `~/.bun/bin/bun-canary*`) and exit 2 when none is installed.
 CI's lint gate is the required `lint-native` job; `bun run verify:fast` fails
 when it cannot lint changed files (`--no-lint` is an explicit opt-out).

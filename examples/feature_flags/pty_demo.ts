@@ -23,7 +23,7 @@ console.log(
   "================================================================================\n",
 );
 
-// 1. Run in Development PTY Session (DEBUG + ANALYTICS + EXPERIMENTAL enabled)
+// 1. Run in Development PTY Session (DEBUG + TEST + ANALYTICS + EXPERIMENTAL enabled)
 console.log(
   ">>> [1/2] Spawning PTY session with target: 'dev' (Cols: 100, Rows: 30)...",
 );
@@ -37,7 +37,7 @@ console.log("PTY Exit Code:", devResult.code);
 console.log("Captured Output Preview (First 8 lines):\n");
 console.log(devResult.out.split("\n").slice(0, 8).join("\n"));
 
-// 2. Run in Production PTY Session (DEBUG + EXPERIMENTAL eliminated)
+// 2. Run in Production PTY Session (DEBUG + TEST + EXPERIMENTAL eliminated; ANALYTICS retained)
 console.log(
   "\n>>> [2/2] Spawning PTY session with target: 'prod' (Cols: 100, Rows: 30)...",
 );

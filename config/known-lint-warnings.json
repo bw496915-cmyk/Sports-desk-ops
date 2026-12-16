@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "gate": "lint:check",
+  "command": "bun run scripts/lint_native.ts --type-aware --deny-warnings -f json",
+  "diagnostics": [
+    {
+      "file": "bench/bun/jit-1.4.4.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 1
+    },
+    {
+      "file": "lib/api_base_validate.ts",
+      "code": "eslint(no-control-regex)",
+      "severity": "warning",
+      "message": "Unexpected control characters",
+      "count": 2
+    },
+    {
+      "file": "lib/f402_figure_date_enricher.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Type 'BunInspectOptions' is imported but never used.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'DECODE_NSH_FRAME_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'GET_ACTIVE_BET_BLOTTER_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'GET_CHANNEL_PROVENANCE_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'GET_LIABILITY_AND_POLYMARKET_LIQUIDITY_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'GET_LIVE_LINE_TRADING_BOARD_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "lib/sportsdesk_mcp_server.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'GET_TRADING_DESK_KPIS_AND_SPORT_TREE_OUTPUT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "packages/sportsdesk-ops/src/dashboard/search_index_asset.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 1
+    },
+    {
+      "file": "packages/sportsdesk-ops/src/dashboard/search_index_table.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 3
+    },
+    {
+      "file": "scripts/manager_auth_form.ts",
+      "code": "eslint(no-control-regex)",
+      "severity": "warning",
+      "message": "Unexpected control characters",
+      "count": 1
+    },
+    {
+      "file": "scripts/publish_book_ledger.ts",
+      "code": "bun(no-array-just-to-count)",
+      "severity": "error",
+      "message": "`split()` builds an array only to read its length. Count the separators instead.",
+      "count": 1
+    },
+    {
+      "file": "scripts/publish_book_ledger.ts",
+      "code": "eslint(no-control-regex)",
+      "severity": "warning",
+      "message": "Unexpected control characters",
+      "count": 2
+    },
+    {
+      "file": "scripts/publish_book_ledger.ts",
+      "code": "unicorn(no-useless-spread)",
+      "severity": "warning",
+      "message": "Using a spread operator here creates a new object unnecessarily.",
+      "count": 1
+    },
+    {
+      "file": "src/lib/gslive_rfc6902_sync.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 1
+    },
+    {
+      "file": "src/mcp_linepros_stream.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 1
+    },
+    {
+      "file": "src/mcp_linepros_stream.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 7
+    },
+    {
+      "file": "src/risk/copy_pair_detector.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'CENTS_PER_UNIT' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "tests/binary_type.test.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_file_io_contract.test.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 4
+    },
+    {
+      "file": "tests/bun_globals_contract.test.ts",
+      "code": "typescript(no-require-imports)",
+      "severity": "error",
+      "message": "Expected \"import\" statement instead of \"require\" call",
+      "count": 2
+    },
+    {
+      "file": "tests/bun_install_cache_flags.test.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Identifier 'readFileSync' is imported but never used.",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_jsc_semantics_contract.test.ts",
+      "code": "eslint(no-eval)",
+      "severity": "warning",
+      "message": "eval can be harmful.",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_lint_cli_contract.test.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Variable 'install' is declared but never used. Unused variables should start with a '_'.",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_minifier_contract.test.ts",
+      "code": "typescript(no-require-imports)",
+      "severity": "error",
+      "message": "Expected \"import\" statement instead of \"require\" call",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_v144_hardened_surfaces.test.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 1
+    },
+    {
+      "file": "tests/bun_ws_contract.test.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 12
+    },
+    {
+      "file": "tests/catalog_kind_adapter.test.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Identifier 'DOMAIN_NODE_NEXT' is imported but never used.",
+      "count": 1
+    },
+    {
+      "file": "tests/cents_cell.test.ts",
+      "code": "eslint(no-control-regex)",
+      "severity": "warning",
+      "message": "Unexpected control character",
+      "count": 1
+    },
+    {
+      "file": "tests/desk_doctor.test.ts",
+      "code": "eslint(no-unused-vars)",
+      "severity": "warning",
+      "message": "Identifier 'printDeskHealthTable' is imported but never used.",
+      "count": 1
+    },
+    {
+      "file": "tests/dev_dashboard_args.test.ts",
+      "code": "typescript(no-floating-promises)",
+      "severity": "error",
+      "message": "Promises must be awaited, add void operator to ignore.",
+      "count": 2
+    },
+    {
+      "file": "tests/publish_book_ledger.test.ts",
+      "code": "eslint(no-control-regex)",
+      "severity": "warning",
+      "message": "Unexpected control characters",
+      "count": 1
+    },
+    {
+      "file": "workers/ppm-live-ticks/src/r2_cas_flush.ts",
+      "code": "unicorn(no-new-array)",
+      "severity": "warning",
+      "message": "Do not use `new Array(singleArgument)`.",
+      "count": 2
+    }
+  ]
+}
