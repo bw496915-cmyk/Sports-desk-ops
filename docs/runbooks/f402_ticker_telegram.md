@@ -233,7 +233,21 @@ migration is involved — ledger topic rows are keyed by chat id and simply
 stop being used. Rehearse on a throwaway supergroup first (set id + one
 route key → restart → session line + `topic health` → revert env →
 restart → `group=off`) — done 2026-12-16 against the throwaway group;
-production flip is the identical procedure with the production chat id.
+production flip is the identical procedure with the production chat id:
+
+```sh
+ENVF=~/.local/state/sportsdesk/f402-ticker-telegram.env
+cp -p "$ENVF" "$ENVF.bak"   # rollback copy first
+# prod group: bot is admin with can_manage_topics; strip can_delete_messages
+printf '\nTELEGRAM_TICKER_SUPERGROUP_CHAT_ID=<prod-id>\nTELEGRAM_TICKER_GROUP_ROUTE_KEYS=single/props\n' >> "$ENVF"
+chmod 600 "$ENVF"
+launchctl kickstart -k "gui/$(id -u)/com.bookdeskops.sportsdesk.f402-ticker-telegram"
+grep 'session: session' scratch/f402-ticker-telegram.stderr.log | tail -1   # expect group=<prod-id>
+bun run telegram:ticker:ctl topic health                                     # configured/forum/canManageTopics
+bun run telegram:ticker:ctl topic ensure-all                                 # provision remaining topics
+# widen TELEGRAM_TICKER_GROUP_ROUTE_KEYS one key at a time, restarting between
+# rollback: cp -p "$ENVF.bak" "$ENVF" && launchctl kickstart -k gui/$(id -u)/com.bookdeskops.sportsdesk.f402-ticker-telegram
+```
 
 **Topic naming standard** (enforced in `ensureTopicFlow`, code-adjacent
 definition in `lib/ticker_rules.ts`):
