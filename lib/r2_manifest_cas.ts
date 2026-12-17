@@ -7,6 +7,7 @@
 import { readStrictUtf8R2Object } from "./r2_text.ts";
 import { R2PreconditionFailedError, R2S3Client } from "./r2_s3_client.ts";
 import { R2_PUBLIC_BASE } from "./r2_staleness.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 
 export const R2_BUCKET = "sportsdesk-ops-reports" as const;
 
@@ -1131,6 +1132,12 @@ export interface CanonicalSinkStalenessEntry {
   readonly reason: string;
 }
 
+/**
+ * Clock differences up to an hour are treated as skew and measured from the manifest's own
+ * clock; beyond it the timestamp is more likely corrupt than skewed, and the sink stays stale.
+ */
+const MAX_TRUSTED_CLOCK_SKEW_MS = 3_600_000;
+
 export async function evaluateCanonicalR2ManifestStaleness(options: {
   readonly client: CasR2ClientLike;
   readonly env?: R2CasEnv;
@@ -1211,9 +1218,17 @@ export async function evaluateCanonicalR2ManifestStaleness(options: {
       Number.isFinite(p.r2_published_at_epoch_ms)
         ? p.r2_published_at_epoch_ms
         : null;
+    // A manifest stamped slightly ahead of this reader is skew, not staleness: measure from
+    // the later clock. Beyond the trusted cap the stamp is more likely corrupt than skewed.
+    const skewMs = pubMs !== null ? pubMs - nowMs : 0;
+    const evalNowMs =
+      skewMs > 0 && skewMs <= MAX_TRUSTED_CLOCK_SKEW_MS ? pubMs! : nowMs;
+    const dataWinFuture =
+      dataWinMs !== null && isFutureTimestamp(evalNowMs, dataWinMs);
+    const pubFuture = pubMs !== null && isFutureTimestamp(evalNowMs, pubMs);
     const dataWinAgeMs =
-      dataWinMs === null ? null : Math.max(0, nowMs - dataWinMs);
-    const pubAgeMs = pubMs === null ? null : Math.max(0, nowMs - pubMs);
+      dataWinMs === null ? null : ageMs(evalNowMs, dataWinMs);
+    const pubAgeMs = pubMs === null ? null : ageMs(evalNowMs, pubMs);
     const poisonBit = Number(p.poison_bit ?? 0);
     const circuitState = p.circuit_state ?? "CLOSED";
     const { rawGap, gapBig, generationU32 } = parseManifestGapAndGeneration(p);
@@ -1221,9 +1236,13 @@ export async function evaluateCanonicalR2ManifestStaleness(options: {
 
     const reasons: string[] = [];
     if (dataWinAgeMs === null) reasons.push("missing data_window_max_epoch_ms");
+    else if (dataWinFuture)
+      reasons.push("data window timestamp is in the future (clock skew)");
     else if (dataWinAgeMs > slaMs)
       reasons.push(`data_window age ${dataWinAgeMs}ms > sla ${slaMs}ms`);
     if (pubAgeMs === null) reasons.push("missing r2_published_at_epoch_ms");
+    else if (pubFuture)
+      reasons.push("published timestamp is in the future (clock skew)");
     else if (pubAgeMs > slaMs)
       reasons.push(`published age ${pubAgeMs}ms > sla ${slaMs}ms`);
     if (poisonBit !== 0) reasons.push(`poison_bit=${poisonBit}`);

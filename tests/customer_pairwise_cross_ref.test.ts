@@ -1581,6 +1581,52 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect(sixStale.ok).toBe(true);
     expect(sixStale.sinks).toHaveLength(6);
 
+    // Skew within the trusted cap is not staleness: the manifest's own clock measures its age.
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        deskDate: "2026-11-17",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs + 10 * 60_000,
+        r2_published_at_epoch_ms: baseMs + 10 * 60_000,
+      }),
+    );
+    const skewReport = await evaluateCanonicalR2ManifestStaleness({
+      client: casHarness.client,
+      env: okEnv,
+      includeBridges: true,
+      nowMs: baseMs + 60_000,
+      slaMs: 3_600_000,
+    });
+    expect(skewReport.ok).toBe(true);
+    expect(skewReport.circuit_state).toBe("CLOSED");
+
+    // A stamp far beyond any plausible skew is corruption, not freshness.
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        deskDate: "2026-11-17",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs + 2 * 3_600_000,
+        r2_published_at_epoch_ms: baseMs + 2 * 3_600_000,
+      }),
+    );
+    const corruptReport = await evaluateCanonicalR2ManifestStaleness({
+      client: casHarness.client,
+      env: okEnv,
+      includeBridges: true,
+      nowMs: baseMs + 60_000,
+      slaMs: 3_600_000,
+    });
+    expect(corruptReport.ok).toBe(false);
+    expect(
+      corruptReport.sinks.some((sink) => sink.reason.includes("future")),
+    ).toBe(true);
+
     // Chunk faults (ERR_R2_CHUNK_MERKLE_MISMATCH & ERR_R2_CHUNK_PUT_RETRY) report exit 74 (EX_IOERR)
     let mismatchErr: unknown = null;
     try {
