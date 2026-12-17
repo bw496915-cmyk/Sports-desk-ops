@@ -195,6 +195,25 @@ export function buildAgentTree(
   };
 }
 
+/**
+ * Master-typed nodes with no downline. A childless M is a legal leaf master
+ * (its own book, no sub-agents), NOT a tree defect: stack-inference over the
+ * 2026-11-05 GENERAL capture (Seq 5193–7661) found A nodes childless in
+ * 1839/1839 cases while 124/630 M nodes had no inferred children — whole
+ * sibling blocks (e.g. the Level-7 `*CA` run) plus slice-boundary rows.
+ * Consumers must not treat these keys as problems.
+ */
+export function leafMasterKeys(tree: AgentTree): AgentKey[] {
+  return [...tree.nodes.values()]
+    .filter(
+      (node) =>
+        node.agentType?.trim().toUpperCase() === "M" &&
+        node.children.length === 0,
+    )
+    .map((node) => node.key)
+    .sort();
+}
+
 /** Walks parent pointers from every node; any node revisited within one walk is a cycle. */
 function findCycles(nodes: ReadonlyMap<AgentKey, AgentNode>): AgentKey[][] {
   const settled = new Set<AgentKey>();

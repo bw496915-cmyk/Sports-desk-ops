@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildAgentTree,
   isFixtureAgentTreeGraphSource,
+  leafMasterKeys,
   readAgentTreeFile,
   rootAgentKeyOf,
   searchTree,
@@ -56,6 +57,28 @@ describe("buildAgentTree", () => {
     ]);
     expect(tree.nodes.get("AMBIG" as never)?.level).toBeNull();
     expect(tree.nodes.get("AMBIG" as never)?.ambiguous).toBe(true);
+  });
+
+  test("classifies childless M nodes as legal leaf masters, not problems", () => {
+    // Mirrors the 2026-11-05 capture audit: sibling blocks of childless
+    // masters are legal; A nodes are leaves; only M receives the label.
+    const leafFile: AgentTreeFile = {
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 6,
+      roots: ["ROOTM"],
+      nodes: {
+        ROOTM: { l: 1, p: null, t: "M" },
+        CHILD: { l: 2, p: "ROOTM", t: "M" },
+        GRAND: { l: 3, p: "CHILD", t: "A" },
+        LEAFM1: { l: 2, p: "ROOTM", t: "M" },
+        LEAFM2: { l: 2, p: "ROOTM", t: "M" },
+        LEAFA: { l: 3, p: "ROOTM", t: "A" },
+      },
+    };
+    const { tree, problems } = buildAgentTree(leafFile);
+    expect(problems).toEqual({ cycles: [], missingParents: [] });
+    expect(leafMasterKeys(tree).map(String)).toEqual(["LEAFM1", "LEAFM2"]);
   });
 
   test("keeps level separate from nesting depth", () => {
