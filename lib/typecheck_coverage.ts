@@ -7,7 +7,7 @@
  *              expanded with Bun.Glob; include/exclude/files are not inherited
  *              through `extends`) — it does not invoke tsc/bun-check.
  */
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { readJsoncStrictSync } from "./jsonc_strict.ts";
 
@@ -169,8 +169,19 @@ function findProjectConfigs(rootDir: string): string[] {
   // which hold real project configs.
   const configs: string[] = [];
   const pending: string[] = [rootDir];
+  const visitedDirs = new Set<string>();
   while (pending.length > 0) {
     const dir = pending.pop()!;
+    // Symlinked-directory cycles would otherwise be walked until PATH_MAX;
+    // a realpath visited-set terminates them immediately.
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      continue;
+    }
+    if (visitedDirs.has(realDir)) continue;
+    visitedDirs.add(realDir);
     let entries: string[];
     try {
       entries = readdirSync(dir);

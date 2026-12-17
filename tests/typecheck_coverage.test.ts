@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { collectTypecheckCoverage } from "../lib/typecheck_coverage.ts";
@@ -46,7 +52,29 @@ describe("typecheck coverage", () => {
     }
   });
 
-  test("inherits include patterns through extends chains", async () => {
+  test("terminates on a symlinked-directory cycle", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "typecheck-coverage-cycle-"));
+    try {
+      mkdirSync(join(dir, "sub"), { recursive: true });
+      writeFileSync(join(dir, "sub", "a.ts"), "export const a = 1;\n");
+      writeFileSync(join(dir, "sub", "b.ts"), "export const b = 1;\n");
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          include: ["sub/**/*.ts"],
+          exclude: ["sub/a.ts"],
+        }),
+      );
+      symlinkSync(dir, join(dir, "sub", "loop"));
+
+      const report = await collectTypecheckCoverage(dir);
+      expect(report.uncoveredFiles).toEqual(["sub/a.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a base config in the tree claims its own include set", async () => {
     const dir = mkdtempSync(join(tmpdir(), "typecheck-coverage-extends-"));
     try {
       mkdirSync(join(dir, "pkg", "src"), { recursive: true });
