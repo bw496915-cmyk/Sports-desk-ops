@@ -15,7 +15,7 @@
 - Canonical fields: `customerId`, `agentKey`, `handleUsd`, `wagerCount`, `settledCount`.
 - Accumulators are integer cents; USD is exported as cents / 100 exactly once.
 - `agentKey` is the bucket key; `masterAgent` is the hierarchy root walked from it.
-- Exclude ALERT/BLOCKED rows, duplicate leg rows, FreePlay losses; null ≠ 0.
+- ALERT/BLOCKED rows count handle/wagers but carry no seat/buy evidence; null ≠ 0.
 
 ## Config
 
