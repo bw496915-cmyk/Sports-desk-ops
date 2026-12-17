@@ -10,8 +10,9 @@
  * - No secret-bearing flags: `--token`/`--password`/`--secret`/`--api-key`
  *   are rejected at parse time. Secrets come from the environment and are
  *   validated by `runRuntimePreflightAudit()`, never from argv.
- * - Exit codes: 0 ok, 1 error, 2 degraded/usage. CI already treats 2 as a
- *   degraded signal (`.github/workflows/r2-staleness-alert.yml` expects it).
+ * - Exit codes: 0 ok, 1 error, 2 degraded/usage. CI does NOT accept 2 as success:
+ *   .github/workflows/r2-staleness-alert.yml intentionally fails on exit 2. Do not
+ *   switch global exits from 0/1 without an explicitly tolerant wrapper.
  *
  * This module is additive: existing bespoke parsers keep working until a
  * script adopts this one.
@@ -101,9 +102,9 @@ export function parseCli(
     if (!FLAG_NAME.test(name)) {
       throw new CliUsageError(`malformed option "--${rawName}"`);
     }
-    if (DENIED_FLAGS.has(name)) {
+    if (DENIED_FLAGS.has(name) || name.includes("token")) {
       throw new CliUsageError(
-        `refusing secret-bearing flag "--${name}"; supply secrets via environment (validated by runRuntimePreflightAudit)`,
+        `token flags are forbidden: refusing secret-bearing flag "--${name}"; supply secrets via environment (validated by runRuntimePreflightAudit)`,
       );
     }
     if (negated) {
@@ -177,8 +178,74 @@ export function cliStatus(script: string, message: string): void {
   process.stderr.write(`[${script}] ${message}\n`);
 }
 
+/** Standard header every script prints for --help (documents --limit). */
+export function helpHeader(script: string, description: string): string {
+  return [
+    `[${script}] ${description}`,
+    "",
+    "Usage:",
+    `  ${script} [options]`,
+    "",
+    "Options:",
+    "  --help              Show this header",
+    "  --limit <n>         Max rows or results (bounded integer)",
+    "",
+  ].join("\n");
+}
+
 /** Print a usage-error message to stderr and exit with the degraded code. */
 export function failUsage(message: string): never {
   process.stderr.write(`${message}\n`);
   process.exit(EXIT_DEGRADED);
+}
+
+// ---------------------------------------------------------------------------
+// Compatibility surface: parseCliArgs (bare flag names, implicit --limit)
+// ---------------------------------------------------------------------------
+
+/** Alias kept for callers/tests written against the CliParseError name. */
+export const CliParseError = CliUsageError;
+
+export interface ParseCliArgsSpec {
+  readonly valueFlags?: readonly string[];
+  readonly booleanFlags?: readonly string[];
+}
+
+export interface ParsedCliArgs {
+  readonly flags: Readonly<Record<string, string | boolean>>;
+  readonly positional: readonly string[];
+  readonly limit?: number;
+  readonly help: boolean;
+}
+
+/** Hard ceiling for the implicit `--limit` on the compatibility surface. */
+export const MAX_CLI_LIMIT = 1000;
+
+/**
+ * Simpler single-map parser: `--limit` is always an implicit bounded value
+ * flag (1..1000), flags merge into one record, negation via `--no-*`.
+ */
+export function parseCliArgs(
+  argv: readonly string[],
+  spec: ParseCliArgsSpec = {},
+): ParsedCliArgs {
+  const parsed = parseCli(argv, {
+    valueFlags: [...new Set([...(spec.valueFlags ?? []), "limit"])],
+    booleanFlags: spec.booleanFlags ?? [],
+  });
+  const flags: Record<string, string | boolean> = {};
+  for (const [name, value] of parsed.booleans) flags[name] = value;
+  for (const [name, value] of parsed.values) flags[name] = value;
+  const limit = requireLimit(parsed, { max: MAX_CLI_LIMIT });
+  return {
+    flags,
+    positional: parsed.positionals,
+    ...(limit === undefined ? {} : { limit }),
+    help: parsed.help,
+  };
+}
+
+/** `[script] message` status line on stderr (alias of cliStatus). */
+export function writeScriptStatus(script: string, message: string): void {
+  cliStatus(script, message);
 }
