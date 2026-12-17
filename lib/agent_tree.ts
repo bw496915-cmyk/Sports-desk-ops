@@ -71,6 +71,15 @@ export interface AgentTreeSummary {
   readonly leaves: number;
   /** Longest root-to-leaf chain. */
   readonly depth: number;
+  /** Childless M nodes — legal leaf masters, not defects (see leafMasterKeys). */
+  readonly leafMasters: number;
+  /**
+   * A-typed nodes that nevertheless have children. Stack-inference over the
+   * GENERAL capture never produces these (A was childless in 1839/1839
+   * cases); graph-built trees carry some from dual-source merges. Surfaced
+   * as a count, deliberately not a tree "problem".
+   */
+  readonly agentParents: number;
 }
 
 /** Structural problems that make the tree untrustworthy. */
@@ -214,6 +223,65 @@ export function leafMasterKeys(tree: AgentTree): AgentKey[] {
     .sort();
 }
 
+/**
+ * A-typed nodes that nevertheless have children in this tree. Under
+ * stack-inference over the GENERAL capture this set is empty (A was a leaf
+ * in 1839/1839 cases); graph-built trees surface some from dual-source
+ * merges (90 in the committed tree). Classification only — not a problem.
+ */
+export function agentParentKeys(tree: AgentTree): AgentKey[] {
+  return [...tree.nodes.values()]
+    .filter(
+      (node) =>
+        node.agentType?.trim().toUpperCase() === "A" &&
+        node.children.length > 0,
+    )
+    .map((node) => node.key)
+    .sort();
+}
+
+export interface SeqHierarchyRow {
+  readonly seq: number;
+  readonly level: number;
+  readonly agentType: string | null;
+  readonly name: string;
+  readonly agentId?: string;
+}
+
+export interface InferredSeqHierarchyNode extends SeqHierarchyRow {
+  readonly parentSeq: number | null;
+  readonly children: number;
+}
+
+/**
+ * Infer parents from Seq-ordered hierarchy rows: sort by Seq, then each
+ * row's parent is the nearest preceding row with a strictly lower Level
+ * (classic stack walk). This is how the 2026-11-05 GENERAL capture was
+ * audited (A childless 1839/1839; M childless 124/630). Equal Seq values
+ * keep input order (stable sort).
+ */
+export function inferSeqHierarchy(
+  rows: readonly SeqHierarchyRow[],
+): InferredSeqHierarchyNode[] {
+  const sorted = [...rows].sort((a, b) => a.seq - b.seq);
+  const nodes: Array<InferredSeqHierarchyNode & { children: number }> = [];
+  const stack: Array<InferredSeqHierarchyNode & { children: number }> = [];
+  for (const row of sorted) {
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= row.level)
+      stack.pop();
+    const parent = stack.length > 0 ? stack[stack.length - 1]! : null;
+    const node = {
+      ...row,
+      parentSeq: parent?.seq ?? null,
+      children: 0,
+    };
+    if (parent) parent.children += 1;
+    nodes.push(node);
+    stack.push(node);
+  }
+  return nodes;
+}
+
 /** Walks parent pointers from every node; any node revisited within one walk is a cycle. */
 function findCycles(nodes: ReadonlyMap<AgentKey, AgentNode>): AgentKey[][] {
   const settled = new Set<AgentKey>();
@@ -259,7 +327,14 @@ export function summarizeTree(
     depth = Math.max(depth, longestChain(tree, root));
   }
 
-  return { agents: tree.nodes.size, roots: tree.roots.length, leaves, depth };
+  return {
+    agents: tree.nodes.size,
+    roots: tree.roots.length,
+    leaves,
+    depth,
+    leafMasters: leafMasterKeys(tree).length,
+    agentParents: agentParentKeys(tree).length,
+  };
 }
 
 function longestChain(tree: AgentTree, root: AgentKey): number {

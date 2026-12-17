@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  agentParentKeys,
   buildAgentTree,
+  inferSeqHierarchy,
   isFixtureAgentTreeGraphSource,
   leafMasterKeys,
   readAgentTreeFile,
@@ -154,6 +156,33 @@ describe("tree queries", () => {
     expect(summary.roots).toBe(2);
     expect(summary.leaves).toBe(3);
     expect(summary.depth).toBe(4);
+    // Fixture: the only M (NOLAWOLF) has children; two A nodes parent others.
+    expect(summary.leafMasters).toBe(0);
+    expect(summary.agentParents).toBe(2);
+    expect(agentParentKeys(tree).map(String)).toEqual(["BOTMASTER", "RO337"]);
+  });
+
+  test("inferSeqHierarchy reproduces the capture audit patterns", () => {
+    const nodes = inferSeqHierarchy([
+      { seq: 103, level: 2, agentType: "M", name: "LEAFM2" },
+      { seq: 100, level: 1, agentType: "M", name: "ROOT" },
+      { seq: 101, level: 2, agentType: "M", name: "MASTER_A" },
+      { seq: 102, level: 3, agentType: "A", name: "LEAF_A1" },
+      { seq: 104, level: 2, agentType: "M", name: "LEAFM1" },
+      { seq: 105, level: 1, agentType: "M", name: "LAST_ROOT" },
+    ]);
+    const byName = new Map(nodes.map((n) => [n.name, n]));
+    // A nodes are always leaves under stack inference.
+    expect(byName.get("LEAF_A1")?.children).toBe(0);
+    expect(byName.get("LEAF_A1")?.parentSeq).toBe(101);
+    // Sibling-block masters + the boundary final row are childless.
+    const childlessMasters = nodes
+      .filter((n) => n.agentType === "M" && n.children === 0)
+      .map((n) => n.name)
+      .sort();
+    expect(childlessMasters).toEqual(["LAST_ROOT", "LEAFM1", "LEAFM2"]);
+    expect(byName.get("ROOT")?.children).toBe(3);
+    expect(byName.get("MASTER_A")?.children).toBe(1);
   });
 
   test("subtreeKeys includes every descendant and nothing else", () => {
