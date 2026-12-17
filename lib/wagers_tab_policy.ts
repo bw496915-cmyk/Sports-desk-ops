@@ -9,16 +9,17 @@
  *   curl -s http://127.0.0.1:4021/api/wagers | jq -r .policy_version
  *   → wagers-policy/v1
  *
- * `Bun.TOML.parse` is native, and the stat cache means editing the file is
- * picked up on the next request — no restart and no rebuild (the UI still needs
- * its dev watcher to re-bundle). Read the file as text: a file-backed Blob
- * (`Bun.file(path)`) throws in `TOML.parse` on 1.4.4; quoted dates only, since an
+ * The file is parsed by the dynamic TOML loader
+ * (`import(path, { with: { type: "toml" } })`, cache-busted by the same stat
+ * mtime that gates the cache below), and the stat cache means editing the
+ * file is picked up on the next request — no restart and no rebuild (the UI
+ * still needs its dev watcher to re-bundle). Quoted dates only, since an
  * unquoted date parses to `Temporal.PlainDate`.
  */
 
-import { TOML } from "bun";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { importTomlFile } from "./config/toml_import.ts";
 
 const DEFAULT_POLICY_PATH = resolve(
   import.meta.dir,
@@ -69,7 +70,10 @@ export async function loadWagersTabPolicyStamp(
     return cached.stamp;
   }
 
-  const parsed = TOML.parse(await Bun.file(path).text()) as WagersTabPolicyFile;
+  const parsed = (await importTomlFile(
+    path,
+    String(mtimeMs),
+  )) as WagersTabPolicyFile;
   const policyVersion = parsed.table?.policy_tag;
   const policySchema = parsed.meta?.schema;
   if (typeof policyVersion !== "string" || policyVersion.trim() === "") {
