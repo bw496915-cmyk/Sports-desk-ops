@@ -22,6 +22,14 @@
 
 import { resolve } from "node:path";
 import { z } from "zod";
+import { resolveF402BetsJsonlPath } from "./f402_bets_corpus_path.ts";
+import {
+  getOrComputeRanking,
+  peekCachedRankedPlayer as peekSlimRankedPlayer,
+  type PlayerRankingRecord as SlimPlayerRankingRecord,
+} from "../scripts/batch_rank_all_players.ts";
+
+export type { CustomerAccumulator } from "../scripts/batch_rank_all_players.ts";
 
 const TicketSchema = z.object({
   league: z.string().optional(),
@@ -370,16 +378,404 @@ export async function buildCustomerRanking(options: {
     .map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
+// ---------------------------------------------------------------------------
+// 30d batched ranking wrapper over scripts/batch_rank_all_players.ts
+//
+// The slim engine returns ranked players with a composite score but no tier,
+// rollups, or window metadata. This wrapper derives the legacy result shape
+// (sub/master rollups, window, cohorts) from those records so desk consumers
+// keep one stable contract. Tier bands are calibrated to the slim engine's
+// score scale (log-handle dominated; typical scores run ~4-24).
+// ---------------------------------------------------------------------------
+
+export type PlayerRankingRecord = SlimPlayerRankingRecord & {
+  readonly tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5";
+  readonly tierLabel: string;
+  readonly recommendedLimitUsd: number;
+  readonly recommendedDelaySeconds: number;
+  readonly recommendedLineShadeCents: number;
+  readonly shadowCopyRatio: number;
+  readonly isProxyConduit: boolean;
+  readonly clvBps?: number | null;
+  readonly clvLegs?: number;
+  readonly dodSharpScore?: number | null;
+  readonly lifetimeNetUsd?: number | null;
+  readonly sharpCandidateGatePassed?: boolean;
+  readonly scoreComponents?: {
+    readonly alert: number;
+    readonly volume: number;
+    readonly sizing: number;
+    readonly timing: number;
+    readonly combo: number;
+  };
+  readonly isKeyNumberBuyer?: boolean;
+  readonly isHalfPointHookBuyer?: boolean;
+  readonly isMultiSeatCluster?: boolean;
+  readonly autoExecute: false;
+};
+
 export {
-  runBatchedRanking,
-  peekCachedRankedPlayer,
+  compositeScore,
   computeGini,
-  calculateCompositeScore,
-  type CompositeScoreComponents,
-  type FormulaCohortSummary,
-  type PlayerRankingRecord,
-  type SubAgentRollup,
-  type MasterAgentRollup,
-  type BatchedRankingResult,
-  type CustomerAccumulator,
 } from "../scripts/batch_rank_all_players.ts";
+
+export interface SubAgentRollup {
+  /** Canonical Login-first agentKey this bucket was grouped by. */
+  agentKey: string;
+  agentId: string;
+  masterAgent: string;
+  totalHandleUsd: number;
+  totalWagers: number;
+  customerCount: number;
+  topCustomer: string;
+  topCustomerHandleUsd: number;
+  topCustomerConcentrationPct: number;
+  isProxyConduit: boolean;
+}
+
+export interface MasterAgentRollup {
+  masterAgent: string;
+  totalHandleUsd: number;
+  totalWagers: number;
+  subAgentCount: number;
+  customerCount: number;
+}
+
+export interface FormulaCohortSummary {
+  readonly activeAccounts: number;
+  readonly clvMeasuredCount: number;
+  readonly positiveClvCount: number;
+  readonly poweredPositiveClvCount: number;
+  readonly eliteClv100BpsCount: number;
+  readonly profitablePositiveClvCount: number;
+  readonly keyNumberBuyersCount: number;
+  readonly halfPointHookBuyersCount: number;
+  readonly proxyConduitPlayersCount: number;
+  readonly multiSeatClustersCount: number;
+  readonly hookOrSyndicateCount: number;
+  readonly meanClvBps: number | null;
+}
+
+export interface BatchedRankingResult {
+  generatedAtIso: string;
+  runId: string;
+  windowStart: string;
+  windowEnd: string;
+  totalWagersScanned: number;
+  inWindowWagers: number;
+  totalHandleUsd: number;
+  totalToWinUsd: number;
+  activeCustomerCount: number;
+  activeSubAgentCount: number;
+  activeMasterAgentCount: number;
+  conduitSubAgentCount: number;
+  topMasterAgents: MasterAgentRollup[];
+  topSubAgents: SubAgentRollup[];
+  topRankedPlayers: PlayerRankingRecord[];
+  formulaCohorts?: FormulaCohortSummary;
+}
+
+export interface CompositeScoreBand {
+  tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5";
+  tierLabel: string;
+  limitUsd: number;
+  delaySec: number;
+  shadeCents: number;
+  shadowCopy: number;
+}
+
+/** Display band for a slim-engine composite score (see scale note above). */
+export function bandCompositeScore(score: number): CompositeScoreBand {
+  if (score >= 20)
+    return {
+      tier: "TIER_1",
+      tierLabel: "Tier 1: Elite Originator",
+      limitUsd: 250,
+      delaySec: 3,
+      shadeCents: 15,
+      shadowCopy: 1.0,
+    };
+  if (score >= 16)
+    return {
+      tier: "TIER_2",
+      tierLabel: "Tier 2: Steam Syndicate",
+      limitUsd: 500,
+      delaySec: 2,
+      shadeCents: 10,
+      shadowCopy: 0.5,
+    };
+  if (score >= 12)
+    return {
+      tier: "TIER_3",
+      tierLabel: "Tier 3: Disciplined Sharp",
+      limitUsd: 1000,
+      delaySec: 1,
+      shadeCents: 5,
+      shadowCopy: 0.0,
+    };
+  if (score >= 8)
+    return {
+      tier: "TIER_4",
+      tierLabel: "Tier 4: Semi-Sharp / Mixed",
+      limitUsd: 2500,
+      delaySec: 0,
+      shadeCents: 0,
+      shadowCopy: 0.0,
+    };
+  return {
+    tier: "TIER_5",
+    tierLabel: "Tier 5: Recreational / Retail",
+    limitUsd: 5000,
+    delaySec: 0,
+    shadeCents: 0,
+    shadowCopy: 0.0,
+  };
+}
+
+export function buildSubAgentRollups(
+  players: readonly SlimPlayerRankingRecord[],
+): SubAgentRollup[] {
+  interface Group {
+    agentKey: string;
+    masterByHandle: Array<{ masterAgent: string; handleUsd: number }>;
+    totalHandleUsd: number;
+    totalWagers: number;
+    customers: Map<string, number>;
+  }
+  const groups = new Map<string, Group>();
+  for (const p of players) {
+    // agent-tree buckets are Login-first. Never group by the raw AgentID: the portal
+    // has aliases (AgentID JAKEMASTER / Login BLUEMASTER) and they are one agent.
+    const agentKey =
+      (p.agentKey ?? p.agentId).trim().toUpperCase() || "UNKNOWN";
+    let group = groups.get(agentKey);
+    if (group === undefined) {
+      group = {
+        agentKey,
+        masterByHandle: [],
+        totalHandleUsd: 0,
+        totalWagers: 0,
+        customers: new Map(),
+      };
+      groups.set(agentKey, group);
+    }
+    group.totalHandleUsd += p.handleUsd;
+    group.totalWagers += p.totalWagers;
+    group.masterByHandle.push({
+      masterAgent: p.masterAgent.trim() || "UNKNOWN",
+      handleUsd: p.handleUsd,
+    });
+    group.customers.set(
+      p.customerId,
+      (group.customers.get(p.customerId) ?? 0) + p.handleUsd,
+    );
+  }
+  const rollups: SubAgentRollup[] = [];
+  for (const group of groups.values()) {
+    let topCustomer = "NONE";
+    let topCustomerHandleUsd = 0;
+    for (const [customerId, handleUsd] of group.customers) {
+      if (handleUsd > topCustomerHandleUsd) {
+        topCustomerHandleUsd = handleUsd;
+        topCustomer = customerId;
+      }
+    }
+    const topCustomerConcentrationPct =
+      group.totalHandleUsd > 0
+        ? Number(
+            ((topCustomerHandleUsd / group.totalHandleUsd) * 100).toFixed(1),
+          )
+        : 0;
+    const masterAgent =
+      group.masterByHandle.sort((a, b) => b.handleUsd - a.handleUsd)[0]
+        ?.masterAgent ?? "UNKNOWN";
+    rollups.push({
+      agentKey: group.agentKey,
+      agentId: group.agentKey,
+      masterAgent,
+      totalHandleUsd: group.totalHandleUsd,
+      totalWagers: group.totalWagers,
+      customerCount: group.customers.size,
+      topCustomer,
+      topCustomerHandleUsd,
+      topCustomerConcentrationPct,
+      isProxyConduit:
+        topCustomerConcentrationPct >= 80.0 && group.totalHandleUsd >= 500_000,
+    });
+  }
+  return rollups.sort((a, b) => b.totalHandleUsd - a.totalHandleUsd);
+}
+
+export function buildMasterAgentRollups(
+  players: readonly SlimPlayerRankingRecord[],
+): MasterAgentRollup[] {
+  interface Group {
+    masterAgent: string;
+    totalHandleUsd: number;
+    totalWagers: number;
+    subAgents: Set<string>;
+    customers: Set<string>;
+  }
+  const groups = new Map<string, Group>();
+  for (const p of players) {
+    const masterAgent = p.masterAgent.trim() || "UNKNOWN";
+    let group = groups.get(masterAgent);
+    if (group === undefined) {
+      group = {
+        masterAgent,
+        totalHandleUsd: 0,
+        totalWagers: 0,
+        subAgents: new Set(),
+        customers: new Set(),
+      };
+      groups.set(masterAgent, group);
+    }
+    group.totalHandleUsd += p.handleUsd;
+    group.totalWagers += p.totalWagers;
+    group.subAgents.add(
+      (p.agentKey ?? p.agentId).trim().toUpperCase() || "UNKNOWN",
+    );
+    group.customers.add(p.customerId);
+  }
+  return [...groups.values()]
+    .map((g) => ({
+      masterAgent: g.masterAgent,
+      totalHandleUsd: g.totalHandleUsd,
+      totalWagers: g.totalWagers,
+      subAgentCount: g.subAgents.size,
+      customerCount: g.customers.size,
+    }))
+    .sort((a, b) => b.totalHandleUsd - a.totalHandleUsd);
+}
+
+function enrichPlayer(
+  player: SlimPlayerRankingRecord,
+  isProxyConduit: boolean,
+): PlayerRankingRecord {
+  const band = bandCompositeScore(player.compositeScore);
+  return {
+    ...player,
+    tier: band.tier,
+    tierLabel: band.tierLabel,
+    recommendedLimitUsd: band.limitUsd,
+    recommendedDelaySeconds: band.delaySec,
+    recommendedLineShadeCents: band.shadeCents,
+    shadowCopyRatio: band.shadowCopy,
+    isProxyConduit,
+    autoExecute: false,
+  };
+}
+
+/** Cohort counts over enriched records; CLV counts only measured (non-null) CLV. */
+export function buildFormulaCohorts(
+  players: readonly PlayerRankingRecord[],
+): FormulaCohortSummary {
+  let clvMeasuredCount = 0;
+  let clvSum = 0;
+  let positiveClvCount = 0;
+  let poweredPositiveClvCount = 0;
+  let eliteClv100BpsCount = 0;
+  let profitablePositiveClvCount = 0;
+  for (const p of players) {
+    if (typeof p.clvBps === "number" && Number.isFinite(p.clvBps)) {
+      clvMeasuredCount += 1;
+      clvSum += p.clvBps;
+      if (p.clvBps > 0) {
+        positiveClvCount += 1;
+        if (p.sharpCandidateGatePassed === true) {
+          poweredPositiveClvCount += 1;
+          if (p.clvBps >= 100) eliteClv100BpsCount += 1;
+        }
+        if (
+          typeof p.lifetimeNetUsd === "number" &&
+          Number.isFinite(p.lifetimeNetUsd) &&
+          p.lifetimeNetUsd > 0
+        )
+          profitablePositiveClvCount += 1;
+      }
+    }
+  }
+  return {
+    activeAccounts: players.length,
+    clvMeasuredCount,
+    positiveClvCount,
+    poweredPositiveClvCount,
+    eliteClv100BpsCount,
+    profitablePositiveClvCount,
+    keyNumberBuyersCount: players.filter((p) => p.isKeyNumberBuyer).length,
+    halfPointHookBuyersCount: players.filter((p) => p.isHalfPointHookBuyer)
+      .length,
+    proxyConduitPlayersCount: players.filter((p) => p.isProxyConduit).length,
+    multiSeatClustersCount: players.filter((p) => p.isMultiSeatCluster).length,
+    hookOrSyndicateCount: players.filter(
+      (p) => p.isHalfPointHookBuyer || p.isProxyConduit || p.isMultiSeatCluster,
+    ).length,
+    meanClvBps:
+      clvMeasuredCount > 0
+        ? Math.round((clvSum / clvMeasuredCount) * 10) / 10
+        : null,
+  };
+}
+
+export function peekCachedRankedPlayer(
+  customerId: string,
+): PlayerRankingRecord | null {
+  const base = peekSlimRankedPlayer(customerId);
+  // No rollup context exists on a sync peek; proxy flag stays false here.
+  return base === null ? null : enrichPlayer(base, false);
+}
+
+export async function runBatchedRanking(
+  options: {
+    corpusPath?: string;
+    batchSize?: number;
+    limitPlayers?: number;
+    windowCutoff?: string;
+    treePath?: string;
+  } = {},
+): Promise<BatchedRankingResult> {
+  const inputPath = options.corpusPath ?? resolveF402BetsJsonlPath();
+  const base = await getOrComputeRanking(
+    inputPath,
+    options.batchSize ?? 50_000,
+    undefined,
+    {
+      ...(options.windowCutoff === undefined
+        ? {}
+        : { windowCutoff: options.windowCutoff }),
+      ...(options.treePath === undefined ? {} : { treePath: options.treePath }),
+    },
+  );
+  const all = base.allRankedPlayers;
+  const topSubAgents = buildSubAgentRollups(all);
+  const topMasterAgents = buildMasterAgentRollups(all);
+  const subByAgent = new Map(topSubAgents.map((s) => [s.agentKey, s]));
+  const enriched = all.map((p) => {
+    const sub = subByAgent.get(
+      (p.agentKey ?? p.agentId).trim().toUpperCase() || "UNKNOWN",
+    );
+    return enrichPlayer(
+      p,
+      sub?.isProxyConduit === true && sub.topCustomer === p.customerId,
+    );
+  });
+  const limitPlayers = options.limitPlayers ?? 100;
+  return {
+    generatedAtIso: base.baseResult.generatedAt,
+    runId: base.baseResult.runId,
+    windowStart: base.baseResult.windowStart,
+    windowEnd: base.baseResult.windowEnd,
+    totalWagersScanned: base.baseResult.totalWagersScanned,
+    inWindowWagers: base.baseResult.totalWagers,
+    totalHandleUsd: base.baseResult.totalHandleUsd,
+    totalToWinUsd: all.reduce((sum, p) => sum + p.toWinUsd, 0),
+    activeCustomerCount: all.length,
+    activeSubAgentCount: topSubAgents.length,
+    activeMasterAgentCount: topMasterAgents.length,
+    conduitSubAgentCount: topSubAgents.filter((s) => s.isProxyConduit).length,
+    topMasterAgents,
+    topSubAgents,
+    topRankedPlayers: enriched.slice(0, limitPlayers),
+    formulaCohorts: buildFormulaCohorts(enriched),
+  };
+}

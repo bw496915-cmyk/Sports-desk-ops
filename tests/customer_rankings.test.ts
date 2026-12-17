@@ -8,12 +8,47 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  calculateCompositeScore,
+  bandCompositeScore,
+  buildFormulaCohorts,
+  compositeScore,
   computeGini,
   periodWindow,
   runBatchedRanking,
   type CustomerAccumulator,
+  type PlayerRankingRecord,
 } from "../lib/customer_rankings.ts";
+
+/** Score an accumulator through the slim engine's composite, banded for display. */
+function scoreAccumulator(acc: CustomerAccumulator) {
+  const stakesUsd = acc.stakesSample.map((c) => c / 100);
+  const handleUsd = acc.handleCents / 100;
+  const sorted = [...stakesUsd].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median =
+    sorted.length === 0
+      ? 0
+      : sorted.length % 2 === 0
+        ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
+        : (sorted[mid] ?? 0);
+  const score = compositeScore({
+    customerId: acc.login,
+    agentId: acc.agentId,
+    agentKey: acc.agentKey,
+    masterAgent: acc.masterAgent,
+    totalWagers: acc.wagerCount,
+    handleUsd,
+    avgStakeUsd: acc.wagerCount > 0 ? handleUsd / acc.wagerCount : 0,
+    medianStakeUsd: median,
+    maxStakeUsd: stakesUsd.reduce((m, v) => Math.max(m, v), 0),
+    toWinUsd: acc.toWinCents / 100,
+    stakeGini: computeGini(stakesUsd),
+    alertRatePct:
+      acc.wagerCount > 0 ? (acc.alertCount / acc.wagerCount) * 100 : 0,
+    dominantSport: "unknown",
+    dominantBetType: "unknown",
+  });
+  return { score, ...bandCompositeScore(score) };
+}
 
 describe("computeGini", () => {
   it("returns 0 for empty or single-element arrays", () => {
@@ -40,26 +75,30 @@ describe("computeGini", () => {
   });
 });
 
-describe("calculateCompositeScore", () => {
-  it("classifies flat-stake originator as Tier 1 with autoExecute: false", () => {
+describe("compositeScore banding", () => {
+  it("classifies flat-stake originator in the top bands with a clamped limit", () => {
     const acc: CustomerAccumulator = {
       login: "PRO_ORIGINATOR",
       agentId: "AGENT1",
+      agentKey: "AGENT1",
       masterAgent: "MASTER1",
-      wagerCount: 50,
-      handleCents: 50 * 250000, // $2,500/ticket
-      toWinCents: 50 * 227200,
-      alertCount: 40, // 80% alert rate
+      wagerCount: 500,
+      handleCents: 500 * 250000, // $2,500/ticket
+      toWinCents: 500 * 227200,
+      alertCount: 400, // 80% alert rate
       blockedCount: 2,
       stakesSample: Array.from({ length: 50 }, () => 2500),
-      types: { S: 45, L: 5 },
-      sports: { FOOTBALL: 50 },
+      types: { S: 495, L: 5 },
+      sports: { FOOTBALL: 500 },
       minDate: "2026-10-15",
       maxDate: "2026-11-05",
+      keyNumberBuysCount: 0,
+      halfPointBuysCount: 0,
+      seatIds: new Set(["AGENT1"]),
     };
 
-    const res = calculateCompositeScore(acc);
-    expect(res.score).toBeGreaterThanOrEqual(8.0);
+    const res = scoreAccumulator(acc);
+    expect(res.score).toBeGreaterThanOrEqual(16.0);
     expect(res.tier === "TIER_1" || res.tier === "TIER_2").toBe(true);
     expect(res.limitUsd).toBeLessThanOrEqual(500);
     expect(res.delaySec).toBeGreaterThanOrEqual(2.0);
@@ -69,6 +108,7 @@ describe("calculateCompositeScore", () => {
     const acc: CustomerAccumulator = {
       login: "SQUARE_JOE",
       agentId: "AGENT2",
+      agentKey: "AGENT2",
       masterAgent: "MASTER1",
       wagerCount: 10,
       handleCents: 10 * 2000, // $20/ticket
@@ -80,13 +120,78 @@ describe("calculateCompositeScore", () => {
       sports: { FOOTBALL: 10 },
       minDate: "2026-10-20",
       maxDate: "2026-11-01",
+      keyNumberBuysCount: 0,
+      halfPointBuysCount: 0,
+      seatIds: new Set(["AGENT2"]),
     };
 
-    const res = calculateCompositeScore(acc);
-    expect(res.score).toBeLessThan(5.5);
+    const res = scoreAccumulator(acc);
+    expect(res.score).toBeLessThan(8.0);
     expect(res.tier).toBe("TIER_5");
     expect(res.limitUsd).toBe(5000);
     expect(res.delaySec).toBe(0.0);
+  });
+});
+
+describe("buildFormulaCohorts", () => {
+  function player(
+    overrides: Partial<PlayerRankingRecord>,
+  ): PlayerRankingRecord {
+    const base: PlayerRankingRecord = {
+      rank: 1,
+      customerId: "P1",
+      agentId: "AGENT1",
+      agentKey: "AGENT1",
+      masterAgent: "MASTER1",
+      totalWagers: 10,
+      handleUsd: 1000,
+      avgStakeUsd: 100,
+      medianStakeUsd: 100,
+      maxStakeUsd: 100,
+      toWinUsd: 900,
+      stakeGini: 0.1,
+      alertRatePct: 0,
+      dominantSport: "football",
+      dominantBetType: "S",
+      compositeScore: 5,
+      tier: "TIER_5",
+      tierLabel: "Tier 5: Recreational / Retail",
+      recommendedLimitUsd: 5000,
+      recommendedDelaySeconds: 0,
+      recommendedLineShadeCents: 0,
+      shadowCopyRatio: 0,
+      isProxyConduit: false,
+      autoExecute: false,
+    };
+    return Object.assign(base, overrides);
+  }
+
+  it("counts only measured CLV and derives powered/elite/profitable subsets", () => {
+    const cohorts = buildFormulaCohorts([
+      player({ customerId: "UNMEASURED", clvBps: null }),
+      player({ customerId: "NEGATIVE", clvBps: -20 }),
+      player({ customerId: "POSITIVE_UNPOWERED", clvBps: 50 }),
+      player({
+        customerId: "ELITE_PROFITABLE",
+        clvBps: 150,
+        sharpCandidateGatePassed: true,
+        lifetimeNetUsd: 100,
+      }),
+      player({
+        customerId: "POWERED_UNPROFITABLE",
+        clvBps: 80,
+        sharpCandidateGatePassed: true,
+        lifetimeNetUsd: -5,
+      }),
+    ]);
+
+    expect(cohorts.activeAccounts).toBe(5);
+    expect(cohorts.clvMeasuredCount).toBe(4);
+    expect(cohorts.positiveClvCount).toBe(3);
+    expect(cohorts.poweredPositiveClvCount).toBe(2);
+    expect(cohorts.eliteClv100BpsCount).toBe(1);
+    expect(cohorts.profitablePositiveClvCount).toBe(1);
+    expect(cohorts.meanClvBps).toBe(65);
   });
 });
 
@@ -148,7 +253,6 @@ describe("runBatchedRanking", () => {
         expect(player.rank).toBeGreaterThan(0);
         expect(player.autoExecute).toBe(false);
         expect(player.compositeScore).toBeGreaterThanOrEqual(0);
-        expect(player.compositeScore).toBeLessThanOrEqual(10);
       }
 
       // Top players should be sorted by score desc
@@ -201,6 +305,7 @@ describe("runBatchedRanking", () => {
         windowCutoff: "2026-10-15",
         limitPlayers: 20,
       });
+      // Players key by Login: HOOK_SHARP_0/_1 are two seats of HOOK_SHARP.
       const hook = res.topRankedPlayers.find(
         (p) => p.customerId === "HOOK_SHARP",
       );
@@ -215,6 +320,60 @@ describe("runBatchedRanking", () => {
       expect(res.formulaCohorts?.halfPointHookBuyersCount).toBe(1);
       expect(res.formulaCohorts?.multiSeatClustersCount).toBe(1);
       expect(res.formulaCohorts?.hookOrSyndicateCount).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("applies corpus semantics: cent amounts, TicketWriter alerts, Login seat merging, and the window cutoff", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sportsdesk-rankings-semantics-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const desc = "S.Football #308 Buffalo -2½ -120 - buying ½ For Game";
+      const row = (
+        customerId: string,
+        amountCents: number,
+        date: string,
+        writer: string,
+      ) =>
+        JSON.stringify({
+          Login: "SEATPRO",
+          CustomerID: customerId,
+          AgentLogin: "AGENTX",
+          AmountWagered: amountCents, // corpus units are cents: 5000 = $50.00
+          ToWinAmount: 4500,
+          InsertDateTime: date,
+          WagerType: "S",
+          TicketWriter: writer,
+          ShortDesc: desc,
+        });
+      const rows = [
+        row("SEATPRO_0", 5000, "2026-11-05 10:00:00", "Internet"),
+        row("SEATPRO_1", 15000, "2026-11-06 10:00:00", "ALERT"),
+        row("SEATPRO_1", 5000, "2026-11-07 10:00:00", "Internet"),
+        // Before the 30d cutoff: must not contribute handle, wagers, or buys.
+        row("SEATPRO_0", 999000, "2026-10-01 10:00:00", "Internet"),
+      ];
+      writeFileSync(corpusPath, `${rows.join("\n")}\n`, "utf8");
+
+      const res = await runBatchedRanking({
+        corpusPath,
+        windowCutoff: "2026-10-15",
+        limitPlayers: 20,
+      });
+
+      expect(res.topRankedPlayers).toHaveLength(1);
+      const player = res.topRankedPlayers[0]!;
+      expect(player.customerId).toBe("SEATPRO");
+      expect(player.totalWagers).toBe(3);
+      expect(player.handleUsd).toBe(250);
+      expect(player.avgStakeUsd).toBeCloseTo(250 / 3, 6);
+      expect(player.alertRatePct).toBeCloseTo(100 / 3, 6);
+      expect(player.seatCount).toBe(2);
+      // Buys count only on non-alert rows (the two Internet rows).
+      expect(player.keyNumberBuys30d).toBe(2);
+      expect(player.halfPointBuys30d).toBe(2);
+      expect(player.isMultiSeatCluster).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
