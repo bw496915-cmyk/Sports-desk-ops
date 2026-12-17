@@ -3,6 +3,7 @@ import {
   buildAgentTree,
   isFixtureAgentTreeGraphSource,
   readAgentTreeFile,
+  rootAgentKeyOf,
   searchTree,
   subtreeKeys,
   summarizeTree,
@@ -36,6 +37,25 @@ describe("buildAgentTree", () => {
       "HRGROUP",
     ]);
     expect(tree.nodes.get("BILLY667" as never)?.children).toEqual([]);
+  });
+
+  test("reports ambiguous nodes through the diagnostic channel", () => {
+    const seen: string[] = [];
+    const ambiguousFile: AgentTreeFile = {
+      ...file,
+      nodes: {
+        ...file.nodes,
+        AMBIG: { l: 5, p: "NOLAWOLF", t: "A", a: true },
+      },
+    };
+    const { tree } = buildAgentTree(ambiguousFile, {
+      onDiagnostic: (d) => seen.push(`${d.code}:${d.message}`),
+    });
+    expect(seen).toEqual([
+      "agent_tree.ambiguous_nodes:1 ambiguous node(s) carry no level",
+    ]);
+    expect(tree.nodes.get("AMBIG" as never)?.level).toBeNull();
+    expect(tree.nodes.get("AMBIG" as never)?.ambiguous).toBe(true);
   });
 
   test("keeps level separate from nesting depth", () => {
@@ -135,6 +155,36 @@ describe("tree queries", () => {
 
   test("no match reveals nothing", () => {
     expect(searchTree(tree, "ZZZZ").size).toBe(0);
+  });
+});
+
+describe("rootAgentKeyOf", () => {
+  const { tree } = buildAgentTree(file);
+
+  test("walks parent links to the top ancestor instead of returning the input", () => {
+    expect(String(rootAgentKeyOf(tree, "DEEP"))).toBe("NOLAWOLF");
+    expect(String(rootAgentKeyOf(tree, "  billy667  "))).toBe("BILLY667");
+  });
+
+  test("returns null for unknown ids and broken parent chains", () => {
+    expect(rootAgentKeyOf(tree, "NOT-AN-AGENT")).toBeNull();
+    expect(rootAgentKeyOf(tree, "")).toBeNull();
+    const orphan = buildAgentTree({
+      ...file,
+      nodes: { CHILD: { l: 2, p: "MISSING-PARENT", t: "A" } },
+    }).tree;
+    expect(rootAgentKeyOf(orphan, "CHILD")).toBeNull();
+  });
+
+  test("returns null on a cycle rather than looping", () => {
+    const cyclic = buildAgentTree({
+      ...file,
+      nodes: {
+        A: { l: 2, p: "B", t: "A" },
+        B: { l: 2, p: "A", t: "A" },
+      },
+    }).tree;
+    expect(rootAgentKeyOf(cyclic, "A")).toBeNull();
   });
 });
 

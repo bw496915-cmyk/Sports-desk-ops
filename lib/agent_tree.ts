@@ -18,6 +18,7 @@ import {
   type AgentKey,
 } from "./identity/agent_key.ts";
 import type { ListAgentsByAgentGeneralWireRow } from "./f402_list_agents_by_agent.ts";
+import type { DiagnosticHandler } from "./errors/policy.ts";
 
 export interface AgentTreeWireNode {
   /** `GENERAL.Level` */
@@ -118,12 +119,16 @@ export function readAgentTreeFile(payload: unknown): AgentTreeFile | null {
  * Builds the in-memory tree. Cycles and missing parents are returned rather than thrown so a
  * caller can decide: the server renders what is consistent and reports the rest.
  */
-export function buildAgentTree(file: AgentTreeFile): {
+export function buildAgentTree(
+  file: AgentTreeFile,
+  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
+): {
   tree: AgentTree;
   problems: AgentTreeProblems;
 } {
   const nodes = new Map<AgentKey, AgentNode>();
   const childrenOf = new Map<AgentKey, AgentKey[]>();
+  let ambiguousCount = 0;
 
   const entries = Object.entries(file.nodes).sort(([a], [b]) =>
     a.localeCompare(b),
@@ -138,6 +143,7 @@ export function buildAgentTree(file: AgentTreeFile): {
         : agentKeyOf({ AgentID: String(wire.p) });
 
     const ambiguous = wire.a === true;
+    if (ambiguous) ambiguousCount += 1;
     nodes.set(key, {
       key,
       level:
@@ -168,6 +174,13 @@ export function buildAgentTree(file: AgentTreeFile): {
     if (node !== undefined) {
       nodes.set(parent, { ...node, children: [...children].sort() });
     }
+  }
+
+  if (ambiguousCount > 0) {
+    options?.onDiagnostic?.({
+      code: "agent_tree.ambiguous_nodes",
+      message: `${ambiguousCount} ambiguous node(s) carry no level`,
+    });
   }
 
   const cycles = findCycles(nodes);

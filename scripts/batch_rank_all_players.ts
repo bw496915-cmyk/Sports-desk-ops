@@ -15,6 +15,7 @@
  *   --limit <n>      Process at most N lines (useful for smoke tests)
  *   --print-top <n>  Print the top N ranked players to the console (default 20)
  *   --inspect-player <id>  Print one ranked record (Bun.inspect) and exit
+ *   --strict         Fail fast on the first malformed corpus line
  *   -h, --help       Show this help
  */
 
@@ -45,6 +46,15 @@ import {
   requireLimit,
 } from "../lib/cli/parse.ts";
 import { loadAppConfig, sourceRefPath } from "../lib/config/index.ts";
+import {
+  PROD_LOAD_CONTEXT,
+  STRICT_LOAD_CONTEXT,
+  createDiagnosticHandler,
+  exitCodeForWarnings,
+  type DiagnosticHandler,
+  type LoadContext,
+  type LoadDiagnostic,
+} from "../lib/errors/policy.ts";
 import { wrapEnvelope } from "../lib/output/envelope.ts";
 import {
   createDod6V54LifetimeReader,
@@ -326,6 +336,9 @@ interface AggregateOptions {
   /** ISO date (YYYY-MM-DD); rows with InsertDateTime before this are excluded. */
   windowCutoff?: string;
   resolveMaster: (agentId: string) => string;
+  /** STRICT fails fast on the first malformed line; PROD collects diagnostics. */
+  loadContext?: LoadContext;
+  onDiagnostic?: DiagnosticHandler["onDiagnostic"];
 }
 
 async function aggregateCorpus(opts: AggregateOptions): Promise<{
@@ -350,10 +363,19 @@ async function aggregateCorpus(opts: AggregateOptions): Promise<{
       try {
         row = JSON.parse(line) as RawBetRow;
       } catch {
-        cliStatus(
-          "batch_rank",
-          `malformed JSON at line ${lineNumber}; skipping`,
-        );
+        const diagnostic = {
+          code: "batch_rank.malformed_json",
+          message: `malformed JSON at line ${lineNumber}; skipping`,
+        };
+        if (opts.loadContext?.strict === true) {
+          throw new Error(
+            `[load][fatal] ${diagnostic.code}: ${diagnostic.message}`,
+          );
+        }
+        (
+          opts.onDiagnostic ??
+          ((d: LoadDiagnostic) => cliStatus("batch_rank", d.message))
+        )(diagnostic);
         continue;
       }
 
@@ -774,7 +796,12 @@ export async function getOrComputeRanking(
   inputPath: string,
   batchSize: number,
   limit?: number,
-  options?: { windowCutoff?: string; treePath?: string },
+  options?: {
+    windowCutoff?: string;
+    treePath?: string;
+    loadContext?: LoadContext;
+    onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+  },
 ): Promise<CachedBatchedRanking> {
   const resolved = resolve(inputPath);
   const stamp = await contentStamp(Bun.file(resolved));
@@ -786,7 +813,7 @@ export async function getOrComputeRanking(
     options?.treePath ?? resolve(SCRIPT_DIR, "../data/agent-tree.json");
   const treeStamp = fileStatStamp(treePath);
 
-  const cacheKey = `${resolved}::${batchSize}::${limit ?? "all"}::${windowCutoff}::${treePath}::${treeStamp}::${stamp}`;
+  const cacheKey = `${resolved}::${batchSize}::${limit ?? "all"}::${options?.loadContext?.name ?? "prod"}::${windowCutoff}::${treePath}::${treeStamp}::${stamp}`;
   const hit = cacheGet(cacheKey);
   if (hit) return hit;
 
@@ -802,6 +829,12 @@ export async function getOrComputeRanking(
         windowCutoff,
         resolveMaster,
         ...(limit === undefined ? {} : { limit }),
+        ...(options?.loadContext === undefined
+          ? {}
+          : { loadContext: options.loadContext }),
+        ...(options?.onDiagnostic === undefined
+          ? {}
+          : { onDiagnostic: options.onDiagnostic }),
       });
       const dodReader = await getCachedDod6Reader();
       const ranked = buildRankings(accumulators, dodReader);
@@ -845,6 +878,7 @@ interface CliArgs {
   limit?: number;
   printTop: number;
   inspectPlayer?: string;
+  strict: boolean;
   help: boolean;
 }
 
@@ -864,6 +898,7 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
         "--print-top",
         "--inspect-player",
       ],
+      booleanFlags: ["--strict"],
     });
     if (parsed.positionals.length > 0) {
       throw new CliUsageError(`unexpected argument "${parsed.positionals[0]}"`);
@@ -896,6 +931,7 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
       ...(inspectRaw === undefined || inspectRaw === ""
         ? {}
         : { inspectPlayer: inspectRaw }),
+      strict: parsed.booleans.get("strict") === true,
       help: parsed.help,
     };
   } catch (error) {
@@ -918,6 +954,7 @@ Options:
   --limit <n>      Process at most N lines (useful for smoke tests)
   --print-top <n>  Print the top N ranked players to the console (default 20)
   --inspect-player <id>  Print one ranked record (Bun.inspect) and exit
+  --strict         Fail fast on the first malformed corpus line (STRICT load context)
   -h, --help       Show this help`,
   );
 }
@@ -940,7 +977,12 @@ async function main(): Promise<void> {
     `input=${inputPath} batch=${args.batch} limit=${args.limit ?? "all"}`,
   );
 
-  const result = await getOrComputeRanking(inputPath, args.batch, args.limit);
+  const loadContext = args.strict ? STRICT_LOAD_CONTEXT : PROD_LOAD_CONTEXT;
+  const diagnostics = createDiagnosticHandler();
+  const result = await getOrComputeRanking(inputPath, args.batch, args.limit, {
+    loadContext,
+    onDiagnostic: diagnostics.onDiagnostic,
+  });
   const elapsedMs = stop();
 
   const payload: BatchedRankingResult = {
@@ -990,6 +1032,10 @@ async function main(): Promise<void> {
     );
     process.exitCode = 1;
     return;
+  }
+
+  if (diagnostics.warningCount() > 0) {
+    process.exitCode = exitCodeForWarnings(diagnostics);
   }
 
   if (args.inspectPlayer !== undefined) {

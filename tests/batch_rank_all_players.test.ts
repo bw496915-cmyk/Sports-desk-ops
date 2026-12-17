@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadAppConfig, sourceRefPath } from "../lib/config/index.ts";
+import {
+  PROD_LOAD_CONTEXT,
+  STRICT_LOAD_CONTEXT,
+} from "../lib/errors/policy.ts";
 import { getOrComputeRanking } from "../scripts/batch_rank_all_players.ts";
 
 const FIXTURE_NAME = "batch_rank_all_players/generated-corpus";
@@ -143,6 +147,77 @@ describe("batch-rank JSONL streaming", () => {
       );
       expect(proc.exitCode).toBe(1);
       expect(proc.stderr.toString()).toContain("no in-window players ranked");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("PROD collects malformed-line diagnostics; STRICT fails fast", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-diag-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      writeFileSync(
+        corpusPath,
+        `BAD\n${betRow("FRESH1", "2026-11-05 10:00:00")}\n`,
+        "utf8",
+      );
+      const seen: string[] = [];
+      const res = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-10-15",
+        loadContext: PROD_LOAD_CONTEXT,
+        onDiagnostic: (d) => seen.push(d.code),
+      });
+      expect(seen).toEqual(["batch_rank.malformed_json"]);
+      expect(res.baseResult.totalPlayers).toBe(1);
+
+      await expect(
+        getOrComputeRanking(corpusPath, 1000, undefined, {
+          windowCutoff: "2026-10-15",
+          loadContext: STRICT_LOAD_CONTEXT,
+        }),
+      ).rejects.toThrow(/batch_rank\.malformed_json/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CLI with malformed rows exits 2 degraded in PROD and 1 fatal under --strict", () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-cli-diag-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const recent = `${new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)} 10:00:00`;
+      writeFileSync(corpusPath, `BAD\n${betRow("FRESH1", recent)}\n`, "utf8");
+      const run = (extra: string[]) =>
+        Bun.spawnSync(
+          [
+            "bun",
+            "run",
+            "scripts/batch_rank_all_players.ts",
+            "--input",
+            corpusPath,
+            "--out",
+            join(dir, "out.json"),
+            ...extra,
+          ],
+          {
+            cwd: resolve(import.meta.dir, ".."),
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+
+      const prod = run([]);
+      expect(prod.exitCode).toBe(2);
+      expect(prod.stderr.toString()).toContain(
+        "[load][warn] batch_rank.malformed_json",
+      );
+
+      const strict = run(["--strict"]);
+      expect(strict.exitCode).not.toBe(0);
+      expect(strict.stderr.toString()).toContain(
+        "[load][fatal] batch_rank.malformed_json",
+      );
+      expect(strict.exitCode).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

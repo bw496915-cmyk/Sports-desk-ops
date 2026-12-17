@@ -27,6 +27,7 @@ import {
   type LineHundredths,
   type SettledCents,
 } from "../design/domain-branded-types.ts";
+import type { DiagnosticHandler, LoadContext } from "./errors/policy.ts";
 import {
   computeF402EffectiveLine,
   extractF402RotationNumber,
@@ -294,12 +295,13 @@ function team(
 export function toLiveBetGame(
   row: PendingRow,
   hierarchy?: HierarchyIndex,
+  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
 ): LiveBetGame {
   return {
     ticketNumber: text(row.TicketNumber),
     wagerNumber: text(row.WagerNumber),
     ticketKey: ticketKeyOf(row),
-    agent: resolveAgent(row, hierarchy),
+    agent: resolveAgent(row, hierarchy, options),
     customerID: customerKeyOf(row.customerID ?? row.CustomerID),
     status: text(row.WagerStatus ?? row.Outcome),
     sport: text(row.SportType),
@@ -338,14 +340,19 @@ export function resolveAgent(
     "agentID" | "AgentID" | "customerID" | "CustomerID" | "Login"
   >,
   hierarchy?: HierarchyIndex,
+  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
 ): AgentRef {
   const id = text(row.agentID ?? row.AgentID);
-  const key =
-    id === ""
-      ? // Customer-scoped reports omit the agent; the customer's login is not the agent,
-        // so leave the key empty rather than inventing one.
-        ("" as AgentKey)
-      : agentKeyOf({ AgentID: id });
+  if (id === "") {
+    // Customer-scoped reports omit the agent; the customer's login is not the
+    // agent, so leave the key empty rather than inventing one — but say so
+    // through the load diagnostic channel when a handler is wired.
+    options?.onDiagnostic?.({
+      code: "wager.missing_agent",
+      message: "wager row carries no agentID/AgentID; agent left unattributed",
+    });
+  }
+  const key = id === "" ? ("" as AgentKey) : agentKeyOf({ AgentID: id });
   const found = key === "" ? undefined : hierarchy?.get(key);
   return {
     key,
@@ -370,14 +377,29 @@ export interface HierarchyBuild {
  */
 export function buildHierarchyIndex(
   rows: readonly ListAgentsByAgentGeneralWireRow[],
-  options?: { readonly onCollision?: "throw" | "skip" },
+  options?: {
+    readonly onCollision?: "throw" | "skip";
+    readonly loadContext?: LoadContext;
+    readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+  },
 ): HierarchyBuild {
   const collisions = detectAgentLoginCollisions(rows);
   const onCollision = options?.onCollision ?? "throw";
-  if (collisions.length > 0 && onCollision === "throw") {
+  // STRICT_LOAD_CONTEXT is the fail-fast preset: collisions throw even when
+  // the caller asked to skip them. PROD collects via the diagnostic channel.
+  if (
+    collisions.length > 0 &&
+    (options?.loadContext?.strict === true || onCollision === "throw")
+  ) {
     throw new Error(
       `agent hierarchy has login collisions: ${JSON.stringify(collisions)}`,
     );
+  }
+  if (collisions.length > 0) {
+    options?.onDiagnostic?.({
+      code: "hierarchy.collisions_skipped",
+      message: `${collisions.length} ambiguous login key(s) omitted from hierarchy index`,
+    });
   }
 
   const ambiguous = new Set(collisions.map((c) => c.key));
@@ -472,23 +494,30 @@ export function hierarchyIndexFromAgentIndex(payload: unknown): HierarchyIndex {
  * Builds the same index from the committed `data/agent-tree.json` (structure + level), so
  * level resolution needs no access to the gitignored capture the tree came from.
  */
-export function hierarchyIndexFromTree(tree: {
-  readonly nodes: Readonly<
-    Record<
-      string,
-      {
-        readonly l?: number | null;
-        readonly t?: string | null;
-        readonly a?: boolean;
-      }
-    >
-  >;
-}): HierarchyIndex {
+export function hierarchyIndexFromTree(
+  tree: {
+    readonly nodes: Readonly<
+      Record<
+        string,
+        {
+          readonly l?: number | null;
+          readonly t?: string | null;
+          readonly a?: boolean;
+        }
+      >
+    >;
+  },
+  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
+): HierarchyIndex {
   const index = new Map<AgentKey, HierarchyAgent>();
+  let ambiguousSkipped = 0;
   for (const [rawKey, wire] of Object.entries(tree.nodes)) {
     const key = tryAgentKeyOf({ AgentID: rawKey });
     // An ambiguous key belongs to several agents; attributing a level would be a guess.
-    if (key === null || wire.a === true) continue;
+    if (key === null || wire.a === true) {
+      if (wire.a === true) ambiguousSkipped += 1;
+      continue;
+    }
     index.set(key, {
       key,
       id: rawKey.trim(),
@@ -496,6 +525,12 @@ export function hierarchyIndexFromTree(tree: {
         typeof wire.l === "number" && Number.isFinite(wire.l) ? wire.l : null,
       agentType: (wire.t as F402AgentTypeWire | null) ?? null,
       seqNumber: null,
+    });
+  }
+  if (ambiguousSkipped > 0) {
+    options?.onDiagnostic?.({
+      code: "agent_tree.ambiguous_keys",
+      message: `${ambiguousSkipped} ambiguous key(s) omitted from hierarchy index`,
     });
   }
   return index;
