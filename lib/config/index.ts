@@ -168,3 +168,10 @@ export function sourceRefPath(ref: SourceRef): string | null {
     ? ref.path
     : null;
 }
+
+/** Resolve the single configured DOD6 spine path; there is no DODBIN_PATH env var. */
+export function dodbinPath(config: AppConfig = loadAppConfig()): string {
+  const path = sourceRefPath(config.sources.dodbin);
+  if (path === null) throw new Error("sources.dodbin is not a local SourceRef");
+  return path;
+}

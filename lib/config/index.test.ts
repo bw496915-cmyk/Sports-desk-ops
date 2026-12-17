@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_APP_CONFIG, loadAppConfig, sourceRefPath } from "./index.ts";
+import {
+  DEFAULT_APP_CONFIG,
+  dodbinPath,
+  loadAppConfig,
+  sourceRefPath,
+} from "./index.ts";
 
 describe("loadAppConfig", () => {
   test("defaults and section-level overrides merge shallowly", () => {
@@ -85,5 +90,14 @@ describe("loadAppConfig", () => {
       for (const key of Object.keys(section))
         expect(key).not.toMatch(/token|secret|password|jwt/i);
     }
+  });
+});
+
+describe("dodbinPath", () => {
+  test("resolves the one SourceRef path used by live scripts and services", () => {
+    expect(dodbinPath()).toBe(sourceRefPath(DEFAULT_APP_CONFIG.sources.dodbin));
+    expect(
+      dodbinPath().endsWith("sportsdesk_unified_baseline_v54.dodbin"),
+    ).toBe(true);
   });
 });

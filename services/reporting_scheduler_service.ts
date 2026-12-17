@@ -18,6 +18,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startInProcessCron } from "../lib/bun_cron.ts";
+import { dodbinPath } from "../lib/config/index.ts";
 import {
   compactShellJobLabel,
   formatOpsLogLine,
@@ -54,6 +55,7 @@ export const BRIDGE_SCHEDULE_IDS = [
   "sched_bridge_weblog_hourly",
   "sched_agent_tree_hourly",
   "sched_customer_profiles_6h",
+  "sched_customer_history_15m",
   "sched_customer_decision_rankings_daily",
   "sched_f402_session_refresh",
   "sched_weblog_sentinel_daily",
@@ -112,10 +114,6 @@ const SUMMARY_JSON_PATH = resolve(
   import.meta.dir,
   "../reports/live-positions-summary.json",
 );
-const DODBIN_PATH = resolve(
-  import.meta.dir,
-  "../data/sportsdesk_unified_baseline_v54.dodbin",
-);
 const AGENT_TREE_PATH = resolve(import.meta.dir, "../data/agent-tree.json");
 
 let cachedSpineTotals: Dod6V54SpineTotals | null | undefined;
@@ -123,7 +121,7 @@ let cachedSpineTotals: Dod6V54SpineTotals | null | undefined;
 function readDodSpineTotals(): Dod6V54SpineTotals | null {
   if (cachedSpineTotals !== undefined) return cachedSpineTotals;
   try {
-    cachedSpineTotals = summarizeDod6V54SpineTotals(DODBIN_PATH);
+    cachedSpineTotals = summarizeDod6V54SpineTotals(dodbinPath());
   } catch {
     cachedSpineTotals = null;
   }
@@ -340,7 +338,7 @@ export class ReportingSchedulerService {
         scheduleTime: "7 * * * *",
         reportType: "BRIDGE_ROLLUP_DIGEST",
         description:
-          "Runs the WebLog corpus rollup hourly at minute 7 and sends an on-change Mode 6 digest. Overlaps are skipped.",
+          "Captures Mode A for recent live pending accounts, then publishes the scoped WebLog rollup hourly at minute 7. On-change Mode 6 digest; overlaps are skipped.",
         tz: "America/Chicago",
         bridgeJobs: ["weblog"],
         enabled: true,
@@ -382,6 +380,31 @@ export class ReportingSchedulerService {
             "scripts/build_customer_profiles.ts",
           ],
           requires: ["file:enriched_customers_full.json"],
+        },
+        enabled: true,
+      },
+      {
+        id: "sched_customer_history_15m",
+        name: "Retained Customer History Projection (15m)",
+        scheduleTime: "12,27,42,57 * * * *",
+        reportType: "SHELL_CAPTURE",
+        description:
+          "Captures scoped Fantasy402 graded wagers when configured, then refreshes the private dashboard projection. Missing configuration skips the job; failures preserve the last good projection.",
+        tz: "America/Chicago",
+        shellJob: {
+          bin: "bun",
+          args: [
+            "--no-orphans",
+            "--no-env-file",
+            "run",
+            "scripts/refresh_customer_history.ts",
+          ],
+          requires: [
+            "SPORTSDESK_CUSTOMER_HISTORY_PROJECTOR",
+            "SPORTSDESK_CUSTOMER_HISTORY_SOURCES",
+            "SPORTSDESK_CUSTOMER_HISTORY_JSON",
+          ],
+          timeoutSeconds: 240,
         },
         enabled: true,
       },

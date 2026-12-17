@@ -20,10 +20,11 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { writtenUint8Prefix } from "../lib/jsonl_stream_replay.ts";
+import { dodbinPath } from "../lib/config/index.ts";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import {
   formatCronScheduleLine,
   installOsCronJob,
@@ -77,11 +78,12 @@ import {
   type DodCustomerLifetimeMeta,
 } from "../lib/dod6_spine_overlay.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
+import { resolveFourcRoot } from "../lib/fourc_root.ts";
 
 export type { DodCustomerLifetimeMeta };
 
 export const OS_CRON_TITLE = "sportsdesk-live-positions-10m";
-export const DEFAULT_SCHEDULE = "*/10 * * * *";
+export const DEFAULT_SCHEDULE = "*/3 * * * *";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -99,11 +101,7 @@ function readIsoField(fieldName: string): (body: unknown) => string | null {
 }
 const DEFAULT_LIFETIME_CSV =
   Bun.env.F402_LIFETIME_CSV ??
-  join(homedir(), "4c-odds-intergration/probes/out13/bettor_lifetime.csv");
-const DEFAULT_DODBIN_PATH = resolve(
-  REPO_ROOT,
-  "data/sportsdesk_unified_baseline_v54.dodbin",
-);
+  join(resolveFourcRoot(), "probes/out13/bettor_lifetime.csv");
 const DEFAULT_WATERMARK_PATH = resolve(
   REPO_ROOT,
   "scratch/live-positions-watermark.json",
@@ -875,7 +873,7 @@ export async function runLivePositionsPulse(options?: {
       }))
       .sort((a, b) => b.riskCents - a.riskCents);
 
-  const dodSpineHeader = readDodSpineHeader(DEFAULT_DODBIN_PATH);
+  const dodSpineHeader = readDodSpineHeader(dodbinPath());
   const dodLifetimeMap = await loadDodCustomerLifetimeMap(DEFAULT_LIFETIME_CSV);
 
   const topActiveAccounts: ActiveCustomerPositionSummary[] = [
@@ -903,16 +901,37 @@ export async function runLivePositionsPulse(options?: {
       };
     });
 
-  // 1. Rebuild data/live-wagers.json from latest 300 raw rows in f402-bets.jsonl
-  const latestRawList = rawObjects.slice(-300).reverse();
-  const liveWagersPayload = betTickerFile({ LIST: latestRawList }, nowIso);
+  // 1. Rebuild data/live-wagers.json from every raw row in the tail window of f402-bets.jsonl.
+  //    The capture used to slice to 300 rows and report complete:false while totalCount kept
+  //    counting the whole tail, which made the dashboard's feed contract flag the room PARTIAL.
+  //    ALERT/BLOCKED mirror rows carry null WagerType/ShortDesc and zero stake — drop them so
+  //    the feed's required-field contract holds over the full window.
+  const countableRaw = rawObjects.filter(
+    (_, i) => !isTickerNoise(parsedWagers[i]!.wager),
+  );
+  const latestRawList = countableRaw.slice().reverse();
+  const liveWagersBase = betTickerFile({ LIST: latestRawList }, nowIso);
+  const liveWagersPayload = {
+    _meta: {
+      version: startedMs,
+      asOf: nowIso,
+      slaSeconds: 300,
+      live: true,
+      complete: true,
+      totalCount: countableRaw.length,
+      returnedCount: latestRawList.length,
+      producer: "live_positions_cron",
+      source: "f402-bets.jsonl",
+    },
+    ...liveWagersBase,
+  };
   const liveWagersPath = resolve(REPO_ROOT, "data/live-wagers.json");
   await Bun.write(
     liveWagersPath,
     `${JSON.stringify(liveWagersPayload, null, 2)}\n`,
   );
 
-  // 2. Rebuild data/live-bets.json from the latest 250 open wagers in the 24h window
+  // 2. Rebuild data/live-bets.json from every open wager in the 24h window
   const agentTreePath = resolve(REPO_ROOT, "data/agent-tree.json");
   let hierarchyIndex: ReturnType<typeof hierarchyIndexFromTree> | undefined;
   if (existsSync(agentTreePath)) {
@@ -926,15 +945,29 @@ export async function runLivePositionsPulse(options?: {
     );
   }
 
-  const recentOpenSlice = open24hItems.slice(-250);
+  const recentOpenSlice = open24hItems;
   const pendingRows: PendingRow[] = recentOpenSlice.map(({ raw, wager }) =>
     toPendingRowFromLiveWager(raw, wager),
   );
-  const liveBetsArtifact = buildArtifact(pendingRows, {
+  const liveBetsBase = buildArtifact(pendingRows, {
     operation: "/cloud/api/Report/Pending",
     capturedAt: nowIso,
     ...(hierarchyIndex !== undefined ? { hierarchyIndex } : {}),
   });
+  const liveBetsArtifact = {
+    _meta: {
+      version: startedMs,
+      asOf: nowIso,
+      slaSeconds: 300,
+      live: true,
+      complete: true,
+      totalCount: open24hItems.length,
+      returnedCount: recentOpenSlice.length,
+      producer: "live_positions_cron",
+      source: "f402-bets.jsonl (24h open window)",
+    },
+    ...liveBetsBase,
+  };
   const liveBetsPath = resolve(REPO_ROOT, "data/live-bets.json");
   await Bun.write(
     liveBetsPath,
@@ -1009,12 +1042,24 @@ export async function runLivePositionsPulse(options?: {
   try {
     const client = await R2S3Client.fromEnvOrSecrets();
     if (client !== null) {
+      const captureHealthPayload = {
+        _meta: {
+          version: startedMs,
+          asOf: nowIso,
+          slaSeconds: 300,
+          live: true,
+          complete: true,
+          producer: "live_positions_cron",
+          source: "f402-live-stream-bridge",
+        },
+        ...mergedHealth,
+      };
       const first = await publishLivePositionsToR2(
         client,
         {
           liveWagersText,
           liveBetsText,
-          captureHealthText: JSON.stringify(mergedHealth),
+          captureHealthText: JSON.stringify(captureHealthPayload),
           observedAtIso: nowIso,
           schemaVersions: {
             liveWagers: liveWagersPayload.schemaVersion,
@@ -1045,10 +1090,24 @@ export async function runLivePositionsPulse(options?: {
           observedAtFromBody: readIsoField("generatedAt"),
         },
       ];
-      const { artifacts: optional, skipped } = await collectLocalArtifacts(
-        REPO_ROOT,
-        optionalSpecs,
-      );
+      const { artifacts: optionalCollected, skipped: skippedCollected } =
+        await collectLocalArtifacts(REPO_ROOT, optionalSpecs);
+      const skipped = [...skippedCollected];
+      // Never re-upload stale static disk files (>24h old) onto R2 `latest.json` — doing so
+      // stamps a fresh `obj.uploaded` on an old payload (Zombie Replay) and fools HEAD-only checks.
+      const MAX_OPTIONAL_REUPLOAD_AGE_MS = 24 * 60 * 60 * 1000;
+      const optional = optionalCollected.filter((art) => {
+        const obsMs = Date.parse(art.observedAtIso);
+        if (!Number.isFinite(obsMs)) return false;
+        if (startedMs - obsMs > MAX_OPTIONAL_REUPLOAD_AGE_MS) {
+          skipped.push({
+            relativePath: `${art.key} (stale observedAt=${art.observedAtIso})`,
+            reason: "stale_optional_artifact",
+          });
+          return false;
+        }
+        return true;
+      });
       const second =
         optional.length === 0
           ? {
@@ -1087,7 +1146,16 @@ export async function runLivePositionsPulse(options?: {
       summary: `R2 publish: client-init failed (${error instanceof Error ? error.message : String(error)})`,
     };
   }
-  console.log(`[live-positions-cron] ${r2Publish.summary}`);
+  console.log(formatOpsLogLine("INFO", "positions-cron", r2Publish.summary));
+  if (!r2Publish.ok) {
+    console.error(
+      formatOpsLogLine(
+        "ERROR",
+        "positions-cron",
+        `POSITIONS_CRON_R2_PUBLISH_FAILED ${r2Publish.summary}`,
+      ),
+    );
+  }
 
   const latestCountedWagers = parsedWagers
     .filter((x) => !isTickerNoise(x.wager))
@@ -1225,7 +1293,9 @@ export async function runLivePositionsPulse(options?: {
     journalPath,
     `${JSON.stringify({
       at: nowIso,
-      ok: sendRes.ok,
+      ok: sendRes.ok && r2Publish.ok,
+      r2PublishOk: r2Publish.ok,
+      r2PublishSummary: r2Publish.summary,
       durationMs: Math.round((Bun.nanoseconds() - startedNs) / 1e6),
       latestWagerNumber: watermark.lastWagerNumber,
       newCountedWagers: delta.newCountedWagers,
