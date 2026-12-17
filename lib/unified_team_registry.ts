@@ -83,14 +83,36 @@ function buildEntity(record: UnifiedTeamRecord): UnifiedTeamEntity {
 export class UnifiedTeamRegistry {
   private readonly byLeagueAndCode = new Map<string, UnifiedTeamEntity>();
   private readonly byLeagueAndName = new Map<string, UnifiedTeamEntity>();
+  private readonly leaguesByAlias = new Map<string, Set<League>>();
 
   constructor(file: UnifiedTeamRegistryFile) {
+    const addAlias = (alias: string, league: League): void => {
+      const key = normalizeToken(alias);
+      if (key === "") return;
+      const set = this.leaguesByAlias.get(key);
+      if (set === undefined) this.leaguesByAlias.set(key, new Set([league]));
+      else set.add(league);
+    };
     for (const team of file.teams) {
       const entity = buildEntity(team);
       const league = team.league;
       for (const code of entity.allCodes) {
         this.byLeagueAndCode.set(`${league}:${code}`, entity);
       }
+      const aliases = [
+        team.displayName,
+        team.code,
+        ...(team.f402Names ?? []),
+        ...(team.nicknames ?? []),
+      ];
+      for (const name of [team.displayName, ...(team.f402Names ?? [])]) {
+        const words = normalizeToken(name).split(" ");
+        if (words.length > 1) {
+          const lastWord = words[words.length - 1];
+          if (lastWord !== undefined) aliases.push(lastWord);
+        }
+      }
+      for (const alias of aliases) addAlias(alias, league);
       this.byLeagueAndName.set(
         `${league}:${normalizeToken(team.displayName)}`,
         entity,
@@ -102,6 +124,14 @@ export class UnifiedTeamRegistry {
         this.byLeagueAndName.set(`${league}:${normalizeToken(nick)}`, entity);
       }
     }
+  }
+
+  /** Leagues whose team aliases exactly match a team/nickname token. */
+  leaguesForTeamToken(token: string): readonly League[] {
+    const normal = normalizeToken(token);
+    if (normal === "") return [];
+    const set = this.leaguesByAlias.get(normal);
+    return set === undefined ? [] : [...set].sort();
   }
 
   resolve(league: League, token: string): UnifiedTeamEntity | null {

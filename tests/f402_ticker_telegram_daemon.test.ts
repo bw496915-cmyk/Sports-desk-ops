@@ -111,6 +111,10 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("Usage: bun run telegram:ticker");
     expect(result.stdout).toContain("TELEGRAM_TICKER_WATCH_LOGINS");
+    expect(result.stdout).toContain("TELEGRAM_TICKER_REPEAT_LOGINS");
+    expect(result.stdout).toContain("TELEGRAM_TICKER_REPEAT_INTERVAL_MS");
+    expect(result.stdout).toContain("TELEGRAM_TICKER_RICH_MESSAGES");
+    expect(result.stdout).toContain("TELEGRAM_TICKER_NICKNAMES");
   });
 
   test.each([{ flag: "--logins" }, { flag: "--agent" }])(
@@ -128,6 +132,26 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(result.stderr).toContain(
       "no watched logins: set TELEGRAM_TICKER_WATCH_LOGINS",
     );
+  });
+
+  test("a repeat login outside the watch list is a usage error", () => {
+    const result = runDaemon(["--once"], {
+      TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+      TELEGRAM_TICKER_REPEAT_LOGINS: "CCC88412",
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain(
+      "repeat login CCC88412 is not in TELEGRAM_TICKER_WATCH_LOGINS",
+    );
+  });
+
+  test("invalid TELEGRAM_TICKER_NICKNAMES entry fails at startup", () => {
+    const result = runDaemon(["--once"], {
+      TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
+      TELEGRAM_TICKER_NICKNAMES: "WATCH1",
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("expected LOGIN=NICKNAME");
   });
 
   test("missing F402_BASE_URL is a usage error naming the env var", () => {
@@ -183,6 +207,22 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     expect(source).toContain("refreshSession:");
   });
 
+  test("a healthy poll clears the sticky failure exit code", async () => {
+    // Regression: an early transient drain/send fault set exitCode=1 for the
+    // life of the process, so a later graceful SIGTERM/kickstart reported
+    // failure to launchd even after many successful polls.
+    const source = await Bun.file(DAEMON).text();
+    expect(source).toContain(
+      'case "sent":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+    expect(source).toContain(
+      'case "baseline":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+    expect(source).toContain(
+      'case "noop":\n          flushErrorLog();\n          exitCode = 0;',
+    );
+  });
+
   test("fixture dry-run prints only the watched login's card", () => {
     const result = runDaemon(["--dry-run", "--from-body", fixturePath], {
       TELEGRAM_TICKER_WATCH_LOGINS: "WATCH1",
@@ -191,8 +231,20 @@ describeOn("darwin", "linux")("f402_ticker_telegram_daemon CLI", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("would send (wager 9101)");
-    expect(result.stdout).toContain("<b>Account:</b> WATCH1");
-    expect(result.stdout).toContain("<blockquote expandable>");
+    expect(result.stdout).toContain("<b>League:</b> NBA");
+    expect(result.stdout).toContain("<b>Type:</b> Parlay");
+    expect(result.stdout).toContain("Basketball · #540 · Home · Game · Spread");
+    expect(result.stdout).toContain("<b>ROT #540</b> · <code>#WATCH1</code>");
+    expect(result.stdout).toContain("<b>Selection:</b> Lakers");
+    expect(result.stdout).toContain("<b>Line:</b> -5.5");
+    expect(result.stdout).toContain(
+      "<b>Risk:</b> $3,500 · <b>To win:</b> $2,188",
+    );
+    expect(result.stdout).toContain("2026-12-09 14:32:11");
+    expect(result.stdout).toContain("<tg-time unix=");
+    expect(result.stdout).toContain("Channel: Internet · Agent: AGENT01");
+    expect(result.stdout).toContain("WATCH1 · #9101");
+    expect(result.stdout).not.toContain("<blockquote");
     expect(result.stdout).not.toContain("OTHER9");
     expect(result.stderr).toContain("baseline watched=1 rows=2");
   });

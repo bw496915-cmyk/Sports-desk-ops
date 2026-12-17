@@ -30,6 +30,7 @@ secrets pointed back at it.
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | Pure core (watch filter, dedupe, formatter, sender)                           | `lib/f402_ticker_telegram.ts`                                                       |
 | Daemon CLI (session probe, loop, `--dry-run`/`--discover-chat`/`--test-send`) | `scripts/f402_ticker_telegram_daemon.ts` (`bun run telegram:ticker`)                |
+| Management CLI (status/lifecycle/config/logs/test commands)                   | `scripts/f402_ticker_telegram_cli.ts` (`bun run telegram:ticker:ctl`)               |
 | LaunchAgent installer                                                         | `scripts/install_f402_ticker_telegram_agent.sh` (`bun run telegram:ticker:install`) |
 | Plist template                                                                | `infra/launchd/com.bookdeskops.sportsdesk.f402-ticker-telegram.plist`               |
 
@@ -69,6 +70,11 @@ bun --env-file ~/.local/state/sportsdesk/f402-ticker-telegram.env run \
 #   F402_AGENT_ID=<your agent, e.g. YOURAGENT>
 #   F402_BASE_URL=https://www.fantasy402.net  # portal origin the session was minted for
 # optional: TELEGRAM_TICKER_INTERVAL_MS=5000
+# optional unacknowledged repeats (default cadence 60s, floor 10s):
+#   TELEGRAM_TICKER_REPEAT_LOGINS=CCC88412
+#   TELEGRAM_TICKER_REPEAT_INTERVAL_MS=60000
+# optional footer nickname hashtags (CCC88412 defaults to GREAT_DANES):
+#   TELEGRAM_TICKER_NICKNAMES=CCC88412=GREAT_DANES
 
 ENV=~/.local/state/sportsdesk/f402-ticker-telegram.env
 
@@ -127,6 +133,66 @@ the plist (the env file is kept).
   (429 `retry_after`, missing/invalid credentials) still stop the batch, and the daemon
   sleeps out a 429. Cards are clipped at HTML-entity/tag boundaries, so clipping can
   never produce a card Telegram rejects as unparseable.
+- Unacknowledged repeats: `TELEGRAM_TICKER_REPEAT_LOGINS` lists logins whose open cards
+  repeat every `TELEGRAM_TICKER_REPEAT_INTERVAL_MS` (default 60000ms, floor 10000ms)
+  until a Rebet/Pass tap or desk intent confirms them. Each repeat is a fresh message
+  with an `UNACKNOWLEDGED · REMINDER N` banner and live buttons; the superseded card
+  loses its buttons so only the newest copy acknowledges the bet. The last repeat time
+  and count live on the open card, so an ack stops the cadence immediately and the
+  schedule survives a restart. A cycle sends at most 32 repeats so a stale backlog
+  cannot burst Telegram's rate budget; content failures skip only that card while
+  transport/rate-limit/credential failures stop the cycle and honor `retry_after`.
+  Repeat logins must also be in `TELEGRAM_TICKER_WATCH_LOGINS`. Reminder banners
+  separate the heading, login/wager, wait status, and repeat cadence into their own
+  lines/blocks; each action (`Rebet`, `Pass`, `Copy`) is its own keyboard row. The
+  banner shows the elapsed wait since the original alert, and a Rebet/Pass confirmation edits the
+  card to `Responded in …` (the same `respondedInMs` is recorded in the confirmed
+  ledger and confirmation log). Action buttons carry clear icons (`✅ Rebet`,
+  `❌ Pass`, `📋 Copy #wager`). Card footers label `Placed`, `Channel`, `Agent`, and
+  `VIP` separately, and a VIP that repeats the login is omitted.
+- League + identity footer: the raw ticker row carries no League field (keys are
+  `WagerNumber, AgentID, CustomerID, Login, WagerType, AmountWagered, InsertDateTime,
+ToWinAmount, TicketWriter, VolumeAmount, ShortDesc, VIP, AgentLogin`), so the alert
+  derives `League` only when proven: an explicit token in `ShortDesc` canonicalized
+  (`NCAAF`/`CFB` → `CFB`, `NCAAB`/`CBB` → `CBB`, `NFL`, `NBA`, `NHL`, `MLB`, …), then
+  exact team/nickname matches in the unified team registry (mixed-leg matches join with
+  `·`, e.g. `NFL · NBA`). A generic sport (`Football`, `Soccer`, …) never promotes
+  to a specific league: the `League:` line is omitted and the low-cardinality
+  `league_derived_by_sport_fallback` metric increments. The card footer is
+  `<b>ROT #<single-leg rotation></b> · <code>#LOGIN</code> · #NICKNAME` for a
+  single-leg card; multi-leg cards put `ROT #…` on each leg heading and omit ROT from
+  the footer. Missing rotations/nicknames drop cleanly. Nickname slugs are uppercase,
+  non-alphanumeric → `_`, collapsed/trimmed, and prefixed with `_` if digit-leading;
+  CCC88412 defaults to `GREAT_DANES`, and `TELEGRAM_TICKER_NICKNAMES` adds/overrides
+  others as validated `LOGIN=NICKNAME` entries. Reminder banners show the login on
+  its own code-styled line with `Wager #…` on its own line.
+- Rich cards (Bot API 10.x): alerts and edits use `sendRichMessage` /
+  `editMessageText` with `InputRichMessage.blocks` — native headings, dividers, a
+  bordered 2×2 Risk/To-win table, a visible footer for `Channel`/`Agent`/`VIP`,
+  collapsed `details` for the raw `Placed` timestamp (`date_time` entity, no manual
+  UTF-16 offsets), and a visible `Confirmed REBET`/`Confirmed PASSED` heading with
+  `Responded in …` inside an `expandable_blockquote`. Reminder cards persist
+  `reminderCount` + `reminderIntervalMs`, so confirming a reminder keeps its
+  `REMINDER N · ACKNOWLEDGED` banner in place and never sends a second message.
+- Rich HTML fallback parity: if a locally valid `InputRichMessage.blocks` payload is
+  rejected as content-invalid (HTTP 400), the same card is retried through
+  `sendRichMessage` / `editMessageText` as `InputRichMessage.html` (native rich HTML:
+  headings, `<hr/>`, `<table bordered compact>`, collapsed `<details>`, `<blockquote
+expandable>`, `<footer>`, `<tg-time unix="…" format="wDT">`, `<code>`). Legacy
+  `sendMessage` / text HTML is only used for method-level unavailability (`404` /
+  method-not-found latches rich capability off process-wide once) or when the rollback
+  flag `TELEGRAM_TICKER_RICH_MESSAGES=0` disables rich delivery entirely. Rich
+  messages are preflighted against 32,768 UTF-8 bytes, 500 blocks, 16 nesting levels,
+  blockquote nesting, and exactly one of `blocks`/`html`/`markdown`.
+- Fallback/drift guard: benign edit errors (`message is not modified` is treated as
+  idempotent success; `message to edit not found` / `message can't be edited`) never
+  trigger fallback. 429 and transport/timeout failures back off or fail without
+  fallback. Method-not-found latches capability off once with key
+  `sendRichMessage_method_not_found` / `editMessageText_method_not_found`. Fallback
+  logs carry a dedupe key (`alert:<wager>:v1` or `<reminder>:<wager>:<attempt>:v1`)
+  and are emitted once per key with send metrics (`rich_send_ok`,
+  `rich_content_invalid_fallback`, `rate_limit_retry`, `transport_error`,
+  `league_derived_by_sport_fallback`).
 - Session: the watcher reads the shared session cache and refreshes it once on a 401,
   with exponential backoff between refresh (login) attempts — 30s, 60s, 120s, … capped
   at 30 minutes (`sessionRefreshBackoffMs`). The backoff covers both refreshes that
@@ -170,19 +236,46 @@ redirects through manual, and caps bodies at 1 MiB. Notes:
 
 ## Operating
 
-| Situation             | Action                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Add/remove an account | Edit `TELEGRAM_TICKER_WATCH_LOGINS`, then `launchctl kickstart -k gui/$(id -u)/com.bookdeskops.sportsdesk.f402-ticker-telegram` |
-| Rotate the bot token  | New token from @BotFather → update the env file → kickstart as above                                                            |
-| No alerts at all      | Check the stderr log for `unauthorized` (session dead) or `telegram_not_configured`; then `--test-send` and `--once --dry-run`  |
-| Too many alerts       | You are watching too much / the baseline was published; restart without `--publish-baseline`                                    |
-| Stop it               | `scripts/install_f402_ticker_telegram_agent.sh uninstall`                                                                       |
+Manage the service and its env file with `bun run telegram:ticker:ctl`:
+
+```sh
+bun run telegram:ticker:ctl status [--json]
+bun run telegram:ticker:ctl start | stop | restart
+bun run telegram:ticker:ctl config show [--json]
+bun run telegram:ticker:ctl config set --watch-logins CC109,CCC88412 --repeat-logins CCC88412 --restart
+bun run telegram:ticker:ctl config set --nicknames CCC88412=GREAT_DANES --rich-messages on --dry-run
+bun run telegram:ticker:ctl config unset repeat-logins --restart
+bun run telegram:ticker:ctl logs --follow --lines 100 [--stdout]
+bun run telegram:ticker:ctl test-send
+bun run telegram:ticker:ctl dry-run [--from-body scratch/ticker.json]
+bun run telegram:ticker:ctl install [--create-env] | uninstall
+```
+
+`status` prints launchd state/pid/last exit, the redacted config summary (the bot token is
+only reported as `set`/`missing` and is never printed), and open/confirmed card counts.
+`config set` validates and normalizes values with the same parsers the daemon uses, changes
+only the named keys (comments/unknown keys are preserved), writes the file atomically at
+0600, and refuses invalid configs; `--restart` kicks the loaded agent so changes apply
+immediately. `logs` reads the stderr log by default. Daemon one-shots (`test-send`,
+`discover-chat`, `dry-run`) load the env file with ambient `TELEGRAM_TICKER_*` keys scrubbed
+so the file is the single source of truth. Use the 0600 env file for bot-token rotation or
+`install --create-env` for first-time setup.
+
+| Situation             | Action                                                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add/remove an account | `bun run telegram:ticker:ctl config set --watch-logins <csv> --restart` (or edit `TELEGRAM_TICKER_WATCH_LOGINS` and restart)                         |
+| Rotate the bot token  | New token from @BotFather → update the env file → `bun run telegram:ticker:ctl restart`                                                              |
+| No alerts at all      | `bun run telegram:ticker:ctl logs --lines 100`, then `test-send` and `dry-run` (`--once --dry-run` for the daemon directly)                          |
+| Too many alerts       | You are watching too much / the baseline was published; restart without `--publish-baseline`; `config unset repeat-logins --restart` to stop repeats |
+| Stop it               | `bun run telegram:ticker:ctl stop` (unload) or `bun run telegram:ticker:ctl uninstall` (remove the plist; env file kept)                             |
 
 ## Verify
 
 ```sh
-bun test lib/f402_ticker_telegram.test.ts   # filter, baseline, retry, format, sender (no network)
+bun test lib/f402_ticker_telegram.test.ts tests/f402_ticker_telegram_daemon.test.ts   # filter, baseline, retry, format, repeats, sender (no network)
+bun test tests/f402_ticker_telegram_cli.test.ts                                       # management CLI + env/config helpers (no network)
 bun run telegram:ticker -- --help
+bun run telegram:ticker:ctl --help
 bash -n scripts/install_f402_ticker_telegram_agent.sh
 scripts/install_f402_ticker_telegram_agent.sh install --print --repo-path "$PWD" | plutil -lint -
 ```
@@ -209,4 +302,6 @@ scripts/install_f402_ticker_telegram_agent.sh install --print --repo-path "$PWD"
   (`http://` solely on loopback for test doubles) because the token rides in the URL;
   the daemon itself always uses the default `https://api.telegram.org`.
 - The daemon is read-only against Fantasy402: it issues only `getBetTicker` reads and
-  Telegram `sendMessage`/`getUpdates` calls.
+  Telegram `sendRichMessage`/`editMessageText`/`answerCallbackQuery`/`getUpdates` calls
+  (falling back to `sendMessage`/`editMessageText` HTML when rich delivery is disabled
+  or latched off after a method-not-found response).

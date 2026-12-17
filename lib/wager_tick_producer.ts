@@ -86,19 +86,29 @@ const PORTAL_WALL_CLOCK_RE =
   /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/;
 
 /**
+ * Half-point entities (`&#189;`, `&#xbd;`, `&frac12;`) become the characters `½`,
+ * `¼`, and `¾`. Other entities are left alone so a later step can strip them.
+ */
+export function decodePortalFractionEntities(raw: string): string {
+  return raw
+    .replace(/&#x0*bd;|&#189;|&frac12;/gi, "½")
+    .replace(/&#x0*bc;|&#188;|&frac14;/gi, "¼")
+    .replace(/&#x0*be;|&#190;|&frac34;/gi, "¾");
+}
+
+/**
  * The portal encodes line breaks three ways (real CR/LF, escaped `\r\n`, `&#x0D;`) and
  * half-points as `&#189;`. Fraction entities must be decoded before the generic entity
  * strip, and any other entity or tag is removed so a bare expression can be matched.
  */
 function normalizeLineText(raw: string): string {
-  return raw
-    .replace(/&#x0d;?|&#13;?/gi, "\n")
-    .replace(/&#x0a;?|&#10;?/gi, "\n")
-    .replace(/\\r\\n|\\n/g, "\n")
-    .replace(/\r\n?/g, "\n")
-    .replace(/&#x0*bd;|&#189;|&frac12;/gi, "½")
-    .replace(/&#x0*bc;|&#188;|&frac14;/gi, "¼")
-    .replace(/&#x0*be;|&#190;|&frac34;/gi, "¾")
+  return decodePortalFractionEntities(
+    raw
+      .replace(/&#x0d;?|&#13;?/gi, "\n")
+      .replace(/&#x0a;?|&#10;?/gi, "\n")
+      .replace(/\\r\\n|\\n/g, "\n")
+      .replace(/\r\n?/g, "\n"),
+  )
     .replace(/&nbsp;|&#160;|&#xa0;/gi, " ")
     .replace(HTML_ENTITY_RE, "")
     .replace(HTML_TAG_RE, " ")
