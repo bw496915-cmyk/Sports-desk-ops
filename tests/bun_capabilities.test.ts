@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -269,6 +270,114 @@ describe("Bun capabilities used by the ops tooling", () => {
     // Next-release types fix: origin is `string | null`, not always a string.
     expect(result.origin).toBe("https://example.test");
     expect(result.noOrigin).toBeNull();
+  });
+
+  test("FileSystemRouter matches Next.js route kinds, params and query", () => {
+    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-match-"));
+    try {
+      writeFileSync(join(dir, "index.tsx"), "");
+      writeFileSync(join(dir, "settings.tsx"), "");
+      mkdirSync(join(dir, "blog"));
+      writeFileSync(join(dir, "blog", "index.tsx"), "");
+      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
+      mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, "docs", "[...path].tsx"), "");
+      writeFileSync(join(dir, "[[...catchall]].tsx"), "");
+      const router = new Bun.FileSystemRouter({
+        style: "nextjs",
+        dir,
+        origin: "https://mydomain.com",
+        assetPrefix: "_next/static/",
+      });
+
+      expect(router.match("/")?.kind).toBe("exact");
+      expect(router.match("/blog")?.kind).toBe("exact");
+      const settings = router.match("/settings?foo=bar");
+      expect(settings?.kind).toBe("exact");
+      expect(settings?.name).toBe("/settings");
+      expect(settings?.pathname).toBe("/settings?foo=bar");
+      expect(settings?.query).toEqual({ foo: "bar" });
+
+      const post = router.match("/blog/my-cool-post");
+      expect(post?.kind).toBe("dynamic");
+      expect(post?.name).toBe("/blog/[slug]");
+      expect(post?.params).toEqual({ slug: "my-cool-post" });
+      expect(post?.src).toBe(
+        "https://mydomain.com/_next/static/blog/[slug].tsx",
+      );
+
+      const catchAll = router.match("/docs/a/b");
+      expect(catchAll?.kind).toBe("catch-all");
+      expect(catchAll?.name).toBe("/docs/[...path]");
+      expect(catchAll?.params).toEqual({ path: "a/b" });
+
+      const optional = router.match("/extra/path");
+      expect(optional?.kind).toBe("optional-catch-all");
+      expect(optional?.name).toBe("/[[...catchall]]");
+      expect(optional?.params).toEqual({ catchall: "extra/path" });
+
+      const request = router.match(
+        new Request("https://example.com/settings?foo=bar"),
+      );
+      expect(request?.name).toBe("/settings");
+      expect(request?.query).toEqual({ foo: "bar" });
+      // Bun 1.4.5 local Response.url is empty, so the router sees the root URL. This still
+      // pins that Response inputs are accepted alongside Request.
+      const response = new Response("ok");
+      expect(response.url).toBe("");
+      expect(router.match(response)?.name).toBe("/");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("FileSystemRouter reload rescans added and removed routes", () => {
+    // Use a repo-local temp dir: on Bun 1.4.5 reload() livelocks when the root was first
+    // cached from os.tmpdir() (upstream oven-sh/bun#33464).
+    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-reload-"));
+    try {
+      writeFileSync(join(dir, "index.tsx"), "");
+      mkdirSync(join(dir, "blog"));
+      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
+      const router = new Bun.FileSystemRouter({ style: "nextjs", dir });
+      expect(router.match("/blog/first")?.kind).toBe("dynamic");
+      expect(router.match("/new")).toBeNull();
+
+      mkdirSync(join(dir, "new"));
+      writeFileSync(join(dir, "new", "index.tsx"), "");
+      rmSync(join(dir, "blog"), { recursive: true, force: true });
+
+      expect(router.match("/blog/first")).not.toBeNull();
+      expect(router.match("/new")).toBeNull();
+
+      expect(router.reload()).toBe(router);
+      expect(router.match("/blog/first")).toBeNull();
+      expect(router.match("/new")?.kind).toBe("exact");
+      expect(Object.keys(router.routes).sort()).toEqual(["/", "/new"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("FileSystemRouter routes map route names to absolute source paths", () => {
+    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-routes-"));
+    try {
+      writeFileSync(join(dir, "index.tsx"), "");
+      mkdirSync(join(dir, "blog"));
+      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
+      const router = new Bun.FileSystemRouter({ style: "nextjs", dir });
+      const root = realpathSync(dir);
+      expect(router.routes).toEqual({
+        "/": join(root, "index.tsx"),
+        "/blog/[slug]": join(root, "blog", "[slug].tsx"),
+      });
+      expect(router.match("/blog/posts")?.filePath).toBe(
+        router.routes["/blog/[slug]"],
+      );
+      expect(router.match("/missing")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("StructuredSerializeOptions transfer detaches the source buffer", async () => {
