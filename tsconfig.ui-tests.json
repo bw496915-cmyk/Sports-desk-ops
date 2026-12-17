@@ -1,0 +1,19 @@
+{
+  "extends": "./packages/ui/tsconfig.json",
+  "include": [
+    "tests/dashboard_bun_assets_panel.test.tsx",
+    "tests/dashboard_header_nav.test.tsx",
+    "tests/dashboard_no_seed_runtime.test.tsx",
+    "tests/dashboard_perceptual_viz.test.tsx",
+    "tests/dashboard_shadow_panel.test.tsx",
+    "tests/dashboard_state_copy.test.tsx",
+    "tests/dashboard_ui_hydration.test.tsx",
+    "tests/dashboard_ui_panels.test.tsx",
+    "tests/wire_contract_chip.test.tsx",
+    "packages/ui/src/**/*.ts",
+    "packages/ui/src/**/*.tsx",
+    "types/bundle.d.ts",
+    "types/assets.d.ts",
+    "types/bun-dom-compat.d.ts"
+  ]
+}
