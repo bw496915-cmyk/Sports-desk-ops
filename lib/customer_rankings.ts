@@ -721,8 +721,10 @@ export function peekCachedRankedPlayer(
   customerId: string,
 ): PlayerRankingRecord | null {
   const base = peekSlimRankedPlayer(customerId);
-  // No rollup context exists on a sync peek; proxy flag stays false here.
-  return base === null ? null : enrichPlayer(base, false);
+  // The slim engine now flags proxy conduits at ranking time; honor it.
+  return base === null
+    ? null
+    : enrichPlayer(base, base.isProxyConduit === true);
 }
 
 export async function runBatchedRanking(

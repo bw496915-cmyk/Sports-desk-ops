@@ -167,6 +167,8 @@ export interface PlayerRankingRecord {
   halfPointBuys30d?: number;
   halfPointBuyRatePct?: number;
   seatCount?: number;
+  /** True only for the top customer of a >=80%-concentrated, >=$500k-handle agent group. */
+  isProxyConduit?: boolean;
   isKeyNumberBuyer?: boolean;
   isHalfPointHookBuyer?: boolean;
   isMultiSeatCluster?: boolean;
@@ -250,14 +252,19 @@ function cacheSet(key: string, value: CachedBatchedRanking): void {
   }
 }
 
-/** Non-blocking O(cache-size) lookup against already-computed 30d rankings (never scans disk cold). */
+/**
+ * Non-blocking O(cache-size) lookup against already-computed 30d rankings
+ * (never scans disk cold). Entries are searched newest-first: the cache is
+ * LRU-ordered (hits refresh position), so the most recently computed/touched
+ * window wins instead of returning a stale-window record.
+ */
 export function peekCachedRankedPlayer(
   customerId: string,
 ): PlayerRankingRecord | null {
   const norm = customerId.trim().toUpperCase();
   if (!norm) return null;
   const canonical = norm.replace(/_\d+$/, "");
-  for (const cached of batchedRankingCache.values()) {
+  for (const cached of [...batchedRankingCache.values()].reverse()) {
     const exact = cached.playerById.get(norm);
     if (exact) return exact;
     if (canonical && canonical !== norm) {
@@ -684,6 +691,32 @@ function buildRankings(
   scored.sort(
     (a, b) => b.compositeScore - a.compositeScore || b.handleUsd - a.handleUsd,
   );
+
+  // Proxy-conduit flag: sole/top customer holding >=80% of an agent group's
+  // handle with >= $500k group handle (same rule as the wrapper rollups).
+  const handleByAgent = new Map<string, number>();
+  const topByAgent = new Map<
+    string,
+    { customerId: string; handleUsd: number }
+  >();
+  for (const p of scored) {
+    const key = p.agentId.trim() || "UNKNOWN";
+    handleByAgent.set(key, (handleByAgent.get(key) ?? 0) + p.handleUsd);
+    const top = topByAgent.get(key);
+    if (top === undefined || p.handleUsd > top.handleUsd)
+      topByAgent.set(key, { customerId: p.customerId, handleUsd: p.handleUsd });
+  }
+  for (const p of scored) {
+    const key = p.agentId.trim() || "UNKNOWN";
+    const total = handleByAgent.get(key) ?? 0;
+    if (
+      total >= 500_000 &&
+      topByAgent.get(key)?.customerId === p.customerId &&
+      (p.handleUsd / total) * 100 >= 80
+    ) {
+      p.isProxyConduit = true;
+    }
+  }
 
   return scored.map((p, i) => ({ ...p, rank: i + 1 }));
 }

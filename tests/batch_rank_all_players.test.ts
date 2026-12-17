@@ -7,7 +7,12 @@ import {
   PROD_LOAD_CONTEXT,
   STRICT_LOAD_CONTEXT,
 } from "../lib/errors/policy.ts";
-import { getOrComputeRanking } from "../scripts/batch_rank_all_players.ts";
+import {
+  getOrComputeRanking,
+  peekCachedRankedPlayer,
+  resetBatchedRankingCache,
+} from "../scripts/batch_rank_all_players.ts";
+import { peekCachedRankedPlayer as peekEnrichedRankedPlayer } from "../lib/customer_rankings.ts";
 
 const FIXTURE_NAME = "batch_rank_all_players/generated-corpus";
 const FIXTURE_GENERATION = "betRow-template-v1";
@@ -219,6 +224,80 @@ describe("batch-rank JSONL streaming", () => {
       );
       expect(strict.exitCode).toBe(1);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("peek returns the newest cached window, not the oldest", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-peek-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      writeFileSync(
+        corpusPath,
+        [
+          betRow("PROBE1", "2026-11-05 10:00:00"),
+          betRow("PROBE1", "2026-11-06 10:00:00"),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      resetBatchedRankingCache();
+      const wide = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-10-15",
+      });
+      expect(wide.allRankedPlayers[0]?.totalWagers).toBe(2);
+      const narrow = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-11-06",
+      });
+      expect(narrow.allRankedPlayers[0]?.totalWagers).toBe(1);
+
+      const peeked = peekCachedRankedPlayer("PROBE1");
+      expect(peeked?.totalWagers).toBe(1);
+      expect(peeked?.handleUsd).toBe(50);
+    } finally {
+      resetBatchedRankingCache();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("proxy conduit flag is set on the record at ranking time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-proxy-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const bigRow = (login: string, agentLogin: string) =>
+        JSON.stringify({
+          Login: login,
+          CustomerID: login,
+          AgentID: agentLogin,
+          AgentLogin: agentLogin,
+          AmountWagered: 30_000_000, // $300,000 per wager (cents)
+          ToWinAmount: 27_000_000,
+          InsertDateTime: "2026-11-05 10:00:00",
+          WagerType: "S",
+          TicketWriter: "Internet",
+          ShortDesc: "NFL Football Spread",
+        });
+      writeFileSync(
+        corpusPath,
+        [
+          bigRow("WHALE1", "SOLOAGENT"),
+          bigRow("WHALE1", "SOLOAGENT"),
+          bigRow("SPLIT_A", "DUOAGENT"),
+          bigRow("SPLIT_B", "DUOAGENT"),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      resetBatchedRankingCache();
+      const res = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-10-15",
+      });
+      const byId = new Map(res.allRankedPlayers.map((p) => [p.customerId, p]));
+      expect(byId.get("WHALE1")?.isProxyConduit).toBe(true);
+      expect(byId.get("SPLIT_A")?.isProxyConduit).toBeUndefined();
+      expect(peekCachedRankedPlayer("WHALE1")?.isProxyConduit).toBe(true);
+      expect(peekEnrichedRankedPlayer("WHALE1")?.isProxyConduit).toBe(true);
+      expect(peekEnrichedRankedPlayer("SPLIT_A")?.isProxyConduit).toBe(false);
+    } finally {
+      resetBatchedRankingCache();
       rmSync(dir, { recursive: true, force: true });
     }
   });
