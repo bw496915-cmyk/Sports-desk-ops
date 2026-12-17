@@ -3,8 +3,8 @@
  * @description Wager tier configuration loader — resolves @token:* and env:*, validates monotonicity.
  */
 
-import raw from "../../config/wager_tiers.toml";
-import tokensRaw from "../../design/tokens.toml";
+import raw from "../../config/wager_tiers.toml" with { type: "toml" };
+import tokensRaw from "../../design/tokens.toml" with { type: "toml" };
 import type { Tier, WagerTiersConfig } from "./wagerTiers.types.ts";
 
 export type { Tier, WagerTiersConfig } from "./wagerTiers.types.ts";

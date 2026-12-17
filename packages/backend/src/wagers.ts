@@ -4,9 +4,11 @@
  */
 
 import { basename, relative, resolve } from "node:path";
+import { gameIdentity } from "@sportsdesk-ops/contracts";
 import type {
   DashboardSourceProvenance,
   LiveWagersClvSummary,
+  TeamIdentity,
   WagerTier,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
@@ -36,6 +38,12 @@ export interface ProjectedDevWagerRow {
   readonly masterAgent: string;
   readonly ticketWriter: string;
   readonly sport: string;
+  /** League / sub-sport when the source carries it; null when unknown. */
+  readonly subSport?: string | null;
+  /** Away participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly awayTeam?: TeamIdentity | null;
+  /** Home participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly homeTeam?: TeamIdentity | null;
   /** Operator label derived from {@link ProjectedDevWagerRow.wagerTypeCode}. */
   readonly betType: string;
   /**
@@ -189,6 +197,39 @@ export function projectLiveWagerRow(
     String(item.VIP ?? "").trim() === "1";
   const wagerTypeProjection = projectWagerType(item);
 
+  const sport = String(
+    firstLeg?.sport?.toUpperCase() ||
+      (item.sport === undefined || item.sport === null
+        ? ""
+        : String(item.sport).toUpperCase()),
+  );
+  const subSport = (() => {
+    const rawSubSport = item.SubSport ?? item.subSport ?? item.SportSubType;
+    const normalized =
+      rawSubSport === undefined || rawSubSport === null
+        ? ""
+        : String(rawSubSport).trim();
+    return normalized === "" ? null : normalized.toUpperCase();
+  })();
+  const event = isMultiLeg
+    ? `${legCount}-leg parlay`
+    : String(firstLeg?.game || (item.event ?? "Event Matchup"));
+  const identity = gameIdentity({
+    sport,
+    subSport,
+    event,
+    awayTeam: item.team1,
+    homeTeam: item.team2,
+    awayName: item.Team1ID,
+    homeName: item.Team2ID,
+    awayShortName: item.ShortName1,
+    homeShortName: item.ShortName2,
+    awayLogo: item.LogoTeam1,
+    homeLogo: item.LogoTeam2,
+  });
+  const awayTeam = identity.away.fullName !== "Unknown" ? identity.away : null;
+  const homeTeam = identity.home.fullName !== "Unknown" ? identity.home : null;
+
   return {
     ticketId: String(item.WagerNumber ?? item.ticketId ?? `W-${109280 + idx}`),
     timestamp:
@@ -202,20 +243,10 @@ export function projectLiveWagerRow(
       item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
     ).trim(),
     ticketWriter,
-    sport: String(
-      firstLeg?.sport?.toUpperCase() ||
-        (item.sport === undefined || item.sport === null
-          ? ""
-          : String(item.sport).toUpperCase()),
-    ),
-    subSport: (() => {
-      const rawSubSport = item.SubSport ?? item.subSport ?? item.SportSubType;
-      const normalized =
-        rawSubSport === undefined || rawSubSport === null
-          ? ""
-          : String(rawSubSport).trim();
-      return normalized === "" ? null : normalized.toUpperCase();
-    })(),
+    sport,
+    subSport,
+    ...(awayTeam === null ? {} : { awayTeam }),
+    ...(homeTeam === null ? {} : { homeTeam }),
     // Declared projection of the raw wire code, not a rewrite of it:
     // `wagerTypeCode` keeps what the vendor sent, `betType` is the label. A multi-leg ticket
     // is labelled from its legs, because the wire code can describe only one of them.
@@ -227,9 +258,7 @@ export function projectLiveWagerRow(
         }
       : wagerTypeProjection),
     legCount,
-    event: isMultiLeg
-      ? `${legCount}-leg parlay`
-      : String(firstLeg?.game || (item.event ?? "Event Matchup")),
+    event,
     selection: isMultiLeg
       ? `${legCount} legs`
       : String(firstLeg?.pick || (item.selection ?? "Selection")),

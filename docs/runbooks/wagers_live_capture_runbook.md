@@ -129,9 +129,13 @@ Resolution order (manual cookies and plaintext env are no longer the preferred d
    opens the profile's Chrome `--user-data-dir`, navigates to Manager Tools, proves the page is
    not a login form, reads the host cookies over CDP, and hands off one `Cookie` header
    (`lib/gslive_session.ts`, reusing the repo's cookie handoff). Nothing is printed or persisted.
-2. **OS keychain** — `Bun.secrets` entry `service=sportsdesk-gslive`, `name=GSID`.
-3. **Environment** — `GSID` in the SSOT `.env` mount, for CI/operator use.
-4. Otherwise fail closed before any request; `--install-os` also refuses without a readable session.
+2. OS keychain full cookie jar: `Bun.secrets` entry `service=com.bookdeskops.sportsdesk`,
+   `name=GSID_COOKIE`; preserves `GSID`, `cf_clearance`, `_ga`, and other root-path browser cookies.
+3. OS keychain GSID-only: `Bun.secrets` entry `service=com.bookdeskops.sportsdesk`,
+   `name=GSLIVE_SESSION_ID` (pre-rename `GSID` and legacy `sportsdesk-gslive/GSID` are read-only
+   fallbacks).
+4. Environment: `GSID_COOKIE` (full header) or `GSLIVE_SESSION_ID`/`GSID` for CI/operator use.
+5. Otherwise fail closed before any request; `--install-os` also refuses without a readable session.
 
 Bootstrap the WebView profile once (no cookie ever enters this repo or chat):
 
@@ -148,18 +152,36 @@ profile still showing a login form, with no cookies for the host, or without a `
 closed with a distinct message. The profile is locked while a session is read, so two captures
 cannot share it.
 
-Store a session without echoing it and without argv history (fallback when no profile is used):
+Store a session without echoing it and without argv history:
 
 ```sh
-printf '%s' "$GSID" | bun run secrets:gslive set   # stdin only; value never printed
-bun run secrets:gslive status                      # "stored" / "absent", never the value
+# Full browser Cookie header: preserves GSID, cf_clearance, and _ga.
+printf '%s' "$FULL_COOKIE_HEADER" | bun run secrets:gslive set
+
+# Or a raw GSID value only:
+printf '%s' "$GSID" | bun run secrets:gslive set
+
+printf '%s' "$GANCHROW_SESSION" | bun run secrets:gslive set-gate
+bun run secrets:gslive status    # presence only; never values
+bun run secrets:gslive probe     # forced live validation; never values
 bun run secrets:gslive delete
 ```
 
-`GS_SESSION` (optional `x-gs-session`) still comes from the environment. A keychain read failure
-falls back to the env instead of blocking; a cookie pasted into chat, a commit or a script is a
-credential incident: revoke it and re-provision. Nothing in this path prints or journals cookie
-material.
+Import and validate a live Chrome profile cookie jar directly:
+
+```sh
+bun run gslive:import-chrome --all --dry-run   # probe only; no writes
+bun run gslive:import-chrome --all             # store first profile that returns 200
+```
+
+The importer reads Chrome's `Cookies` SQLite database and Chrome Safe Storage through Bun APIs,
+normalizes the header with `Bun.CookieMap`, and writes `GSID_COOKIE` plus `GSLIVE_SESSION_ID`
+through `Bun.secrets` only after a successful probe. It never prints a cookie value.
+
+`GSLIVE_GANCHROW_SESSION` (`x-gs-session`) is keychain-backed; `GS_SESSION` remains an explicit
+environment override. A keychain read failure falls back to the env instead of blocking; a cookie
+pasted into chat, a commit or a script is a credential incident: revoke it and re-provision.
+Nothing in this path prints or journals cookie material.
 
 ## Transient retries
 
