@@ -44,6 +44,8 @@ import {
   parseCli as parseSharedCli,
   requireLimit,
 } from "../lib/cli/parse.ts";
+import { loadAppConfig, sourceRefPath } from "../lib/config/index.ts";
+import { wrapEnvelope } from "../lib/output/envelope.ts";
 import {
   createDod6V54LifetimeReader,
   type Dod6V54LifetimeReader,
@@ -946,8 +948,31 @@ async function main(): Promise<void> {
     rankedPlayers: [...result.allRankedPlayers],
   };
 
+  const cfgRef = loadAppConfig().sources.betsCorpus;
+  const sourceRef =
+    sourceRefPath(cfgRef) === inputPath
+      ? cfgRef
+      : {
+          kind: "local_exempt" as const,
+          path: inputPath,
+          reason: "resolver-selected corpus",
+        };
+  const enveloped = wrapEnvelope(payload, {
+    runId: payload.runId,
+    generatedAt: payload.generatedAt,
+    dataWindowMaxAt: payload.windowEnd || null,
+    sourceRef,
+    inputStamp: await contentStamp(Bun.file(inputPath)),
+    degradedReasons:
+      payload.totalPlayers === 0
+        ? [
+            `no in-window players ranked (scanned ${payload.totalWagersScanned} rows)`,
+          ]
+        : [],
+  });
+
   await mkdir(dirname(args.out), { recursive: true });
-  await writeFile(args.out, JSON.stringify(payload, null, 2), "utf8");
+  await writeFile(args.out, JSON.stringify(enveloped, null, 2), "utf8");
 
   cliStatus(
     "batch_rank",
