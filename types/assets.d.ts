@@ -9,6 +9,11 @@ declare module "*.html" {
   export default bundle;
 }
 
+declare module "*.module.css" {
+  const styles: Record<string, string>;
+  export default styles;
+}
+
 declare module "*.css" {
   const href: string;
   export default href;

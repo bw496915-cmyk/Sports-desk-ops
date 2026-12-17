@@ -9,6 +9,7 @@
  *  - JSONC (json with comments, tsconfig.json)
  *  - Text (with { type: "text" })
  *  - SQLite (with { type: "sqlite" } returning Database instance)
+ *  - CSS (.css side-effect imports, .module.css CSS modules in Bun.build and runtime)
  *
  * Also pins the two documented edges of import attributes:
  *  - an explicit attribute overrides the file extension at runtime
@@ -19,8 +20,9 @@
 
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { Database } from "bun:sqlite";
-import { unlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 // 1. Static loader imports
 import bunfigStatic from "../bunfig.toml" with { type: "toml" };
@@ -28,6 +30,8 @@ import betFlagsStatic from "../config/bet-flags.yml" with { type: "yaml" };
 import xmlRssStatic from "./fixtures/bun-xml-golden-ast/rss-channel-title-fragment.xml" with { type: "xml" };
 import tomlFromTxt from "./fixtures/attribute-override/config.toml.txt" with { type: "toml" };
 import textFromJson from "./fixtures/attribute-override/data.json" with { type: "text" };
+import "./fixtures/css-loader/plain.css";
+import cssModuleStatic from "./fixtures/css-loader/styles.module.css";
 
 describe("Bun Native Loaders & Import Attributes", () => {
   describe("Explicit type attributes override the extension", () => {
@@ -234,6 +238,136 @@ describe("Bun Native Loaders & Import Attributes", () => {
       expect(row?.score).toBe(98.5);
 
       db.close();
+    });
+  });
+
+  describe("CSS Loader (.css and .module.css)", () => {
+    it("allows static side-effect and dynamic runtime imports of plain .css files", async () => {
+      const dynamicPlain = await import("./fixtures/css-loader/plain.css");
+      expect(typeof dynamicPlain).toBe("object");
+      // types/assets.d.ts declares *.css default as string (bundle href),
+      // while direct runtime import returns `{}` in bun test.
+      const runtimeDefault: unknown = dynamicPlain.default;
+      expect(runtimeDefault).toEqual({});
+    });
+
+    it("types .module.css as Record<string, string> and pins Bun 1.4.5 runtime export shape", async () => {
+      // Static typing via types/assets.d.ts maps *.module.css to Record<string, string>.
+      const typedStyles: Record<string, string> = cssModuleStatic;
+      expect(typeof typedStyles).toBe("object");
+
+      // Ratchet for https://bun.sh/docs/runtime/file-types#css on Bun 1.4.5 (a7733435c):
+      // Bun.build generates scoped class identifier maps (covered below), while direct
+      // runtime imports in bun test return `{}` without throwing. Flip this assertion
+      // if a newer Bun runtime starts populating runtime CSS module maps.
+      expect(Object.keys(typedStyles)).toEqual([]);
+
+      const dynamicMod =
+        await import("./fixtures/css-loader/styles.module.css");
+      expect(dynamicMod.default).toEqual({});
+    });
+
+    it("bundles .css side effects and .module.css identifier maps cleanly in Bun.build (JS & HTML)", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "bun-css-loader-bundle-"));
+      onTestFinished(() => {
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      writeFileSync(join(dir, "plain.css"), ".box { color: red; }\n");
+      writeFileSync(
+        join(dir, "styles.module.css"),
+        ".button { color: blue; }\n.card-title { font-weight: bold; }\n",
+      );
+
+      const jsEntry = join(dir, "entry.ts");
+      writeFileSync(
+        jsEntry,
+        [
+          'import "./plain.css";',
+          'import s from "./styles.module.css";',
+          "export const btn = s.button;",
+          'export const title = s["card-title"];',
+        ].join("\n"),
+      );
+
+      const built = await Bun.build({ entrypoints: [jsEntry] });
+      expect(built.success).toBe(true);
+
+      const jsOut = built.outputs.find((o) => o.kind === "entry-point");
+      const cssOut = built.outputs.find((o) => o.path.endsWith(".css"));
+      expect(jsOut).toBeDefined();
+      expect(cssOut).toBeDefined();
+
+      const jsText = await jsOut!.text();
+      const cssText = await cssOut!.text();
+
+      const buttonMatch = /button:\s*"(button_[A-Za-z0-9_-]+)"/.exec(jsText);
+      const cardMatch = /"card-title":\s*"(card-title_[A-Za-z0-9_-]+)"/.exec(
+        jsText,
+      );
+      expect(buttonMatch).not.toBeNull();
+      expect(cardMatch).not.toBeNull();
+
+      const scopedButton = buttonMatch?.[1] ?? "";
+      const scopedCardTitle = cardMatch?.[1] ?? "";
+      expect(cssText).toContain(".box");
+      expect(cssText).toContain(`.${scopedButton}`);
+      expect(cssText).toContain(`.${scopedCardTitle}`);
+
+      // Bundling HTML alongside JS + CSS injects <link rel="stylesheet"> for the emitted CSS asset
+      const appEntry = join(dir, "app.ts");
+      writeFileSync(
+        appEntry,
+        [
+          'import "./plain.css";',
+          'import s from "./styles.module.css";',
+          "document.body.className = s.button;",
+        ].join("\n"),
+      );
+      const htmlEntry = join(dir, "index.html");
+      writeFileSync(
+        htmlEntry,
+        '<!doctype html><html><body><script type="module" src="./app.ts"></script></body></html>',
+      );
+
+      const htmlBuild = await Bun.build({ entrypoints: [htmlEntry] });
+      expect(htmlBuild.success).toBe(true);
+      const htmlOut = htmlBuild.outputs.find((o) => o.path.endsWith(".html"));
+      const htmlCssOut = htmlBuild.outputs.find((o) => o.path.endsWith(".css"));
+      expect(htmlOut).toBeDefined();
+      expect(htmlCssOut).toBeDefined();
+
+      const htmlText = await htmlOut!.text();
+      const cssAssetName = htmlCssOut!.path.replace(/^\.\//, "");
+      expect(htmlText).toContain('<link rel="stylesheet"');
+      expect(htmlText).toContain(cssAssetName);
+    });
+
+    it("tolerates invalid CSS at runtime without failing the import, while Bun.build rejects it", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "bun-css-loader-invalid-"));
+      onTestFinished(() => {
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      const invalidCss = join(dir, "invalid.css");
+      const invalidMod = join(dir, "invalid.module.css");
+      const badContent = "@media ( { broken }\n.good { color: green; }\n";
+      writeFileSync(invalidCss, badContent);
+      writeFileSync(invalidMod, badContent);
+
+      // Runtime imports tolerate invalid CSS without throwing
+      const runtimePlain = await import(invalidCss);
+      const runtimeMod = await import(invalidMod);
+      expect(typeof runtimePlain).toBe("object");
+      expect(typeof runtimeMod).toBe("object");
+
+      // Bundler rejects malformed CSS syntax during Bun.build
+      const badEntry = join(dir, "bad-entry.ts");
+      writeFileSync(
+        badEntry,
+        'import s from "./invalid.module.css";\nexport const g = s.good;\n',
+      );
+      await expect(Bun.build({ entrypoints: [badEntry] })).rejects.toThrow();
     });
   });
 });
