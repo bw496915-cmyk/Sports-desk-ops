@@ -4,6 +4,7 @@
  * Parsed with native Bun.TOML and validated with Zod, with token resolution from `design/tokens.toml`.
  */
 
+import { resolve } from "node:path";
 import { TOML } from "bun";
 import { z } from "zod";
 import { auditConfig } from "./audit_log.ts";
@@ -27,6 +28,21 @@ export { getTier, resolveTier };
 
 export const DEFAULT_WAGER_TIERS_CONFIG_PATH = "config/wager_tiers.toml";
 export const DEFAULT_TOKENS_CONFIG_PATH = "design/tokens.toml";
+
+/**
+ * Dynamic toml-loader import for explicit (non-default) paths. Bun caches
+ * modules by specifier, so the specifier carries an mtime+size bust query:
+ * a rewritten file re-reads instead of serving the stale first import.
+ * Callers must existence-check first if they need their own error shape.
+ */
+async function importTomlFile(path: string): Promise<unknown> {
+  const file = Bun.file(path);
+  const specifier = `${resolve(path)}?v=${file.lastModified}-${file.size}`;
+  const mod = (await import(specifier, {
+    with: { type: "toml" },
+  })) as { default: unknown };
+  return mod.default;
+}
 
 export const tierEntrySchema = z.object({
   label: z.string().optional(),
@@ -204,8 +220,7 @@ export async function loadTokens(
   }
   const file = Bun.file(tokensPath);
   if (!(await file.exists())) return {};
-  const text = await file.text();
-  const parsed = TOML.parse(text) as Record<string, unknown>;
+  const parsed = (await importTomlFile(tokensPath)) as Record<string, unknown>;
   return (parsed?.tokens ?? {}) as Record<string, string>;
 }
 
@@ -272,7 +287,7 @@ export async function loadTomlConfig(
     if (!(await file.exists())) {
       throw new Error(`Config file not found: ${path}`);
     }
-    raw = TOML.parse(await file.text());
+    raw = await importTomlFile(path);
   }
   const parsed = await parseAndValidateWagerConfig(raw);
 

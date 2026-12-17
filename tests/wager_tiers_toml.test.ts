@@ -5,10 +5,14 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DEFAULT_WAGER_TIERS_CONFIG_PATH,
   getTier,
   hasConfigChanged,
+  loadTokens,
   loadTomlConfig,
   reloadTomlConfigIfChanged,
   resetConfigCache,
@@ -187,6 +191,22 @@ describe("Declarative Wager Tiers TOML Config (Bun.TOML v3)", () => {
     expect(
       loadTomlConfig("config/non_existent_tiers_file.toml"),
     ).rejects.toThrow("Config file not found");
+  });
+
+  it("dynamic toml imports for custom paths re-read after rewrite (no stale module cache)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wager-tokens-dyn-"));
+    try {
+      const tokensPath = join(dir, "tokens.toml");
+      writeFileSync(tokensPath, '[tokens]\n"probe-token" = "v1"\n');
+      expect((await loadTokens(tokensPath))["probe-token"]).toBe("v1");
+
+      writeFileSync(tokensPath, '[tokens]\n"probe-token" = "v2"\n');
+      const bumped = new Date(Date.now() + 2000);
+      utimesSync(tokensPath, bumped, bumped);
+      expect((await loadTokens(tokensPath))["probe-token"]).toBe("v2");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fails schema validation on invalid hex color or out-of-range score", () => {
