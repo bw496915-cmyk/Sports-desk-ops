@@ -236,3 +236,43 @@ describe("position identity refusals", () => {
     }
   });
 });
+
+describe("hierarchy lookup accounts for AgentID != AgentLogin", () => {
+  test("walks the AgentLogin key to the root and preserves the raw agentId", async () => {
+    const root = mkdtempSync(join(tmpdir(), "harvester-login-alias-"));
+    try {
+      mkdirSync(join(root, "data"), { recursive: true });
+      writeFileSync(
+        join(root, "data/live-wagers.json"),
+        JSON.stringify({
+          LIST: [
+            wagerRow("CUST_ALIAS", "2026-11-10 10:00:00.000", {
+              AgentID: "JAKEMASTER",
+              AgentLogin: "BLUEMASTER",
+            }),
+          ],
+        }),
+      );
+      // Real portal aliases: the hierarchy key is Login (BLUEMASTER), not AgentID.
+      writeFileSync(
+        join(root, "data/agent-tree.json"),
+        JSON.stringify({
+          nodes: {
+            NOLAWOLF: { p: null },
+            NOLAPPH: { p: "NOLAWOLF" },
+            BLUEMASTER: { p: "NOLAPPH" },
+          },
+        }),
+      );
+      const result = await harvestLiveCustomerProfiles({
+        repoRoot: root,
+        limit: 10,
+      });
+      const profile = result.profiles.find((p) => p.id === "CUST_ALIAS");
+      expect(profile?.agentId).toBe("JAKEMASTER");
+      expect(profile?.masterAgent).toBe("NOLAWOLF");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

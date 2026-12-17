@@ -45,7 +45,7 @@ function nonBlank(value: string | null | undefined): string | undefined {
  * Throws when none of AgentID | AgentLogin | Login supplies a non-blank value —
  * silently returning an empty AgentKey is how joins become unattributed.
  */
-export function agentKeyOf(row: AtLeastOneAgentIdentity): AgentKey {
+export function agentKeyOf(row: AgentKeyFields): AgentKey {
   const raw =
     nonBlank(row.AgentLogin) ??
     nonBlank(row.Login) ??

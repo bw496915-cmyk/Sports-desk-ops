@@ -169,6 +169,8 @@ interface RawAccumulator {
   id: string;
   canonicalId: string;
   agentId: string;
+  /** AgentLogin (canonical hierarchy key); may differ from agentId when the portal aliases an AgentID. */
+  agentLogin: string;
   openRisk24hCents: number;
   openToWin24hCents: number;
   openTickets24h: number;
@@ -526,7 +528,12 @@ function buildProfileFromAccumulator(
         ? "MONITOR"
         : "ALLOW";
 
-  const masterAgent = resolveMasterAgent(acc.agentId, treeNodes);
+  // agent-tree is keyed by AgentLogin, not AgentID. The portal has aliases
+  // (e.g. AgentID JAKEMASTER / Login BLUEMASTER), so walk from the login key first.
+  const masterAgent = resolveMasterAgent(
+    acc.agentLogin || acc.agentId,
+    treeNodes,
+  );
 
   const labelTag = flags.includes("WHALE_SINGLE_AGENT_CONDUIT")
     ? "24h Whale Conduit"
@@ -645,6 +652,7 @@ export async function harvestLiveCustomerProfiles(
         id,
         canonicalId: normalizeCanonicalCustomer(id),
         agentId,
+        agentLogin: "",
         openRisk24hCents: 0,
         openToWin24hCents: 0,
         openTickets24h: 0,
@@ -746,6 +754,10 @@ export async function harvestLiveCustomerProfiles(
         if (!cid) continue;
         const ag = String(r.AgentID ?? r.AgentLogin ?? "").trim();
         const acc = getOrCreate(cid, ag);
+        const agentLogin = String(r.AgentLogin ?? "")
+          .trim()
+          .toUpperCase();
+        if (agentLogin !== "") acc.agentLogin = agentLogin;
         const writer = String(r.TicketWriter ?? "")
           .trim()
           .toLowerCase();
