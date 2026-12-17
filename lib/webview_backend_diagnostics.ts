@@ -125,8 +125,8 @@ async function runChromeProbe(
   }, timeoutMs);
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
-      (proc.stdout as unknown as Blob).text(),
-      (proc.stderr as unknown as Blob).text(),
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
       proc.exited,
     ]);
     return { exitCode: exitCode ?? null, stdout, stderr };
