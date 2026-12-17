@@ -75,8 +75,8 @@ Usage: bun run ticket <wagerNumber> [--file <artifact>] [--json]
 
   --file <path>       Capture artifact (default: ${DEFAULT_FILE})
   --list              Every ticket with its leg count (safe fields only)
-  --channel <code>     With --list: exact channel code (case-insensitive), or "unknown" for channel null
-  --writer <family>    With --list: writer family id or label (gslive, gsbuilder, internet, alert, blocked, other)
+  --channel <code>     With --list/--analyze: exact channel code (case-insensitive), or "unknown" for channel null
+  --writer <family>    With --list/--analyze: writer family id or label (gslive, gsbuilder, internet, alert, blocked, other)
   --analyze           Totals by ticket structure (Straight/Parlay/Teaser/If Bet)
   --capture-info      Print format, status, Pace and confidence diagnostics
   --require-confidence <level>  Exit 1 when confidence is below none|low|medium|high
@@ -661,8 +661,12 @@ const listing = values.list === true;
 const channelFilter = parseChannelListFilter(values.channel);
 const writerFilter = parseWriterListFilter(values.writer);
 const captureInfo = values.captureInfo === true;
-if ((channelFilter !== "all" || writerFilter !== "all") && !listing) {
-  usage("--channel and --writer require --list");
+if (
+  (channelFilter !== "all" || writerFilter !== "all") &&
+  !listing &&
+  !analyze
+) {
+  usage("--channel and --writer require --list or --analyze");
 }
 if (analyze && listing) usage("--analyze and --list are mutually exclusive");
 if ((analyze || captureInfo) && positionals.length !== 0) {
@@ -857,18 +861,19 @@ try {
 }
 
 const artifact = readWagerListArtifact(payload);
-const listedWagers = listing
-  ? artifact.wagers.filter((wager) =>
-      matchesChannelWriterFilters(
-        {
-          channel: writerChannelOf(wager.ticketWriter),
-          writer: writerGroupOf(wager.ticketWriter),
-        },
-        channelFilter,
-        writerFilter,
-      ),
-    )
-  : artifact.wagers;
+const filteredWagers =
+  listing || analyze
+    ? artifact.wagers.filter((wager) =>
+        matchesChannelWriterFilters(
+          {
+            channel: writerChannelOf(wager.ticketWriter),
+            writer: writerGroupOf(wager.ticketWriter),
+          },
+          channelFilter,
+          writerFilter,
+        ),
+      )
+    : artifact.wagers;
 const meta = {
   file,
   source: artifact.provenance.source,
@@ -913,7 +918,7 @@ if (analyze) {
     string,
     { english: string; key: string; tickets: number; legs: number }
   >();
-  for (const candidate of artifact.wagers) {
+  for (const candidate of filteredWagers) {
     const structure = ticketStructure(candidate);
     const entry = groups.get(structure.key) ?? {
       ...structure,
@@ -934,13 +939,13 @@ if (analyze) {
       Tickets: entry.tickets,
       Legs: entry.legs,
     }));
-  const analyzeLegs = artifact.wagers.reduce(
+  const analyzeLegs = filteredWagers.reduce(
     (sum, candidate) => sum + candidate.legs.length,
     0,
   );
   console.log(
     [
-      `Ticket structures · ${artifact.wagers.length} tickets · ${analyzeLegs} legs`,
+      `Ticket structures · ${filteredWagers.length} tickets · ${analyzeLegs} legs`,
       "",
       Bun.inspect.table(rows, { colors: false }).trimEnd(),
       sourceLine(artifact.provenance, langArg, uiTable),
@@ -952,7 +957,7 @@ if (analyze) {
 if (listing) {
   if (values.json === true) {
     if (values.normalized === true) {
-      const tickets = listedWagers.map((wager) =>
+      const tickets = filteredWagers.map((wager) =>
         normalizedView(wager, meta, currencyScale),
       );
       const legs = tickets.reduce(
@@ -971,7 +976,7 @@ if (listing) {
         ),
       );
     } else {
-      const tickets = listedWagers.map((candidate) =>
+      const tickets = filteredWagers.map((candidate) =>
         safeWagerView(candidate, currencyScale),
       );
       const legs = tickets.reduce(
@@ -993,7 +998,7 @@ if (listing) {
     process.exit(0);
   }
 
-  const tickets = listedWagers.map((candidate) =>
+  const tickets = filteredWagers.map((candidate) =>
     safeWagerView(candidate, currencyScale),
   );
   const legs = tickets.reduce((total, ticket) => total + ticket.legs.length, 0);
