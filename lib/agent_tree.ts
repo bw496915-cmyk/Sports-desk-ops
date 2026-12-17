@@ -257,12 +257,41 @@ export interface InferredSeqHierarchyNode extends SeqHierarchyRow {
  * Infer parents from Seq-ordered hierarchy rows: sort by Seq, then each
  * row's parent is the nearest preceding row with a strictly lower Level
  * (classic stack walk). This is how the 2026-11-05 GENERAL capture was
- * audited (A childless 1839/1839; M childless 124/630). Equal Seq values
- * keep input order (stable sort).
+ * audited (A childless 1839/1839; M childless 124/630).
+ *
+ * AUDIT USE ONLY — do not build production trees from this. Measured
+ * agreement with the committed tree's explicit parents (2026-12-17):
+ * 100% at Levels 1–5 and 7–11, but 0% at Level 6 (0/209) and 37.5% at
+ * Level 12 (66/176), so Seq order is not a clean DFS pre-order in those
+ * bands. Production trees come from explicit graph parents
+ * (`scripts/build_agent_tree.ts`).
+ *
+ * Rows are validated up front: Seq must be a unique finite integer and
+ * Level a finite integer >= 1; anything else throws instead of silently
+ * corrupting the walk (NaN levels never pop the stack).
  */
 export function inferSeqHierarchy(
   rows: readonly SeqHierarchyRow[],
 ): InferredSeqHierarchyNode[] {
+  const seenSeq = new Set<number>();
+  for (const row of rows) {
+    if (!Number.isInteger(row.seq)) {
+      throw new Error(
+        `inferSeqHierarchy: seq must be a finite integer, got ${row.seq} (name=${row.name})`,
+      );
+    }
+    if (!Number.isInteger(row.level) || row.level < 1) {
+      throw new Error(
+        `inferSeqHierarchy: level must be an integer >= 1, got ${row.level} (seq=${row.seq} name=${row.name})`,
+      );
+    }
+    if (seenSeq.has(row.seq)) {
+      throw new Error(
+        `inferSeqHierarchy: duplicate seq ${row.seq} (name=${row.name})`,
+      );
+    }
+    seenSeq.add(row.seq);
+  }
   const sorted = [...rows].sort((a, b) => a.seq - b.seq);
   const nodes: Array<InferredSeqHierarchyNode & { children: number }> = [];
   const stack: Array<InferredSeqHierarchyNode & { children: number }> = [];

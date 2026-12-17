@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ensureAgentTree } from "./agent_tree_matcher.ts";
 import {
   agentParentKeys,
   buildAgentTree,
@@ -183,6 +184,33 @@ describe("tree queries", () => {
     expect(childlessMasters).toEqual(["LAST_ROOT", "LEAFM1", "LEAFM2"]);
     expect(byName.get("ROOT")?.children).toBe(3);
     expect(byName.get("MASTER_A")?.children).toBe(1);
+  });
+
+  test("inferSeqHierarchy rejects duplicate seq and invalid levels", () => {
+    const root = { seq: 1, level: 1, agentType: "M", name: "ROOT" };
+    expect(() => inferSeqHierarchy([root, { ...root, name: "DUP" }])).toThrow(
+      /duplicate seq 1/,
+    );
+    expect(() => inferSeqHierarchy([{ ...root, seq: 2, level: 0 }])).toThrow(
+      /level must be an integer >= 1/,
+    );
+    expect(() =>
+      inferSeqHierarchy([{ ...root, seq: 3, level: Number.NaN }]),
+    ).toThrow(/level must be an integer >= 1/);
+    expect(() => inferSeqHierarchy([{ ...root, seq: 1.5 }])).toThrow(
+      /seq must be a finite integer/,
+    );
+    expect(() =>
+      inferSeqHierarchy([{ ...root, seq: Number.POSITIVE_INFINITY }]),
+    ).toThrow(/seq must be a finite integer/);
+  });
+
+  test("ensureAgentTree surface carries the classification counts", () => {
+    const { tree, problems } = buildAgentTree(file);
+    const result = ensureAgentTree(tree, problems);
+    expect(result.summary.leafMasters).toBe(summarizeTree(tree).leafMasters);
+    expect(result.summary.agentParents).toBe(2);
+    expect(result.summary.agentParents).toBe(agentParentKeys(tree).length);
   });
 
   test("subtreeKeys includes every descendant and nothing else", () => {
