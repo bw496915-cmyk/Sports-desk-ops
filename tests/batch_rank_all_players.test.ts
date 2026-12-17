@@ -1,0 +1,150 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { loadAppConfig, sourceRefPath } from "../lib/config/index.ts";
+import { getOrComputeRanking } from "../scripts/batch_rank_all_players.ts";
+
+const FIXTURE_NAME = "batch_rank_all_players/generated-corpus";
+const FIXTURE_GENERATION = "betRow-template-v1";
+
+beforeAll(() => {
+  const hash = new Bun.CryptoHasher("sha256")
+    .update(FIXTURE_GENERATION)
+    .digest("hex")
+    .slice(0, 16);
+  console.log(
+    `[fixture] ${FIXTURE_NAME} generation=${FIXTURE_GENERATION} sha256:${hash}`,
+  );
+});
+
+function betRow(login: string, date: string): string {
+  return JSON.stringify({
+    Login: login,
+    CustomerID: login,
+    AgentID: "AGENT1",
+    AmountWagered: 5000,
+    ToWinAmount: 4500,
+    InsertDateTime: date,
+    WagerType: "S",
+    TicketWriter: "Internet",
+    ShortDesc: "NFL Football Spread",
+  });
+}
+
+describe("batch-rank JSONL streaming", () => {
+  test("skips malformed and blank lines, ranks the good rows, and reports the corpus window", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-stream-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const rows = [
+        JSON.stringify({
+          Login: "ALICE1",
+          CustomerID: "ALICE1",
+          AgentID: "AGENT1",
+          AmountWagered: 100,
+          ToWinAmount: 90,
+          InsertDateTime: "2026-11-01 10:00:00",
+          WagerType: "S",
+          TicketWriter: "Internet",
+          ShortDesc: "NFL Football Spread",
+        }),
+        "BAD",
+        "",
+        JSON.stringify({
+          Login: "BOB22",
+          CustomerID: "BOB22",
+          AgentID: "AGENT2",
+          AmountWagered: 250,
+          ToWinAmount: 227,
+          InsertDateTime: "2026-11-09 12:00:00",
+          WagerType: "S",
+          TicketWriter: "Internet",
+          ShortDesc: "NBA Basketball Moneyline",
+        }),
+      ];
+      writeFileSync(corpusPath, `${rows.join("\n")}\n`, "utf8");
+
+      const res = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-10-01",
+      });
+      expect(res.baseResult.totalPlayers).toBe(2);
+      expect(res.baseResult.totalWagers).toBe(2);
+      expect(res.baseResult.windowStart).toBe("2026-11-01");
+      expect(res.baseResult.windowEnd).toBe("2026-11-09");
+      expect(res.allRankedPlayers.map((p) => p.customerId).sort()).toEqual([
+        "ALICE1",
+        "BOB22",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("limit counts in-window rows only, not scanned stale rows", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-limit-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const rows = [
+        ...Array.from({ length: 10 }, () =>
+          betRow("STALE1", "2026-10-01 10:00:00"),
+        ),
+        betRow("FRESH1", "2026-11-05 10:00:00"),
+        betRow("FRESH1", "2026-11-06 10:00:00"),
+        betRow("FRESH1", "2026-11-07 10:00:00"),
+      ];
+      writeFileSync(corpusPath, `${rows.join("\n")}\n`, "utf8");
+
+      const cfg = loadAppConfig({
+        sources: {
+          betsCorpus: {
+            kind: "fixture",
+            path: corpusPath,
+            generation: FIXTURE_GENERATION,
+          },
+        },
+      });
+      const resolvedPath = sourceRefPath(cfg.sources.betsCorpus)!;
+      const res = await getOrComputeRanking(resolvedPath, 1000, 2, {
+        windowCutoff: "2026-10-15",
+      });
+      expect(res.baseResult.totalWagersScanned).toBe(12);
+      expect(res.baseResult.totalWagers).toBe(2);
+      expect(res.allRankedPlayers.map((p) => p.customerId)).toEqual(["FRESH1"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("CLI exits nonzero with a stale-window warning when no players rank", () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-cli-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      writeFileSync(
+        corpusPath,
+        `${betRow("STALE1", "2026-10-01 10:00:00")}\n`,
+        "utf8",
+      );
+      const proc = Bun.spawnSync(
+        [
+          "bun",
+          "run",
+          "scripts/batch_rank_all_players.ts",
+          "--input",
+          corpusPath,
+          "--out",
+          join(dir, "out.json"),
+        ],
+        {
+          cwd: resolve(import.meta.dir, ".."),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stderr.toString()).toContain("no in-window players ranked");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

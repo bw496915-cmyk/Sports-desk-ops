@@ -10,10 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inspectLogo, resizeLogo } from "../lib/logo_image.ts";
-import {
-  resetBatchedRankingCache,
-  runBatchedRanking,
-} from "../scripts/batch_rank_all_players.ts";
+import { runBatchedRanking } from "../lib/customer_rankings.ts";
+import { resetBatchedRankingCache } from "../scripts/batch_rank_all_players.ts";
 import { buildEnhancedDashboard } from "../scripts/build_dashboard.ts";
 import { startDashboardServer } from "../scripts/dev_dashboard.ts";
 import { runAssetOptimization } from "../scripts/optimize_assets.ts";
@@ -78,6 +76,48 @@ describe("Bun.Image, Bun.file & Bun.build Asset + Latency Suite", () => {
     expect(typeof parsed.sha256).toBe("string");
     expect((parsed.sha256 as string).length).toBe(64);
     expect(String(parsed.placeholder).startsWith("data:image/")).toBe(true);
+  });
+
+  test("2b. --strict validates without adding derived fields", async () => {
+    const bareProc = Bun.spawn(
+      [
+        process.execPath,
+        "bin/image-meta.ts",
+        "--strict",
+        "docs/assets/ARCH-Guide.webp",
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const bareText = await new Response(bareProc.stdout).text();
+    expect(await bareProc.exited).toBe(0);
+    expect(JSON.parse(bareText)).toEqual({
+      width: 1200,
+      height: 896,
+      format: "webp",
+    });
+
+    const strictProc = Bun.spawn(
+      [
+        process.execPath,
+        "bin/image-meta.ts",
+        "--strict",
+        "--full",
+        "docs/assets/ARCH-Guide.webp",
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const strictText = await new Response(strictProc.stdout).text();
+    expect(await strictProc.exited).toBe(0);
+    const parsed = JSON.parse(strictText) as Record<string, unknown>;
+    for (const key of [
+      "hasAlpha",
+      "hasEmbeddedExif",
+      "hasEmbeddedIcc",
+      "hasEmbeddedXmp",
+    ]) {
+      expect(parsed[key]).toBeUndefined();
+    }
+    expect(parsed.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("3. resizeLogo supports single-pass downscale + explicit targetFormat=webp transcoding", async () => {

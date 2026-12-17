@@ -55,7 +55,7 @@
     "tests/language_coverage.test.ts": 526,
     "scripts/audit_hostnames.test.ts": 524,
     "tests/bun_pm_behaviors.test.ts": 521,
-    "tests/bun_assets_build_latency.test.ts": 500,
+    "tests/bun_assets_build_latency.integration.test.ts": 500,
     "tests/bunx_cli_root_layout.test.ts": 497,
     "tests/server_cors.test.ts": 495,
     "tests/runtime_compat_contract.test.ts": 484,
