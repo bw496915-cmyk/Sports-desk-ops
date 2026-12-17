@@ -50,7 +50,6 @@ import {
   type RiskEvaluation,
 } from "./desk-parser.ts";
 import {
-  agentLoginKey,
   detectAgentLoginCollisions,
   generalRowsAboveLevel,
   maxGeneralLevel,
@@ -80,12 +79,19 @@ export type {
   SettledCents,
 };
 
-/**
- * Canonical agent identity — trimmed and upper-cased exactly like the portal's
- * `baseHeriarchy` keys. Built only through {@link agentKeyOf}, which delegates to
- * `agentLoginKey`, so a scoreboard lookup can never miss a hierarchy row by case.
- */
-export type AgentKey = Brand<string, "AgentKey">;
+// Canonical agent identity brands now live in lib/identity/agent_key.ts.
+import {
+  agentKeyOf,
+  tryAgentKeyOf,
+  type AgentKey,
+} from "./identity/agent_key.ts";
+export {
+  agentKeyOf,
+  tryAgentKeyOf,
+  type AgentKey,
+  type LeafAgentKey,
+  type RawAgentId,
+} from "./identity/agent_key.ts";
 
 /** `TicketNumber-WagerNumber`, the composite key the portal itself uses. */
 export type TicketKey = Brand<string, "TicketKey">;
@@ -93,27 +99,8 @@ export type TicketKey = Brand<string, "TicketKey">;
 /** Customer identifier as reported (`customerID`, trimmed and upper-cased). */
 export type CustomerKey = Brand<string, "CustomerKey">;
 
-function asAgentKey(value: string): AgentKey {
-  return value as AgentKey;
-}
-
 function asCustomerKey(value: string): CustomerKey {
   return value as CustomerKey;
-}
-
-/** Canonical agent key for any wire row that carries `AgentID`/`agentID`/`Login`. */
-export function agentKeyOf(
-  row: Pick<ListAgentsByAgentGeneralWireRow, "AgentID" | "Login"> & {
-    readonly agentID?: string | undefined;
-    readonly AgentID?: string | undefined;
-  },
-): AgentKey {
-  // `agentLoginKey` is the authoritative normalization (trim + uppercase, login first).
-  const asHierarchyRow = {
-    Login: row.Login ?? row.agentID ?? row.AgentID,
-    AgentID: row.AgentID ?? row.agentID,
-  } as ListAgentsByAgentGeneralWireRow;
-  return asAgentKey(agentLoginKey(asHierarchyRow));
 }
 
 export function customerKeyOf(value: unknown): CustomerKey {
@@ -357,7 +344,7 @@ export function resolveAgent(
     id === ""
       ? // Customer-scoped reports omit the agent; the customer's login is not the agent,
         // so leave the key empty rather than inventing one.
-        asAgentKey("")
+        ("" as AgentKey)
       : agentKeyOf({ AgentID: id });
   const found = key === "" ? undefined : hierarchy?.get(key);
   return {
@@ -398,8 +385,8 @@ export function buildHierarchyIndex(
 
   for (const row of rows) {
     const id = trimPaddedField(row.AgentID) || trimPaddedField(row.Login);
-    const key = agentKeyOf(row);
-    if (key === "" || ambiguous.has(key)) continue;
+    const key = tryAgentKeyOf(row);
+    if (key === null || ambiguous.has(key)) continue;
 
     const level =
       typeof row.Level === "number" && Number.isFinite(row.Level)
@@ -465,8 +452,8 @@ export function hierarchyIndexFromAgentIndex(payload: unknown): HierarchyIndex {
       }
     >,
   )) {
-    const key = agentKeyOf({ AgentID: rawKey });
-    if (key === "") continue;
+    const key = tryAgentKeyOf({ AgentID: rawKey });
+    if (key === null) continue;
     if (Array.isArray(wire.i)) continue; // ambiguous by construction
     const level = wire.l;
     index.set(key, {
@@ -499,9 +486,9 @@ export function hierarchyIndexFromTree(tree: {
 }): HierarchyIndex {
   const index = new Map<AgentKey, HierarchyAgent>();
   for (const [rawKey, wire] of Object.entries(tree.nodes)) {
-    const key = agentKeyOf({ AgentID: rawKey });
+    const key = tryAgentKeyOf({ AgentID: rawKey });
     // An ambiguous key belongs to several agents; attributing a level would be a guess.
-    if (key === "" || wire.a === true) continue;
+    if (key === null || wire.a === true) continue;
     index.set(key, {
       key,
       id: rawKey.trim(),

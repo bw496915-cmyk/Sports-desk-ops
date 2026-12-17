@@ -12,7 +12,11 @@
  *  - a parent that is not itself a node is reported, not silently invented
  */
 
-import { agentKeyOf, type AgentKey } from "./live_bets.ts";
+import {
+  agentKeyOf,
+  tryAgentKeyOf,
+  type AgentKey,
+} from "./identity/agent_key.ts";
 import type { ListAgentsByAgentGeneralWireRow } from "./f402_list_agents_by_agent.ts";
 
 export interface AgentTreeWireNode {
@@ -28,6 +32,12 @@ export interface AgentTreeWireNode {
 
 export interface AgentTreeFile {
   readonly schemaVersion: 1;
+  readonly observedAt?: string;
+  readonly _meta?: {
+    readonly asOf: string;
+    readonly producer: string;
+    readonly source: string;
+  };
   readonly source: string;
   readonly agentCount: number;
   readonly roots: readonly string[];
@@ -95,6 +105,11 @@ export function readAgentTreeFile(payload: unknown): AgentTreeFile | null {
         ? record.agentCount
         : Object.keys(record.nodes).length,
     roots: Array.isArray(record.roots) ? record.roots.map(String) : [],
+    // Do not silently discard collision evidence: callers need to see which login keys
+    // were ambiguous instead of trusting a node count that may hide two AgentIDs.
+    ...(Array.isArray(record.collisions)
+      ? { collisions: record.collisions }
+      : {}),
     nodes: record.nodes,
   };
 }
@@ -114,8 +129,8 @@ export function buildAgentTree(file: AgentTreeFile): {
     a.localeCompare(b),
   );
   for (const [rawKey, wire] of entries) {
-    const key = agentKeyOf({ AgentID: rawKey });
-    if (key === "") continue;
+    const key = tryAgentKeyOf({ AgentID: rawKey });
+    if (key === null) continue;
 
     const parent =
       wire.p === null || wire.p === undefined || String(wire.p).trim() === ""
@@ -234,6 +249,33 @@ function longestChain(tree: AgentTree, root: AgentKey): number {
   return best;
 }
 
+/**
+ * Resolve the topmost ancestor by walking `parent` links. This is the value the UI calls
+ * `masterAgent`: never alias the starting agent's `AgentLogin` to the master.
+ *
+ * Accepts a raw AgentID or AgentLogin (trim/uppercase normalization matches the tree).
+ * Returns null for unknown ids and missing-parent/cycle chains, so callers can omit the
+ * field instead of claiming an unverified hierarchy parent.
+ */
+export function rootAgentKeyOf(
+  tree: AgentTree,
+  rawAgentKey: string,
+): AgentKey | null {
+  if (rawAgentKey.trim() === "") return null;
+  const start = agentKeyOf({ AgentID: rawAgentKey });
+  const seen = new Set<AgentKey>();
+  let current = start;
+  while (true) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const node = tree.nodes.get(current);
+    if (node === undefined) return null;
+    if (node.parent === null) return node.key;
+    if (!tree.nodes.has(node.parent)) return null;
+    current = node.parent;
+  }
+}
+
 /** The key plus every descendant — the scope "this agent and everyone under them". */
 export function subtreeKeys(tree: AgentTree, root: AgentKey): Set<AgentKey> {
   const out = new Set<AgentKey>();
@@ -277,9 +319,9 @@ export function withAgentTypes(
 ): AgentTreeFile {
   const types = new Map<string, string>();
   for (const row of rows) {
-    const key = agentKeyOf(row);
+    const key = tryAgentKeyOf(row);
     const type = row.AgentType;
-    if (key !== "" && typeof type === "string" && type !== "") {
+    if (key !== null && typeof type === "string" && type !== "") {
       types.set(key, type);
     }
   }
