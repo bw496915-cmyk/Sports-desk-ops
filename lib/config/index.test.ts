@@ -95,9 +95,11 @@ describe("loadAppConfig", () => {
 
 describe("dodbinPath", () => {
   test("resolves the one SourceRef path used by live scripts and services", () => {
-    expect(dodbinPath()).toBe(sourceRefPath(DEFAULT_APP_CONFIG.sources.dodbin));
-    expect(
-      dodbinPath().endsWith("sportsdesk_unified_baseline_v54.dodbin"),
-    ).toBe(true);
+    const expected = sourceRefPath(DEFAULT_APP_CONFIG.sources.dodbin);
+    if (expected === null) throw new Error("expected a local dodbin SourceRef");
+    expect(dodbinPath()).toBe(expected);
+    expect(expected.endsWith("sportsdesk_unified_baseline_v54.dodbin")).toBe(
+      true,
+    );
   });
 });
