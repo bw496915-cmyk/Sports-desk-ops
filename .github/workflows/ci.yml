@@ -169,6 +169,22 @@ jobs:
         run: bun run check:profile-code-mode-host-seal
       - name: Build workspace contracts dist
         run: bun run --filter '@sportsdesk-ops/contracts' build
+      # Byte-identical vendored upstream tree (oven-sh/bun@9749a87): drift always
+      # fails; the 70s wrapper suite runs only when its inputs changed, since
+      # `bun test --changed` cannot see subprocess-spawned suites by path.
+      - name: Vendored upstream tree drift
+        timeout-minutes: 2
+        run: bun scripts/verify_vendor_sha.ts
+      - name: Vendored resolve suites (wrapper)
+        timeout-minutes: 10
+        env:
+          CI_BASE_BRANCH: ${{ github.base_ref || 'main' }}
+        run: |
+          if git diff --name-only "origin/${CI_BASE_BRANCH}...HEAD" | grep -qE '^(tests/bun_resolve_loaders\.test\.ts|tests/toml_enhanced\.test\.ts|tests/toml_contract\.test\.ts|tests/fixtures/bun-resolve-upstream/|tests/aot/|bunfig\.toml|tsconfig\.json|lib/toml_safe\.ts|lib/gen_tokens/tokens_ssot\.ts|lib/home_paths\.ts|scripts/verify_vendor_sha\.ts|scripts/revendor_bun_resolve\.sh)'; then
+            bun test tests/bun_resolve_loaders.test.ts tests/toml_enhanced.test.ts
+          else
+            echo "vendored-suite inputs unchanged; skipping wrapper"
+          fi
       - name: Production license gate
         timeout-minutes: 1
         run: bun run verify:licenses
