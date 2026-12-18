@@ -1,0 +1,8 @@
+# Retired identifiers that must not reappear in the tracked tree.
+# Format: pattern<TAB>reason<TAB>allowlist (comma-separated paths, optional)
+# This file itself is always skipped by the checker: it necessarily
+# contains the retired names it guards against.
+# Run: bun run check:stale-pointers:all
+# This file is meant to grow: when a rename/dedupe lands, add the retired
+# name here in the same commit so CI guards against its return.
+test:colocated:coverage	deduped to test:colocated --coverage (see package.json)

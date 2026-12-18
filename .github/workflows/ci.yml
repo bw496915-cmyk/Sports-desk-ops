@@ -213,6 +213,9 @@ jobs:
       - name: Code hygiene baselines (as unknown as + hardcoded loopback literals)
         timeout-minutes: 2
         run: bun run check:hygiene-baselines
+      - name: Stale pointers (retired names absent from tree)
+        timeout-minutes: 2
+        run: bun run check:stale-pointers:all
       - name: Bet-path change guard
         if: github.event_name == 'pull_request'
         timeout-minutes: 1
