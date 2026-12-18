@@ -960,11 +960,11 @@
         "x-evidence": {
           "tier": "B",
           "sources": [
-            "services/sportsdesk_webview_server.ts:1323-1345",
+            "services/sportsdesk_webview_server.ts:1329-1351",
             "docs/openapi.json"
           ],
           "capturedResponse": false,
-          "requiredCapture": "Not a capture gap: reconcile the spec to services/sportsdesk_webview_server.ts:1323-1345 (add url + timestamp). A curl capture would only confirm the handler."
+          "requiredCapture": "Not a capture gap: reconcile the spec to services/sportsdesk_webview_server.ts:1329-1351 (add url + timestamp). A curl capture would only confirm the handler."
         }
       }
     },
@@ -1107,11 +1107,11 @@
           "tier": "B",
           "sources": [
             "services/sportsdesk_webview_server.ts#GET /api/watchlist",
-            "services/sportsdesk_webview_server.ts:280-299",
+            "services/sportsdesk_webview_server.ts:282-301",
             "docs/openapi.json"
           ],
           "capturedResponse": false,
-          "requiredCapture": "No wire capture needed; add the 401/503 responses to the spec from adminRejection (services/sportsdesk_webview_server.ts:280-299)."
+          "requiredCapture": "No wire capture needed; add the 401/503 responses to the spec from adminRejection (services/sportsdesk_webview_server.ts:282-301)."
         }
       }
     },
@@ -1319,7 +1319,7 @@
         "x-evidence": {
           "tier": "B",
           "sources": [
-            "services/sportsdesk_webview_server.ts:3811-3845",
+            "services/sportsdesk_webview_server.ts:3819-3853",
             "docs/openapi.json"
           ],
           "capturedResponse": false,
@@ -1331,7 +1331,7 @@
       "post": {
         "tags": ["Local Desk & Telegram Gateway"],
         "summary": "Trigger a scheduled Telegram report",
-        "description": "Report type is selected by the ?type= query parameter and defaults to EVENING_SETTLEMENT; the handler validates it with isReportType and returns {success, ok, reportType} (services/sportsdesk_webview_server.ts). REPORT_TYPES are MORNING_BRIEFING, MIDDAY_STEAM and EVENING_SETTLEMENT (services/sportsdesk_telegram_bot.ts:80-84). Admin-token gated (services/sportsdesk_webview_server.ts).",
+        "description": "Report type is selected by the ?type= query parameter and defaults to EVENING_SETTLEMENT; the handler validates it with isReportType and returns {success, ok, reportType} (services/sportsdesk_webview_server.ts). REPORT_TYPES are MORNING_BRIEFING, MIDDAY_STEAM and EVENING_SETTLEMENT (services/sportsdesk_telegram_bot.ts:80-86). Admin-token gated (services/sportsdesk_webview_server.ts).",
         "operationId": "postApiTelegramReport",
         "security": [
           {
@@ -2618,7 +2618,7 @@
       "post": {
         "tags": ["Inferred (Unverified)"],
         "summary": "POST /cloud/api/Report/getGradedWagerByCustomer",
-        "description": "UNVERIFIED — no capture exists. The path, method and any previously published field schema were authored in the prior hand-built spec or its generators; no request or response artifact exists in this repository. Repo type evidence: main:lib/combo_identity.ts:49-67 (a consumer type declaration, not a capture). The request body and the response body/status codes are unknown, so no request schema and no response content are published here.",
+        "description": "UNVERIFIED — no capture exists. The path, method and any previously published field schema were authored in the prior hand-built spec or its generators; no request or response artifact exists in this repository. Repo type evidence: main:lib/combo_identity.ts:50-68 (a consumer type declaration, not a capture). The request body and the response body/status codes are unknown, so no request schema and no response content are published here.",
         "operationId": "postCloudApiReportGetGradedWagerByCustomer",
         "responses": {
           "default": {
@@ -2628,7 +2628,7 @@
         "x-evidence": {
           "tier": "C",
           "sources": [
-            "main:lib/combo_identity.ts:49-67",
+            "main:lib/combo_identity.ts:50-68",
             "docs/evidence/captures/pending-500s/diagnostics.json"
           ],
           "capturedResponse": false,
@@ -2774,7 +2774,7 @@
       "post": {
         "tags": ["Inferred (Unverified)"],
         "summary": "POST /cloud/api/Report/getTicketDetailPrint",
-        "description": "UNVERIFIED — no capture exists. The path, method and any previously published field schema were authored in the prior hand-built spec or its generators; no request or response artifact exists in this repository. Repo type evidence: main:lib/combo_identity.ts:49-67 (a consumer type declaration, not a capture). The request body and the response body/status codes are unknown, so no request schema and no response content are published here.",
+        "description": "UNVERIFIED — no capture exists. The path, method and any previously published field schema were authored in the prior hand-built spec or its generators; no request or response artifact exists in this repository. Repo type evidence: main:lib/combo_identity.ts:50-68 (a consumer type declaration, not a capture). The request body and the response body/status codes are unknown, so no request schema and no response content are published here.",
         "operationId": "postCloudApiReportGetTicketDetailPrint",
         "responses": {
           "default": {
@@ -2784,7 +2784,7 @@
         "x-evidence": {
           "tier": "C",
           "sources": [
-            "main:lib/combo_identity.ts:49-67",
+            "main:lib/combo_identity.ts:50-68",
             "docs/evidence/captures/pending-500s/diagnostics.json"
           ],
           "capturedResponse": false,
@@ -4125,8 +4125,8 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2066-2073",
-            "services/sportsdesk_webview_server.ts:1044-1045"
+            "services/sportsdesk_webview_server.ts:2072-2079",
+            "services/sportsdesk_webview_server.ts:1050-1051"
           ],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of the served /miniapp HTML (the route is handler-verified only; no HTTP response was captured)."
@@ -4166,7 +4166,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of the served /dashboard HTML (the route is handler-verified only; no HTTP response was captured)."
         },
@@ -4576,7 +4576,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:3447-3459"],
+          "sources": ["services/sportsdesk_webview_server.ts:3455-3467"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/scoreboard (handler-verified only; no HTTP response was captured)."
         },
@@ -5594,7 +5594,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:3208-3282"],
+          "sources": ["services/sportsdesk_webview_server.ts:3216-3290"],
           "capturedResponse": false,
           "requiredCapture": "Not a capture gap: the catalog fixture is the captured artifact."
         },
@@ -5843,7 +5843,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/status (the route is handler-verified only; no HTTP response was captured)."
         },
@@ -5911,7 +5911,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/kpis (the route is handler-verified only; no HTTP response was captured)."
         },
@@ -6040,7 +6040,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/xml-odds/soa (handler-verified only; a published chunk response and the missing-artifact 502 are both uncaptured)."
         },
@@ -6095,7 +6095,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/dns/telemetry (handler-verified only)."
         },
@@ -6186,7 +6186,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-formdata round trip (multipart and urlencoded)."
         },
@@ -6251,7 +6251,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-xml round trip (well-formed XML)."
         },
@@ -6316,7 +6316,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-customer-profile round trip."
         },
@@ -6381,7 +6381,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-bet-ticker round trip."
         },
@@ -6446,7 +6446,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-customer-performance round trip."
         },
@@ -6511,7 +6511,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-transactions round trip."
         },
@@ -6576,7 +6576,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-ajax-xml round trip."
         },
@@ -6641,7 +6641,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-fantasy402-ajax round trip."
         },
@@ -6706,7 +6706,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:2046-2053"],
+          "sources": ["services/sportsdesk_webview_server.ts:2052-2059"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a POST /api/parse-toml round trip."
         },
@@ -6792,7 +6792,7 @@
         },
         "x-evidence": {
           "tier": "D",
-          "sources": ["services/sportsdesk_webview_server.ts:1833-1929"],
+          "sources": ["services/sportsdesk_webview_server.ts:1839-1935"],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of one logo fetch, including a 404 from the CDN, to record the upstream status passthrough."
         },
@@ -6955,7 +6955,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7099,7 +7099,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7202,7 +7202,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7266,7 +7266,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7443,7 +7443,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7603,7 +7603,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -7854,7 +7854,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -8018,7 +8018,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -8206,7 +8206,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -8424,7 +8424,7 @@
         "x-evidence": {
           "tier": "D",
           "sources": [
-            "services/sportsdesk_webview_server.ts:2168-2846",
+            "services/sportsdesk_webview_server.ts:2174-2852",
             "services/sportsdesk_webview_server.ts#GET /agent-graph.webp"
           ],
           "capturedResponse": false,
@@ -8568,7 +8568,7 @@
           "sources": [
             "services/sportsdesk_webview_server.ts#POST /telegram/webhook",
             "services/sportsdesk_webview_server.ts#GET /api/telegram/status",
-            "services/sportsdesk_webview_server.ts:1381-1383,1374-1378"
+            "services/sportsdesk_webview_server.ts:1387-1389,1380-1384"
           ],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/telegram/status with a valid token."
@@ -8684,7 +8684,7 @@
           "sources": [
             "services/sportsdesk_webview_server.ts#POST /telegram/webhook",
             "services/sportsdesk_webview_server.ts#GET /api/telegram/status",
-            "services/sportsdesk_webview_server.ts:1381-1383,1374-1378"
+            "services/sportsdesk_webview_server.ts:1387-1389,1380-1384"
           ],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of GET /api/telegram/activity with a valid token."
@@ -8862,7 +8862,7 @@
           "sources": [
             "services/sportsdesk_webview_server.ts#POST /telegram/webhook",
             "services/sportsdesk_webview_server.ts#GET /api/telegram/status",
-            "services/sportsdesk_webview_server.ts:1381-1383,1374-1378"
+            "services/sportsdesk_webview_server.ts:1387-1389,1380-1384"
           ],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of a set and a delete round trip against the Bot API."
@@ -8934,7 +8934,7 @@
           "sources": [
             "services/sportsdesk_webview_server.ts#POST /telegram/webhook",
             "services/sportsdesk_webview_server.ts#GET /api/telegram/status",
-            "services/sportsdesk_webview_server.ts:1381-1383,1374-1378"
+            "services/sportsdesk_webview_server.ts:1387-1389,1380-1384"
           ],
           "capturedResponse": false,
           "requiredCapture": "HTTP capture of the 500 body in production (asserted by tests/server_error.test.ts, not captured as an artifact)."
