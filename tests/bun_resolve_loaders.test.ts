@@ -699,6 +699,13 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain("import.meta.glob is not a function");
   }, 60_000);
 
+  test("import-of-a-file-url-with-a-query pins 1.4.5 divergences (12 pass / 18 fail)", () => {
+    const result = runVendored("import-of-a-file-url-with-a-query.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("12 pass");
+    expect(result.output).toContain("18 fail");
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
