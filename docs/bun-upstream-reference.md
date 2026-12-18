@@ -1320,15 +1320,18 @@ Disposition of every upstream entry:
   `toml/yaml/xml/json5/png` loader suites.
 - **Verbatim vendored test files**, executed directly by the wrapper:
   `esModule.test.ts`, `import-meta-resolve.test.mjs`.
-- **Adapted suites** (upstream test rewritten for the pin; fixtures
-  vendored verbatim): `esModule-annotation.test.js` (upstream `b4`
-  assertion repeats the annotation module; corrected to the
-  no-annotation namespace), `import-empty.test.js`, `jsonc.test.ts`,
-  `load-same-js-file-a-lot.test.ts` (`import.meta.file` is the basename
-  here), `module-type-by-extension.test.ts` (+`-cases.ts`; explicit
+- **Verbatim vendored suites** (previously adapted; the adapted
+  duplicates in the wrapper were removed once these landed):
+  `esModule-annotation.test.js`, `import-empty.test.js`, `jsonc.test.ts`,
+  `load-same-js-file-a-lot.test.ts`, `module-type-by-extension.test.ts`
+  (+`-cases.ts`; wrapper pins the 2 `commonjs`-type failures — explicit
   `"type": "commonjs"` wins over `.mjs`/`.mts` on this pin),
-  `non-english-import.test.js`, and `load-file-loader-a-lot.test.ts`
-  (kept as upstream `test.skip` with its rationale).
+  `non-english-import.test.js`, `load-file-loader-a-lot.test.ts`
+  (upstream `test.skip` preserved verbatim), and the loader-format
+  suites `yaml/yaml.test.js`, `xml/xml.test.js`, `json5/json5.test.js`,
+  `png/test-png-import.test.js`. Their fixtures moved under `resolve/`
+  (`with-type-module/`, `without-type-module/`, `empty-file`,
+  `load-same-*.js`) to match upstream layout; blob hashes unchanged.
 - **Fixture-only blobs** vendored for the suites above: `chooses-ts.*`,
   `fixtures/require/*`, `empty-file`, `with-type-module/*`,
   `without-type-module/*`, `load-same-*.js`, `import-query-fixture.ts`,
@@ -1350,3 +1353,44 @@ that only hid regressions on the pinned runtime were removed: the
 remaining `skipIf` in this area is the upstream-skipped file-loader
 stress case; `tests/toml_contract.test.ts` no longer skips the tracked
 `config/test-timings.toml` parity check.
+
+### Repo-wide 1.4.4-era pin inventory (measured 2026-12-18)
+
+`git grep -l "1\.4\.4"` still matches many files outside this area.
+Disposition by category, verified by running the cited suites on the
+1.4.5 pin:
+
+- **Synthetic parameters/fixtures — keep.** `tests/bun_runtime_pin.test.ts`
+  passes `"1.4.4"` as a stand-in current version to exercise drift
+  detection; changing it would change the fixture, not a claim.
+- **Historical measurement provenance — keep.** Comments of the form
+  “measured on Bun 1.4.4” (`lib/*`, `tests/bun_*contract*.test.ts`,
+  docs/runbooks) record when a behavior was first observed; the tests
+  themselves pass on 1.4.5, which is the re-verification. The two
+  flatly false current-pin statements found in this sweep were fixed:
+  `tests/bun_capabilities.test.ts` now states the `bun-types` 1.4.5 pin
+  (its `ERR_OUT_OF_MEMORY` tripwire still fails `bun check` if the
+  types grow the member — verified passing), and
+  `tests/bun_fmt_gate_contract.test.ts` states its 1.4.4 measurement
+  was re-verified on the 1.4.5 pin.
+- **Floor contracts named for the 1.4.4 changelog — keep.**
+  `tests/bun_pm_v144_gaps_contract.test.ts` and
+  `tests/bun_v144_hardened_surfaces.test.ts` pin behavior introduced
+  in 1.4.4 that the 1.4.5 pin must retain; their names are provenance,
+  not a claim that the pin is 1.4.4.
+- **Loader/`resolve` scope — empty.** No `skipIf` remains in
+  `tests/toml_enhanced.test.ts`, `tests/bun_toml.test.ts`,
+  `tests/bun_loaders_and_import_attributes.test.ts`,
+  `tests/module_attributes.test.ts`, `tests/native_boundaries.test.ts`
+  or `tests/toml_contract.test.ts`; the only `test.skip` in
+  `tests/bun_resolve_loaders.test.ts` is the verbatim upstream skip
+  inside the vendored `load-file-loader-a-lot.test.ts` subprocess.
+
+One unrelated pre-existing failure was dispositioned while sweeping:
+`tests/wager_tiers_toml.test.ts` (“browser bundle safety”) fails in a
+fresh worktree with “Could not resolve: @sportsdesk-ops/contracts”
+because `packages/contracts` exports resolve browser builds through
+the gitignored `dist/`. CI builds it first
+(`bun run --filter '@sportsdesk-ops/contracts' build` in
+`.github/workflows/ci.yml`); with dist built the suite passes 12/12.
+The prerequisite is now recorded at the test itself.

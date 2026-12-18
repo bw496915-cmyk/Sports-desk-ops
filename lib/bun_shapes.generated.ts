@@ -155,10 +155,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.gc",
     evidence: [
-      "test:tests/bun_resolve_loaders.test.ts",
       "test:tests/bun_test_config.test.ts",
       "test:tests/bun_test_patterns.test.ts",
       "test:tests/f402_bet_ticker_delta.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/build-error.test.ts",
     ],
   },
   {
@@ -477,7 +477,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     status: "declared-only",
     evidence: [
       "test:tests/bun_modules_surface.test.ts",
-      "test:tests/bun_resolve_loaders.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/load-file-loader-a-lot.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/load-same-js-file-a-lot.test.ts",
     ],
   },
   {
@@ -751,7 +752,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_builtin_replacements.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
       "test:tests/bun_radix_literal_rounding.test.ts",
-      "test:tests/bun_resolve_loaders.test.ts",
+      "test:tests/bun_runtime_contracts.test.ts",
     ],
   },
   {
