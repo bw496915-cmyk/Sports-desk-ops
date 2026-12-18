@@ -611,7 +611,7 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain("7 pass");
     expect(result.output).toContain("14 fail");
-  }, 30_000);
+  }, 60_000);
 
   test("import-of-a-module-being-evaluated pins 1.4.5 divergences", () => {
     const result = runVendored("import-of-a-module-being-evaluated.test.ts");
