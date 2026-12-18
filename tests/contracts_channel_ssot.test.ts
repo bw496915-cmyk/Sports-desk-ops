@@ -231,10 +231,10 @@ describe("classifyTicketWriter", () => {
       expect(classifyTicketWriter(raw).channel).toBeNull();
     }
 
-    const maxPadded = `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 6)}`;
+    const maxPadded = `GSLIVE${" ".repeat(Math.max(0, TICKET_WRITER_MAX_LENGTH - 6))}`;
     expect(maxPadded).toHaveLength(TICKET_WRITER_MAX_LENGTH);
     expect(classifyTicketWriter(maxPadded).channel).toBe("GSLIVE");
-    const oversized = `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 5)}`;
+    const oversized = `GSLIVE${" ".repeat(Math.max(0, TICKET_WRITER_MAX_LENGTH - 5))}`;
     expect(oversized.length).toBe(TICKET_WRITER_MAX_LENGTH + 1);
     expect(normalizeTicketWriterToken(oversized)).toBe("");
     expect(classifyTicketWriter(oversized).surface).toBe("unknown");

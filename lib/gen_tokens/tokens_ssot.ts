@@ -1489,17 +1489,14 @@ const POISON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function isLazyBunFileBlob(input: unknown): boolean {
   if (typeof Blob === "undefined" || !(input instanceof Blob)) return false;
-  const rec = input as unknown as {
-    readonly name?: unknown;
-    readonly bucket?: unknown;
-    readonly exists?: unknown;
-  };
-  if (typeof rec.bucket === "string") return true;
+  if ("bucket" in input && typeof input.bucket === "string") return true;
   if (typeof File !== "undefined" && input instanceof File) return false;
   return (
-    typeof rec.name === "string" &&
-    rec.name.length > 0 &&
-    typeof rec.exists === "function"
+    "name" in input &&
+    typeof input.name === "string" &&
+    input.name.length > 0 &&
+    "exists" in input &&
+    typeof input.exists === "function"
   );
 }
 
@@ -1524,17 +1521,21 @@ function assertNoTemporalValues(value: unknown, path: string): void {
 }
 
 function stripPoisonKeysDeep<T>(value: T): T {
+  return stripPoisonKeysDeepUnknown(value) as T;
+}
+
+function stripPoisonKeysDeepUnknown(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.map((item) => stripPoisonKeysDeep(item)) as unknown as T;
+    return value.map((item) => stripPoisonKeysDeepUnknown(item));
   }
   if (!isRecord(value)) return value;
   const clean: Record<string, unknown> = Object.create(null);
   for (const [k, v] of Object.entries(value)) {
     if (POISON_KEYS.has(k)) continue;
-    clean[k] = stripPoisonKeysDeep(v);
+    clean[k] = stripPoisonKeysDeepUnknown(v);
   }
-  return clean as T;
+  return clean;
 }
 
 function parseSlaThresholds(raw: unknown): SlaThresholdsToml | undefined {

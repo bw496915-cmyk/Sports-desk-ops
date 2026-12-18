@@ -156,8 +156,8 @@ describe("writerOf", () => {
       Symbol("GSLIVE"),
       true,
       42,
-      `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 6)}`,
-      `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 5)}`,
+      `GSLIVE${" ".repeat(Math.max(0, TICKET_WRITER_MAX_LENGTH - 6))}`,
+      `GSLIVE${" ".repeat(Math.max(0, TICKET_WRITER_MAX_LENGTH - 5))}`,
     ];
     for (const raw of cases) {
       expect(writerOf(raw)).toBe(classifyTicketWriter(raw).family);
@@ -177,7 +177,7 @@ describe("writerOf", () => {
       expect(wager.writer).toBe("other");
     }
     const valid = toLiveWager({
-      TicketWriter: `GSBUILDER${" ".repeat(TICKET_WRITER_MAX_LENGTH - 9)}`,
+      TicketWriter: `GSBUILDER${" ".repeat(Math.max(0, TICKET_WRITER_MAX_LENGTH - 9))}`,
     });
     expect(valid.ticketWriter).toBe("GSBUILDER");
     expect(valid.writer).toBe("gsbuilder");
