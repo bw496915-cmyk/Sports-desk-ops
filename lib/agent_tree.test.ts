@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ensureAgentTree } from "./agent_tree_matcher.ts";
+import { PROD_LOAD_CONTEXT, STRICT_LOAD_CONTEXT } from "./errors/policy.ts";
 import {
   agentParentKeys,
   buildAgentTree,
@@ -57,6 +58,7 @@ describe("buildAgentTree", () => {
     });
     expect(seen).toEqual([
       "agent_tree.ambiguous_nodes:1 ambiguous node(s) carry no level",
+      "hierarchy.level_depth_mismatch:2 node(s) have Level outside depth..depth+1 (worst delta 4: HRGROUP L6 depth2, DEEP L12 depth4)",
     ]);
     expect(tree.nodes.get("AMBIG" as never)?.level).toBeNull();
     expect(tree.nodes.get("AMBIG" as never)?.ambiguous).toBe(true);
@@ -96,8 +98,60 @@ describe("buildAgentTree", () => {
     const summary = summarizeTree(ambiguousFile, {
       onDiagnostic: (d) => seen.push(d.code),
     });
-    expect(seen).toEqual(["agent_tree.ambiguous_nodes"]);
+    // The shared fixture also carries HRGROUP (L6 at depth 2) and DEEP
+    // (L12 at depth 4), so the Level/depth diagnostic fires alongside.
+    expect(seen).toEqual([
+      "agent_tree.ambiguous_nodes",
+      "hierarchy.level_depth_mismatch",
+    ]);
     expect(summary.agents).toBe(7);
+  });
+
+  test("flags Level outside depth..depth+1 in prod and throws in strict", () => {
+    const levelFile: AgentTreeFile = {
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 5,
+      roots: ["ROOT"],
+      nodes: {
+        ROOT: { l: 1, p: null, t: "M" },
+        MID: { l: 3, p: "ROOT", t: "M" },
+        MID2: { l: 4, p: "MID", t: "M" },
+        SKEW: { l: 1, p: "MID2", t: "A" },
+        OKPLUS: { l: 4, p: "MID2", t: "A" },
+      },
+    };
+    const seen: Array<{ code: string; message: string }> = [];
+    const { tree } = buildAgentTree(levelFile, {
+      loadContext: PROD_LOAD_CONTEXT,
+      onDiagnostic: (d) => seen.push(d),
+    });
+    expect(tree.nodes.get("SKEW" as never)?.level).toBe(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.code).toBe("hierarchy.level_depth_mismatch");
+    expect(seen[0]?.message).toContain("SKEW L1 depth4");
+    expect(seen[0]?.message).not.toContain("OKPLUS");
+    expect(() =>
+      buildAgentTree(levelFile, { loadContext: STRICT_LOAD_CONTEXT }),
+    ).toThrow(/hierarchy\.level_depth_mismatch/);
+
+    // The +1 implicit-root convention (and exact depth) stay silent.
+    const cleanSeen: string[] = [];
+    buildAgentTree(
+      {
+        schemaVersion: 1,
+        source: "test",
+        agentCount: 3,
+        roots: ["ROOT"],
+        nodes: {
+          ROOT: { l: 1, p: null, t: "M" },
+          CHILD: { l: 3, p: "ROOT", t: "A" },
+          GRAND: { l: 3, p: "CHILD", t: "A" },
+        },
+      },
+      { onDiagnostic: (d) => cleanSeen.push(d.code) },
+    );
+    expect(cleanSeen).toEqual([]);
   });
 
   test("keeps level separate from nesting depth", () => {

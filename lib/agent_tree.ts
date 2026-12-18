@@ -18,7 +18,7 @@ import {
   type AgentKey,
 } from "./identity/agent_key.ts";
 import type { ListAgentsByAgentGeneralWireRow } from "./f402_list_agents_by_agent.ts";
-import type { DiagnosticHandler } from "./errors/policy.ts";
+import type { DiagnosticHandler, LoadContext } from "./errors/policy.ts";
 
 export interface AgentTreeWireNode {
   /** `GENERAL.Level` */
@@ -52,6 +52,14 @@ export interface AgentTreeFile {
 
 export interface AgentNode {
   readonly key: AgentKey;
+  /**
+   * Portal `GENERAL.Level`: a tier, NOT structural depth. The wire convention
+   * counts from an implicit root above the top master, so Level = depth + 1
+   * for most nodes (measured 1,753 of 2,276 in the committed tree); Level
+   * below depth, or more than one above it, is a source divergence reported
+   * as `hierarchy.level_depth_mismatch` by `buildAgentTree`. Null when the
+   * wire level is missing/non-finite or the key is ambiguous.
+   */
   readonly level: number | null;
   readonly agentType: string | null;
   readonly parent: AgentKey | null;
@@ -130,7 +138,11 @@ export function readAgentTreeFile(payload: unknown): AgentTreeFile | null {
  */
 export function buildAgentTree(
   file: AgentTreeFile,
-  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
+  options?: {
+    readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+    /** STRICT throws on Level/depth mismatches; PROD (default) collects. */
+    readonly loadContext?: LoadContext;
+  },
 ): {
   tree: AgentTree;
   problems: AgentTreeProblems;
@@ -193,6 +205,64 @@ export function buildAgentTree(
   }
 
   const cycles = findCycles(nodes);
+
+  // Level is a portal tier, not depth: depth and depth+1 are both legal
+  // (the +1 is the implicit-root convention above the top master). Anything
+  // outside that band means the wire tier and the parent chain disagree —
+  // surface it instead of letting consumers silently mix the two numbers.
+  const cyclicKeys = new Set(cycles.flat());
+  const depthOf = (start: AgentKey): number | null => {
+    const seen = new Set<AgentKey>();
+    let depth = 0;
+    let current: AgentKey | undefined = start;
+    while (current !== undefined) {
+      if (seen.has(current) || cyclicKeys.has(current)) return null;
+      seen.add(current);
+      const node = nodes.get(current);
+      if (node === undefined) return null;
+      depth += 1;
+      if (node.parent === null) return depth;
+      if (!nodes.has(node.parent)) return null;
+      current = node.parent;
+    }
+    return null;
+  };
+  const levelMismatches: Array<{
+    readonly key: AgentKey;
+    readonly level: number;
+    readonly depth: number;
+    readonly delta: number;
+  }> = [];
+  for (const node of nodes.values()) {
+    if (node.level === null) continue;
+    const depth = depthOf(node.key);
+    if (depth === null) continue;
+    const delta = node.level - depth;
+    if (delta < 0 || delta > 1) {
+      levelMismatches.push({ key: node.key, level: node.level, depth, delta });
+    }
+  }
+  if (levelMismatches.length > 0) {
+    levelMismatches.sort(
+      (a, b) => a.delta - b.delta || String(a.key).localeCompare(String(b.key)),
+    );
+    const worst = levelMismatches[0]!;
+    const examples = levelMismatches
+      .slice(0, 5)
+      .map((m) => `${String(m.key)} L${m.level} depth${m.depth}`)
+      .join(", ");
+    const message = `${levelMismatches.length} node(s) have Level outside depth..depth+1 (worst delta ${worst.delta}: ${examples})`;
+    if (options?.loadContext?.strict === true) {
+      throw new Error(
+        `[load][fatal] hierarchy.level_depth_mismatch: ${message}`,
+      );
+    }
+    options?.onDiagnostic?.({
+      code: "hierarchy.level_depth_mismatch",
+      message,
+    });
+  }
+
   const roots = [...nodes.values()]
     .filter((node) => node.parent === null)
     .map((node) => node.key)
