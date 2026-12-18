@@ -22,6 +22,9 @@ ignorePatterns = [
   "verification/manager-boot-oracle/pinned/*.js",
   # Intentionally invalid TOML (vendored crash fixture, byte-identical to upstream).
   "tests/fixtures/bun-toml-upstream/crash/not.toml",
+  # Vendored upstream loader fixtures (byte-identical blobs; never reformat).
+  "tests/fixtures/bun-toml-upstream/**",
+  "tests/fixtures/bun-resolve-upstream/**",
   "tests/fixtures/**/*.golden.ast.json5",
   "tests/fixtures/**/*.golden.json",
   "tests/fixtures/fantasy402-sport-catalog-*.json",
