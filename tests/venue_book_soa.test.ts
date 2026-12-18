@@ -211,6 +211,35 @@ describe("ExposurePositionsSoA", () => {
     expect(soa.totalRiskCents(SOA_VENUE_TYPE.PREDICTION_CLOB)).toBe(0n);
   });
 
+  test("appendRaw rejects out-of-int32 lineHundredths instead of wrapping", () => {
+    const soa = new ExposurePositionsSoA(1);
+    const append = (lineHundredths: number): number =>
+      soa.appendRaw(
+        0,
+        0,
+        MARKET_TYPE.TOTAL,
+        EXPOSURE_VENDOR_ID.FANTASY_402,
+        EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+        SOA_VENUE_ID.FANTASY_402,
+        SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+        0n,
+        0n,
+        lineHundredths,
+        0,
+        0n,
+      );
+    // 4294967298 | 0 === 2: previously stored silently as 2.
+    expect(() => append(4294967298)).toThrow(
+      "t_lineHundredths must be an int32",
+    );
+    expect(() => append(2147483648)).toThrow(RangeError);
+    expect(() => append(1.5)).toThrow(RangeError);
+    expect(soa.length).toBe(0);
+
+    const idx = append(-350);
+    expect(soa.t_lineHundredths[idx]).toBe(-350);
+  });
+
   test("target-contracts and breakeven bigint edge cases (0, boundaries, huge values, negatives)", () => {
     // Zero edge cases
     expect(computeTargetContracts(0n, 0n)).toBe(0);

@@ -50,6 +50,7 @@ import {
   contractPriceCentsFromDollars,
   type ContractPriceCents,
 } from "./brand.ts";
+import { Int32 } from "./int32.ts";
 import type { KalshiOrderbook } from "./kalshi_client.ts";
 import type {
   ParsedPolymarketBook,
@@ -409,6 +410,13 @@ export class ExposurePositionsSoA {
     if (!Number.isInteger(marketType) || marketType < 0 || marketType > 255) {
       throw new RangeError(
         `t_marketType must be a uint8 0..255 (got ${String(marketType)})`,
+      );
+    }
+    if (!Int32.is(lineHundredths)) {
+      // Validate before the Int32Array store (which would wrap silently via
+      // ToInt32): 4294967298 must fail here, not land as 2.
+      throw new RangeError(
+        `t_lineHundredths must be an int32 (got ${String(lineHundredths)})`,
       );
     }
 
