@@ -4,7 +4,7 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 27,
-    "script": 429,
+    "script": 428,
     "skill": 11
   },
   "entries": [
@@ -14065,33 +14065,6 @@
       "summary": "PRETEST_SKIP=1 bun --env-file=.env --env-file=.env.test --env-file=.env.test.local test --parallel lib/ scripts/ workers/"
     },
     {
-      "id": "script:test:colocated:coverage",
-      "keywords": [
-        "--coverage",
-        "--env-file",
-        "--parallel",
-        "bun",
-        "colocated",
-        "coverage",
-        "env",
-        "file",
-        "lib",
-        "local",
-        "parallel",
-        "pretest",
-        "pretest_skip",
-        "run",
-        "script",
-        "scripts",
-        "skip",
-        "test"
-      ],
-      "kind": "script",
-      "name": "test:colocated:coverage",
-      "path": "package.json",
-      "summary": "PRETEST_SKIP=1 bun --env-file=.env --env-file=.env.test --env-file=.env.test.local test --parallel --coverage lib/ scripts/ workers/"
-    },
-    {
       "id": "script:test:db",
       "keywords": [
         "--env-file",
@@ -15723,5 +15696,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 684
+  "totalEntries": 683
 }

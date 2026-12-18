@@ -147,7 +147,7 @@ pathIgnorePatterns = [
 preload = ["./tests/support/keychain_guard_preload.ts"]
 
 # Upstream Bun coverage (bun.com/docs/test/code-coverage), reported in CI via
-# test:colocated:coverage. No coverageThreshold here: measured on Bun 1.4.5
+# test:colocated --coverage. No coverageThreshold here: measured on Bun 1.4.5
 # (2026-12-18) the threshold behaves per file, not on the aggregate — a
 # 0.2 threshold failed a run whose aggregate was 26.70% funcs / 32.00% lines
 # (files at 9.09% / 6.06% tripped it), while 0.0/absent passed. The aggregate

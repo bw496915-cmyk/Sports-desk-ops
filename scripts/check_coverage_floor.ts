@@ -2,7 +2,7 @@
 /**
  * @file scripts/check_coverage_floor.ts
  * @description Aggregate coverage ratchet over `coverage/lcov.info` produced by
- *   `bun run test:colocated:coverage` (upstream Bun reporters are configured in
+ *   `bun run test:colocated --coverage` (upstream Bun reporters are configured in
  *   bunfig.toml). Bun 1.4.5 `coverageThreshold` behaved per file in measurement
  *   (2026-12-18), not on the aggregate, so the aggregate floor is enforced here
  *   from lcov totals.
@@ -10,6 +10,11 @@
  * Measured 2026-12-18 (Bun 1.4.5, clean origin/main worktree, colocated subset
  * lib/ scripts/ workers/): lcov totals 49.39% lines (37613/76153), 53.05%
  * functions (1946/3668), 294 files. Default floors sit ~3pts under measured.
+ *
+ * Floors are measured values, not aspirations. Raise them only with a
+ * re-measured aggregate in the same commit; if coverage falls below a floor,
+ * fix the coverage or re-baseline explicitly in the commit body with the new
+ * measurement — never lower a floor silently to make the gate pass.
  *
  * Usage: bun scripts/check_coverage_floor.ts [--lcov <path>] [--lines <0..1>] [--functions <0..1>]
  * Exit codes: 0 passed, 1 floor missed or unreadable lcov, 2 usage error.
@@ -187,7 +192,7 @@ function main(): number {
   const options = parseArgs(process.argv.slice(2));
   if (!existsSync(options.lcovPath)) {
     console.error(
-      `ERR_COVERAGE_LCOV_MISSING: no lcov report at ${options.lcovPath}; run bun run test:colocated:coverage first`,
+      `ERR_COVERAGE_LCOV_MISSING: no lcov report at ${options.lcovPath}; run bun run test:colocated --coverage first`,
     );
     return 1;
   }
