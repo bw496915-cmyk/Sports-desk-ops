@@ -115,7 +115,7 @@ function extractRequestInitWindow(
     .toLowerCase();
 }
 
-function auditContent(content: string, relPath: string): AuditResult {
+export function auditContent(content: string, relPath: string): AuditResult {
   const fetchMatches = content.match(FETCH_CALL_RE) || [];
   const fetchCount = fetchMatches.length;
 

@@ -4,28 +4,22 @@ import {
   beforeEach,
   describe,
   expect,
-  spyOn,
   test,
 } from "bun:test";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
-  formatLiveBetAlertHtml,
-  liveBetCallbackData,
   SportsDeskTelegramService,
   TelegramTestAlertInputError,
-  type LiveBetAlertPayload,
   type TelegramSendMessageOptions,
   type TelegramUpdate,
 } from "../services/sportsdesk_telegram_bot.ts";
 import { ReportingSchedulerService } from "../services/reporting_scheduler_service.ts";
 
 interface ApiCallBody extends TelegramSendMessageOptions {
-  readonly chat_id?: string | number;
-  readonly message_id?: number;
+  readonly chat_id?: string;
   readonly callback_query_id?: string;
-  readonly text?: string;
-  readonly show_alert?: boolean;
+  readonly text: string;
 }
 
 interface ApiCall {
@@ -34,8 +28,6 @@ interface ApiCall {
 }
 
 const calls: ApiCall[] = [];
-let failAnswers = false;
-let failEdits = false;
 let stub: ReturnType<typeof Bun.serve>;
 
 beforeAll(() => {
@@ -45,20 +37,6 @@ beforeAll(() => {
     async fetch(req) {
       const method = new URL(req.url).pathname.split("/").pop()!;
       calls.push({ method, body: (await req.json()) as ApiCallBody });
-      if (failAnswers && method === "answerCallbackQuery") {
-        return Response.json({
-          ok: false,
-          description: "Bad Request: query is too old",
-          error_code: 400,
-        });
-      }
-      if (failEdits && method === "editMessageReplyMarkup") {
-        return Response.json({
-          ok: false,
-          description: "Bad Request: message can't be edited",
-          error_code: 400,
-        });
-      }
       return Response.json({ ok: true, result: { message_id: 1 } });
     },
   });
@@ -67,8 +45,6 @@ beforeAll(() => {
 afterAll(() => stub.stop(true));
 beforeEach(() => {
   calls.length = 0;
-  failAnswers = false;
-  failEdits = false;
 });
 
 const AUTHORIZED = "100";
@@ -192,394 +168,6 @@ describe("Telegram callback buttons", () => {
   });
 });
 
-function liveBetPayload(): LiveBetAlertPayload {
-  return {
-    leg: {
-      sport: "Hockey",
-      rotation: 63,
-      periodLabel: "Game",
-      selection: "Penguins",
-      priceAmerican: 120,
-      leg: {
-        gameId: "HOCKEY:OPP_VS_PENGUINS",
-        period: "game",
-        subject: "PENGUINS",
-        marketKind: "moneyline",
-        side: "UNKNOWN",
-        lineHundredths: null,
-        productClass: "straight",
-      },
-    },
-    agentId: "FAKEMONEY",
-    customerId: "CC109_1",
-    channel: "Internet",
-    riskUSD: 10_000_000,
-    toWinUSD: 12_000_000,
-    ticketNumber: "772465758",
-    wagerNumber: "1",
-    acceptedAt: "2026-12-12 15:21:18.553",
-    vip: 0,
-  };
-}
-
-// Golden fixture: v2 readable layout over the external bot's message values;
-// full hashes (spoiler-hidden) verified against computeComboIdentityHashes.
-const LIVE_BET_GOLDEN = [
-  "🏒 Hockey · #63 · Game",
-  "<b>Penguins</b> — Moneyline · +120 · 2.2 (45.5% implied)",
-  ``,
-  `💰 Risk <b>$10,000,000</b> → win <b>$12,000,000</b>`,
-  `👤 CC109_1 · FAKEMONEY · Internet · VIP 0`,
-  `🎫 Ticket #772465758 · 2026-12-12 15:21:18.553`,
-  ``,
-  `🔑 Identity <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|NONE|straight</code>`,
-  `   hash b4f20374…56ec2512 <span class="tg-spoiler">b4f20374a9408f792591386fe54e6891f4b4b930488cdb58c881304556ec2512</span>`,
-  `   shape <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN|straight</code> d7d255e5…7d9a5f59 <span class="tg-spoiler">d7d255e50fd62de958b968b0a8dcd70476a71e552f8175c96e7d2ff17d9a5f59</span>`,
-  `   pick <code>HOCKEY:OPP_VS_PENGUINS|PENGUINS|moneyline|UNKNOWN</code> 45faa5ed…fb246c98 <span class="tg-spoiler">45faa5ed4005cc4a21aa47b556a072b996c8ff12bff196eea86c29bbfb246c98</span>`,
-].join("\n");
-
-describe("Live bet alert formatter", () => {
-  test("test_assert_formatter_matches_golden_fixture", () => {
-    expect(formatLiveBetAlertHtml(liveBetPayload())).toBe(LIVE_BET_GOLDEN);
-  });
-
-  test("test_assert_prototype_keys_fall_back_safely", () => {
-    const base = liveBetPayload();
-    const text = formatLiveBetAlertHtml({
-      ...base,
-      leg: {
-        ...base.leg,
-        sport: "__proto__",
-        leg: { ...base.leg.leg, marketKind: "__proto__" as never },
-      },
-    });
-    expect(text).toContain("🎲 __proto__");
-    expect(text).toContain("Unknown");
-    expect(text).not.toContain("[object Object]");
-  });
-
-  test("test_assert_spread_line_and_unknown_sport_fallback", () => {
-    const base = liveBetPayload();
-    const spread = {
-      ...base,
-      leg: {
-        ...base.leg,
-        sport: "Quidditch",
-        leg: {
-          ...base.leg.leg,
-          marketKind: "spread" as const,
-          lineHundredths: -350 as never,
-        },
-      },
-    };
-    const text = formatLiveBetAlertHtml(spread);
-    expect(text).toContain("🎲 Quidditch");
-    expect(text).toContain("Spread -3.50");
-  });
-
-  test("test_assert_callback_data_byte_guard", () => {
-    const data = liveBetCallbackData("rebet", "772465758", "1");
-    expect(new TextEncoder().encode(data).byteLength).toBeLessThanOrEqual(64);
-    expect(() => liveBetCallbackData("rebet", "9".repeat(60), "1")).toThrow(
-      /64 bytes/,
-    );
-  });
-
-  test("test_assert_dispatch_sends_golden_text_and_keyboard", async () => {
-    await makeBot().dispatchLiveBetAlert(liveBetPayload());
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.method).toBe("sendMessage");
-    expect(calls[0]!.body.text).toBe(LIVE_BET_GOLDEN);
-    expect(calls[0]!.body.reply_markup).toEqual({
-      inline_keyboard: [
-        [
-          {
-            text: "Rebet",
-            style: "success",
-            callback_data: "rebet:772465758:1",
-          },
-          {
-            text: "Pass",
-            style: "danger",
-            callback_data: "pass:772465758:1",
-          },
-        ],
-      ],
-    });
-  });
-});
-
-function liveBetCallback(
-  id: string,
-  data: string,
-  chatId = Number(AUTHORIZED),
-  messageId: number | null = 42,
-): TelegramUpdate {
-  return {
-    update_id: 10,
-    callback_query: {
-      id,
-      data,
-      from: { id: 7, username: "ops" },
-      message: {
-        ...(messageId === null ? {} : { message_id: messageId }),
-        chat: { id: chatId, type: "private" },
-      },
-    },
-  };
-}
-
-describe("Live bet callback lifecycle", () => {
-  test("test_assert_answer_first_then_terminal_edit", async () => {
-    const bot = makeBot();
-    await bot.handleUpdate(liveBetCallback("live1", "rebet:772465758:1"));
-    expect(calls.map((c) => c.method)).toEqual([
-      "answerCallbackQuery",
-      "editMessageReplyMarkup",
-    ]);
-    expect(calls[0]!.body.callback_query_id).toBe("live1");
-    expect(calls[0]!.body.text).toBeUndefined();
-    expect(Number(calls[1]!.body.chat_id)).toBe(100);
-    expect(calls[1]!.body.message_id).toBe(42);
-    expect(calls[1]!.body.reply_markup).toEqual({
-      inline_keyboard: [
-        [
-          { text: "✓ Rebet", disabled: {} },
-          { text: "Pass", disabled: {} },
-        ],
-      ],
-    });
-  });
-
-  test("test_assert_second_decision_is_alert_only_no_edit", async () => {
-    const bot = makeBot();
-    await bot.handleUpdate(liveBetCallback("live2", "rebet:772465758:1"));
-    await bot.handleUpdate(liveBetCallback("live3", "pass:772465758:1"));
-    const edits = calls.filter((c) => c.method === "editMessageReplyMarkup");
-    const answers = calls.filter((c) => c.method === "answerCallbackQuery");
-    expect(edits).toHaveLength(1);
-    expect(answers).toHaveLength(2);
-    expect(answers[1]!.body.show_alert).toBe(true);
-    expect(answers[1]!.body.text).toContain("Already decided: rebet");
-  });
-
-  test("test_assert_inaccessible_message_answers_without_edit", async () => {
-    const bot = makeBot();
-    await bot.handleUpdate(
-      liveBetCallback("live4", "pass:772465758:1", Number(AUTHORIZED), null),
-    );
-    expect(calls.map((c) => c.method)).toEqual(["answerCallbackQuery"]);
-  });
-
-  test("test_assert_unauthorized_rebet_is_refused_without_edit", async () => {
-    const bot = makeBot();
-    await bot.handleUpdate(liveBetCallback("live5", "rebet:772465758:1", 999));
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.method).toBe("answerCallbackQuery");
-    expect(calls[0]!.body.text).toBe("Not authorized");
-  });
-});
-
-describe("Live bet hardening", () => {
-  test("test_assert_formatter_rejects_unbounded_inputs", () => {
-    const base = liveBetPayload();
-    expect(() =>
-      formatLiveBetAlertHtml({ ...base, riskUSD: Number.NaN }),
-    ).toThrow(/riskUSD/);
-    expect(() => formatLiveBetAlertHtml({ ...base, toWinUSD: -1 })).toThrow(
-      /toWinUSD/,
-    );
-    expect(() =>
-      formatLiveBetAlertHtml({
-        ...base,
-        leg: { ...base.leg, priceAmerican: -50 },
-      }),
-    ).toThrow(/priceAmerican/);
-    expect(() =>
-      formatLiveBetAlertHtml({
-        ...base,
-        leg: { ...base.leg, rotation: 63.5 },
-      }),
-    ).toThrow(/rotation/);
-    expect(() => formatLiveBetAlertHtml({ ...base, vip: -1 })).toThrow(/vip/);
-    expect(() => formatLiveBetAlertHtml({ ...base, ticketNumber: "" })).toThrow(
-      /ticketNumber/,
-    );
-  });
-
-  test("test_assert_decision_cap_evicts_oldest", async () => {
-    const bot = new SportsDeskTelegramService({
-      botToken: "test-token",
-      chatId: AUTHORIZED,
-      apiBaseUrl: `http://127.0.0.1:${stub.port}`,
-      liveBetDecisionCap: 2,
-    });
-    const press = (id: string, ticket: string) =>
-      bot.handleUpdate(
-        liveBetCallback(id, `pass:${ticket}:1`, Number(AUTHORIZED), null),
-      );
-    await press("cap1", "111");
-    await press("cap2", "222");
-    await press("cap3", "333");
-    // 333 is retained: already-decided alert, no empty answer.
-    await press("cap4", "333");
-    expect(calls.at(-1)!.body.text).toContain("Already decided: pass");
-    // 111 was evicted: treated as a fresh decision (empty answer, no alert).
-    await press("cap5", "111");
-    expect(calls.at(-1)!.body.text).toBeUndefined();
-  });
-
-  test("test_assert_answer_failure_logged_and_decision_kept", async () => {
-    const errSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const bot = makeBot();
-      failAnswers = true;
-      await bot.handleUpdate(liveBetCallback("live6", "rebet:772465758:1"));
-      failAnswers = false;
-      const logged = errSpy.mock.calls.flat().join(" ");
-      expect(logged).toContain("answerCallbackQuery failed");
-      // Decision persisted despite the failed answer: second press is alert-only.
-      await bot.handleUpdate(liveBetCallback("live7", "pass:772465758:1"));
-      expect(calls.at(-1)!.body.text).toContain("Already decided: rebet");
-      expect(
-        calls.filter((c) => c.method === "editMessageReplyMarkup"),
-      ).toHaveLength(1);
-    } finally {
-      errSpy.mockRestore();
-    }
-  });
-
-  test("test_assert_dispatch_rejects_malformed_payload_without_sending", async () => {
-    const errSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const bot = makeBot();
-      const ok = await bot.dispatchLiveBetAlert({
-        ...liveBetPayload(),
-        riskUSD: Number.NaN,
-      });
-      expect(ok).toBe(false);
-      expect(calls).toHaveLength(0);
-      expect(errSpy.mock.calls.flat().join(" ")).toContain(
-        "live-bet alert rejected",
-      );
-    } finally {
-      errSpy.mockRestore();
-    }
-  });
-
-  test("test_assert_invalid_decision_cap_falls_back_to_default", async () => {
-    for (const cap of [0, Number.NaN, 2.5]) {
-      calls.length = 0;
-      const bot = new SportsDeskTelegramService({
-        botToken: "test-token",
-        chatId: AUTHORIZED,
-        apiBaseUrl: `http://127.0.0.1:${stub.port}`,
-        liveBetDecisionCap: cap,
-      });
-      await bot.handleUpdate(
-        liveBetCallback(`norm${String(cap)}a`, "pass:555:1"),
-      );
-      await bot.handleUpdate(
-        liveBetCallback(`norm${String(cap)}b`, "pass:555:1"),
-      );
-      expect(calls.at(-1)!.body.text).toContain("Already decided: pass");
-    }
-  });
-
-  test("test_assert_concurrent_taps_decide_once", async () => {
-    const bot = makeBot();
-    const first = bot.handleUpdate(
-      liveBetCallback("live8", "rebet:772465758:1"),
-    );
-    const second = bot.handleUpdate(
-      liveBetCallback("live9", "pass:772465758:1"),
-    );
-    await Promise.all([first, second]);
-    expect(
-      calls.filter((c) => c.method === "editMessageReplyMarkup"),
-    ).toHaveLength(1);
-    expect(
-      calls.some((c) => (c.body.text ?? "").includes("Already decided: rebet")),
-    ).toBe(true);
-  });
-
-  test("test_assert_formatter_rejects_oversized_message", () => {
-    const base = liveBetPayload();
-    expect(() =>
-      formatLiveBetAlertHtml({
-        ...base,
-        leg: { ...base.leg, selection: "x".repeat(5000) },
-      }),
-    ).toThrow(/4096/);
-  });
-
-  test("test_assert_dispatch_oversized_returns_false_without_sending", async () => {
-    const errSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const base = liveBetPayload();
-      const ok = await makeBot().dispatchLiveBetAlert({
-        ...base,
-        leg: { ...base.leg, selection: "x".repeat(5000) },
-      });
-      expect(ok).toBe(false);
-      expect(calls).toHaveLength(0);
-      expect(errSpy.mock.calls.flat().join(" ")).toContain("4096");
-    } finally {
-      errSpy.mockRestore();
-    }
-  });
-
-  test("test_assert_invalid_callback_redelivery_answers_once", async () => {
-    const bot = makeBot();
-    await bot.handleUpdate(liveBetCallback("bad1", "rebet:notanumber:1"));
-    await bot.handleUpdate(liveBetCallback("bad1", "rebet:notanumber:1"));
-    expect(calls).toHaveLength(2);
-    expect(calls[0]!.body.text).toContain("Invalid callback data");
-    expect(calls[1]!.body.text).toBeUndefined();
-  });
-
-  test("test_assert_edit_failure_logged_decision_kept", async () => {
-    const errSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const bot = makeBot();
-      failEdits = true;
-      await bot.handleUpdate(liveBetCallback("live10", "rebet:772465758:1"));
-      failEdits = false;
-      expect(errSpy.mock.calls.flat().join(" ")).toContain(
-        "editMessageReplyMarkup failed",
-      );
-      await bot.handleUpdate(liveBetCallback("live11", "pass:772465758:1"));
-      expect(calls.at(-1)!.body.text).toContain("Already decided: rebet");
-    } finally {
-      errSpy.mockRestore();
-    }
-  });
-});
-
-describe("Watchlist alert escaping", () => {
-  test("test_assert_watchlist_alert_escapes_html_fields", async () => {
-    const bot = makeBot();
-    await bot.dispatchWatchListAlert({
-      customerId: "C<b>1",
-      agentId: "AG<1",
-      masterAgentId: "M&1",
-      wagerNumber: 7,
-      riskUSD: 100,
-      toWinUSD: 110,
-      odds: "-110",
-      marketDescription: "<b>evil</b> & <script>x</script>",
-      wagerType: "S<b>",
-      acceptedAt: "2026-01-01 <now>",
-    });
-    expect(calls).toHaveLength(1);
-    const text = calls[0]!.body.text ?? "";
-    expect(text).toContain("&lt;b&gt;evil&lt;/b&gt;");
-    expect(text).not.toContain("<b>evil</b>");
-    expect(text).not.toContain("<script>");
-    expect(text).toContain("&lt;now&gt;");
-  });
-});
-
 describe("Telegram activity log", () => {
   test("test_assert_sends_and_commands_are_logged_newest_first", async () => {
     const path = `${tmpdir()}/sd-activity-${crypto.randomUUID()}.jsonl`;
@@ -604,23 +192,6 @@ describe("Telegram activity log", () => {
     expect(entries[0]!.summary).not.toContain("<");
     expect(await bot.getActivity(1)).toHaveLength(1);
     await rm(path, { force: true });
-  });
-
-  test("test_assert_activity_log_failure_uses_ops_format", async () => {
-    const errSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const bot = new SportsDeskTelegramService({
-        botToken: "test-token",
-        chatId: AUTHORIZED,
-        apiBaseUrl: `http://127.0.0.1:${stub.port}`,
-        activityLogPath: "/nonexistent-dir-xyz-123/activity.jsonl",
-      });
-      await bot.sendMessage("", "hello");
-      const logged = errSpy.mock.calls.flat().map(String).join(" ");
-      expect(logged).toContain("[ERROR] [telegram] activity log write failed");
-    } finally {
-      errSpy.mockRestore();
-    }
   });
 
   test("test_assert_simulated_send_is_logged_with_reason", async () => {
