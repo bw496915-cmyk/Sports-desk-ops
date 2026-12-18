@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildConfiguredImage,
+  buildModulateOptions,
   buildPngOptions,
   computeImagePlaceholder,
   encodeScreenshot,
@@ -60,6 +61,26 @@ describe("screenshot encoding", () => {
     expect(() =>
       buildPngOptions({ format: "png", compressionLevel: 3.5 }),
     ).toThrow("0..9");
+  });
+
+  test("normalizes and validates Bun.Image.ModulateOptions", () => {
+    expect(buildModulateOptions({ format: "png" })).toBeNull();
+    expect(buildModulateOptions({ format: "png", modulate: {} })).toBeNull();
+    expect(
+      buildModulateOptions({
+        format: "png",
+        modulate: { brightness: 1.05, saturation: 0 },
+      }),
+    ).toEqual({ brightness: 1.05, saturation: 0 });
+    expect(() =>
+      buildModulateOptions({ format: "png", modulate: { brightness: -0.1 } }),
+    ).toThrow("brightness");
+    expect(() =>
+      buildModulateOptions({
+        format: "png",
+        modulate: { saturation: Number.NaN },
+      }),
+    ).toThrow("saturation");
   });
 
   test("parses rotate specs", () => {

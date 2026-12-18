@@ -55,6 +55,10 @@ export interface EncodeOptions {
   readonly resize?: ResizeSpec;
   /** Clockwise rotation in degrees, a multiple of 90 (applied after resize, before encode). */
   readonly rotate?: number;
+  /** Color modulation (`brightness` multiplier, `saturation` 0 = greyscale, 1 = unchanged). */
+  readonly modulate?: Bun.Image.ModulateOptions;
+  /** Apply JPEG EXIF Orientation before any other operation (default true). */
+  readonly autoOrient?: boolean;
   /** Maximum allowed source/target pixel count (`width * height`, default 16384 * 16384). */
   readonly maxPixels?: number;
 }
@@ -188,6 +192,37 @@ export function buildPngOptions(options: EncodeOptions): PngEncodeOptions {
   return out;
 }
 
+export interface ModulateEncodeOptions {
+  readonly brightness?: number;
+  readonly saturation?: number;
+}
+
+/** Validate and normalize `Bun.Image.ModulateOptions` from `EncodeOptions`. */
+export function buildModulateOptions(
+  options: EncodeOptions,
+): ModulateEncodeOptions | null {
+  const m = options.modulate;
+  if (m === undefined) return null;
+  const out: { brightness?: number; saturation?: number } = {};
+  if (m.brightness !== undefined) {
+    if (!Number.isFinite(m.brightness) || m.brightness < 0) {
+      throw new Error(
+        `modulate brightness must be finite and >= 0 (got ${m.brightness})`,
+      );
+    }
+    out.brightness = m.brightness;
+  }
+  if (m.saturation !== undefined) {
+    if (!Number.isFinite(m.saturation) || m.saturation < 0) {
+      throw new Error(
+        `modulate saturation must be finite and >= 0 (got ${m.saturation})`,
+      );
+    }
+    out.saturation = m.saturation;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /**
  * Configure a mutable `Bun.Image` pipeline (resize + format codec).
  * Can be passed directly to `new Response(buildConfiguredImage(input, options))` for automatic
@@ -198,9 +233,13 @@ export function buildConfiguredImage(
   options: EncodeOptions,
 ): Bun.Image {
   if (inputByteLength(input) === 0) throw new Error("screenshot is empty");
+  const maxPixels = options.maxPixels ?? DEFAULT_MAX_PIXELS;
+  if (!Number.isInteger(maxPixels) || maxPixels < 1) {
+    throw new Error(`maxPixels must be a positive integer (got ${maxPixels})`);
+  }
   const image = new Bun.Image(input, {
-    maxPixels: options.maxPixels ?? DEFAULT_MAX_PIXELS,
-    autoOrient: true,
+    maxPixels,
+    autoOrient: options.autoOrient ?? true,
   });
 
   if (options.resize !== undefined) {
@@ -228,6 +267,11 @@ export function buildConfiguredImage(
 
   if (options.rotate !== undefined) {
     image.rotate(assertQuarterTurn(options.rotate));
+  }
+
+  const modulateOptions = buildModulateOptions(options);
+  if (modulateOptions !== null) {
+    image.modulate(modulateOptions);
   }
 
   const quality = options.quality ?? 80;

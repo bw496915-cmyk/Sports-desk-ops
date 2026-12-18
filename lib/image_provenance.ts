@@ -397,16 +397,20 @@ export async function readImageProvenance(
   let width: number | null = null;
   let height: number | null = null;
   let errorCode: string | undefined;
-  try {
-    const image = new Bun.Image(bytes, { maxPixels: MAX_PROVENANCE_PIXELS });
-    const metadata = await image.metadata();
-    available = true;
-    format = typeof metadata.format === "string" ? metadata.format : null;
-    width = metadata.width;
-    height = metadata.height;
-  } catch (error) {
-    // signal-honesty: intentional-image-header-rejection-code
-    errorCode = imageErrorCode(error) ?? "ERR_IMAGE_UNKNOWN_FORMAT";
+  if (typeof Bun.Image !== "function") {
+    errorCode = "ERR_IMAGE_RUNTIME_UNAVAILABLE";
+  } else {
+    try {
+      const image = new Bun.Image(bytes, { maxPixels: MAX_PROVENANCE_PIXELS });
+      const metadata = await image.metadata();
+      available = true;
+      format = typeof metadata.format === "string" ? metadata.format : null;
+      width = metadata.width;
+      height = metadata.height;
+    } catch (error) {
+      // signal-honesty: intentional-image-header-rejection-code
+      errorCode = imageErrorCode(error) ?? "ERR_IMAGE_UNKNOWN_FORMAT";
+    }
   }
 
   const issues: string[] = [];
@@ -686,4 +690,63 @@ export function embedImageProvenance(
   throw new Error(
     "embedImageProvenance: unsupported container (expected PNG or WebP)",
   );
+}
+
+export interface PngBadChunk {
+  readonly index: number;
+  readonly type: string;
+  readonly expected: number;
+  readonly actual: number;
+}
+
+export interface PngCrcCheckResult {
+  readonly ok: boolean;
+  readonly truncated: boolean;
+  readonly missingIend: boolean;
+  readonly checkedChunks: number;
+  readonly badChunks: readonly PngBadChunk[];
+}
+
+/**
+ * Verify every PNG chunk CRC-32 (and IEND termination).
+ * `Bun.Image` intentionally skips PNG chunk CRC and Adler-32 checks, so callers ingesting
+ * untrusted or archived PNGs can verify container integrity here without decoding pixels.
+ */
+export function verifyPngChunkCrcs(bytes: Uint8Array): PngCrcCheckResult {
+  if (!hasPngSignature(bytes)) {
+    throw new Error("verifyPngChunkCrcs: bytes are not a PNG");
+  }
+  const badChunks: PngBadChunk[] = [];
+  let offset = PNG_SIGNATURE.length;
+  let index = 0;
+  let sawIend = false;
+  let truncated = false;
+  while (offset + 12 <= bytes.length) {
+    const length = u32be(bytes, offset);
+    const type = ascii(bytes, offset + 4, 4);
+    const end = offset + 12 + length;
+    if (end > bytes.length) {
+      truncated = true;
+      break;
+    }
+    const expected = u32be(bytes, offset + 8 + length);
+    const actual = crc32(bytes.subarray(offset + 4, offset + 8 + length));
+    if (actual !== expected) {
+      badChunks.push({ index, type, expected, actual });
+    }
+    index += 1;
+    offset = end;
+    if (type === "IEND") {
+      sawIend = true;
+      break;
+    }
+  }
+  if (!sawIend && offset < bytes.length) truncated = true;
+  return {
+    ok: !truncated && sawIend && badChunks.length === 0,
+    truncated,
+    missingIend: !sawIend,
+    checkedChunks: index,
+    badChunks,
+  };
 }
