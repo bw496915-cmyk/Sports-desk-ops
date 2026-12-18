@@ -24,7 +24,7 @@
   - `3Q` (`$54,000` / `98` tix): Golden State Third-Quarter Starter Surge (`Q3_STARTER_SURGE_OFFSET = +1.15pt` on `GSW/SAC`).
   - `4Q` (`$19,200` / `47` tix): Clutch Half-Court Variance Compression (`sigma_4Q = 5.4 pts`).
   - `ALT_SPREADS` (`$148,500` / `312` tix, `$42K` on `NBA_LAL_BOS` `-7.5 / -10.5`): Guarded by continuous Gaussian/Probit Tail Correlation (`evaluateAltSpreadTjsCorrelation`), unconditionally blocking same-team Alt-Spread + ML/Main-Spread subset parlays (`BLOCKED_ALT_ML_SUBSET_TRAP`, `ρ = 0.593–0.784`).
-- [x] **`LIVE_0G_RFQ` (`16.2%` / `$312,000`)**: Joined via `M.G<id>` to GS Partner 118 with a `3,000ms` Volatility Circuit Breaker and Halt-State IOC Delta-Drift catch-up.
+- [x] **`LIVE_0G_RFQ` (`16.2%` / `$312,000`)**: Joined via `M.G<id>` to GSLIVE with a `3,000ms` Volatility Circuit Breaker and Halt-State IOC Delta-Drift catch-up.
 
 ## 3. Phase 6C Sub-500ms WebSocket Shadow Portfolio Syncer & 180s Quarantine Auto-Resolver
 

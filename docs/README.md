@@ -9,7 +9,7 @@ OpenAPI spec plus the evidence ledger, so a claim cannot drift away from its evi
 - **Captured responses (tier A):** 5 Manager operations (`2026-10-31` live capture session) carry full request+response captures and capture-derived schemas (`x-capture`).
 - **Verified (tier B):** operations with a captured request or an implementation-verified route (`2026-10-28` Manager HAR, portal `v1.0.279`).
 - **Inferred (tier C):** authored proposals where no request or response was observed; kept clearly labelled.
-- **GS Partner 118:** live acquisition is `blocked_contract` by design (see [gs-manager-contracts.md](./gs-manager-contracts.md)).
+- **GSLIVE:** live acquisition is `blocked_contract` by design (see [gs-manager-contracts.md](./gs-manager-contracts.md)).
 
 Read the full model in [EVIDENCE.md](./EVIDENCE.md). The machine-readable source of truth is
 [evidence/ledger.json](./evidence/ledger.json).
@@ -47,7 +47,7 @@ Read the full model in [EVIDENCE.md](./EVIDENCE.md). The machine-readable source
 ./bin/dx stage                            # Stage docs/{index.html,graph.html,graph.js,openapi.json} + infra/pages/_headers -> dist/
 ./bin/dx deploy                           # Stage + publish dist/ to Cloudflare R2 Edge (pub-d061f943df0e4477ba7ff200721eddb1.r2.dev) & Pages
 ./bin/dx ship                             # Stage + deploy to Cloudflare Edge + push main to origin
-./bin/dx gslive <LOGIN>                   # Partner 118 links: 7-param #/reports/users + #/events/bet-history sidecar
+./bin/dx gslive <LOGIN>                   # GSLIVE links: 7-param #/reports/users + #/events/bet-history sidecar
 ./bin/dx docs                             # Deployed docs portal URLs (`./bin/dx docs gslive` for GSLive surfaces)
 ./bin/dx stale -i <export>                # Stale-line cohort from a bet-log export (CSV/JSON/JSONL)
 ```

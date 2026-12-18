@@ -5,6 +5,7 @@
 
 [meta]
 schema = "sportsdesk-tokens/v1"
+toml_spec = "1.1.0"
 version = "1.9.0"
 author = "bw496915-cmyk"
 updated_at = "2026-11-18T00:00:00Z" # quoted ISO-8601 — avoids Temporal.* in browser bundles
@@ -356,6 +357,26 @@ glyph = "✖"
 description = "STALE_SNAPSHOT_POISON_BIT set or Class A HTML-on-200 quarantine"
 
 # ------------------------------------------------------------------------------
+# SLA Elapsed Thresholds (lib/sla.ts)
+# ------------------------------------------------------------------------------
+[sla.thresholds]
+# Monotonic probe interval ceilings (ms, converted to ns once at startup)
+warn_elapsed_ms = 2000
+stale_elapsed_ms = 5000
+
+# Wall-clock R2 freshness ceilings (ms)
+r2_publish_warn_ms = 5000
+r2_publish_stale_ms = 15000
+r2_window_lag_warn_ms = 10000
+r2_window_lag_stale_ms = 30000
+
+# Bun.dns.getCacheStats() per-tick delta & instantaneous saturation ceilings
+dns_error_delta_warn = 1
+dns_error_delta_stale = 5
+dns_inflight_warn = 32
+dns_inflight_stale = 128
+
+# ------------------------------------------------------------------------------
 # R2 CAS Manifest Commit Lifecycle States (lib/r2_manifest_cas.ts)
 # ------------------------------------------------------------------------------
 [cas_states.committed]
@@ -400,7 +421,7 @@ description = "CAS retry budget exhausted or poison bit latched; write halted"
 [bridges]
 INGEST_STAGE1_DROP = 0
 FANTASY_402_BRIDGE_3AB = 1
-PARTNER_118_BRIDGE_3C = 2
+GS_SKIN_BRIDGE_3C = 2
 
 # ------------------------------------------------------------------------------
 # Axis 1: Ingestion Signal Channels & Stage 1 Router Demux
@@ -417,6 +438,9 @@ hex = "#94a3b8"
 glyph = "·"
 channel_code = "NON_SPORTS"
 wire_aliases = ["CASINO", "VIRTUAL", "WAGER_TYPE_C", "WAGER_TYPE_A"]
+surface = "unknown"
+disposition = "non_sports_drop"
+family = "other"
 signal_tier = "SIGNAL_STAGE1_DROP"
 transport_uri = "portal://ingest/non-sports-drop"
 channel_status = "DROPPED"
@@ -436,6 +460,9 @@ legacy_wire_hex = "#1d84b5"
 glyph = "○"
 channel_code = "Internet"
 wire_aliases = ["Internet", "INTERNET", "MOBILE", "WAP"]
+surface = "internet"
+disposition = "counted"
+family = "internet"
 signal_tier = "SIGNAL_INTERNET"
 transport_uri = "portal://ticker/live-stream"
 channel_status = "ACTIVE"
@@ -456,6 +483,9 @@ legacy_wire_hex = "#64748b"
 glyph = "⊘"
 channel_code = "BLOCKED"
 wire_aliases = ["BLOCKED"]
+surface = "unknown"
+disposition = "blocked"
+family = "blocked"
 signal_tier = "SIGNAL_SENTINEL_DROP"
 transport_uri = "portal://pending/noise-filter"
 channel_status = "DROPPED"
@@ -476,6 +506,9 @@ legacy_wire_hex = "#10b981"
 glyph = "◆"
 channel_code = "GATEWAY"
 wire_aliases = ["GATEWAY"]
+surface = "unknown"
+disposition = "control_plane"
+family = "other"
 signal_tier = "SIGNAL_EQUILIBRIUM_GATE"
 transport_uri = "portal://gateway/equilibrium-gate"
 channel_status = "ACTIVE"
@@ -496,6 +529,9 @@ legacy_wire_hex = "#ef4444"
 glyph = "▲"
 channel_code = "ALERT"
 wire_aliases = ["ALERT"]
+surface = "unknown"
+disposition = "alert_mirror"
+family = "alert"
 signal_tier = "SIGNAL_ALERT_TWIN"
 transport_uri = "portal://ticker/alert-twins"
 channel_status = "ALERT"
@@ -508,17 +544,20 @@ sla_tens_of_ms = 25
 [ingestion.L22_N1402]
 channel_id = 5
 source_bridge_id = 2
-canonical_provenance = "PARTNER_118_GSBUILDER_L22"
+canonical_provenance = "GS_SKIN_GSBUILDER_L22"
 layer_id = "L22.N1402"
 token_name = "--sd-tier-steam"
 hex = "#f59e0b"
 glyph = "⚡"
 channel_code = "GSBUILDER"
 wire_aliases = ["GSBUILDER"]
+surface = "gsbuilder"
+disposition = "counted"
+family = "gsbuilder"
 signal_tier = "SIGNAL_SGP_BUILDER"
 transport_uri = "portal://ticker/sgp-builder"
 channel_status = "STEERABLE"
-volume_rule = "GS118_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)"
+volume_rule = "GS_SKIN_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)"
 operational_role = "Steam / Line Chase Phrasing & SGP Builder"
 sla_kind = "latency"
 sla_ms = 1000
@@ -527,7 +566,7 @@ sla_tens_of_ms = 100
 [ingestion.L23_N0412]
 channel_id = 6
 source_bridge_id = 2
-canonical_provenance = "PARTNER_118_GSLIVE_L23"
+canonical_provenance = "GS_SKIN_GSLIVE_L23"
 layer_id = "L23.N0412"
 token_name = "--sd-tier-whale"
 hex = "#4ade80" # upgraded from #28a745 (4.97:1 -> 7.62:1 on raised; distinct from L20)
@@ -535,10 +574,13 @@ legacy_wire_hex = "#28a745"
 glyph = "★"
 channel_code = "GSLIVE"
 wire_aliases = ["GSLIVE"]
+surface = "gslive"
+disposition = "counted"
+family = "gslive"
 signal_tier = "SIGNAL_GS_INPLAY"
-transport_uri = "portal://ticker/gs-partner-118"
+transport_uri = "portal://ticker/gs-skin-gslive"
 channel_status = "CRITICAL"
-volume_rule = "GS118_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)"
+volume_rule = "GS_SKIN_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)"
 operational_role = "Whale Sizing Anomaly & In-Play Live Move"
 sla_kind = "latency"
 sla_ms = 500
@@ -555,6 +597,9 @@ legacy_wire_hex = "#38bdf8"
 glyph = "◇"
 channel_code = "CSLEVEL2"
 wire_aliases = ["CSLEVEL2"]
+surface = "cslevel2"
+disposition = "counted"
+family = "other"
 signal_tier = "SIGNAL_SYNDICATE_L2"
 transport_uri = "portal://ticker/cslevel2-feed"
 channel_status = "SUPPRESSED"
@@ -574,6 +619,9 @@ hex = "#67e8f9"
 glyph = "◉"
 channel_code = "LIVEBETTINGCWS"
 wire_aliases = ["LIVEBETTINGCWS", "EZLIVE"]
+surface = "live_cws"
+disposition = "counted"
+family = "other"
 signal_tier = "SIGNAL_F402_INPLAY"
 transport_uri = "portal://ticker/f402-live-cws"
 channel_status = "ACTIVE"
@@ -593,6 +641,9 @@ hex = "#a5b4fc"
 glyph = "☎"
 channel_code = "PHONE"
 wire_aliases = ["PHONE", "CLERK"]
+surface = "phone"
+disposition = "counted"
+family = "other"
 signal_tier = "SIGNAL_CLERK_ASSISTED"
 transport_uri = "portal://ticker/clerk-phone"
 channel_status = "ACTIVE"
@@ -612,6 +663,9 @@ hex = "#e2e8f0"
 glyph = "▣"
 channel_code = "HOUSE"
 wire_aliases = ["AGENT", "ADMIN", "HOUSE"]
+surface = "house_book"
+disposition = "counted"
+family = "other"
 signal_tier = "SIGNAL_HOUSE_LEDGER"
 transport_uri = "portal://ticker/house-ledger"
 channel_status = "ACTIVE"
@@ -1024,7 +1078,7 @@ IS_LIVE_LEG = 0 # (1 << 0) >>> 0 = 0x00000001
 IS_ALT_SPREAD_PLUS_5000 = 1 # (1 << 1) >>> 0 = 0x00000002
 IS_SPLIT_MARKET_EXEMPT = 2 # (1 << 2) >>> 0 = 0x00000004 (ANOM-01 ML vs Total)
 IS_SIGNAL_DONOR_EXEMPT = 3 # (1 << 3) >>> 0 = 0x00000008
-IS_PARTNER_118_SKIN = 4 # (1 << 4) >>> 0 = 0x00000010 (G<id> / M.G<id>)
+IS_GS_SKIN = 4 # (1 << 4) >>> 0 = 0x00000010 (G<id> / M.G<id>)
 IS_SAME_GAME_CORRELATED = 5 # (1 << 5) >>> 0 = 0x00000020
 IS_CROSS_REF_ATTRIBUTED = 6 # (1 << 6) >>> 0 = 0x00000040 (Customer wager cross-ref match)
 
@@ -1079,7 +1133,7 @@ bit_mask = 16
 key_code = "Digit5"
 keycap = "5"
 forensic_mode = 5
-label = "Partner 118 GSLive"
+label = "GS Skin Channels"
 
 [keymap.M06]
 slot_index = 5
@@ -1205,3 +1259,36 @@ label = "Reconciliation & Ledger"
 "sd-tier-baseline-fg" = "#4ade80"
 "sd-tier-baseline-bg" = "#0d2922"
 "sd-tier-baseline-border" = "#22c55e"
+
+# ==============================================================================
+# Kernel Wire, Capacity & Color LUT Tokens
+# ------------------------------------------------------------------------------
+# Integer-only and consumed by `design/tokens.macro.ts`, which validates every
+# invariant at bundle time and inlines the results into
+# `packages/contracts/src/tokens.gen.ts`. Nothing in the emitted package reads
+# or parses this file at runtime.
+#
+#   wager_velocity_capacity, queue_capacity  positive powers of two
+#   source_bridge_words                      wager_velocity_capacity >>> 5
+#   colors.*                                 #RRGGBBAA, packed to AABBGGRR
+# ==============================================================================
+[wire]
+magic = 0x53444B31 # "SDK1" little-endian
+schema_version = 1
+supported_versions = [1]
+
+[limits]
+wager_velocity_capacity = 65536 # 1 << 16
+queue_capacity = 4096 # 1 << 12
+cas_max_retries = 3
+poll_circuit_breaker_max = 5
+
+[bitsets]
+source_bridge_words = 2048 # wager_velocity_capacity >>> 5 (32 bits per word)
+live_delay_min_sec = 10
+live_delay_max_sec = 12
+
+[colors]
+bg_base = "#0B0F14FF"
+accent_live = "#22C55EFF"
+alert_critical = "#EF4444FF"

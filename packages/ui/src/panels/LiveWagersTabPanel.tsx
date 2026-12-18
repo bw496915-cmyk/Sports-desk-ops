@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  PARTNER_118_CHANNELS,
+  GS_SKIN_GROUPS,
   WAGER_CHANNEL_LABELS,
   wagerChannelOf,
   type WagerChannel,
@@ -325,15 +325,12 @@ export function LiveWagersTabPanel({
   ).length;
   const totalRiskUsd = activeWagers.reduce((acc, w) => acc + w.riskUsd, 0);
   const totalToWinUsd = activeWagers.reduce((acc, w) => acc + w.toWinUsd, 0);
-  // Partner 118 split is computed over the whole capture, not the filtered slice, so the
-  // two channel profiles stay comparable while an operator narrows the table.
-  const partner118Profiles = profileChannels(
-    activeWagers,
-    PARTNER_118_CHANNELS,
-  );
-  const nonPartnerTicketCount =
+  // GS skin channel split is computed over the whole capture, not the filtered slice, so
+  // the two channel profiles stay comparable while an operator narrows the table.
+  const gsSkinProfiles = profileChannels(activeWagers, GS_SKIN_GROUPS);
+  const nonGsSkinTicketCount =
     activeWagers.length -
-    partner118Profiles.reduce((acc, profile) => acc + profile.tickets, 0);
+    gsSkinProfiles.reduce((acc, profile) => acc + profile.tickets, 0);
   // Game/event logs only exist for the GSLIVE scope; deriving them elsewhere would show
   // an empty section on every channel.
   const gsliveGames = isGsliveScope ? buildGsliveGameLog(activeWagers) : [];
@@ -797,7 +794,7 @@ export function LiveWagersTabPanel({
         </div>
       </div>
 
-      {/* Partner 118 channel profile: GSLIVE vs GSBUILDER, split before filtering */}
+      {/* GS skin channel profile: GSLIVE vs GS Builder, split before filtering */}
       <div
         style={{
           display: "flex",
@@ -807,7 +804,7 @@ export function LiveWagersTabPanel({
           padding: "0 14px 10px",
         }}
       >
-        {partner118Profiles.map((profile) => {
+        {gsSkinProfiles.map((profile) => {
           const active =
             wagerChannelFilter.toUpperCase() === profile.channel.toUpperCase();
           return (
@@ -891,8 +888,8 @@ export function LiveWagersTabPanel({
             Other channels
           </div>
           <div style={{ marginTop: "4px" }}>
-            {nonPartnerTicketCount} ticket
-            {nonPartnerTicketCount === 1 ? "" : "s"} (Internet, other writers)
+            {nonGsSkinTicketCount} ticket
+            {nonGsSkinTicketCount === 1 ? "" : "s"} (Internet, other writers)
           </div>
         </div>
       </div>

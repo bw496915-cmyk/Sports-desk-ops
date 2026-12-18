@@ -1,5 +1,5 @@
 /**
- * Centralized Partner 118 GSLive (`ppm-live-ticks`) Cloudflare Worker + SQLite Durable Object.
+ * Centralized GSLIVE (`ppm-live-ticks`) Cloudflare Worker + SQLite Durable Object.
  *
  * - Anonymous Pandora Socket.IO stream (`partnerId: "118"`, `flavor: "live"`) — ZERO manager creds.
  * - SQLite Durable Object (`PpmLiveTicksCollectorDO`, `use_sqlite: true`) stores `(event_id, ts_ms)`.

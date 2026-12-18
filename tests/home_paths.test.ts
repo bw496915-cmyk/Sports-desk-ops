@@ -135,11 +135,25 @@ describe("the tracked tree", () => {
     expect(result.violations).toEqual([]);
     // A real person's name in a fixture is a leak even though it resolves on their machine.
     expect(result.foreign).toEqual([]);
-    expect(result.allowed).toEqual([]);
+    // The only allowed hits are the byte-identical vendored upstream fixtures
+    // whose foreign-home strings are the test inputs themselves.
+    expect([...new Set(result.allowed.map((hit) => hit.file))].sort()).toEqual([
+      "tests/fixtures/bun-resolve-upstream/resolve/resolve-bad-parent.test.mjs",
+      "tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
+    ]);
   });
 
-  test("HOME_PATH_ALLOWLIST stays empty (portable ~/ paths instead of exemptions)", () => {
-    expect(HOME_PATH_ALLOWLIST).toEqual([]);
+  test("HOME_PATH_ALLOWLIST contains only vendored upstream fixtures", () => {
+    expect(HOME_PATH_ALLOWLIST.map((entry) => entry.path).sort()).toEqual([
+      "tests/fixtures/bun-resolve-upstream/resolve/resolve-bad-parent.test.mjs",
+      "tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
+    ]);
+    for (const entry of HOME_PATH_ALLOWLIST) {
+      expect(
+        entry.path.startsWith("tests/fixtures/bun-resolve-upstream/"),
+      ).toBe(true);
+      expect(entry.reason.length).toBeGreaterThan(0);
+    }
   });
 });
 

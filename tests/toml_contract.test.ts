@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { stripNullishForToml, toTomlDocument } from "../lib/toml_safe.ts";
+import { runInNewContext } from "node:vm";
+import {
+  normalizeForYaml,
+  stripNullishForToml,
+  toTomlDocument,
+  toYamlFromToml,
+} from "../lib/toml_safe.ts";
+import { parseTokensToml } from "../lib/gen_tokens/tokens_ssot.ts";
 import { findTemporal } from "../scripts/validate_dashboard_config.ts";
 
 /**
@@ -26,6 +33,100 @@ describe("Bun.TOML contract", () => {
     // A Blob holding bytes is fine; only a file-backed Blob is refused.
     // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING -- in-memory Blob is accepted
     expect(() => Bun.TOML.parse(new Blob([text]))).not.toThrow();
+  });
+
+  test("native parse accepts memory inputs and poison keys keep own-property shape", () => {
+    const text = "a = 1\n";
+    const bytes = new TextEncoder().encode(text);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const padded = new TextEncoder().encode(`XXXX${text}`);
+    const offsetView = new DataView(padded.buffer, 4, text.length);
+    for (const input of [
+      text,
+      bytes,
+      bytes.buffer,
+      view,
+      offsetView,
+      bytes.subarray(0),
+      Buffer.from(text),
+      new Blob([text]),
+    ]) {
+      expect(Bun.TOML.parse(input as string)).toEqual({ a: 1 });
+    }
+    const parsed = Bun.TOML.parse(
+      '"__proto__" = { polluted = true }\n',
+    ) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(
+      true,
+    );
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("parseTokensToml strips injected poison keys before building the SSOT", async () => {
+    const base = await Bun.file("design/tokens.toml").text();
+    const poisoned = base.replace(
+      "\n[meta]\n",
+      '\n"__proto__" = { polluted = true }\n\n[meta]\n',
+    );
+    expect(poisoned).not.toBe(base);
+    const parsed = parseTokensToml(poisoned);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(
+      false,
+    );
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("TOML-safe projection preserves own __proto__ without prototype mutation", () => {
+    const parsed = Bun.TOML.parse(
+      '"__proto__" = { polluted = true }\n',
+    ) as Record<string, unknown>;
+    const projected = stripNullishForToml(parsed) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(projected)).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(projected, "__proto__")).toBe(
+      true,
+    );
+    expect((projected as { polluted?: boolean }).polluted).toBeUndefined();
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+    const toml = toTomlDocument(projected);
+    expect(toml).toContain("[__proto__]");
+    expect(toml).toContain("polluted = true");
+    const round = Bun.TOML.parse(toml) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(round, "__proto__")).toBe(true);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+    const nested = stripNullishForToml({ nested: parsed }) as {
+      nested?: Record<string, unknown>;
+    };
+    if (nested.nested === undefined) throw new Error("nested map missing");
+    expect(Object.getPrototypeOf(nested.nested)).toBeNull();
+    expect(
+      Object.prototype.hasOwnProperty.call(nested.nested, "__proto__"),
+    ).toBe(true);
+    expect((nested.nested as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("Bun.file text/bytes paths feed native parse and reject a lazy blob", async () => {
+    const file = Bun.file(SLAB);
+    expect(await file.exists()).toBe(true);
+    expect(file.size).toBeGreaterThan(0);
+
+    const [text, bytes] = await Promise.all([file.text(), file.bytes()]);
+    expect(Bun.TOML.parse(text)).toEqual(Bun.TOML.parse(bytes));
+    expect(() => Bun.TOML.parse(file as unknown as string)).toThrow(
+      /File blob/,
+    );
+  });
+
+  test("missing file paths reject and Bun.file().size is not an existence check", async () => {
+    const missing = resolve(
+      process.cwd(),
+      `config/definitely-missing-${process.pid}-${Date.now()}.toml`,
+    );
+    expect(await Bun.file(missing).exists()).toBe(false);
+    expect(Bun.file(missing).size).toBe(0);
+    await expect(Bun.file(missing).text()).rejects.toThrow();
   });
 
   test("an S3 file-backed Blob throws like Bun.file() instead of parsing as empty", () => {
@@ -99,7 +200,15 @@ describe("Bun.TOML contract", () => {
       .toString()
       .split("\n")
       .map((line) => line.trim())
-      .filter((file) => file !== "" && !file.startsWith("node_modules/"));
+      .filter(
+        (file) =>
+          file !== "" &&
+          !file.startsWith("node_modules/") &&
+          // Vendored upstream fixtures are byte-identical imports, not repo
+          // config: crash/not.toml is intentionally invalid TOML and
+          // toml-fixture.toml intentionally carries unquoted Temporal dates.
+          !file.startsWith("tests/fixtures/bun-resolve-upstream/resolve/toml/"),
+      );
     expect(files.length).toBeGreaterThan(0);
 
     const failures: string[] = [];
@@ -137,35 +246,32 @@ describe("Bun.TOML contract", () => {
     expect(failures).toEqual([]);
   });
 
-  test.skipIf(!existsSync(resolve(process.cwd(), TEST_TIMINGS_TOML)))(
-    "config/test-timings.toml stores durations as epoch-relative Temporal.Instant literals",
-    async () => {
-      const parsed = Bun.TOML.parse(
-        await Bun.file(resolve(process.cwd(), TEST_TIMINGS_TOML)).text(),
-      ) as { version: number; files: Record<string, unknown> };
-      const json = (await Bun.file(
-        resolve(process.cwd(), "config/test-timings.json"),
-      ).json()) as { version: number; files: Record<string, number> };
-      expect(parsed.version).toBe(1);
-      const entries = Object.entries(parsed.files);
-      expect(entries.length).toBeGreaterThan(0);
-      for (const [file, value] of entries) {
-        if (!(value instanceof Temporal.Instant)) {
-          throw new Error(`${file} should parse to Temporal.Instant`);
-        }
-        const ms = (value as Temporal.Instant).epochMilliseconds;
-        expect(ms).toBeGreaterThanOrEqual(0);
-        expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
-        const expectedMs = json.files[file];
-        if (expectedMs === undefined)
-          throw new Error(`${file} missing from test-timings.json`);
-        expect(ms).toBe(expectedMs);
+  test("config/test-timings.toml stores durations as epoch-relative Temporal.Instant literals", async () => {
+    const parsed = Bun.TOML.parse(
+      await Bun.file(resolve(process.cwd(), TEST_TIMINGS_TOML)).text(),
+    ) as { version: number; files: Record<string, unknown> };
+    const json = (await Bun.file(
+      resolve(process.cwd(), "config/test-timings.json"),
+    ).json()) as { version: number; files: Record<string, number> };
+    expect(parsed.version).toBe(1);
+    const entries = Object.entries(parsed.files);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [file, value] of entries) {
+      if (!(value instanceof Temporal.Instant)) {
+        throw new Error(`${file} should parse to Temporal.Instant`);
       }
-      expect(Object.keys(json.files).sort()).toEqual(
-        entries.map(([file]) => file).sort(),
-      );
-    },
-  );
+      const ms = (value as Temporal.Instant).epochMilliseconds;
+      expect(ms).toBeGreaterThanOrEqual(0);
+      expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
+      const expectedMs = json.files[file];
+      if (expectedMs === undefined)
+        throw new Error(`${file} missing from test-timings.json`);
+      expect(ms).toBe(expectedMs);
+    }
+    expect(Object.keys(json.files).sort()).toEqual(
+      entries.map(([file]) => file).sort(),
+    );
+  });
 
   test("Bun.TOML.stringify: scalar keys first, then [table] and [[array-of-tables]] (docs example)", () => {
     expect(
@@ -364,19 +470,15 @@ describe("Bun.TOML contract", () => {
     const pdt = Temporal.PlainDateTime.from("2026-12-15T14:00:00");
     const pd = Temporal.PlainDate.from("2026-12-15");
     const pt = Temporal.PlainTime.from("14:00:00");
-    const zdt = Temporal.ZonedDateTime.from(
-      "2026-12-15T14:00:00-06:00[America/Chicago]",
-    );
     const projected = stripNullishForToml({
       dt,
       inst,
       pdt,
       pd,
       pt,
-      zdt,
       drop: null,
     });
-    expect(projected).toEqual({ dt, inst, pdt, pd, pt, zdt });
+    expect(projected).toEqual({ dt, inst, pdt, pd, pt });
     const round = Bun.TOML.parse(toTomlDocument(projected)) as Record<
       string,
       unknown
@@ -386,7 +488,187 @@ describe("Bun.TOML contract", () => {
     expect(round.pdt instanceof Temporal.PlainDateTime).toBe(true);
     expect(round.pd instanceof Temporal.PlainDate).toBe(true);
     expect(round.pt instanceof Temporal.PlainTime).toBe(true);
-    expect(round.zdt instanceof Temporal.Instant).toBe(true);
+
+    // ZonedDateTime loses its zone/calendar in TOML; fail closed instead of silent loss.
+    const zdt = Temporal.ZonedDateTime.from(
+      "2026-12-15T14:00:00-06:00[America/Chicago]",
+    );
+    expect(() => stripNullishForToml({ zdt })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
+    expect(() => stripNullishForToml({ nested: [{ zdt }] })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
+    expect(() => toTomlDocument({ zdt }, { header: "must fail" })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
+  });
+
+  test("TOML-safe projection rejects non-plain objects instead of coercing", () => {
+    const unsupportedObjects: unknown[] = [
+      new Uint8Array([1, 2]),
+      new Map([["a", 1]]),
+      new Set([1]),
+    ];
+    for (const value of unsupportedObjects) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+      expect(() => toTomlDocument({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+    }
+    const unsupportedTemporal: unknown[] = [
+      Temporal.PlainYearMonth.from("2026-12"),
+      Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
+      Temporal.Duration.from({ seconds: 1 }),
+    ];
+    for (const value of unsupportedTemporal) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_TEMPORAL_UNSUPPORTED/,
+      );
+      expect(() => toTomlDocument({ value })).toThrow(
+        /ERR_TOML_TEMPORAL_UNSUPPORTED/,
+      );
+    }
+    const plain = Object.assign(Object.create(null), { a: 1 });
+    expect(stripNullishForToml({ plain })).toEqual({ plain: { a: 1 } });
+  });
+
+  test("TOML-safe projection rejects cycles and non-table top-level values", () => {
+    const selfObject: Record<string, unknown> = { a: 1 };
+    selfObject.self = selfObject;
+    const selfArray: unknown[] = [];
+    selfArray.push(selfArray);
+    const nested: Record<string, unknown> = { a: {} };
+    (nested.a as Record<string, unknown>).back = nested;
+    for (const cyclic of [selfObject, selfArray, nested]) {
+      expect(() => stripNullishForToml(cyclic)).toThrow(
+        /ERR_TOML_CIRCULAR_STRUCTURE/,
+      );
+      expect(() => toTomlDocument(cyclic)).toThrow(
+        /ERR_TOML_CIRCULAR_STRUCTURE/,
+      );
+    }
+    const shared = { x: 1 };
+    expect(stripNullishForToml({ a: shared, b: shared })).toEqual({
+      a: { x: 1 },
+      b: { x: 1 },
+    });
+    for (const nonTable of [
+      new Date("2026-01-01T00:00:00Z"),
+      Temporal.Instant.from("2026-01-01T00:00:00Z"),
+    ]) {
+      expect(() => toTomlDocument(nonTable)).toThrow(
+        /toTomlDocument expects an object at the top level/,
+      );
+    }
+  });
+
+  test("TOML-safe projection accepts cross-realm plain tables and rejects non-plains", () => {
+    const crossPlain = runInNewContext(
+      "({ nested: { x: 1 }, items: [1, { y: 2 }] })",
+    );
+    expect(Object.getPrototypeOf(crossPlain)).not.toBe(Object.prototype);
+    expect(stripNullishForToml({ crossPlain })).toEqual({
+      crossPlain: { nested: { x: 1 }, items: [1, { y: 2 }] },
+    });
+    const crossArray = runInNewContext("[1, { x: 2 }]");
+    expect(stripNullishForToml(crossArray)).toEqual([1, { x: 2 }]);
+
+    const crossNonPlain = [
+      runInNewContext("new Map([['a', 1]])"),
+      runInNewContext("new Set([1])"),
+      runInNewContext("new Uint8Array([1, 2])"),
+      runInNewContext("class Box {}; new Box()"),
+    ];
+    for (const value of crossNonPlain) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+    }
+  });
+
+  test("YAML normalization rewrites Date/Temporal to ISO strings", () => {
+    const parsed = Bun.TOML.parse(
+      [
+        "d = 2026-01-01T00:00:00Z",
+        "p = 2026-01-01",
+        "t = 07:32:00",
+        "ldt = 2026-01-01T07:32:00",
+      ].join("\n"),
+    ) as Record<string, unknown>;
+    const normalized = normalizeForYaml({
+      ...parsed,
+      zdt: Temporal.ZonedDateTime.from("2026-01-01T00:00:00+00:00[UTC]"),
+      stamp: new Date("2026-01-01T00:00:00Z"),
+      items: [Temporal.PlainDate.from("2026-01-01"), null, 2],
+      drop: null,
+    }) as Record<string, unknown>;
+    expect(normalized.d).toBe("2026-01-01T00:00:00Z");
+    expect(normalized.p).toBe("2026-01-01");
+    expect(normalized.t).toBe("07:32:00");
+    expect(normalized.ldt).toBe("2026-01-01T07:32:00");
+    expect(normalized.zdt).toContain("+00:00[UTC]");
+    expect(normalized.stamp).toBe("2026-01-01T00:00:00.000Z");
+    expect(normalized.items).toEqual(["2026-01-01", 2]);
+    expect(normalized).not.toHaveProperty("drop");
+
+    const yaml = toYamlFromToml({
+      d: parsed.d,
+      nested: { stamp: new Date("2026-01-01T00:00:00Z") },
+    });
+    expect(yaml).toContain("2026-01-01T00:00:00Z");
+    expect(yaml).not.toContain("{}");
+  });
+
+  test("YAML normalization stringifies remaining Temporal types, TOML mode still rejects", () => {
+    const doc = {
+      pym: Temporal.PlainYearMonth.from("2026-12"),
+      pmd: Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
+      dur: Temporal.Duration.from({ seconds: 1 }),
+    };
+    expect(normalizeForYaml(doc)).toEqual({
+      pym: "2026-12",
+      pmd: "12-15",
+      dur: "PT1S",
+    });
+    const yaml = toYamlFromToml(doc);
+    expect(Bun.YAML.parse(yaml)).toEqual({
+      pym: "2026-12",
+      pmd: "12-15",
+      dur: "PT1S",
+    });
+    // TOML mode remains fail-closed for the same values.
+    expect(() => stripNullishForToml(doc)).toThrow(
+      /ERR_TOML_TEMPORAL_UNSUPPORTED/,
+    );
+  });
+
+  test("YAML normalization rejects unsupported scalars, cycles, and non-tables", () => {
+    expect(() => normalizeForYaml({ value: 1n })).toThrow(
+      /ERR_TOML_UNSUPPORTED_SCALAR/,
+    );
+    expect(() => normalizeForYaml({ value: () => 1 })).toThrow(
+      /ERR_TOML_UNSUPPORTED_SCALAR/,
+    );
+    expect(() => normalizeForYaml({ value: new Date("invalid") })).toThrow(
+      /ERR_TOML_INVALID_DATE/,
+    );
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => normalizeForYaml(cyclic)).toThrow(
+      /ERR_TOML_CIRCULAR_STRUCTURE/,
+    );
+    expect(() => normalizeForYaml({ map: new Map([["a", 1]]) })).toThrow(
+      /ERR_TOML_UNSUPPORTED_OBJECT/,
+    );
+    expect(() => toYamlFromToml(new Date())).toThrow(
+      /toYamlFromToml expects an object at the top level/,
+    );
+    expect(() => toYamlFromToml(Temporal.PlainDate.from("2026-01-01"))).toThrow(
+      /toYamlFromToml expects an object at the top level/,
+    );
   });
 
   test("stringify refuses values TOML cannot represent", () => {

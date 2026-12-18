@@ -236,3 +236,70 @@ describe("bun:test advanced cases", () => {
     expect(typeof mock.restore).toBe("function");
   });
 });
+
+describe("bun:test expect and matcher pin-drift", () => {
+  test("exposes the documented static matchers and asymmetric object helpers", () => {
+    const api = expect as unknown as Record<string, unknown>;
+    for (const name of [
+      "extend",
+      "assertions",
+      "hasAssertions",
+      "any",
+      "anything",
+      "arrayContaining",
+      "closeTo",
+      "objectContaining",
+      "stringContaining",
+      "stringMatching",
+      "unreachable",
+    ]) {
+      expect(typeof api[name], name).toBe("function");
+    }
+    for (const name of ["not", "rejectsTo", "resolvesTo"]) {
+      expect(typeof api[name], name).toBe("object");
+    }
+  });
+
+  test("chain matchers from the live set work while newer docs matchers are absent", () => {
+    expect(1).toSatisfy((value: number) => value > 0);
+    expect(1).toBeDefined();
+    const chain = expect(1) as unknown as Record<string, unknown>;
+    for (const name of [
+      "toHaveBeenCalledAfter",
+      "toHaveBeenCalledBefore",
+      "toHaveBeenCalledExactlyOnceWith",
+      "toHaveLastResolvedWith",
+      "toHaveNthResolvedWith",
+      "toHaveResolved",
+      "toHaveResolvedTimes",
+      "toHaveResolvedWith",
+    ]) {
+      expect(chain[name], name).toBeUndefined();
+    }
+  });
+
+  test("resolves and rejects chains operate on promises", async () => {
+    await expect(Promise.resolve(1)).resolves.toBe(1);
+    await expect(Promise.reject(new Error("rejected"))).rejects.toThrow(
+      "rejected",
+    );
+  });
+
+  test("test.failing is live while describe.failing is absent", () => {
+    const describeApi = describe as unknown as Record<string, unknown>;
+    let failingAccess: string;
+    try {
+      failingAccess = typeof describeApi.failing;
+    } catch (error) {
+      failingAccess = `throws: ${(error as Error).message}`;
+    }
+    expect(failingAccess).toContain("Cannot get .failing");
+  });
+
+  test("vi stub helpers are unavailable on this pin", () => {
+    const viApi = vi as unknown as Record<string, unknown>;
+    for (const name of ["stubEnv", "stubGlobal"]) {
+      expect(viApi[name], name).toBeUndefined();
+    }
+  });
+});

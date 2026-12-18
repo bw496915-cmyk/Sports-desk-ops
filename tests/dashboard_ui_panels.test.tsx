@@ -1329,7 +1329,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(html).toContain("via GSLIVE");
     expect(html).not.toContain("Sport / Type");
     expect(html).not.toContain("wagers-dead-table-sentinel");
-    // Partner 118 split: channel pills + per-channel profile cards.
+    // GSLIVE split: channel pills + per-channel profile cards.
     expect(html).toContain("🔴 GSLIVE");
     expect(html).toContain("🧩 GS Builder");
     expect(html).toContain('data-channel-profile="gslive"');

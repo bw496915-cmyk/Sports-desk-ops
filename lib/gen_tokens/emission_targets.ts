@@ -36,6 +36,19 @@ export const GEN_TOKEN_EMISSION_TARGETS: readonly GenTokenEmissionTarget[] = [
     reset: "rm-before-gen",
   },
   {
+    // Byte copy, not a renderer: contracts imports it at runtime and ships it in the tarball.
+    repoPath: "packages/contracts/src/tokens.toml",
+    mode: "full-from-toml",
+    reset: "rm-before-gen",
+  },
+  {
+    // Precompiled kernel literals; keeps TOML and the Bun macro out of the
+    // published type graph (package `types`/`bun` conditions resolve to src/*.ts).
+    repoPath: "packages/contracts/src/tokens.gen.ts",
+    mode: "full-from-toml",
+    reset: "rm-before-gen",
+  },
+  {
     repoPath: "static/customer-churn-simulation-dashboard.html",
     mode: "splice-from-committed",
     reset: "git-checkout-head",

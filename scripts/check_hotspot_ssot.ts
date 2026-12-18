@@ -23,14 +23,17 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
 export const DESIGN_TOKENS_SECTION_ALLOWLIST: readonly string[] = [
   "aliases",
   "bitmasks",
+  "bitsets",
   "bridges",
   "cas_states",
   "cli",
+  "colors",
   "contracts",
   "gates",
   "ingestion",
   "keymap",
   "layout",
+  "limits",
   "meta",
   "motion",
   "palette",
@@ -42,6 +45,7 @@ export const DESIGN_TOKENS_SECTION_ALLOWLIST: readonly string[] = [
   "typography",
   "ui",
   "variants",
+  "wire",
   "z_index",
 ];
 

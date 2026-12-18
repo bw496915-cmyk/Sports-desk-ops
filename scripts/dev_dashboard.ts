@@ -178,7 +178,7 @@ function renderAgentHtmlPage(detail: AgentDetailApiResponse): string {
       ? `<table><thead><tr><th>Customer</th><th>Tier</th><th>Score</th><th>Limit</th><th>Hold %</th></tr></thead><tbody>${detail.customers
           .map(
             (c) =>
-              `<tr><td><a href="/customer/${encodeURIComponent(c.id)}">${esc(c.id)}</a></td><td>${esc(c.tier)}</td><td>${esc(c.score.toFixed(1))}</td><td>$${esc(c.recommendedLimitUsd.toLocaleString())}</td><td>${esc(c.holdPct.toFixed(1))}%</td></tr>`,
+              `<tr><td><a href="/customer/${encodeURIComponent(c.id)}">${esc(c.id)}</a></td><td>${esc(c.tier)}</td><td>${c.score === null ? "—" : esc(c.score.toFixed(1))}</td><td>${c.recommendedLimitUsd === null ? "—" : `$${esc(c.recommendedLimitUsd.toLocaleString())}`}</td><td>${c.holdPct === null ? "—" : `${esc(c.holdPct.toFixed(1))}%`}</td></tr>`,
           )
           .join("")}</tbody></table>`
       : '<p class="muted">No customers directly indexed for this agent.</p>';

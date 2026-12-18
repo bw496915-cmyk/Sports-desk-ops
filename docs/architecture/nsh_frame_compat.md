@@ -55,7 +55,7 @@ Byte arithmetic: `4 + 4 + 8 + 8 + 8 + 8 + 8 + 8 + 1 + 1 + 1 + 2 + 1 + 2 = 64`. N
 Measured from `TRANSPORT_BRIDGE_SPECIFICATION_TABLE` × `SIGNAL_CHANNEL_POLICY_SPECIFICATION_TABLE` (permitted pairs only): **10 bridges, 16 channels, 52 permitted pairs.**
 
 - Origin is a function of the **bridge ordinal**: 0 bridges map to more than one origin.
-- Origin is **not** a function of the channel alone: 8 of 16 channels are reachable from two or three origins (4, 5, 6 across F402/Partner 118; 11–15 across Polymarket/Kalshi).
+- Origin is **not** a function of the channel alone: 8 of 16 channels are reachable from two or three origins (4, 5, 6 across F402/GSLIVE; 11–15 across Polymarket/Kalshi).
 - The packed handle carries the channel but **drops the bridge ordinal**, and has no spare bits.
 
 So a reader holding only the current handle cannot recover origin. Carrying it at byte 56 is the correct minimal fix. Wire ids are `1..6`; `0` (`UNSET`) is rejected on the wire so an unscoped frame cannot decode.

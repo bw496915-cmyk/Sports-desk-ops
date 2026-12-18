@@ -16,6 +16,7 @@ function ticket(over: Partial<BetTickerTicketRow>): BetTickerTicketRow {
     masterAgent: "TRACKTHIS",
     ticketWriter: "Internet",
     writer: "internet",
+    channel: null,
     wagerType: "S",
     wagerTypeLabel: "Spread",
     amountWageredCents: 50000,

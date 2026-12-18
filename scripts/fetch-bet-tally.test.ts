@@ -34,7 +34,7 @@ import {
   type BetTallyResult,
 } from "./fetch-bet-tally.ts";
 
-describe("Partner 118 report coverage", () => {
+describe("GSLIVE report coverage", () => {
   test("retries both halves down to 15 minutes, preserving all distinct parlay legs", async () => {
     const windows: number[][] = [];
     const rows = await fetchBetReportRows({
@@ -418,7 +418,7 @@ describe("state labels", () => {
     expect(stateLabel("not-a-row", "state")).toBe("(non-object row)");
   });
 
-  test("distinguishes Partner 118 lifecycle values from outcome labels", () => {
+  test("distinguishes GSLIVE lifecycle values from outcome labels", () => {
     const lifecycle = { partnerID: "118", state: 1, betGroupResult: null };
     expect(stateLabel(lifecycle, "state")).toBe("pending");
     expect(

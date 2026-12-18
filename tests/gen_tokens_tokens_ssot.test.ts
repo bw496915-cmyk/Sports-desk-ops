@@ -296,13 +296,16 @@ describe("parseTokensToml", () => {
     const channel = (legacyTokenName: string): Record<string, unknown> => ({
       channel_id: 0,
       source_bridge_id: 0,
-      canonical_provenance: "PARTNER_118_GSBUILDER_L22",
+      canonical_provenance: "GS_SKIN_GSBUILDER_L22",
       layer_id: "L20.N1105",
       token_name: "--sd-tier-gateway",
       legacy_token_name: legacyTokenName,
       hex: "#22d39a",
       channel_code: "GATEWAY",
       wire_aliases: ["GATEWAY"],
+      surface: "unknown",
+      disposition: "control_plane",
+      family: "other",
       signal_tier: "SIGNAL_EQUILIBRIUM_GATE",
       transport_uri: "portal://gateway/equilibrium-gate",
       channel_status: "ACTIVE",
@@ -431,6 +434,52 @@ describe("parseTokensToml", () => {
     ).M02!.keycap = "1";
     expect(() => parseTokensTomlFromParsed(collisionDoc)).toThrow(
       /ERR_SPEC_KEYMAP_COLLISION/,
+    );
+  });
+
+  it("aligns with Bun.TOML.parse TOML 1.1: Uint8Array bytes, inline tables, literal escapes, [sla.thresholds], and fail-closed guards", async () => {
+    const rawBytes = await Bun.file(
+      resolve(rootDir, "design/tokens.toml"),
+    ).bytes();
+    const ssot = parseTokensToml(rawBytes);
+
+    expect(ssot.meta.toml_spec).toBe("1.1.0");
+    expect(ssot.keymap).toHaveLength(10);
+    expect(ssot.keymap[0]?.key_code).toBe("Digit1");
+    expect(ssot.sla).toHaveLength(4);
+    expect(ssot.sla_thresholds?.warn_elapsed_ms).toBe(2000);
+    expect(ssot.sla_thresholds?.stale_elapsed_ms).toBe(5000);
+    const cliSurface = ssot.surfaces.find((s) => s.layer_id === "SURFACE.CLI");
+    expect(cliSurface?.protocol).toBe(
+      "ANSI 24-bit TrueColor (\\x1b[38;2;R;G;Bm)",
+    );
+
+    // Rejects lazy Bun.file() blob directly (Bun.TOML.parse contract)
+    expect(() =>
+      parseTokensToml(
+        Bun.file(resolve(rootDir, "design/tokens.toml")) as unknown as string,
+      ),
+    ).toThrow(/ERR_TOML_FILE_BLOB/);
+
+    // Rejects unquoted TOML 1.1 date/time (Temporal.PlainDateTime / Temporal.Instant)
+    const rawText = await Bun.file(
+      resolve(rootDir, "design/tokens.toml"),
+    ).text();
+    const unquotedDateToml = rawText.replace(
+      'updated_at = "2026-11-18T00:00:00Z"',
+      "updated_at = 2026-11-18T00:00",
+    );
+    expect(() => parseTokensToml(unquotedDateToml)).toThrow(
+      /ERR_TOML_TEMPORAL_FORBIDDEN/,
+    );
+
+    // Rejects inverted [sla.thresholds] ordering
+    const badThresholdsToml = rawText.replace(
+      "warn_elapsed_ms = 2000",
+      "warn_elapsed_ms = 5000",
+    );
+    expect(() => parseTokensToml(badThresholdsToml)).toThrow(
+      /warn_elapsed_ms.*must be < stale_elapsed_ms/,
     );
   });
 });

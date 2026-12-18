@@ -16,7 +16,7 @@ import rawTokens from "./tokens.loader.js";
 export type SourceBridgeId2 = 0 | 1 | 2;
 
 /** Where the ticket was placed. Narrower than the 6-bucket desk family. */
-export const PLACEMENT_SURFACES = [
+export const PLACEMENT_SURFACES = Object.freeze([
   "gslive",
   "gsbuilder",
   "internet",
@@ -25,30 +25,30 @@ export const PLACEMENT_SURFACES = [
   "phone",
   "house_book",
   "unknown",
-] as const;
+] as const);
 
 export type PlacementSurface = (typeof PLACEMENT_SURFACES)[number];
 
 /** Whether a channel's volume participates in the book. */
-export const TICKET_DISPOSITIONS = [
+export const TICKET_DISPOSITIONS = Object.freeze([
   "counted",
   "alert_mirror",
   "blocked",
   "non_sports_drop",
   "control_plane",
-] as const;
+] as const);
 
 export type TicketDisposition = (typeof TICKET_DISPOSITIONS)[number];
 
 /** Desk grouping: the pill the dashboard files a writer under. */
-export const WRITER_FAMILIES = [
+export const WRITER_FAMILIES = Object.freeze([
   "gslive",
   "gsbuilder",
   "internet",
   "alert",
   "blocked",
   "other",
-] as const;
+] as const);
 
 export type WriterFamily = (typeof WRITER_FAMILIES)[number];
 
@@ -57,7 +57,7 @@ export type WriterFamily = (typeof WRITER_FAMILIES)[number];
  * `tests/contracts_channel_ssot.test.ts` compares both against the parsed SSOT. Adding a channel to
  * `tokens.toml` without deciding its desk family fails module init.
  */
-export const SIGNAL_CHANNEL_CODES = [
+export const SIGNAL_CHANNEL_CODES = Object.freeze([
   "ALERT",
   "BLOCKED",
   "CSLEVEL2",
@@ -69,7 +69,7 @@ export const SIGNAL_CHANNEL_CODES = [
   "LIVEBETTINGCWS",
   "NON_SPORTS",
   "PHONE",
-] as const;
+] as const);
 
 export type SignalChannelCode = (typeof SIGNAL_CHANNEL_CODES)[number];
 
@@ -212,13 +212,12 @@ for (const code of SIGNAL_CHANNEL_CODES) {
 }
 
 /** Indexed by `channel_id`; dense by the check above. */
-export const CHANNEL_BY_ID: readonly IngestionChannelSpec[] = Array.from(
-  { length: slotCount },
-  (_unused, id) => {
+export const CHANNEL_BY_ID: readonly IngestionChannelSpec[] = Object.freeze(
+  Array.from({ length: slotCount }, (_unused, id) => {
     const spec = parsed.find((candidate) => candidate.channel_id === id);
     if (spec === undefined) fail(`missing channel_id ${id}`);
     return spec;
-  },
+  }),
 );
 
 const tokenMap = new Map<string, IngestionChannelSpec>();
@@ -237,11 +236,69 @@ for (const spec of CHANNEL_BY_ID) {
 }
 
 /**
+ * Runtime read-only facade over the token map. Typing a raw `Map` as `ReadonlyMap` does not stop
+ * JS callers from calling `.set()`; this facade exposes the read surface only and is frozen.
+ */
+class ReadonlyChannelTokenMap implements ReadonlyMap<
+  string,
+  IngestionChannelSpec
+> {
+  readonly #entries: Map<string, IngestionChannelSpec>;
+
+  constructor(entries: Map<string, IngestionChannelSpec>) {
+    this.#entries = entries;
+    Object.freeze(this);
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get(key: string): IngestionChannelSpec | undefined {
+    return this.#entries.get(key);
+  }
+
+  has(key: string): boolean {
+    return this.#entries.has(key);
+  }
+
+  entries(): MapIterator<[string, IngestionChannelSpec]> {
+    return this.#entries.entries();
+  }
+
+  keys(): MapIterator<string> {
+    return this.#entries.keys();
+  }
+
+  values(): MapIterator<IngestionChannelSpec> {
+    return this.#entries.values();
+  }
+
+  forEach(
+    callbackfn: (
+      value: IngestionChannelSpec,
+      key: string,
+      map: ReadonlyMap<string, IngestionChannelSpec>,
+    ) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const [key, value] of this.#entries) {
+      callbackfn.call(thisArg, value, key, this);
+    }
+  }
+
+  [Symbol.iterator](): MapIterator<[string, IngestionChannelSpec]> {
+    return this.#entries.entries();
+  }
+}
+
+/**
  * Prototype-safe lookup by uppercase `channel_code` and every `wire_aliases` entry. A `Map` is
- * used deliberately: an object literal would resolve `constructor` / `__proto__`.
+ * used deliberately: an object literal would resolve `constructor` / `__proto__`. The internal
+ * map is never mutated after init and is exposed only through the frozen read-only facade.
  */
 export const CHANNEL_TOKEN_MAP: ReadonlyMap<string, IngestionChannelSpec> =
-  tokenMap;
+  new ReadonlyChannelTokenMap(tokenMap);
 
 const CHANNEL_ID_MASK = 0x0f;
 const CHANNEL_ID_SHIFT = 28;

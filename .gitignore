@@ -1,4 +1,8 @@
 node_modules/
+# Vendored upstream harness shim must stay tracked (see bun_resolve_loaders.test.ts).
+!tests/fixtures/bun-resolve-upstream/node_modules/
+!tests/fixtures/bun-resolve-upstream/node_modules/harness/
+!tests/fixtures/bun-resolve-upstream/node_modules/harness/**
 dist/
 /wrangler
 .env

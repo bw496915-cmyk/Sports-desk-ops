@@ -314,7 +314,7 @@ export const FRAUD_MODEL_LIMITS: readonly string[] = [
   "fixture sources excluded: the generated customer book and hardcoded IP-tracker clusters contribute no features",
   "no account↔login bridge (betReport userID ≠ ticker Login)",
   "line_hundredths is constant 0: the capture has no line column",
-  "single book (partner 118), single desk; no cross-book comparison",
+  "single book (wire tenant 118), single desk; no cross-book comparison",
   "IP tag is an 8-hex sha256 prefix (collisions possible); /24 identifies a network, not a subscriber",
   "class weights balance the weak label: the logistic probability is not calibrated; scores are train-CDF percentiles",
   "temporal split does not remove drift: thresholds may not hold on the next capture",

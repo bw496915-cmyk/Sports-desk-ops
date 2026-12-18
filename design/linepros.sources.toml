@@ -1,4 +1,4 @@
-# Compiled via dual import attributes: with { type: "toml" } + with { type: "text" }
+# Compiled via import attribute: with { type: "toml" }
 
 [meta]
 schema_version = 1

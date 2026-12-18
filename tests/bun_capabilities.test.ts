@@ -16,7 +16,7 @@ import { isAbsolute, join } from "node:path";
  * A Bun downgrade or a stripped build should fail here rather than halfway through a capture run.
  * Presence and contract checks: this never opens a socket or a database.
  *
- * The type surface is pinned to `bun-types` 1.4.4, which is not the same file bun.com/reference
+ * The type surface is pinned to `bun-types` 1.4.5, which is not the same file bun.com/reference
  * renders. Where the two disagree, the test records which layer wins instead of leaving the next
  * reader to rediscover it.
  */
@@ -121,8 +121,8 @@ describe("Bun capabilities used by the ops tooling", () => {
   });
 
   test("Image error codes the fallback branches on are typed", () => {
-    // The 1.4.4 binary knows ERR_OUT_OF_MEMORY — the literal is in the executable and the
-    // reference page lists it — but bun-types 1.4.4 stops at six codes, so comparing against it
+    // The 1.4.5 binary knows ERR_OUT_OF_MEMORY — the literal is in the executable and the
+    // reference page lists it — but bun-types 1.4.5 stops at six codes, so comparing against it
     // is TS2367 ("no overlap") and needs a cast. This switch is the tripwire: the day the
     // installed declarations grow a member, `bun check` fails here and `ImageErrorCode` in
     // lib/image_errors.ts drops its ERR_OUT_OF_MEMORY addition.

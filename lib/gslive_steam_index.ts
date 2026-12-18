@@ -1,5 +1,5 @@
 /**
- * GSLive steam proximity index keyed by rotation (Partner 118 `timeUntilScore`).
+ * GSLive steam proximity index keyed by rotation (GSLIVE `timeUntilScore`).
  *
  * Maps to the bitwise steam layer (Word 0 mask 0x00006000 — |t| ≤ 15s / ≤ 5s) used when
  * full `GsLivePackedEventMarketWord64` feeds are unavailable.

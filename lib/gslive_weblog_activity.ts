@@ -41,7 +41,7 @@ export const GSLIVE_WEBLOG_STALE_AFTER_SECONDS = 6 * 60 * 60;
 const FUTURE_SKEW_MS = 60 * 60 * 1000;
 /** Default provenance string; the CLI can override it. */
 export const GSLIVE_WEBLOG_DEFAULT_SOURCE =
-  "gslive:getBetReport+getBetLog (partner 118)" as const;
+  "gslive:getBetReport+getBetLog (tenant 118)" as const;
 
 export type GsliveWeblogFlagSeverity = "CRITICAL" | "HIGH" | "MEDIUM";
 

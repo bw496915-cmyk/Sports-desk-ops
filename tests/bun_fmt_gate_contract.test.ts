@@ -5,7 +5,7 @@ import path from "node:path";
 
 /**
  * `bun run format:check` is the format gate in the CI chain, and it is only a gate because of three
- * exit codes that nothing else in the repo pins. Measured on the pinned Bun 1.4.4:
+ * exit codes that nothing else in the repo pins. Measured on Bun 1.4.4, re-verified on the 1.4.5 pin:
  *
  * - `bun fmt --check <file>` exits **1** and names the file when it needs formatting.
  * - the same command exits **0** on a formatted file.

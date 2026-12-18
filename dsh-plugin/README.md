@@ -177,7 +177,7 @@ and a test pins `"8625000.0"` to $86,250. It also caught the 38-wager ticket acc
 510 ms that the hand pass had to infer with a one-off `jq` script.
 
 `sportsdesk_links` is the one surface that returns URLs instead of numbers: it builds the
-GSLive Manager (Partner 118) deep links for one customer — the 7-day, 14-day and churn
+GSLive Manager deep links for one customer — the 7-day, 14-day and churn
 `#/reports/users` windows plus the `#/events/bet-history` calcTime/betTime sidecars — and the
 per-player bet-history link over `windowDays` desk days, filtered by SPA `state` and by the
 URL-expressible Filters-panel values (`agent`, `betId`, `betGroupId`, `freeBetId`, `kind`,

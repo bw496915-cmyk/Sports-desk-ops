@@ -1,7 +1,7 @@
 # Bridge 3c — GSLive Bet Report / Tally (design, no implementation)
 
 Status: **Phase 1 implemented** (`lib/gslive_tally_rollup.ts`, `lib/gslive_tally_sink.ts`, `bun run bridge3c:rollup`). Batch snapshot `gslive-tally/<YYYY-MM-DD>/rollup.json` plus
-`gslive-tally/latest.json` pointer. Source: GSLive Partner 118 `getBetReport` / markets-report.
+`gslive-tally/latest.json` pointer. Source: GSLIVE `getBetReport` / markets-report.
 Shared contracts: [`pii_sanitization.md`](./pii_sanitization.md), [`stream_map.md`](./stream_map.md),
 [`lib/bun_shapes.ts`](../../lib/bun_shapes.ts).
 
@@ -65,7 +65,7 @@ file, no row sample, and no raw field value was printed. The executable four-har
 
 The [census](./census/2026-11-04.json) records raw lifecycle counts by leg. The historical
 ticket breakdown cannot establish win, loss or push counts. Under the
-[Partner 118 field contract](../evidence/manager-betreport-field-contract.md), `isWin` describes
+[GSLIVE field contract](../evidence/manager-betreport-field-contract.md), `isWin` describes
 the individual leg. The [Bridge 3c rollup](../../lib/gslive_tally_rollup.ts) instead groups by
 `betGroupId` and counts the ticket result once. For groups entirely in state `2` with a recorded
 `betGroupResult`, positive, negative and zero net map to `win`, `lose` and `push` respectively.
@@ -232,7 +232,7 @@ new DodGateFailureError({
 ```
 
 **GATE-03 external control details (relaxed tie-out, no `CustomerPackedKey64`):** the external
-control is owned by Partner 118 Manager Reporting, not recomputed from the projection loop.
+control is owned by GSLIVE Manager Reporting, not recomputed from the projection loop.
 `markets-report` supplies the market-level stake total; `users-report` supplies a per-login stake
 sum. Because 3c dedupes by `M.G<betGroupId>` and has no login-key structure, GATE-03 ties **stake
 sum only** against `users-report` and compares **login cardinality at the coarser markets-report

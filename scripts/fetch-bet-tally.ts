@@ -1,4 +1,4 @@
-/** Per-state tally from the Manager Tools `ajax.php` endpoint (GSLive Partner 118).
+/** Per-state tally from the Manager Tools `ajax.php` endpoint (GSLIVE).
  *
  *  Sends `state:""` (the SPA's "All" option) and tallies states client-side, because the
  *  endpoint's `state` field is a filter: sending `"rejected"` narrows the result to it.
@@ -414,7 +414,7 @@ export function sharedPartner118Tickets(
   return (i) => ((shared[i >>> 5] ?? 0) & (1 << (i & 31))) !== 0;
 }
 
-/** Partner 118 carries lifecycle in state and the individual leg decision in isWin.
+/** GSLIVE carries lifecycle in state and the individual leg decision in isWin.
  * See docs/evidence/manager-betreport-field-contract.md. Never copy a parlay's
  * repeated ticket result onto its legs. */
 export function resolvePartner118Leg(
@@ -472,7 +472,7 @@ export function stateLabel(
   const field = rowStateField(parsed.data, preferred);
   const value = parsed.data[field];
   if (value === undefined || value === null) return "(missing)";
-  // Partner 118's lifecycle code is a different field from the generic outcome enumeration.
+  // GSLIVE's lifecycle code is a different field from the generic outcome enumeration.
   if (field === "state" && String(parsed.data.partnerID) === "118") {
     return resolvePartner118Leg(parsed.data, sharedTicket).state;
   }

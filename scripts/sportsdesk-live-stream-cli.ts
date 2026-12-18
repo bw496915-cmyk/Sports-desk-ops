@@ -113,7 +113,7 @@ const HELP = [
   "  --enrich-book <path>   DOD6/book JSON overlay (customer_id, clv_bps, sharp_score)",
   "  --dodbin <path>        DOD6 v5.4 spine envelope (64-byte header metadata)",
   "  --lifetime-csv <path>  Bettor lifetime CSV (CLV legs / avg CLV points gate)",
-  "  --gslive-steam-index <path>  JSON map ROT → timeUntilScoreSec (Partner 118)",
+  "  --gslive-steam-index <path>  JSON map ROT → timeUntilScoreSec (GSLIVE)",
   "  --resolve-markets      Offline Kalshi series + Gamma hints on wireDraft",
   "  --kalshi-join          Live read-only Kalshi join (public GET; adds kalshiJoin to NDJSON)",
   "  --evaluate-delays      Evaluate RSK-06 live delay bitsets over sharp candidates",

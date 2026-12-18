@@ -5854,7 +5854,7 @@ export function apply(ctx, config) {
     defineReadTool({
       name: "sportsdesk_links",
       description:
-        "Canonical GSLive Manager (Partner 118) deep links for one customer, built by the repo's " +
+        "Canonical GSLive Manager deep links for one customer, built by the repo's " +
         "own link contract: `#/reports/users` 7-day, 14-day and churn windows, the " +
         "`#/events/bet-history` calcTime/betTime sidecars, and the per-player bet-history link " +
         "over `windowDays` desk days ending on `date` (1-31, default 1). `state` filters the " +

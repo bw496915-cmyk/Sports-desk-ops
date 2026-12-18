@@ -3,7 +3,7 @@
  *
  * Routes:
  *  - `GET  /health`                          — safe non-PII collector status (unauthenticated)
- *  - `GET  /ticks?eids=1,2&from=...&to=...`  — query Partner 118 live ticks (bearer-authenticated)
+ *  - `GET  /ticks?eids=1,2&from=...&to=...`  — query GSLIVE live ticks (bearer-authenticated)
  *  - `GET  /lines?eids=1,2&closingOnly=1`    — query standard/closing market lines (bearer)
  *  - `GET  /leagues?ids=...`                 — query hydrated leagues (bearer)
  *  - `GET  /sports?ids=...`                  — query hydrated sports catalog (bearer)

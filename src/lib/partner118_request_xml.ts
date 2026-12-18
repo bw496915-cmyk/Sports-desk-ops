@@ -1,6 +1,6 @@
 /**
  * @file src/lib/partner118_request_xml.ts
- * @description Lossless Partner 118 request envelopes via `with { type: "text" }` (GATE-LOADER-TS71).
+ * @description Lossless GSLIVE request envelopes via `with { type: "text" }` (GATE-LOADER-TS71).
  */
 
 import soapEnvelopeTemplateXml from "../templates/partner118_soap_envelope.xml" with { type: "text" };

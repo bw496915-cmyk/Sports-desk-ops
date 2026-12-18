@@ -90,7 +90,7 @@ export const ORIGIN_DOMAIN_REGISTRY: Readonly<
   ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118: {
     originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
     venueId: "gslive_partner118",
-    displayLabel: "Partner 118 GSLive Book",
+    displayLabel: "GSLIVE Book",
     brandColorHex: "#28a745",
     defaultTokenCode: "L23_N0412",
   },
@@ -425,7 +425,7 @@ export const VENUE_REGISTRY = {
     bookModel: "ticket_driven",
   },
   gslive_partner118: {
-    ...venueBase("gslive_partner118", "GSLive Partner 118"),
+    ...venueBase("gslive_partner118", "GSLIVE"),
     kind: "sportsbook",
     venueType: "house_banked_sportsbook",
     settlement: "cash_stake",

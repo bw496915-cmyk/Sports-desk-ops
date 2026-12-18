@@ -1470,7 +1470,6 @@
       "id": "doc:docs/api-reference.md",
       "keywords": [
         "10",
-        "118",
         "2026",
         "31",
         "account",
@@ -1492,7 +1491,8 @@
         "inferred",
         "json",
         "labelled",
-        "ledger"
+        "ledger",
+        "links"
       ],
       "kind": "doc",
       "name": "SportsDesk & Fantasy402 Wire API Reference",
@@ -2811,7 +2811,6 @@
     {
       "id": "doc:docs/gs-manager-contracts.md",
       "keywords": [
-        "118",
         "all",
         "api",
         "artifact",
@@ -2834,12 +2833,13 @@
         "gs-manager-contracts",
         "hash",
         "its",
-        "job"
+        "job",
+        "job-orchestration"
       ],
       "kind": "doc",
       "name": "GS Manager CLI — contract status (blocked, capture required)",
       "path": "docs/gs-manager-contracts.md",
-      "summary": "GS Manager CLI — contract status (blocked, capture required) — The GS Buckeye 2 / Partner 118 deliverable is a job-orchestration CLI, not an API client. Its",
+      "summary": "GS Manager CLI — contract status (blocked, capture required) — The GS Buckeye 2 deliverable is a job-orchestration CLI, not an API client. Its",
       "surface": "doc"
     },
     {
@@ -3009,7 +3009,6 @@
     {
       "id": "doc:docs/report-surfaces.md",
       "keywords": [
-        "118",
         "7-parameter",
         "bet",
         "bet-history",
@@ -3032,12 +3031,13 @@
         "open",
         "operator",
         "operator-facing",
-        "operators"
+        "operators",
+        "parameter"
       ],
       "kind": "doc",
       "name": "GSLive Manager report surfaces — what operators can open",
       "path": "docs/report-surfaces.md",
-      "summary": "GSLive Manager report surfaces — what operators can open — Operator-facing map of the two GSLive Manager (Partner 118) browser surfaces this desk links to.",
+      "summary": "GSLive Manager report surfaces — what operators can open — Operator-facing map of the two GSLive Manager browser surfaces this desk links to.",
       "surface": "doc"
     },
     {
@@ -5046,7 +5046,6 @@
     {
       "id": "mcp_tool:sportsdesk-desk:sportsdesk_links",
       "keywords": [
-        "118",
         "14",
         "14-day",
         "7-day",
@@ -5069,13 +5068,14 @@
         "link",
         "links",
         "manager",
-        "mcp"
+        "mcp",
+        "mcp_desk_server"
       ],
       "kind": "mcp_tool",
       "name": "sportsdesk_links",
       "path": "scripts/mcp_desk_server.ts",
       "server": "sportsdesk-desk",
-      "summary": "Canonical GSLive Manager (Partner 118) deep links for one customer, built by the repo's own link contract: `#/reports/users` 7-day, 14-day and churn windows, the `#/events/bet-history` calcTime/betTime sidecars, and t..."
+      "summary": "Canonical GSLive Manager deep links for one customer, built by the repo's own link contract: `#/reports/users` 7-day, 14-day and churn windows, the `#/events/bet-history` calcTime/betTime sidecars, and the per-player..."
     },
     {
       "id": "mcp_tool:sportsdesk-desk:sportsdesk_macro",

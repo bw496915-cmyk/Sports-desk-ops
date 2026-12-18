@@ -4,7 +4,9 @@
  * hydration payloads, and WebSocket topic frame parsing.
  */
 
+import type { TeamIdentity } from "./team_identity.ts";
 import type { WagerTier } from "./wager_tokens.ts";
+import type { WriterChannelCode, WriterGroup } from "./wager_channels.ts";
 
 export const DASHBOARD_WS_TOPICS = [
   "dashboard",
@@ -63,6 +65,11 @@ export interface HydratedWagerRow {
   readonly agentId: string;
   readonly masterAgent: string;
   readonly sport: string;
+  readonly subSport?: string | null;
+  /** Away participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly awayTeam?: TeamIdentity | null;
+  /** Home participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly homeTeam?: TeamIdentity | null;
   readonly betType: string;
   readonly event: string;
   readonly selection: string;
@@ -417,7 +424,10 @@ export interface BetTickerTicketRow {
   readonly agentId: string;
   readonly masterAgent: string;
   readonly ticketWriter: string;
-  readonly writer: string;
+  /** Writer family (six-bucket desk pill) derived from TicketWriter by the SSOT classifier. */
+  readonly writer: WriterGroup;
+  /** Exact SSOT channel code derived from TicketWriter; null when the token is unknown. */
+  readonly channel: WriterChannelCode | null;
   readonly wagerType: string;
   readonly wagerTypeLabel: string;
   readonly amountWageredCents: number;
@@ -796,9 +806,10 @@ export interface AgentDetailApiResponse {
   readonly customers: ReadonlyArray<{
     readonly id: string;
     readonly tier: string;
-    readonly score: number;
-    readonly recommendedLimitUsd: number;
-    readonly holdPct: number;
+    /** Measured score when a rankings/book source has one; null = unmeasured, never a fabricated 0. */
+    readonly score: number | null;
+    readonly recommendedLimitUsd: number | null;
+    readonly holdPct: number | null;
   }>;
   readonly recentWagers: ReadonlyArray<{
     readonly ticketId: string;

@@ -46,6 +46,12 @@ import {
   type TokensSsot,
   type UiRole,
 } from "../lib/gen_tokens/tokens_ssot.ts";
+import { syncTokensToml } from "../packages/contracts/scripts/sync_tokens.ts";
+import {
+  compileColorLutAABBGGRR,
+  compileKernelTokens,
+} from "../design/tokens.macro.ts";
+import { renderKernelTokensModule } from "../lib/gen_tokens/kernel_tokens_module.ts";
 
 const rootDir = resolve(import.meta.dir, "..");
 const tomlPath = resolve(rootDir, "design/tokens.toml");
@@ -334,6 +340,25 @@ emitRepoFile(
 );
 console.log(`[gen:tokens] Emitted updated ${ansiRelPath}`);
 
+// The contracts package cannot resolve `../../../design/tokens.toml` once published; keep a
+// byte-identical copy inside `src/` (shipped by `files`) and record it in the emission manifest.
+const contractsTokensRelPath = "packages/contracts/src/tokens.toml";
+const tokensCopyChanged = await syncTokensToml();
+recordEmission(contractsTokensRelPath);
+console.log(
+  `[gen:tokens] ${tokensCopyChanged ? "Updated" : "Verified"} ${contractsTokensRelPath}`,
+);
+
+// Kernel constants are compiled here, not at package runtime: contracts exports `src/*.ts`
+// under its `types`/`bun` conditions, so a `design/` macro import would escape the tarball.
+const kernelTokensRelPath = "packages/contracts/src/tokens.gen.ts";
+emitRepoFile(
+  kernelTokensRelPath,
+  resolve(rootDir, kernelTokensRelPath),
+  renderKernelTokensModule(compileKernelTokens(), compileColorLutAABBGGRR()),
+);
+console.log(`[gen:tokens] Emitted updated ${kernelTokensRelPath}`);
+
 for (const template of DASHBOARD_TEMPLATES) {
   const dashboardPath = resolve(rootDir, template.repoPath);
   let html = readFileSync(dashboardPath, "utf-8");
@@ -350,7 +375,10 @@ for (const template of DASHBOARD_TEMPLATES) {
 }
 
 const bunBin = process.execPath || "bun";
-const fmtPaths = emittedThisRun.map((p) => resolve(rootDir, p));
+// The copied TOML must stay byte-identical to the root SSOT; formatting it would break parity.
+const fmtPaths = emittedThisRun
+  .filter((p) => p !== contractsTokensRelPath)
+  .map((p) => resolve(rootDir, p));
 spawnSyncBounded([bunBin, "fmt", ...fmtPaths], {
   cwd: rootDir,
 });

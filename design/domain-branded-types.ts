@@ -13,8 +13,8 @@
  *  7.  EpochSec             - Monotonic unix seconds integer for time-delta joins and SLA windows.
  *  8.  EpochMs              - Monotonic unix milliseconds for high-resolution latency evaluation.
  *  9.  ColorHexInt          - Single-parse 24-bit RGB packed integer (0x000000..0xFFFFFF) discarding alpha.
- *  10. BetGroupIdentifier   - Cross-book GS Buckeye Partner 118 join key matching /^M\.G\d+$/.
- *  11. ParlayLegCount       - Explicit proposition leg count integer strictly > 1 on GSBUILDER.
+ *  10. BetGroupIdentifier   - Cross-book GS skin join key matching /^M\.G\d+$/.
+ *  11. ParlayLegCount       - Explicit proposition leg count integer strictly > 1 on GS Builder.
  *  12. RotationNumber       - 3-to-6 digit board rotation integer (100..999999).
  *  13. AmericanOdds         - American odds integer validated outside the [-99..+99] deadband.
  *  14. HalfPointLine        - Preserved half-point string with Unicode ½ (\u00BD) hook.
@@ -203,7 +203,7 @@ export function ticketIdentifier(
 }
 
 /**
- * Cross-book GS Buckeye Partner 118 join key from M.G(\d+) header.
+ * Cross-book GS skin join key from M.G(\d+) header.
  */
 export type BetGroupIdentifier = Brand<string, "BetGroupIdentifier">;
 
@@ -671,7 +671,7 @@ export const TOKEN_GATES = {
 export const SOURCE_BRIDGE_IDS = {
   INGEST_STAGE1_DROP: 0,
   FANTASY_402_BRIDGE_3AB: 1,
-  PARTNER_118_BRIDGE_3C: 2,
+  GS_SKIN_BRIDGE_3C: 2,
 } as const;
 
 export type SourceBridgeId2 =
@@ -707,6 +707,22 @@ export type RouteThreshold =
 /**
  * Axis 1: Ingestion Signal Channels (Layers 17-24D).
  */
+export type IngestionSurface =
+  | "gslive"
+  | "gsbuilder"
+  | "internet"
+  | "live_cws"
+  | "cslevel2"
+  | "phone"
+  | "house_book"
+  | "unknown";
+
+export type IngestionDisposition =
+  "counted" | "alert_mirror" | "blocked" | "non_sports_drop" | "control_plane";
+
+export type IngestionFamily =
+  "gslive" | "gsbuilder" | "internet" | "alert" | "blocked" | "other";
+
 export interface IngestionChannelDefinition {
   readonly channelId: number;
   readonly sourceBridgeId: SourceBridgeId2;
@@ -718,6 +734,9 @@ export interface IngestionChannelDefinition {
   readonly legacyWireHex?: string;
   readonly channelCode: SignalChannelCode;
   readonly wireAliases: readonly string[];
+  readonly surface: IngestionSurface;
+  readonly disposition: IngestionDisposition;
+  readonly family: IngestionFamily;
   readonly signalTier: string;
   readonly transportUri: string;
   readonly sla: TransportSla;
@@ -774,6 +793,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#94a3b8",
     channelCode: "NON_SPORTS",
     wireAliases: ["CASINO", "VIRTUAL", "WAGER_TYPE_C", "WAGER_TYPE_A"],
+    surface: "unknown",
+    disposition: "non_sports_drop",
+    family: "other",
     signalTier: "SIGNAL_STAGE1_DROP",
     transportUri: "portal://ingest/non-sports-drop",
     sla: { kind: "sentinel_drop" },
@@ -792,6 +814,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#1d84b5",
     channelCode: "Internet",
     wireAliases: ["Internet", "INTERNET", "MOBILE", "WAP"],
+    surface: "internet",
+    disposition: "counted",
+    family: "internet",
     signalTier: "SIGNAL_INTERNET",
     transportUri: "portal://ticker/live-stream",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -810,6 +835,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#64748b",
     channelCode: "BLOCKED",
     wireAliases: ["BLOCKED"],
+    surface: "unknown",
+    disposition: "blocked",
+    family: "blocked",
     signalTier: "SIGNAL_SENTINEL_DROP",
     transportUri: "portal://pending/noise-filter",
     sla: { kind: "sentinel_drop" },
@@ -830,6 +858,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#10b981",
     channelCode: "GATEWAY",
     wireAliases: ["GATEWAY"],
+    surface: "unknown",
+    disposition: "control_plane",
+    family: "other",
     signalTier: "SIGNAL_EQUILIBRIUM_GATE",
     transportUri: "portal://gateway/equilibrium-gate",
     sla: { kind: "latency", latencySlaMs: 1000 },
@@ -848,6 +879,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#ef4444",
     channelCode: "ALERT",
     wireAliases: ["ALERT"],
+    surface: "unknown",
+    disposition: "alert_mirror",
+    family: "alert",
     signalTier: "SIGNAL_ALERT_TWIN",
     transportUri: "portal://ticker/alert-twins",
     sla: { kind: "latency", latencySlaMs: 250 },
@@ -859,38 +893,44 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
   {
     channelId: 5,
     sourceBridgeId: 2,
-    canonicalProvenance: "PARTNER_118_GSBUILDER_L22",
+    canonicalProvenance: "GS_SKIN_GSBUILDER_L22",
     layerId: "L22.N1402",
     tokenName: "--sd-tier-steam",
     hex: "#f59e0b",
     channelCode: "GSBUILDER",
     wireAliases: ["GSBUILDER"],
+    surface: "gsbuilder",
+    disposition: "counted",
+    family: "gsbuilder",
     signalTier: "SIGNAL_SGP_BUILDER",
     transportUri: "portal://ticker/sgp-builder",
     sla: { kind: "latency", latencySlaMs: 1000 },
     slaTensOfMs: 100,
     channelStatus: "STEERABLE",
     volumeRule:
-      "GS118_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)",
+      "GS_SKIN_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)",
     operationalRole: "Steam / Line Chase Phrasing & SGP Builder",
   },
   {
     channelId: 6,
     sourceBridgeId: 2,
-    canonicalProvenance: "PARTNER_118_GSLIVE_L23",
+    canonicalProvenance: "GS_SKIN_GSLIVE_L23",
     layerId: "L23.N0412",
     tokenName: "--sd-tier-whale",
     hex: "#4ade80",
     legacyWireHex: "#28a745",
     channelCode: "GSLIVE",
     wireAliases: ["GSLIVE"],
+    surface: "gslive",
+    disposition: "counted",
+    family: "gslive",
     signalTier: "SIGNAL_GS_INPLAY",
-    transportUri: "portal://ticker/gs-partner-118",
+    transportUri: "portal://ticker/gs-skin-gslive",
     sla: { kind: "latency", latencySlaMs: 500 },
     slaTensOfMs: 50,
     channelStatus: "CRITICAL",
     volumeRule:
-      "GS118_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)",
+      "GS_SKIN_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)",
     operationalRole: "Whale Sizing Anomaly & In-Play Live Move",
   },
   {
@@ -903,6 +943,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#38bdf8",
     channelCode: "CSLEVEL2",
     wireAliases: ["CSLEVEL2"],
+    surface: "cslevel2",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_SYNDICATE_L2",
     transportUri: "portal://ticker/cslevel2-feed",
     sla: { kind: "latency", latencySlaMs: 2000 },
@@ -921,6 +964,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#67e8f9",
     channelCode: "LIVEBETTINGCWS",
     wireAliases: ["LIVEBETTINGCWS", "EZLIVE"],
+    surface: "live_cws",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_F402_INPLAY",
     transportUri: "portal://ticker/f402-live-cws",
     sla: { kind: "latency", latencySlaMs: 750 },
@@ -938,6 +984,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#a5b4fc",
     channelCode: "PHONE",
     wireAliases: ["PHONE", "CLERK"],
+    surface: "phone",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_CLERK_ASSISTED",
     transportUri: "portal://ticker/clerk-phone",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -955,6 +1004,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#e2e8f0",
     channelCode: "HOUSE",
     wireAliases: ["AGENT", "ADMIN", "HOUSE"],
+    surface: "house_book",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_HOUSE_LEDGER",
     transportUri: "portal://ticker/house-ledger",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -1346,7 +1398,7 @@ export const BET_LEG_BIT_POSITIONS = {
   IS_ALT_SPREAD_PLUS_5000: 1,
   IS_SPLIT_MARKET_EXEMPT: 2,
   IS_SIGNAL_DONOR_EXEMPT: 3,
-  IS_PARTNER_118_SKIN: 4,
+  IS_GS_SKIN: 4,
   IS_SAME_GAME_CORRELATED: 5,
   IS_CROSS_REF_ATTRIBUTED: 6,
 } as const;
@@ -1356,7 +1408,7 @@ export const BET_LEG_BITMASKS = {
   IS_ALT_SPREAD_PLUS_5000: 0x00000002 as BitSet32,
   IS_SPLIT_MARKET_EXEMPT: 0x00000004 as BitSet32,
   IS_SIGNAL_DONOR_EXEMPT: 0x00000008 as BitSet32,
-  IS_PARTNER_118_SKIN: 0x00000010 as BitSet32,
+  IS_GS_SKIN: 0x00000010 as BitSet32,
   IS_SAME_GAME_CORRELATED: 0x00000020 as BitSet32,
   IS_CROSS_REF_ATTRIBUTED: 0x00000040 as BitSet32,
 } as const;
@@ -1429,7 +1481,7 @@ export const OPERATOR_KEYMAP: readonly OperatorKeymapSlot[] = [
     keyCode: "Digit5",
     keycap: "5",
     forensicMode: 5,
-    label: "Partner 118 GSLive",
+    label: "GS Skin Channels",
   },
   {
     slotIndex: 5,

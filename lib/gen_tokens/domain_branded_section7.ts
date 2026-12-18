@@ -1,6 +1,16 @@
 import { DOMAIN_BRANDED_SECTION7_MARKER } from "./domain_branded_section.ts";
 import { formatRouteThreshold } from "./route_threshold.ts";
-import type { TokensSsot } from "./tokens_ssot.ts";
+import {
+  INGESTION_DISPOSITIONS,
+  INGESTION_FAMILIES,
+  INGESTION_SURFACES,
+  type TokensSsot,
+} from "./tokens_ssot.ts";
+
+/** `export type Name = "a" | "b";` for the ingestion axes shared with contracts. */
+function renderUnion(name: string, values: readonly string[]): string {
+  return `export type ${name} =\n${values.map((value) => `  | ${JSON.stringify(value)}`).join("\n")};\n\n`;
+}
 
 export function renderDomainBrandedSection7(ssot: TokensSsot): string {
   const {
@@ -107,7 +117,7 @@ export type RouteThreshold =
 /**
  * Axis 1: Ingestion Signal Channels (Layers 17-24D).
  */
-export interface IngestionChannelDefinition {
+${renderUnion("IngestionSurface", INGESTION_SURFACES)}${renderUnion("IngestionDisposition", INGESTION_DISPOSITIONS)}${renderUnion("IngestionFamily", INGESTION_FAMILIES)}export interface IngestionChannelDefinition {
   readonly channelId: number;
   readonly sourceBridgeId: SourceBridgeId2;
   readonly canonicalProvenance: string;
@@ -118,6 +128,9 @@ export interface IngestionChannelDefinition {
   readonly legacyWireHex?: string;
   readonly channelCode: SignalChannelCode;
   readonly wireAliases: readonly string[];
+  readonly surface: IngestionSurface;
+  readonly disposition: IngestionDisposition;
+  readonly family: IngestionFamily;
   readonly signalTier: string;
   readonly transportUri: string;
   readonly sla: TransportSla;
@@ -187,6 +200,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
 ${c.legacy_token_name !== undefined ? `    legacyTokenName: ${JSON.stringify(c.legacy_token_name)},\n` : ""}    hex: ${JSON.stringify(c.hex)},
 ${c.legacy_wire_hex !== undefined ? `    legacyWireHex: ${JSON.stringify(c.legacy_wire_hex)},\n` : ""}    channelCode: ${JSON.stringify(c.channel_code)},
     wireAliases: [${aliasesLiteral}],
+    surface: ${JSON.stringify(c.surface)},
+    disposition: ${JSON.stringify(c.disposition)},
+    family: ${JSON.stringify(c.family)},
     signalTier: ${JSON.stringify(c.signal_tier)},
     transportUri: ${JSON.stringify(c.transport_uri)},
     sla: ${slaCode},

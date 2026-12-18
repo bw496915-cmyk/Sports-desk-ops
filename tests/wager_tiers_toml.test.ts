@@ -207,6 +207,11 @@ describe("Declarative Wager Tiers TOML Config (Bun.TOML v3)", () => {
     expect(res.success).toBe(false);
   });
 
+  // Prerequisite: packages/contracts/dist must be built first
+  // (`bun run --filter '@sportsdesk-ops/contracts' build`, a CI step):
+  // its package exports resolve browser builds through dist/index.js,
+  // so a fresh worktree without dist fails here with a misleading
+  // "Could not resolve: @sportsdesk-ops/contracts".
   it("maintains browser bundle safety without pulling fs or bun modules eagerly", async () => {
     const buildResult = await Bun.build({
       entrypoints: ["src/dashboard/index.tsx"],

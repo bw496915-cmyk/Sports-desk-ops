@@ -68,6 +68,11 @@
       "bun": "./src/shadow_pricing.ts",
       "default": "./dist/shadow_pricing.js"
     },
+    "./team-identity": {
+      "types": "./src/team_identity.ts",
+      "bun": "./src/team_identity.ts",
+      "default": "./dist/team_identity.js"
+    },
     "./features": {
       "types": "./src/features.ts",
       "bun": "./src/features.ts",

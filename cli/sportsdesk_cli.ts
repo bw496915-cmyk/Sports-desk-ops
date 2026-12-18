@@ -385,14 +385,14 @@ export function printDomainBrandedTypes(
       Primitive: "string",
       Constructor: 'betGroupIdentifier("M.G908412")',
       Value: `"${testBetGroup}"`,
-      Invariant: "Cross-book GS Buckeye Partner 118 join key",
+      Invariant: "Cross-book GS skin join key",
     },
     {
       Type: "ParlayLegCount",
       Primitive: "number",
       Constructor: "parlayLegCount(3)",
       Value: `${testLegs}`,
-      Invariant: "Proposition leg count integer strictly > 1 on GSBUILDER",
+      Invariant: "Proposition leg count integer strictly > 1 on GS Builder",
     },
     {
       Type: "RotationNumber",
@@ -2398,7 +2398,7 @@ export async function main(): Promise<void> {
       "========================================================================================================================",
     );
     console.log(
-      `  🎯 GSLIVE MANAGER (PARTNER 118) DUAL-SURFACE DEEP-LINK & LIVE SIDECAR (${desc.gsLivePlayerId})`,
+      `  🎯 GSLIVE MANAGER DUAL-SURFACE DEEP-LINK & LIVE SIDECAR (${desc.gsLivePlayerId})`,
     );
     console.log(
       "========================================================================================================================",

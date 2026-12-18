@@ -78,13 +78,20 @@ const CLASSIFIED_BY_TOKEN: ReadonlyMap<string, ClassifiedTicketWriter> =
 
 const CLERK_PREFIX = "CLERK_";
 
+/** Upper bound on a raw writer cell before normalization; the portal pads, never fills. */
+export const TICKET_WRITER_MAX_LENGTH = 256;
+
 /**
  * Trim + uppercase a raw `TicketWriter` cell (the portal pads with spaces: `"GSBUILDER   "`).
+ * Only string cells are classified: arrays, objects, symbols and numeric coercion must never
+ * manufacture a writer token (`["GSLIVE"]` / `{ toString: () => "GSLIVE" }` → unknown). Inputs
+ * above the bounded cell length are rejected before trimming or uppercasing.
  * HTML is not stripped here — the ingest boundary sanitises text before it reaches contracts.
  */
 export function normalizeTicketWriterToken(raw: unknown): string {
-  if (raw === null || raw === undefined) return "";
-  return String(raw).trim().toUpperCase();
+  if (typeof raw !== "string") return "";
+  if (raw.length > TICKET_WRITER_MAX_LENGTH) return "";
+  return raw.trim().toUpperCase();
 }
 
 /** Classify one raw `TicketWriter` value. Unknown tokens never claim a surface. */
@@ -136,14 +143,14 @@ export const WRITER_GROUP_BY_CHANNEL: Readonly<
 );
 
 /** Display labels; the desk writes GSLIVE in caps and "GS Builder" for the SGP skin. */
-export const WRITER_GROUP_LABELS: Readonly<Record<WriterGroup, string>> = {
+export const WRITER_GROUP_LABELS = Object.freeze({
   gslive: "GSLIVE",
   gsbuilder: "GS Builder",
   internet: "Internet",
   alert: "ALERT",
   blocked: "BLOCKED",
   other: "Other",
-};
+} satisfies Record<WriterGroup, string>);
 
 const WRITER_GROUP_BY_KEY: ReadonlyMap<string, WriterGroup> = new Map(
   WRITER_GROUPS.map((group) => [group, group]),
@@ -151,11 +158,15 @@ const WRITER_GROUP_BY_KEY: ReadonlyMap<string, WriterGroup> = new Map(
 
 /**
  * Display label for a group id, case-insensitively. Unknown values pass through unchanged, so
- * legacy hydration strings and the `"ALL"` pill still render.
+ * legacy hydration strings and the `"ALL"` pill still render. Non-strings become `""` and
+ * oversized cells bypass trimming so a malformed input cannot allocate without bound.
  */
 export function writerGroupLabel(value: string): string {
-  const group = WRITER_GROUP_BY_KEY.get(value.trim().toLowerCase());
-  return group === undefined ? value : WRITER_GROUP_LABELS[group];
+  const raw: unknown = value;
+  if (typeof raw !== "string") return "";
+  if (raw.length > TICKET_WRITER_MAX_LENGTH) return raw;
+  const group = WRITER_GROUP_BY_KEY.get(raw.trim().toLowerCase());
+  return group === undefined ? raw : WRITER_GROUP_LABELS[group];
 }
 
 /** Canonical-form check; `"GSLIVE"` is a label, not a group id. */
@@ -164,7 +175,10 @@ export function isWriterGroup(value: unknown): value is WriterGroup {
 }
 
 /** Pill and deep-link vocabulary: every group plus the `"all"` sentinel. */
-export const WRITER_GROUP_FILTERS = [...WRITER_GROUPS, "all"] as const;
+export const WRITER_GROUP_FILTERS = Object.freeze([
+  ...WRITER_GROUPS,
+  "all",
+] as const);
 
 export type WriterGroupFilter = (typeof WRITER_GROUP_FILTERS)[number];
 
@@ -185,27 +199,67 @@ export function isVolumeCountedChannel(
   return classified.disposition === "counted";
 }
 
-/** Partner 118 skins: GSLIVE (in-play) and GSBUILDER (SGP / parlay builder). */
-export const PARTNER_118_SKINS = [
+/** GS skin channels: GSLIVE (in-play) and GS Builder (SGP / parlay builder). */
+export const GS_SKIN_GROUPS = Object.freeze([
   "gslive",
   "gsbuilder",
-] as const satisfies readonly WriterGroup[];
+] as const satisfies readonly WriterGroup[]);
 
-export type Partner118Skin = (typeof PARTNER_118_SKINS)[number];
+export type GsSkinGroup = (typeof GS_SKIN_GROUPS)[number];
 
-const PARTNER_118_SKIN_SET: ReadonlySet<WriterGroup> = new Set(
-  PARTNER_118_SKINS,
-);
+const GS_SKIN_GROUP_SET: ReadonlySet<string> = new Set(GS_SKIN_GROUPS);
 
-export function isPartner118Skin(group: WriterGroup): group is Partner118Skin {
-  return PARTNER_118_SKIN_SET.has(group);
+/**
+ * Group-id check for the two GS skin channels. Accepts the canonical lowercase writer group
+ * ids only: `"GSLIVE"` is a display label, not a group id.
+ */
+export function isGsSkinGroup(group: unknown): group is GsSkinGroup {
+  return typeof group === "string" && GS_SKIN_GROUP_SET.has(group);
 }
 
-/** Surface-level check, for callers that already hold a classification. */
-export function isPartner118Surface(
-  classified: ClassifiedTicketWriter,
+/**
+ * Surface-level check for callers that hold either a classification or an SSOT channel spec
+ * (never a raw string). Validates against the SSOT channel spec so a hand-built
+ * `{ surface: "gslive" }` object cannot pass; surface semantics stay independent of family
+ * (a future channel with a GS skin surface is recognized by its SSOT spec, not by name equality).
+ */
+export function isGsSkinSurface(
+  candidate: ClassifiedTicketWriter | IngestionChannelSpec,
 ): boolean {
-  return classified.surface === "gslive" || classified.surface === "gsbuilder";
+  if (typeof candidate !== "object" || candidate === null) return false;
+  try {
+    let spec: IngestionChannelSpec | undefined;
+    if ("channel_code" in candidate) {
+      if (typeof candidate.channel_code !== "string") return false;
+      spec = CHANNEL_TOKEN_MAP.get(candidate.channel_code.toUpperCase());
+      if (spec === undefined) return false;
+      if (
+        candidate.channel_code !== spec.channel_code ||
+        candidate.surface !== spec.surface ||
+        candidate.disposition !== spec.disposition ||
+        candidate.family !== spec.family
+      ) {
+        return false;
+      }
+    } else {
+      if (typeof candidate.channel !== "string") return false;
+      spec = CHANNEL_TOKEN_MAP.get(candidate.channel.toUpperCase());
+      if (spec === undefined) return false;
+      if (
+        candidate.channel !== spec.channel_code ||
+        candidate.surface !== spec.surface ||
+        candidate.disposition !== spec.disposition ||
+        candidate.family !== spec.family ||
+        candidate.clerkLogin !== null
+      ) {
+        return false;
+      }
+    }
+    return spec.surface === "gslive" || spec.surface === "gsbuilder";
+  } catch {
+    // ignore: malformed/proxy candidate throws on property access; the predicate fails closed.
+    return false;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -225,11 +279,23 @@ export const wagerChannelOf = writerGroupOf;
 /** @deprecated Use `WRITER_GROUP_LABELS`. */
 export const WAGER_CHANNEL_LABELS = WRITER_GROUP_LABELS;
 
-/** @deprecated Use `PARTNER_118_SKINS`. */
-export const PARTNER_118_CHANNELS = PARTNER_118_SKINS;
+/** @deprecated Use `GS_SKIN_GROUPS`. */
+export const PARTNER_118_SKINS = GS_SKIN_GROUPS;
 
-/** @deprecated Use `Partner118Skin`. */
-export type Partner118Channel = Partner118Skin;
+/** @deprecated Use `GsSkinGroup`. */
+export type Partner118Skin = GsSkinGroup;
 
-/** @deprecated Use `isPartner118Skin`. */
-export const isPartner118Channel = isPartner118Skin;
+/** @deprecated Use `isGsSkinGroup`. */
+export const isPartner118Skin = isGsSkinGroup;
+
+/** @deprecated Use `GS_SKIN_GROUPS`. */
+export const PARTNER_118_CHANNELS = GS_SKIN_GROUPS;
+
+/** @deprecated Use `GsSkinGroup`. */
+export type Partner118Channel = GsSkinGroup;
+
+/** @deprecated Use `isGsSkinGroup`. */
+export const isPartner118Channel = isGsSkinGroup;
+
+/** @deprecated Use `isGsSkinSurface`. */
+export const isPartner118Surface = isGsSkinSurface;

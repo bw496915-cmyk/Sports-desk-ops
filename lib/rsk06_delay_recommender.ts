@@ -4,7 +4,7 @@
  *
  * ARCHITECTURAL PARTITION INVARIANTS:
  * 1. Stream Provenance:
- *    - GSLive Partner 118 telemetry provides in-play velocity and betGroupIdNumeric (EP09_GSLIVE_118).
+ *    - GSLIVE telemetry provides in-play velocity and betGroupIdNumeric (EP09_GSLIVE_118).
  *    - Fantasy402 ticket history provides wagerNumber and customer accounts (EP03_BET_TICKER).
  *    - The two watermark progressions are strictly separated and never conflated.
  * 2. Mutation Target Restriction:

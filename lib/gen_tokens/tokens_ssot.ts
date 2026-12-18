@@ -30,6 +30,7 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export type TokensMeta = {
   schema?: string;
+  toml_spec?: string;
   version: string;
   author?: string;
   updated_at?: string;
@@ -42,6 +43,19 @@ export type TokensGatesToml = {
   readonly min_cross_state_delta_e00_milli: number;
   readonly min_fresh_vs_stale_delta_e00_milli: number;
   readonly min_adjacent_channel_delta_e00_milli?: number;
+};
+
+export type SlaThresholdsToml = {
+  readonly warn_elapsed_ms: number;
+  readonly stale_elapsed_ms: number;
+  readonly r2_publish_warn_ms: number;
+  readonly r2_publish_stale_ms: number;
+  readonly r2_window_lag_warn_ms: number;
+  readonly r2_window_lag_stale_ms: number;
+  readonly dns_error_delta_warn: number;
+  readonly dns_error_delta_stale: number;
+  readonly dns_inflight_warn: number;
+  readonly dns_inflight_stale: number;
 };
 
 export type TokensLayoutToml = {
@@ -119,6 +133,43 @@ export type SlaStateToml = {
 export type IngestionSlaToml =
   { sla_kind: "latency"; sla_ms: number } | { sla_kind: "sentinel_drop" };
 
+/** Writer surfaces declared per ingestion channel; mirrored by `PlacementSurface` in contracts. */
+export const INGESTION_SURFACES = [
+  "gslive",
+  "gsbuilder",
+  "internet",
+  "live_cws",
+  "cslevel2",
+  "phone",
+  "house_book",
+  "unknown",
+] as const;
+
+export type IngestionSurface = (typeof INGESTION_SURFACES)[number];
+
+/** Whether a channel's volume participates in the book. */
+export const INGESTION_DISPOSITIONS = [
+  "counted",
+  "alert_mirror",
+  "blocked",
+  "non_sports_drop",
+  "control_plane",
+] as const;
+
+export type IngestionDisposition = (typeof INGESTION_DISPOSITIONS)[number];
+
+/** Desk grouping, mirrored by `WriterGroup` in contracts. */
+export const INGESTION_FAMILIES = [
+  "gslive",
+  "gsbuilder",
+  "internet",
+  "alert",
+  "blocked",
+  "other",
+] as const;
+
+export type IngestionFamily = (typeof INGESTION_FAMILIES)[number];
+
 export type IngestionChannelToml = {
   channel_id: number;
   source_bridge_id: number;
@@ -131,6 +182,9 @@ export type IngestionChannelToml = {
   glyph?: string;
   channel_code: string;
   wire_aliases: readonly string[];
+  surface: IngestionSurface;
+  disposition: IngestionDisposition;
+  family: IngestionFamily;
   signal_tier: string;
   transport_uri: string;
   channel_status: string;
@@ -247,6 +301,7 @@ export type TokensSsot = {
   surfaces: SurfaceToml[];
   ui: UiTokenToml[];
   sla: SlaStateToml[];
+  sla_thresholds?: SlaThresholdsToml;
   cas_states?: CasStateToml[];
   cli_ansi_profiles?: Readonly<Record<string, TomlAnsiProfile>>;
   ansi_contract?: TomlAnsiContract;
@@ -280,6 +335,21 @@ function reqString(
     throw new Error(`[tokens_ssot] ${ctx}: missing or invalid string ${key}`);
   }
   return v;
+}
+
+function reqEnum<const T extends string>(
+  obj: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  ctx: string,
+): T {
+  const value = reqString(obj, key, ctx);
+  for (const candidate of allowed) {
+    if (candidate === value) return candidate;
+  }
+  throw new Error(
+    `[tokens_ssot] ${ctx}: ${key} must be one of ${allowed.join("|")} (got ${JSON.stringify(value)})`,
+  );
 }
 
 function reqHex(
@@ -398,6 +468,9 @@ function parseMeta(raw: unknown): TokensMeta {
   const out: TokensMeta = { version };
   if (typeof raw.schema === "string" && raw.schema.length > 0) {
     out.schema = raw.schema;
+  }
+  if (typeof raw.toml_spec === "string" && raw.toml_spec.length > 0) {
+    out.toml_spec = raw.toml_spec;
   }
   if (typeof raw.author === "string" && raw.author.length > 0) {
     out.author = raw.author;
@@ -695,6 +768,14 @@ function parseIngestion(
     ...(glyph !== undefined ? { glyph } : {}),
     channel_code: reqString(raw, "channel_code", `ingestion.${key}`),
     wire_aliases: reqStringArray(raw, "wire_aliases", `ingestion.${key}`),
+    surface: reqEnum(raw, "surface", INGESTION_SURFACES, `ingestion.${key}`),
+    disposition: reqEnum(
+      raw,
+      "disposition",
+      INGESTION_DISPOSITIONS,
+      `ingestion.${key}`,
+    ),
+    family: reqEnum(raw, "family", INGESTION_FAMILIES, `ingestion.${key}`),
     signal_tier: reqString(raw, "signal_tier", `ingestion.${key}`),
     transport_uri: reqString(raw, "transport_uri", `ingestion.${key}`),
     channel_status: reqString(raw, "channel_status", `ingestion.${key}`),
@@ -1404,13 +1485,149 @@ function parseAnsiContract(
   };
 }
 
-export function parseTokensToml(tomlText: string): TokensSsot {
-  assertCleanTomlBytes(new TextEncoder().encode(tomlText));
-  const parsed: unknown = Bun.TOML.parse(tomlText);
+const POISON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isLazyBunFileBlob(input: unknown): boolean {
+  if (typeof Blob === "undefined" || !(input instanceof Blob)) return false;
+  if ("bucket" in input && typeof input.bucket === "string") return true;
+  if (typeof File !== "undefined" && input instanceof File) return false;
+  return (
+    "name" in input &&
+    typeof input.name === "string" &&
+    input.name.length > 0 &&
+    "exists" in input &&
+    typeof input.exists === "function"
+  );
+}
+
+function assertNoTemporalValues(value: unknown, path: string): void {
+  if (value === null || typeof value !== "object") return;
+  const tag = Object.prototype.toString.call(value);
+  if (value instanceof Date || tag.startsWith("[object Temporal.")) {
+    const kind = tag.slice("[object ".length, -1) || "Date";
+    throw new TypeError(
+      `ERR_TOML_TEMPORAL_FORBIDDEN: unquoted TOML 1.1 date/time at "${path}" (${kind}) — quote ISO-8601 strings to prevent browser Temporal.* divergence`,
+    );
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoTemporalValues(value[i], `${path}[${i}]`);
+    }
+    return;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    assertNoTemporalValues(v, path ? `${path}.${k}` : k);
+  }
+}
+
+function stripPoisonKeysDeep<T>(value: T): T {
+  return stripPoisonKeysDeepUnknown(value) as T;
+}
+
+function stripPoisonKeysDeepUnknown(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripPoisonKeysDeepUnknown(item));
+  }
+  if (!isRecord(value)) return value;
+  const clean: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of Object.entries(value)) {
+    if (POISON_KEYS.has(k)) continue;
+    clean[k] = stripPoisonKeysDeepUnknown(v);
+  }
+  return clean;
+}
+
+function parseSlaThresholds(raw: unknown): SlaThresholdsToml | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    throw new Error("[tokens_ssot] sla.thresholds must be a table");
+  }
+  const out: SlaThresholdsToml = {
+    warn_elapsed_ms: reqPositiveInt(raw, "warn_elapsed_ms", "sla.thresholds"),
+    stale_elapsed_ms: reqPositiveInt(raw, "stale_elapsed_ms", "sla.thresholds"),
+    r2_publish_warn_ms: reqPositiveInt(
+      raw,
+      "r2_publish_warn_ms",
+      "sla.thresholds",
+    ),
+    r2_publish_stale_ms: reqPositiveInt(
+      raw,
+      "r2_publish_stale_ms",
+      "sla.thresholds",
+    ),
+    r2_window_lag_warn_ms: reqPositiveInt(
+      raw,
+      "r2_window_lag_warn_ms",
+      "sla.thresholds",
+    ),
+    r2_window_lag_stale_ms: reqPositiveInt(
+      raw,
+      "r2_window_lag_stale_ms",
+      "sla.thresholds",
+    ),
+    dns_error_delta_warn: reqPositiveInt(
+      raw,
+      "dns_error_delta_warn",
+      "sla.thresholds",
+    ),
+    dns_error_delta_stale: reqPositiveInt(
+      raw,
+      "dns_error_delta_stale",
+      "sla.thresholds",
+    ),
+    dns_inflight_warn: reqPositiveInt(
+      raw,
+      "dns_inflight_warn",
+      "sla.thresholds",
+    ),
+    dns_inflight_stale: reqPositiveInt(
+      raw,
+      "dns_inflight_stale",
+      "sla.thresholds",
+    ),
+  };
+  const pairs: readonly [keyof SlaThresholdsToml, keyof SlaThresholdsToml][] = [
+    ["warn_elapsed_ms", "stale_elapsed_ms"],
+    ["r2_publish_warn_ms", "r2_publish_stale_ms"],
+    ["r2_window_lag_warn_ms", "r2_window_lag_stale_ms"],
+    ["dns_error_delta_warn", "dns_error_delta_stale"],
+    ["dns_inflight_warn", "dns_inflight_stale"],
+  ];
+  for (const [warnKey, staleKey] of pairs) {
+    if (out[warnKey] >= out[staleKey]) {
+      throw new Error(
+        `[tokens_ssot] sla.thresholds: ${warnKey} (${out[warnKey]}) must be < ${staleKey} (${out[staleKey]})`,
+      );
+    }
+  }
+  return out;
+}
+
+export function parseTokensToml(
+  tomlInput: string | Uint8Array | ArrayBuffer,
+): TokensSsot {
+  if (isLazyBunFileBlob(tomlInput)) {
+    throw new TypeError(
+      "ERR_TOML_FILE_BLOB: pass await file.text() or await file.bytes() to parseTokensToml() instead of a lazy Bun.file() blob",
+    );
+  }
+  const bytes =
+    typeof tomlInput === "string"
+      ? new TextEncoder().encode(tomlInput)
+      : tomlInput instanceof Uint8Array
+        ? tomlInput
+        : new Uint8Array(tomlInput);
+  assertCleanTomlBytes(bytes);
+  const parsed: unknown = Bun.TOML.parse(
+    typeof tomlInput === "string" ? tomlInput : bytes,
+  );
   return parseTokensTomlFromParsed(parsed);
 }
 
-export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
+export function parseTokensTomlFromParsed(rawParsed: unknown): TokensSsot {
+  assertNoTemporalValues(rawParsed, "");
+  const parsed = stripPoisonKeysDeep(rawParsed);
   if (!isRecord(parsed)) {
     throw new Error("[tokens_ssot] root must be a TOML table");
   }
@@ -1445,9 +1662,20 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
   const gates = parseGates(parsed.gates);
   const layout = parseLayout(parsed.layout);
   const motion = parseMotion(parsed.motion);
-  const sla = tableValues("sla", parsed.sla).map(([k, v]) =>
-    parseSlaEntry(k, v),
-  );
+  const rawSlaEntries = tableValues("sla", parsed.sla);
+  let rawSlaThresholds: unknown;
+  const sla: SlaStateToml[] = [];
+  for (const [k, v] of rawSlaEntries) {
+    if (k === "thresholds") {
+      rawSlaThresholds = v;
+    } else {
+      sla.push(parseSlaEntry(k, v));
+    }
+  }
+  if (rawSlaThresholds !== undefined) {
+    scanNoFloats(rawSlaThresholds, "sla.thresholds");
+  }
+  const sla_thresholds = parseSlaThresholds(rawSlaThresholds);
   const cas_states =
     parsed.cas_states === undefined
       ? undefined
@@ -1509,6 +1737,7 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
     surfaces,
     ui,
     sla,
+    ...(sla_thresholds !== undefined ? { sla_thresholds } : {}),
     ...(cas_states !== undefined ? { cas_states } : {}),
     ...(cli_ansi_profiles !== undefined ? { cli_ansi_profiles } : {}),
     ...(ansi_contract !== undefined ? { ansi_contract } : {}),

@@ -822,7 +822,7 @@ truth; `settlementVerification` would stay `unverified`.
 Required capture:
 
 1. Authenticated GET for the corpus window (`from`/`to` equal to the corpus document's `from`/`to`),
-   partner 118, so the comparison is scope-matched.
+   with wire tenant id 118, so the comparison is scope-matched.
 2. Record the response envelope, column set, and row count; redact or hash player logins/names (the
    report is identity-bearing), keeping the numeric ids needed for the join.
 3. Reject a non-array body or a populated error envelope as a failed capture; never coerce it to an

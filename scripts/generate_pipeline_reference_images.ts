@@ -820,7 +820,7 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
     subtitle:
       "End-to-End Flow: 4 Upstream Feeds -> 6-Layer Canonical Cleaner -> 10-Mode Diagnostic Matrix -> Automated Desk Actions",
     description:
-      "End-to-end architectural diagram showing how report.js, help-report.js, bet-ticker.js, ip-tracker.js, GSLive Partner 118 (player_[login]), and Polymarket CLOB/Data APIs are cleaned into canonical primitives, evaluated across Modes 1..10 (Risk & Exposure, Identity & Network, Cross-Market, Data Integrity), and converted into sub-320ms Ban-Hammer clamps, Stepped Line dispatches, +15c/+20c vig shading, and $0-gap ledger reconciliations.",
+      "End-to-end architectural diagram showing how report.js, help-report.js, bet-ticker.js, ip-tracker.js, GSLIVE (player_[login]), and Polymarket CLOB/Data APIs are cleaned into canonical primitives, evaluated across Modes 1..10 (Risk & Exposure, Identity & Network, Cross-Market, Data Integrity), and converted into sub-320ms Ban-Hammer clamps, Stepped Line dispatches, +15c/+20c vig shading, and $0-gap ledger reconciliations.",
     domainsCovered: [
       "Risk & Exposure",
       "Identity & Network",
@@ -834,7 +834,7 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
       "app/manager/module/bet-ticker.js",
       "app/manager/module/ip-tracker.js",
       "Polymarket Gamma/CLOB/Data API",
-      "GSLive Manager Partner 118 (player_[login])",
+      "GSLive Manager (player_[login])",
     ],
     cleaningLayers: [
       "TicketNumber-WagerNumber Parent Grouping",
@@ -879,7 +879,7 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
       <text x="58" y="612" class="card-accent" fill="#67e8f9">Pivots: go-ip (Mode I) • go-customer (Mode A)</text>
 
       <rect class="card" x="42" y="660" width="332" height="158" stroke="#06b6d4" />
-      <text x="58" y="685" class="card-title">🔗 Polymarket APIs &amp; GSLive Partner 118</text>
+      <text x="58" y="685" class="card-title">🔗 Polymarket APIs &amp; GSLIVE</text>
       <text x="58" y="708" class="card-body">• CLOB WSS (&lt;500ms SLA: 345ms E2E)</text>
       <text x="58" y="726" class="card-body">• data-api.polymarket.com/v2/positions?user=0x</text>
       <text x="58" y="744" class="card-body">• plive.sportswidgets.pro/manager-tools/</text>
@@ -1005,7 +1005,7 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
     subtitle:
       "De-obfuscated report.js • help-report.js • bet-ticker.js • ip-tracker.js -> Canonical TypeScript Primitives",
     description:
-      "Detailed engineering reference diagram illustrating the 6 canonical data-cleaning transformations applied to Fantasy402, GSLive Partner 118, and Polymarket feeds: (1) TicketNumber-WagerNumber composite parent grouping, (2) BLOCKED drop & ALERT mirror zeroing, (3) FreePlayFlag='Y' zero-principal loss & Stake/Payout/Liability separation, (4) Teaser effective line & DGS GameNum+5000 parent rotation normalization, (5) IP-Tracker Mode B Per-Office vs Global & Mode C YYYY-MM-DD date rewrite, and (6) 4-Surface Identity Join with 11-char space-padded PaddedCustomerId write enforcement.",
+      "Detailed engineering reference diagram illustrating the 6 canonical data-cleaning transformations applied to Fantasy402, GSLIVE, and Polymarket feeds: (1) TicketNumber-WagerNumber composite parent grouping, (2) BLOCKED drop & ALERT mirror zeroing, (3) FreePlayFlag='Y' zero-principal loss & Stake/Payout/Liability separation, (4) Teaser effective line & DGS GameNum+5000 parent rotation normalization, (5) IP-Tracker Mode B Per-Office vs Global & Mode C YYYY-MM-DD date rewrite, and (6) 4-Surface Identity Join with 11-char space-padded PaddedCustomerId write enforcement.",
     domainsCovered: [
       "Risk & Exposure",
       "Identity & Network",
@@ -1103,7 +1103,7 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
 
       <rect class="panel" x="1072" y="480" width="504" height="356" stroke="#f43f5e" />
       <text x="1092" y="510" class="col-hdr" fill="#fda4af">LAYER 6: 4-SURFACE ID &amp; 11-CHAR WRITE GUARD</text>
-      <text x="1092" y="538" class="card-body">Upstream Source: Manager/updateByColumn &amp; GSLive Partner 118</text>
+      <text x="1092" y="538" class="card-body">Upstream Source: Manager/updateByColumn &amp; GSLIVE</text>
       <rect class="card" x="1092" y="554" width="464" height="125" stroke="#1e293b" />
       <text x="1108" y="578" class="card-accent" fill="#fda4af">❌ RAW FEED QUIRK (Silent Write No-Ops &amp; Scope Rejection):</text>
       <text x="1108" y="598" class="card-body">Unpadded customerID returns Result: 0 (SILENT_NO_OP); passing</text>
@@ -1172,9 +1172,9 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
       <text x="60" y="632" class="card-accent" fill="#6ee7b7">Prevents false session-overlap accusations when only point-in-time bet timestamps are available</text>
 
       <rect class="card" x="44" y="670" width="724" height="148" stroke="#10b981" />
-      <text x="60" y="695" class="card-title" fill="#6ee7b7">4-Surface Identity Join (F402 + Office + GSLive Partner 118 + Polymarket 0x)</text>
+      <text x="60" y="695" class="card-title" fill="#6ee7b7">4-Surface Identity Join (F402 + Office + GSLIVE + Polymarket 0x)</text>
       <text x="60" y="720" class="card-body">• F402 Customer &amp; Office : https://fantasy402.com/manager.html?customer=MJ102&amp;agent=MJ2026</text>
-      <text x="60" y="742" class="card-body">• GSLive Partner 118     : https://plive.sportswidgets.pro/manager-tools/#/reports/users?partnerId=118&amp;text=player_MJ102</text>
+      <text x="60" y="742" class="card-body">• GSLIVE     : https://plive.sportswidgets.pro/manager-tools/#/reports/users?partnerId=118&amp;text=player_MJ102</text>
       <text x="60" y="764" class="card-body">• Polymarket On-Chain 0x : https://polymarket.com/profile/0x07db5765beba17be154cbfbd6324a15f3c81fa4f</text>
       <text x="60" y="790" class="card-accent" fill="#6ee7b7">• Write Mutation Wire ID : customerID="MJ102      " (11-char padded) + agentOwner="MJ2026"</text>
 
@@ -1219,14 +1219,14 @@ export const PIPELINE_ARTIFACTS: readonly PipelineArtifactSpec[] = [
     title:
       "DUAL-SURFACE GSLIVE MODEL — BATCH ACCOUNT REPORT vs LIVE BET-HISTORY STREAM",
     subtitle:
-      "GSLive Manager Partner 118: #/reports/users (batch) • #/events/bet-history (live) • desk-day window • betTime vs calcTime • `t` cache-buster tick",
+      "GSLive Manager: #/reports/users (batch) • #/events/bet-history (live) • desk-day window • betTime vs calcTime • `t` cache-buster tick",
     description:
-      "Reference model for the two GSLive Partner 118 surfaces and the rule that keeps them from double-counting. The batch surface #/reports/users returns one settled account row per player_[login] per desk day (handle, win/loss, wager count) and is authoritative for booked volume. The live surface #/events/bet-history pushes one event per wager state change, where betTime is the placement wall clock and calcTime is the grade/settle clock, and is authoritative for in-flight exposure and placement velocity. Both are bucketed into the America/Chicago desk day (00:00:00.000-23:59:59.999 CT), joined on (partnerId, login, ticketNumber, betTime), and refreshed with a `t` cache-buster tick (Math.floor(Date.now()/60000)) so a batch re-fetch never serves a stale edge copy and never disturbs the stream.",
+      "Reference model for the two GSLIVE surfaces and the rule that keeps them from double-counting. The batch surface #/reports/users returns one settled account row per player_[login] per desk day (handle, win/loss, wager count) and is authoritative for booked volume. The live surface #/events/bet-history pushes one event per wager state change, where betTime is the placement wall clock and calcTime is the grade/settle clock, and is authoritative for in-flight exposure and placement velocity. Both are bucketed into the America/Chicago desk day (00:00:00.000-23:59:59.999 CT), joined on (partnerId, login, ticketNumber, betTime), and refreshed with a `t` cache-buster tick (Math.floor(Date.now()/60000)) so a batch re-fetch never serves a stale edge copy and never disturbs the stream.",
     domainsCovered: ["Risk & Exposure", "Cross-Market", "Data Integrity"],
     modesCovered: [1, 7, 8, 9, 10],
     upstreamModules: [
-      "GSLive Manager Partner 118 (#/reports/users)",
-      "GSLive Manager Partner 118 (#/events/bet-history)",
+      "GSLive Manager (#/reports/users)",
+      "GSLive Manager (#/events/bet-history)",
       "app/manager/module/bet-ticker.js",
     ],
     cleaningLayers: [

@@ -109,7 +109,7 @@ export interface PpmSocketLike {
 }
 
 export interface PpmSocketFeedOptions {
-  /** Default: partner 118 on the prematch flavor, HERITAGE line set. */
+  /** Default: wire tenant 118 on the prematch flavor, HERITAGE line set. */
   readonly partnerId?: string;
   readonly flavor?: string;
   readonly topics?: readonly string[];

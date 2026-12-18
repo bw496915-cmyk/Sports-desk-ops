@@ -336,7 +336,7 @@ export function buildPairwiseStoreFromLiveTickerDoc(
     const prefix = descRaw.slice(0, 32);
     const bridgeId =
       writer === "GSLIVE"
-        ? SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C
+        ? SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C
         : SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB;
 
     const wagerGroup64 = /^M\.G\d+/i.test(descRaw)
