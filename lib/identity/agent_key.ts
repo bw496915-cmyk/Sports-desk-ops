@@ -74,6 +74,15 @@ export function tryAgentKeyOf(row: AgentKeyFields): AgentKey | null {
  * pending rows Login is the customer, not the agent. Precedence is
  * AgentLogin > AgentID > agentID, matching the ranking accumulator.
  */
+function agentFieldString(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  // Wire variants occasionally carry numeric agent ids; coerce finite
+  // numbers instead of silently dropping the row's agent.
+  return typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : undefined;
+}
+
 export function wagerAgentKeyOf(row: {
   readonly AgentID?: unknown;
   readonly AgentLogin?: unknown;
@@ -82,9 +91,9 @@ export function wagerAgentKeyOf(row: {
   readonly Login?: unknown;
 }): AgentKey | null {
   return tryAgentKeyOf({
-    AgentLogin: typeof row.AgentLogin === "string" ? row.AgentLogin : undefined,
-    AgentID: typeof row.AgentID === "string" ? row.AgentID : undefined,
-    agentID: typeof row.agentId === "string" ? row.agentId : undefined,
+    AgentLogin: agentFieldString(row.AgentLogin),
+    AgentID: agentFieldString(row.AgentID),
+    agentID: agentFieldString(row.agentId),
   });
 }
 

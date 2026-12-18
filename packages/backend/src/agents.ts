@@ -9,40 +9,16 @@ import type {
   WagerTier,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
-import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
-
-interface AgentTreeNode {
-  readonly l?: number | null;
-  readonly p?: string | null;
-  readonly t?: string | null;
-  readonly a?: boolean | undefined;
-}
-
-/** Walk parent pointers to the root; null on cycle or missing parent. */
-function rootMasterOf(
-  nodes: Readonly<Record<string, AgentTreeNode>>,
-  agentId: string,
-): string | null {
-  const seen = new Set<string>();
-  let currentKey = agentId;
-  let current: AgentTreeNode | undefined = nodes[currentKey];
-  while (current !== undefined) {
-    if (seen.has(currentKey)) return null;
-    seen.add(currentKey);
-    const parent =
-      typeof current.p === "string" ? current.p.trim().toUpperCase() : "";
-    if (parent === "") return currentKey;
-    const next: AgentTreeNode | undefined = nodes[parent];
-    if (next === undefined) return null;
-    currentKey = parent;
-    current = next;
-  }
-  return null;
-}
-
-interface AgentTreeFile {
-  readonly nodes?: Readonly<Record<string, AgentTreeNode>>;
-}
+import {
+  tryAgentKeyOf,
+  wagerAgentKeyOf,
+} from "../../../lib/identity/agent_key.ts";
+import {
+  buildAgentTree,
+  readAgentTreeFile,
+  rootAgentKeyOf,
+  type AgentTree,
+} from "../../../lib/agent_tree.ts";
 
 export interface AgentConduitSummaryInput {
   readonly agentId: string;
@@ -147,18 +123,21 @@ export function createAgentDetailService(
   const cwd = options.cwd ?? process.cwd();
   const agentTreePath =
     options.agentTreePath ?? resolve(cwd, "data/agent-tree.json");
-  const treeCache = new BoundedStampCache<AgentTreeFile>(4);
+  const treeCache = new BoundedStampCache<AgentTree>(4);
 
-  async function loadAgentTree(): Promise<AgentTreeFile | null> {
+  async function loadAgentTree(): Promise<AgentTree | null> {
     const stamp = await statStamp(agentTreePath);
     if (stamp === null) return null;
     const hit = treeCache.getIfFresh(agentTreePath, stamp);
     if (hit !== undefined) return hit;
 
     try {
-      const parsed = (await Bun.file(agentTreePath).json()) as AgentTreeFile;
-      treeCache.set(agentTreePath, stamp, parsed);
-      return parsed;
+      const raw: unknown = await Bun.file(agentTreePath).json();
+      const file = readAgentTreeFile(raw);
+      if (file === null) return null;
+      const built = buildAgentTree(file).tree;
+      treeCache.set(agentTreePath, stamp, built);
+      return built;
     } catch {
       // signal-honesty: intentional-agent-tree-optional-fallback
       return null;
@@ -168,7 +147,8 @@ export function createAgentDetailService(
   async function getAgentDetail(
     rawId: string,
   ): Promise<AgentDetailApiResponse> {
-    const agentId = rawId.trim().toUpperCase();
+    const agentKey = tryAgentKeyOf({ AgentID: rawId });
+    const agentId = String(agentKey ?? rawId.trim().toUpperCase());
     const observedAt = new Date().toISOString();
 
     const [tree, conduits, customers, wagers] = await Promise.all([
@@ -184,18 +164,8 @@ export function createAgentDetailService(
         : Promise.resolve([] as ReadonlyArray<Record<string, unknown>>),
     ]);
 
-    const nodes = tree?.nodes ?? {};
-    const node = nodes[agentId];
-    const childAgents: string[] = [];
-    for (const [childId, entry] of Object.entries(nodes)) {
-      if (
-        typeof entry?.p === "string" &&
-        entry.p.trim().toUpperCase() === agentId
-      ) {
-        childAgents.push(childId);
-      }
-    }
-    childAgents.sort();
+    const node = agentKey === null ? undefined : tree?.nodes.get(agentKey);
+    const childAgents = (node?.children ?? []).map(String);
 
     const matchedConduit = conduits.find(
       (c) => c.agentId.trim().toUpperCase() === agentId,
@@ -233,7 +203,7 @@ export function createAgentDetailService(
       }));
 
     const masterAgent =
-      rootMasterOf(nodes, agentId) ??
+      (tree === null ? null : rootAgentKeyOf(tree, agentId)) ??
       (typeof matchedConduit?.masterAgent === "string" &&
       matchedConduit.masterAgent.trim() !== ""
         ? matchedConduit.masterAgent.trim().toUpperCase()
@@ -251,13 +221,8 @@ export function createAgentDetailService(
       agentId,
       found,
       masterAgent,
-      level:
-        node?.a === true ||
-        typeof node?.l !== "number" ||
-        !Number.isFinite(node.l)
-          ? null
-          : node.l,
-      agentType: typeof node?.t === "string" ? node.t : null,
+      level: node?.level ?? null,
+      agentType: node?.agentType ?? null,
       childAgents,
       conduit30d: matchedConduit
         ? {

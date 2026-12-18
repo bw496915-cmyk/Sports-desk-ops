@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -583,6 +589,7 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     writeFileSync(
       treePath,
       JSON.stringify({
+        schemaVersion: 1,
         nodes: {
           ROOT: { l: 1, p: null, t: "M" },
           MID: { l: 2, p: "ROOT", t: "M" },
@@ -631,12 +638,83 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(derived[0]?.agentId).toBe("AGENTLOGIN_Y");
   });
 
+  test("agent detail aligns loader semantics: schema gate, mixed-case keys, ambiguous type, orphan master", async () => {
+    const dir = makeTempDir("sd-agents-align-");
+    const treePath = join(dir, "agent-tree.json");
+    let treeWriteTick = 0;
+    const writeTree = (payload: unknown) => {
+      writeFileSync(treePath, JSON.stringify(payload));
+      // Stamp cache keys on mtime+size; make each rewrite's mtime distinct.
+      const at = new Date(Date.now() + 1000 * ++treeWriteTick);
+      utimesSync(treePath, at, at);
+    };
+    const nodes = {
+      RootMix: { l: 1, p: null, t: "M" },
+      LeafMix: { l: 2, p: "RootMix", t: "A" },
+      AMBIG: { l: 9, p: "RootMix", t: "A", a: true },
+      ORPHAN: { l: 2, p: "GHOST", t: "A" },
+    };
+    writeTree({
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 4,
+      roots: ["RootMix"],
+      nodes,
+    });
+
+    const svc = createAgentDetailService({ cwd: dir, agentTreePath: treePath });
+    const leaf = await svc.getAgentDetail("leafmix");
+    expect(leaf.found).toBe(true);
+    expect(leaf.masterAgent).toBe("ROOTMIX");
+    expect(leaf.level).toBe(2);
+    expect(leaf.agentType).toBe("A");
+
+    const ambig = await svc.getAgentDetail("AMBIG");
+    expect(ambig.level).toBeNull();
+    expect(ambig.agentType).toBeNull();
+    expect(ambig.masterAgent).toBe("ROOTMIX");
+
+    const orphan = await svc.getAgentDetail("ORPHAN");
+    expect(orphan.masterAgent).toBeNull();
+
+    const withConduit = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      getConduits: async () => [
+        {
+          agentId: "ORPHAN",
+          masterAgent: "CONDUITMASTER",
+          handleUsd: 1,
+          wagers: 1,
+        },
+      ],
+    });
+    expect((await withConduit.getAgentDetail("ORPHAN")).masterAgent).toBe(
+      "CONDUITMASTER",
+    );
+
+    // Schema v2 file: lib reader rejects it, so the detail degrades to
+    // not-found instead of reading old-shaped nodes.
+    writeTree({
+      schemaVersion: 2,
+      source: "test",
+      agentCount: 4,
+      roots: [],
+      nodes,
+    });
+    const rejected = await svc.getAgentDetail("LeafMix");
+    expect(rejected.found).toBe(false);
+    expect(rejected.level).toBeNull();
+    expect(rejected.masterAgent).toBeNull();
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");
     writeFileSync(
       treePath,
       JSON.stringify({
+        schemaVersion: 1,
         nodes: {
           FAKEMONEY: { l: 3, p: "NOLAWOLF", t: "Agent" },
           SUB1: { l: 4, p: "FAKEMONEY", t: "SubAgent" },

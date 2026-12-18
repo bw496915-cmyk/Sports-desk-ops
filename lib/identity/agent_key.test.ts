@@ -75,7 +75,11 @@ describe("wagerAgentKeyOf", () => {
     expect(String(wagerAgentKeyOf({ agentId: "legacy9" }))).toBe("LEGACY9");
     expect(wagerAgentKeyOf({ Login: "CUST1" })).toBeNull();
     expect(wagerAgentKeyOf({})).toBeNull();
-    expect(wagerAgentKeyOf({ AgentID: 42, AgentLogin: null })).toBeNull();
+    expect(String(wagerAgentKeyOf({ AgentID: 42, AgentLogin: null })!)).toBe(
+      "42",
+    );
+    expect(String(wagerAgentKeyOf({ AgentID: 42, AgentLogin: 7 })!)).toBe("7");
+    expect(wagerAgentKeyOf({ AgentID: Number.NaN })).toBeNull();
   });
 });
 
