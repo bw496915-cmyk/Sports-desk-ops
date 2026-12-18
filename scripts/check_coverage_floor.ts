@@ -3,8 +3,9 @@
  * @file scripts/check_coverage_floor.ts
  * @description Aggregate coverage ratchet over `coverage/lcov.info` produced by
  *   `bun run test:colocated:coverage` (upstream Bun reporters are configured in
- *   bunfig.toml). Bun 1.4.5 enforces `coverageThreshold` per file, not on the
- *   aggregate, so the aggregate floor is enforced here from lcov totals.
+ *   bunfig.toml). Bun 1.4.5 `coverageThreshold` behaved per file in measurement
+ *   (2026-12-18), not on the aggregate, so the aggregate floor is enforced here
+ *   from lcov totals.
  *
  * Measured 2026-12-18 (Bun 1.4.5, clean origin/main worktree, colocated subset
  * lib/ scripts/ workers/): lcov totals 49.39% lines (37613/76153), 53.05%
@@ -78,13 +79,26 @@ export function parseArgs(argv: readonly string[]): CoverageFloorOptions {
 }
 
 function countField(prefix: string, line: string): number {
-  const value = Number(line.slice(prefix.length));
-  if (!Number.isInteger(value) || value < 0) {
+  const raw = line.slice(prefix.length);
+  if (!/^\d+$/.test(raw)) {
     throw new Error(
       `ERR_COVERAGE_LCOV_PARSE: malformed ${prefix} record ${JSON.stringify(line)}`,
     );
   }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(
+      `ERR_COVERAGE_LCOV_PARSE: count out of range in record ${JSON.stringify(line)}`,
+    );
+  }
   return value;
+}
+
+interface LcovRecordCounts {
+  linesFound?: number;
+  linesHit?: number;
+  functionsFound?: number;
+  functionsHit?: number;
 }
 
 export function sumLcovTotals(text: string): CoverageTotals {
@@ -93,14 +107,75 @@ export function sumLcovTotals(text: string): CoverageTotals {
   let linesHit = 0;
   let functionsFound = 0;
   let functionsHit = 0;
-  for (const line of text.split("\n")) {
-    if (line.startsWith("SF:")) files += 1;
-    else if (line.startsWith("LF:")) linesFound += countField("LF:", line);
-    else if (line.startsWith("LH:")) linesHit += countField("LH:", line);
-    else if (line.startsWith("FNF:"))
-      functionsFound += countField("FNF:", line);
-    else if (line.startsWith("FNH:")) functionsHit += countField("FNH:", line);
+  let currentSf: string | null = null;
+  let current: LcovRecordCounts = {};
+
+  const finishRecord = (): void => {
+    if (currentSf === null) {
+      throw new Error(
+        "ERR_COVERAGE_LCOV_PARSE: end_of_record without a preceding SF record",
+      );
+    }
+    const {
+      linesFound: lf,
+      linesHit: lh,
+      functionsFound: fnf,
+      functionsHit: fnh,
+    } = current;
+    if (
+      lf === undefined ||
+      lh === undefined ||
+      fnf === undefined ||
+      fnh === undefined
+    ) {
+      throw new Error(
+        `ERR_COVERAGE_LCOV_PARSE: incomplete lcov record for ${JSON.stringify(currentSf)} (LF/LH/FNF/FNH all required)`,
+      );
+    }
+    if (lh > lf || fnh > fnf) {
+      throw new Error(
+        `ERR_COVERAGE_LCOV_PARSE: inconsistent counts for ${JSON.stringify(currentSf)} (LH=${lh} LF=${lf} FNH=${fnh} FNF=${fnf})`,
+      );
+    }
+    files += 1;
+    linesFound += lf;
+    linesHit += lh;
+    functionsFound += fnf;
+    functionsHit += fnh;
+    currentSf = null;
+    current = {};
+  };
+
+  const setCount = (
+    field: keyof LcovRecordCounts,
+    prefix: string,
+    line: string,
+  ): void => {
+    if (currentSf === null) {
+      throw new Error(
+        `ERR_COVERAGE_LCOV_PARSE: ${prefix} record outside an SF record: ${JSON.stringify(line)}`,
+      );
+    }
+    if (current[field] !== undefined) {
+      throw new Error(
+        `ERR_COVERAGE_LCOV_PARSE: duplicate ${prefix} record for ${JSON.stringify(currentSf)}`,
+      );
+    }
+    current[field] = countField(prefix, line);
+  };
+
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith("SF:")) {
+      if (currentSf !== null) finishRecord();
+      currentSf = line.slice(3);
+    } else if (line.startsWith("LF:")) setCount("linesFound", "LF:", line);
+    else if (line.startsWith("LH:")) setCount("linesHit", "LH:", line);
+    else if (line.startsWith("FNF:")) setCount("functionsFound", "FNF:", line);
+    else if (line.startsWith("FNH:")) setCount("functionsHit", "FNH:", line);
+    else if (line === "end_of_record") finishRecord();
   }
+  if (currentSf !== null) finishRecord();
   return { files, linesFound, linesHit, functionsFound, functionsHit };
 }
 
