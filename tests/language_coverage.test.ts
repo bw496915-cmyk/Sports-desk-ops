@@ -100,7 +100,15 @@ function extensionOf(path: string): string {
   return dot > 0 ? base.slice(dot + 1) : "(none)";
 }
 
-const FILES = trackedFiles();
+// Byte-identical vendored oven-sh/bun resolve suites (blob hashes verified; see
+// docs/bun-upstream-reference.md). The tree deliberately contains crash fixtures
+// (malformed XML/TOML, empty files, a `.weird` extension) that the loader suite
+// executes verbatim; repo-authored files are the ones that must parse/classify.
+const VENDORED_UPSTREAM_PREFIX = "tests/fixtures/bun-resolve-upstream/";
+
+const FILES = trackedFiles().filter(
+  (path) => !path.startsWith(VENDORED_UPSTREAM_PREFIX),
+);
 
 function filesWith(extension: string): string[] {
   return FILES.filter((path) => extensionOf(path) === extension);

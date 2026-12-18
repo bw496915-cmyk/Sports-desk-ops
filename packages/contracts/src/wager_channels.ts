@@ -257,7 +257,7 @@ export function isGsSkinSurface(
     }
     return spec.surface === "gslive" || spec.surface === "gsbuilder";
   } catch {
-    // A malformed/proxy candidate throws on property access; the predicate fails closed.
+    // ignore: malformed/proxy candidate throws on property access; the predicate fails closed.
     return false;
   }
 }
