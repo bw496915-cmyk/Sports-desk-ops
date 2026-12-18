@@ -78,6 +78,8 @@ export interface DashboardData {
 
 export interface DnsData {
   readonly success?: boolean;
+  readonly available?: boolean;
+  readonly reason?: string;
   readonly telemetry: {
     readonly size: number;
     readonly hitRatePercent: number;
