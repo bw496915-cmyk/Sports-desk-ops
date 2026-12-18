@@ -546,6 +546,18 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
+  test("bun-main-entry, require, and resolve-ts suites pass verbatim", () => {
+    for (const rel of [
+      "bun-main-entry-point.test.ts",
+      "require.test.ts",
+      "resolve-ts.test.ts",
+    ]) {
+      const result = runVendored(rel);
+      expect(result.exitCode, `${rel}: ${result.output}`).toBe(0);
+      expect(result.output, rel).toContain(" 0 fail");
+    }
+  });
+
   test("commonjs-by-module-require pins 1.4.5 detection divergences", () => {
     const result = runVendored("commonjs-by-module-require.test.ts");
     expect(result.exitCode).toBe(1);
