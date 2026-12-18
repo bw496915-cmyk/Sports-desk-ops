@@ -6,6 +6,7 @@ import {
 } from "../hydration.ts";
 import { getLocalAgentHref, getLocalCustomerHref } from "../links.ts";
 import type { RankingsFilter } from "../types.ts";
+import { AgentHierarchySection } from "./AgentHierarchySection.tsx";
 import { PopulationStrip } from "./PopulationStrip.tsx";
 import {
   flexColumn,
@@ -107,35 +108,56 @@ function RankingsSourceNotice({
   status,
   error,
   rejectedRows,
+  provenance,
 }: {
   readonly status: RankingsSourceStatus;
   readonly error: string | null;
   readonly rejectedRows: number;
+  readonly provenance?: NormalizedRankingsResult["provenance"];
 }): React.ReactElement | null {
-  if (status === "ready" && rejectedRows === 0) return null;
-  const unavailable = status === "unavailable";
+  const nonLiveProv =
+    provenance && provenance.kind !== "live" ? provenance : null;
+  if (status === "ready" && rejectedRows === 0 && !nonLiveProv) return null;
+  const unavailable =
+    status === "unavailable" || nonLiveProv?.kind === "unavailable";
+  const warnOnly =
+    status === "ready" &&
+    nonLiveProv !== null &&
+    nonLiveProv.kind !== "unavailable";
   const message =
     status === "pending"
       ? `Waiting for GET ${RANKINGS_ENDPOINT}…`
-      : unavailable
+      : status === "unavailable"
         ? `Rankings unavailable — GET ${RANKINGS_ENDPOINT}: ${error ?? "no response"}`
-        : `${rejectedRows} ranking row(s) from GET ${RANKINGS_ENDPOINT} were rejected (missing or non-numeric fields) and are not shown.`;
+        : nonLiveProv?.kind === "unavailable"
+          ? `Rankings unavailable — ${nonLiveProv.label || `GET ${RANKINGS_ENDPOINT} has no 30d corpus`}`
+          : warnOnly
+            ? `◐ ${nonLiveProv.kind.toUpperCase()} [not live] — ${nonLiveProv.label}${rejectedRows > 0 ? ` (${rejectedRows} row(s) rejected)` : ""}`
+            : `${rejectedRows} ranking row(s) from GET ${RANKINGS_ENDPOINT} were rejected (missing or non-numeric fields) and are not shown.`;
   return (
     <div
       role={unavailable ? "alert" : "status"}
-      data-rankings-source={status}
+      data-rankings-source={
+        nonLiveProv?.kind === "unavailable" ? "unavailable" : status
+      }
       style={{
         padding: "10px 14px",
         borderRadius: "8px",
         backgroundColor: unavailable
           ? tint("--sd-palette-red-500", 14)
-          : tint("--sd-state-accent", 12),
+          : warnOnly
+            ? tint("--sd-palette-amber-500", 14)
+            : tint("--sd-state-accent", 12),
         border: unavailable
           ? `1px solid ${tint("--sd-palette-red-500", 40)}`
-          : `1px solid ${tint("--sd-state-accent", 35)}`,
+          : warnOnly
+            ? `1px solid ${tint("--sd-palette-amber-500", 40)}`
+            : `1px solid ${tint("--sd-state-accent", 35)}`,
         color: unavailable
           ? "var(--sd-palette-red-300)"
-          : "var(--sd-palette-sky-300)",
+          : warnOnly
+            ? "var(--sd-palette-amber-400)"
+            : "var(--sd-palette-sky-300)",
         fontSize: "12px",
       }}
     >
@@ -201,7 +223,9 @@ export function RankingsTabPanel({
         status={rankingsStatus}
         error={rankingsError}
         rejectedRows={rankings?.rejectedRows ?? 0}
+        provenance={rankings?.provenance}
       />
+      <AgentHierarchySection onSelectAgent={onSelectAgent} />
       <PopulationStrip />
       {/* 30-Day Sharps & Agency Downlines View */}
       <div style={styles.kpiGrid}>

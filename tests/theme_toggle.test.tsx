@@ -14,20 +14,25 @@ import {
   DEFAULT_THEME,
   SD_THEMES,
   THEME_ATTRIBUTE,
+  THEME_COOKIE_NAME,
   THEME_STORAGE_KEY,
   type ThemeRoot,
   type ThemeStorage,
   applyTheme,
   defaultThemeRoot,
   defaultThemeStorage,
+  formatThemeCookie,
   initTheme,
   nextTheme,
   parseTheme,
   readStoredTheme,
+  readThemeCookie,
   renderedTheme,
   setTheme,
+  syncThemeToServer,
   toggleTheme,
   writeStoredTheme,
+  writeThemeCookie,
 } from "../packages/ui/src/theme.ts";
 import { LIGHT_THEME_SELECTOR } from "../packages/ui/src/tokens.registry.generated.ts";
 
@@ -286,5 +291,84 @@ describe("ThemeToggle markup (sd.panel.theme-toggle)", () => {
       html,
     )?.[1];
     expect(status).toContain('data-theme-toggle="dark"');
+  });
+});
+
+describe("theme cookie & server sync helpers", () => {
+  test("readThemeCookie strictly validates sd-theme and ignores unknown values", () => {
+    expect(THEME_COOKIE_NAME).toBe("sd-theme");
+    expect(readThemeCookie(null)).toBeNull();
+    expect(readThemeCookie("foo=bar; sd-theme=light; other=1")).toBe("light");
+    expect(readThemeCookie("sd-theme=high-contrast")).toBe("high-contrast");
+    expect(readThemeCookie("sd-theme=neon")).toBeNull();
+    expect(readThemeCookie("theme=light")).toBeNull();
+  });
+
+  test("formatThemeCookie emits Lax 30-day cookie with optional Secure flag", () => {
+    expect(formatThemeCookie("light")).toBe(
+      "sd-theme=light; Path=/; Max-Age=2592000; SameSite=Lax",
+    );
+    expect(formatThemeCookie("dark", { secure: true, maxAgeSeconds: 60 })).toBe(
+      "sd-theme=dark; Path=/; Max-Age=60; SameSite=Lax; Secure",
+    );
+  });
+
+  test("writeThemeCookie writes safely and skips file:// or throwing setters", () => {
+    const doc = { cookie: "" };
+    expect(writeThemeCookie("light", doc, { secure: false })).toBe(true);
+    expect(doc.cookie).toBe(
+      "sd-theme=light; Path=/; Max-Age=2592000; SameSite=Lax",
+    );
+    expect(writeThemeCookie("dark", null)).toBe(false);
+
+    const origLoc = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      configurable: true,
+      value: { protocol: "file:" },
+    });
+    try {
+      expect(writeThemeCookie("dark", doc)).toBe(false);
+    } finally {
+      if (origLoc) Object.defineProperty(globalThis, "location", origLoc);
+      else delete (globalThis as { location?: unknown }).location;
+    }
+
+    const throwingDoc = {
+      get cookie() {
+        return "";
+      },
+      set cookie(_v: string) {
+        throw new Error("blocked");
+      },
+    };
+    expect(writeThemeCookie("light", throwingDoc)).toBe(false);
+  });
+
+  test("syncThemeToServer sends POST /api/theme/:theme only on HTTP(S)", () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const origLoc = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      configurable: true,
+      value: { protocol: "https:" },
+    });
+    try {
+      syncThemeToServer("light", fakeFetch);
+      expect(calls).toEqual([{ url: "/api/theme/light", method: "POST" }]);
+
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { protocol: "file:" },
+      });
+      syncThemeToServer("dark", fakeFetch);
+      expect(calls.length).toBe(1);
+    } finally {
+      if (origLoc) Object.defineProperty(globalThis, "location", origLoc);
+      else delete (globalThis as { location?: unknown }).location;
+    }
   });
 });

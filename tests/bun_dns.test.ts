@@ -2,18 +2,32 @@ import { describe, expect, it } from "bun:test";
 import { dns } from "bun";
 import {
   BUN_DNS_CACHE_CAPACITY,
+  BUN_DNS_CONSTANTS,
+  BUN_DNS_MEMBERS,
+  BUN_DNS_METHODS,
   benchmarkResolverLatency,
   classifyIpAddress,
   computeDnsTelemetry,
   ContinuousDnsWarmingManager,
+  DnsContractError,
+  extractDnsAddresses,
+  formatDnsDiagnosticsMarkdown,
   formatDnsTelemetryMarkdown,
+  getDnsLookupHints,
+  getDnsServers,
   getDnsTelemetry,
+  lookupDnsService,
   lookupHost,
   preconnectSportsDeskEndpoints,
   prefetchSportsDeskEndpoints,
+  probeBunDnsCapabilities,
+  resolveDnsFullReport,
   resolveDnsRecordSet,
+  resolveDnsTlsa,
   resolveDnsTtlSeconds,
   resolvePrimaryAddress,
+  resolveReverse,
+  setDnsServers,
   SPORTSDESK_CORE_HOSTS,
   warmSportsDeskNetwork,
 } from "../lib/bun_dns.ts";
@@ -274,5 +288,130 @@ describe("Bun Native DNS & Networking Engine", () => {
     expect(origins.length).toBe(SPORTSDESK_CORE_HOSTS.length);
     manager.stop();
     expect(manager.active()).toBe(false);
+  });
+
+  it("exposes all 22 documented Bun.dns members and probes runtime accurately", () => {
+    expect(BUN_DNS_CONSTANTS).toEqual(["ADDRCONFIG", "ALL", "V4MAPPED"]);
+    expect(BUN_DNS_METHODS.length).toBe(19);
+    expect(BUN_DNS_MEMBERS.length).toBe(22);
+
+    const caps = probeBunDnsCapabilities();
+    expect(caps.availableConstants.length + caps.missingConstants.length).toBe(
+      BUN_DNS_CONSTANTS.length,
+    );
+    expect(caps.availableMethods.length + caps.missingMethods.length).toBe(
+      BUN_DNS_METHODS.length,
+    );
+
+    const hints = getDnsLookupHints();
+    for (const key of BUN_DNS_CONSTANTS) {
+      const value = hints[key];
+      if (caps.availableConstants.includes(key)) {
+        expect(typeof value).toBe("number");
+      } else {
+        expect(value).toBeNull();
+      }
+    }
+
+    const fakeEmpty = {};
+    const emptyCaps = probeBunDnsCapabilities(fakeEmpty);
+    expect(emptyCaps.missingConstants).toEqual([...BUN_DNS_CONSTANTS]);
+    expect(emptyCaps.missingMethods).toEqual([...BUN_DNS_METHODS]);
+  });
+
+  it("normalizes Bun.dns and node:dns A/AAAA record shapes into string[]", () => {
+    expect(
+      extractDnsAddresses([
+        { address: "172.66.147.243", ttl: 60 },
+        { address: "104.20.23.154", ttl: 60 },
+        { address: "172.66.147.243", ttl: 30 },
+      ]),
+    ).toEqual(["172.66.147.243", "104.20.23.154"]);
+    expect(
+      extractDnsAddresses({ address: "172.66.147.243", family: undefined }),
+    ).toEqual(["172.66.147.243"]);
+    expect(extractDnsAddresses(["127.0.0.1", "", "::1"])).toEqual([
+      "127.0.0.1",
+      "::1",
+    ]);
+    expect(extractDnsAddresses(null)).toEqual([]);
+  });
+
+  it("validates DNS server literals, ports, addresses, and missing methods fail-closed", async () => {
+    expect(Array.isArray(getDnsServers())).toBe(true);
+    const service = await lookupDnsService("127.0.0.1", 80);
+    expect(typeof service.hostname).toBe("string");
+    expect(typeof service.service).toBe("string");
+
+    const captured: string[][] = [];
+    const fakeTarget = {
+      setServers(next: string[]) {
+        captured.push(next);
+      },
+      lookupService: async (host: string, port: number) => ({
+        hostname: `h-${host}`,
+        service: `p-${port}`,
+      }),
+    };
+
+    expect(() => setDnsServers([], fakeTarget)).toThrow(DnsContractError);
+    expect(() => setDnsServers(["not-an-ip"], fakeTarget)).toThrow(
+      DnsContractError,
+    );
+    expect(() => setDnsServers(["1.1.1.1:99999"], fakeTarget)).toThrow(
+      DnsContractError,
+    );
+    setDnsServers(["1.1.1.1", "8.8.8.8:53", "[2606:4700:4700::1111]:53"], fakeTarget);
+    expect(captured).toEqual([
+      ["1.1.1.1", "8.8.8.8:53", "[2606:4700:4700::1111]:53"],
+    ]);
+
+    expect(
+      await lookupDnsService("127.0.0.1", 443, fakeTarget),
+    ).toEqual({ hostname: "h-127.0.0.1", service: "p-443" });
+    await expect(lookupDnsService("bad-ip", 80, fakeTarget)).rejects.toThrow(
+      DnsContractError,
+    );
+    await expect(lookupDnsService("127.0.0.1", 70000, fakeTarget)).rejects.toThrow(
+      DnsContractError,
+    );
+    await expect(resolveReverse("bad-ip", fakeTarget)).rejects.toThrow(
+      DnsContractError,
+    );
+    await expect(resolveDnsTlsa("example.com", {})).rejects.toMatchObject({
+      code: "ERR_DNS_METHOD_UNAVAILABLE",
+    });
+  });
+
+  it("builds a full DNS diagnostic report preserving per-rrtype error codes", async () => {
+    const report = await resolveDnsFullReport("bookdeskops.com");
+    expect(report.hostname).toBe("bookdeskops.com");
+    expect(report.nsRecords.length).toBeGreaterThanOrEqual(0);
+    expect(Array.isArray(report.aRecords)).toBe(true);
+    expect(Array.isArray(report.aaaaRecords)).toBe(true);
+    expect(report.capabilities.availableMethods.length).toBeGreaterThan(0);
+
+    const md = formatDnsDiagnosticsMarkdown(report);
+    expect(md).toContain("Bun.dns Diagnostics — `bookdeskops.com`");
+    expect(md).toContain("Runtime Surface:");
+
+    const missingTarget = {
+      getServers: () => ["1.1.1.1"],
+      resolve: async () => [{ address: "192.0.2.1", ttl: 60 }],
+      resolveNs: async () => {
+        const err = new Error("queryNs ENOTFOUND");
+        (err as { code?: string }).code = "ENOTFOUND";
+        throw err;
+      },
+    };
+    const fakeReport = await resolveDnsFullReport("example.invalid", missingTarget);
+    expect(fakeReport.servers).toEqual(["1.1.1.1"]);
+    expect(fakeReport.aRecords).toEqual(["192.0.2.1"]);
+    expect(fakeReport.errors.NS).toBe("ENOTFOUND");
+    expect(fakeReport.errors.MX).toBe("ERR_DNS_METHOD_UNAVAILABLE");
+    expect(formatDnsDiagnosticsMarkdown(fakeReport)).toContain("`ENOTFOUND`");
+    expect(formatDnsDiagnosticsMarkdown(fakeReport)).toContain(
+      "`ERR_DNS_METHOD_UNAVAILABLE`",
+    );
   });
 });

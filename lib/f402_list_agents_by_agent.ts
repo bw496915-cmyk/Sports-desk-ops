@@ -3,9 +3,35 @@
  * `GENERAL` is the flat agent tree; `PLAYERS` may include plaintext passwords — redact before logs.
  */
 
+import { sqlCol, type Brand, type SqlColumnName } from "./brand.ts";
 import { toFiniteNumberOrNaN as num } from "./number_math.ts";
 
 export type F402AgentTypeWire = "A" | "M" | (string & {});
+
+/** Known portal agent classification codes on `GENERAL.AgentType`. */
+export const KNOWN_AGENT_TYPE_CODES = ["A", "M"] as const;
+export type GeneralAgentTypeCode = (typeof KNOWN_AGENT_TYPE_CODES)[number];
+export type GeneralAgentType = GeneralAgentTypeCode | "unknown";
+
+/** Generic display labels for known `AgentType` codes. */
+export const AGENT_TYPE_LABELS: Readonly<Record<GeneralAgentType, string>> = {
+  A: "Agent",
+  M: "Master",
+  unknown: "Unknown",
+};
+
+/**
+ * Branded nominal primitives for normalized `GENERAL` hierarchy rows.
+ *
+ * `GeneralAgentId` and `GeneralAgentLogin` intentionally accept 1-char and punctuation/symbol
+ * IDs seen in production snapshots (`"W"`, `"JAY222%40"`, `"MACH777$"`, `"NV/HENNY"`, `"BRANDON.."`),
+ * unlike the narrower `AgentIdentifier` (`{2,32}` `[A-Z0-9_.-]`) in `design/domain-branded-types.ts`.
+ */
+export type GeneralAgentId = Brand<string, "GeneralAgentId">;
+export type GeneralAgentLogin = Brand<string, "GeneralAgentLogin">;
+export type GeneralSeqNumber = Brand<number, "GeneralSeqNumber">;
+export type GeneralAgentLevel = Brand<number, "GeneralAgentLevel">;
+export type GeneralCommissionRate = Brand<number, "GeneralCommissionRate">;
 
 /** Commission / product rate columns on `GENERAL` rows (PascalCase on wire). */
 export interface ListAgentsByAgentGeneralWireRates {
@@ -24,6 +50,178 @@ export interface ListAgentsByAgentGeneralWireRates {
   readonly LiveCasinoRateM?: number;
   readonly PropBuilderRateM?: number;
 }
+
+/** Normalized commission rates (camelCase, branded finite non-negative numbers). */
+export interface AgentTreeGeneralRates {
+  readonly amigoTechRate: GeneralCommissionRate;
+  readonly betBuilderRate: GeneralCommissionRate;
+  readonly casinoHeadCountRateM: GeneralCommissionRate;
+  readonly crashRate: GeneralCommissionRate;
+  readonly extPropsRate: GeneralCommissionRate;
+  readonly fantasyRate: GeneralCommissionRate;
+  readonly flashBetsRate: GeneralCommissionRate;
+  readonly gitCasinoRate: GeneralCommissionRate;
+  readonly headCountRateM: GeneralCommissionRate;
+  readonly inetHeadCountRateM: GeneralCommissionRate;
+  readonly liveBetting2RateM: GeneralCommissionRate;
+  readonly liveBettingRateM: GeneralCommissionRate;
+  readonly liveCasinoRateM: GeneralCommissionRate;
+  readonly propBuilderRateM: GeneralCommissionRate;
+}
+
+export type GeneralRateWireKey = keyof ListAgentsByAgentGeneralWireRates;
+export type GeneralRateCamelKey = keyof AgentTreeGeneralRates;
+
+export interface GeneralRateColumnSpec<
+  TWire extends GeneralRateWireKey = GeneralRateWireKey,
+  TCamel extends GeneralRateCamelKey = GeneralRateCamelKey,
+  TSql extends SqlColumnName = SqlColumnName,
+> {
+  readonly wireKey: TWire;
+  readonly camelKey: TCamel;
+  readonly sqlColumn: TSql;
+  /** True for wire fields carrying the `M` (master-scoped) suffix. */
+  readonly masterScoped: boolean;
+}
+
+/** Canonical SQLite column identifiers for the 6 core `agents` columns. */
+export const GENERAL_CORE_SQL_COLUMNS = [
+  sqlCol("agent_id"),
+  sqlCol("login"),
+  sqlCol("level"),
+  sqlCol("agent_type"),
+  sqlCol("seq_number"),
+  sqlCol("parent_id"),
+] as const;
+
+export type GeneralCoreSqlColumn = (typeof GENERAL_CORE_SQL_COLUMNS)[number];
+
+/** Single-source-of-truth mapping across wire, normalized camelCase, and SQLite snake_case. */
+export const GENERAL_RATE_COLUMNS = [
+  {
+    wireKey: "AmigoTechRate",
+    camelKey: "amigoTechRate",
+    sqlColumn: sqlCol("amigo_tech_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "BetBuilderRate",
+    camelKey: "betBuilderRate",
+    sqlColumn: sqlCol("bet_builder_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "CasinoHeadCountRateM",
+    camelKey: "casinoHeadCountRateM",
+    sqlColumn: sqlCol("casino_head_count_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "CrashRate",
+    camelKey: "crashRate",
+    sqlColumn: sqlCol("crash_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "ExtPropsRate",
+    camelKey: "extPropsRate",
+    sqlColumn: sqlCol("ext_props_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "FantasyRate",
+    camelKey: "fantasyRate",
+    sqlColumn: sqlCol("fantasy_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "FlashBetsRate",
+    camelKey: "flashBetsRate",
+    sqlColumn: sqlCol("flash_bets_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "GitCasinoRate",
+    camelKey: "gitCasinoRate",
+    sqlColumn: sqlCol("git_casino_rate"),
+    masterScoped: false,
+  },
+  {
+    wireKey: "HeadCountRateM",
+    camelKey: "headCountRateM",
+    sqlColumn: sqlCol("head_count_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "InetHeadCountRateM",
+    camelKey: "inetHeadCountRateM",
+    sqlColumn: sqlCol("inet_head_count_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "LiveBetting2RateM",
+    camelKey: "liveBetting2RateM",
+    sqlColumn: sqlCol("live_betting_2_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "LiveBettingRateM",
+    camelKey: "liveBettingRateM",
+    sqlColumn: sqlCol("live_betting_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "LiveCasinoRateM",
+    camelKey: "liveCasinoRateM",
+    sqlColumn: sqlCol("live_casino_rate_m"),
+    masterScoped: true,
+  },
+  {
+    wireKey: "PropBuilderRateM",
+    camelKey: "propBuilderRateM",
+    sqlColumn: sqlCol("prop_builder_rate_m"),
+    masterScoped: true,
+  },
+] as const satisfies readonly GeneralRateColumnSpec[];
+
+export type GeneralRateSqlColumn =
+  (typeof GENERAL_RATE_COLUMNS)[number]["sqlColumn"];
+
+export type GeneralSqlRateRecord = Readonly<
+  Record<GeneralRateSqlColumn, GeneralCommissionRate>
+>;
+
+export type GeneralRowValidationCode =
+  | "ERR_INVALID_AGENT_ID"
+  | "ERR_INVALID_AGENT_LOGIN"
+  | "ERR_INVALID_AGENT_TYPE"
+  | "ERR_INVALID_AGENT_SEQ"
+  | "ERR_INVALID_AGENT_LEVEL"
+  | "ERR_INVALID_AGENT_RATE";
+
+/** Fail-closed validation error carrying a stable error code. */
+export class GeneralRowValidationError extends Error {
+  readonly code: GeneralRowValidationCode;
+  readonly field: string;
+
+  constructor(code: GeneralRowValidationCode, field: string, message: string) {
+    super(`${code}: ${message}`);
+    this.name = "GeneralRowValidationError";
+    this.code = code;
+    this.field = field;
+  }
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+const KNOWN_AGENT_TYPE_SET: ReadonlySet<string> = new Set(
+  KNOWN_AGENT_TYPE_CODES,
+);
 
 /** Raw wire row (PascalCase keys from JSON). */
 export interface ListAgentsByAgentGeneralWireRow extends ListAgentsByAgentGeneralWireRates {
@@ -157,31 +355,13 @@ export interface ListAgentsByAgentEnvelope {
   readonly EXTRA?: boolean;
 }
 
-/** Normalized commission rates (camelCase). */
-export interface AgentTreeGeneralRates {
-  readonly amigoTechRate: number;
-  readonly betBuilderRate: number;
-  readonly casinoHeadCountRateM: number;
-  readonly crashRate: number;
-  readonly extPropsRate: number;
-  readonly fantasyRate: number;
-  readonly flashBetsRate: number;
-  readonly gitCasinoRate: number;
-  readonly headCountRateM: number;
-  readonly inetHeadCountRateM: number;
-  readonly liveBetting2RateM: number;
-  readonly liveBettingRateM: number;
-  readonly liveCasinoRateM: number;
-  readonly propBuilderRateM: number;
-}
-
-/** Normalized agent tree row (camelCase primitives for TS consumers). */
+/** Normalized agent tree row (camelCase branded primitives for TS consumers). */
 export interface AgentTreeGeneralRow {
-  readonly seqNumber: number;
-  readonly level: number;
-  readonly agentType: string;
-  readonly agentId: string;
-  readonly login: string;
+  readonly seqNumber: GeneralSeqNumber;
+  readonly level: GeneralAgentLevel;
+  readonly agentType: GeneralAgentType;
+  readonly agentId: GeneralAgentId;
+  readonly login: GeneralAgentLogin;
   readonly rates: AgentTreeGeneralRates;
 }
 
@@ -189,30 +369,363 @@ export function trimPaddedField(raw: string | undefined): string {
   return (raw ?? "").trim();
 }
 
-function rateOrZero(value: unknown): number {
-  const parsed = num(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+/** Static validation, branding, and wire↔camel↔SQL rate mapping for `GENERAL` rows. */
+export class GeneralRowSchema {
+  static isAgentId(value: unknown): value is GeneralAgentId {
+    return (
+      typeof value === "string" &&
+      value.length > 0 &&
+      value === value.trim() &&
+      !hasControlChar(value)
+    );
+  }
+
+  static isAgentLogin(value: unknown): value is GeneralAgentLogin {
+    return (
+      typeof value === "string" &&
+      value.length > 0 &&
+      value === value.trim() &&
+      !hasControlChar(value)
+    );
+  }
+
+  static isAgentTypeCode(value: unknown): value is GeneralAgentTypeCode {
+    return typeof value === "string" && KNOWN_AGENT_TYPE_SET.has(value);
+  }
+
+  static isSeqNumber(value: unknown): value is GeneralSeqNumber {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
+  }
+
+  static isLevel(value: unknown): value is GeneralAgentLevel {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1;
+  }
+
+  static isCommissionRate(value: unknown): value is GeneralCommissionRate {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  }
+
+  static parseAgentId(raw: unknown, field = "AgentID"): GeneralAgentId {
+    if (typeof raw !== "string") {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_ID",
+        field,
+        `expected string for ${field}`,
+      );
+    }
+    const trimmed = raw.trim();
+    if (!GeneralRowSchema.isAgentId(trimmed)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_ID",
+        field,
+        `invalid ${field}: ${JSON.stringify(raw)}`,
+      );
+    }
+    return trimmed;
+  }
+
+  static parseAgentLogin(raw: unknown, field = "Login"): GeneralAgentLogin {
+    if (typeof raw !== "string") {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_LOGIN",
+        field,
+        `expected string for ${field}`,
+      );
+    }
+    const trimmed = raw.trim();
+    if (!GeneralRowSchema.isAgentLogin(trimmed)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_LOGIN",
+        field,
+        `invalid ${field}: ${JSON.stringify(raw)}`,
+      );
+    }
+    return trimmed;
+  }
+
+  static parseAgentTypeCode(
+    raw: unknown,
+    field = "AgentType",
+  ): GeneralAgentTypeCode {
+    if (typeof raw !== "string") {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_TYPE",
+        field,
+        `expected string for ${field}`,
+      );
+    }
+    const trimmed = raw.trim();
+    if (!GeneralRowSchema.isAgentTypeCode(trimmed)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_TYPE",
+        field,
+        `expected one of [${KNOWN_AGENT_TYPE_CODES.join(", ")}] for ${field}, got ${JSON.stringify(raw)}`,
+      );
+    }
+    return trimmed;
+  }
+
+  static parseAgentType(raw: unknown): GeneralAgentType {
+    if (typeof raw !== "string") return "unknown";
+    const trimmed = raw.trim();
+    return GeneralRowSchema.isAgentTypeCode(trimmed) ? trimmed : "unknown";
+  }
+
+  static describeAgentType(agentType: GeneralAgentType): string {
+    return AGENT_TYPE_LABELS[agentType];
+  }
+
+  static parseSeqNumber(raw: unknown, field = "SeqNumber"): GeneralSeqNumber {
+    const parsed = typeof raw === "bigint" ? Number(raw) : num(raw);
+    if (!GeneralRowSchema.isSeqNumber(parsed)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_SEQ",
+        field,
+        `expected integer >= 0 for ${field}, got ${String(raw)}`,
+      );
+    }
+    return parsed;
+  }
+
+  static parseLevel(raw: unknown, field = "Level"): GeneralAgentLevel {
+    const parsed = typeof raw === "bigint" ? Number(raw) : num(raw);
+    if (!GeneralRowSchema.isLevel(parsed)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_LEVEL",
+        field,
+        `expected integer >= 1 for ${field}, got ${String(raw)}`,
+      );
+    }
+    return parsed;
+  }
+
+  /** Validate one wire or SQLite rate: `undefined`/`null` default to `0`; invalid defined values throw. */
+  static parseRate(raw: unknown, field: string): GeneralCommissionRate {
+    if (raw === undefined || raw === null) {
+      return GeneralRowSchema.zeroRate();
+    }
+    let numeric: unknown = raw;
+    if (typeof raw === "bigint") {
+      if (raw < 0n || raw > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new GeneralRowValidationError(
+          "ERR_INVALID_AGENT_RATE",
+          field,
+          `expected safe non-negative integer bigint for ${field}, got ${raw.toString()}`,
+        );
+      }
+      numeric = Number(raw);
+    }
+    if (
+      typeof numeric !== "number" ||
+      !GeneralRowSchema.isCommissionRate(numeric)
+    ) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_RATE",
+        field,
+        `expected finite number >= 0 for ${field}, got ${String(raw)}`,
+      );
+    }
+    return numeric;
+  }
+
+  static zeroRate(): GeneralCommissionRate {
+    const zero = 0;
+    if (!GeneralRowSchema.isCommissionRate(zero)) {
+      throw new GeneralRowValidationError(
+        "ERR_INVALID_AGENT_RATE",
+        "zero",
+        "zero rate invariant failed",
+      );
+    }
+    return zero;
+  }
+
+  private static rateOrZero(raw: unknown): GeneralCommissionRate {
+    const parsed = num(raw);
+    return GeneralRowSchema.isCommissionRate(parsed)
+      ? parsed
+      : GeneralRowSchema.zeroRate();
+  }
+
+  static normalizeRates(
+    wire: ListAgentsByAgentGeneralWireRates,
+  ): AgentTreeGeneralRates {
+    return {
+      amigoTechRate: GeneralRowSchema.rateOrZero(wire.AmigoTechRate),
+      betBuilderRate: GeneralRowSchema.rateOrZero(wire.BetBuilderRate),
+      casinoHeadCountRateM: GeneralRowSchema.rateOrZero(
+        wire.CasinoHeadCountRateM,
+      ),
+      crashRate: GeneralRowSchema.rateOrZero(wire.CrashRate),
+      extPropsRate: GeneralRowSchema.rateOrZero(wire.ExtPropsRate),
+      fantasyRate: GeneralRowSchema.rateOrZero(wire.FantasyRate),
+      flashBetsRate: GeneralRowSchema.rateOrZero(wire.FlashBetsRate),
+      gitCasinoRate: GeneralRowSchema.rateOrZero(wire.GitCasinoRate),
+      headCountRateM: GeneralRowSchema.rateOrZero(wire.HeadCountRateM),
+      inetHeadCountRateM: GeneralRowSchema.rateOrZero(wire.InetHeadCountRateM),
+      liveBetting2RateM: GeneralRowSchema.rateOrZero(wire.LiveBetting2RateM),
+      liveBettingRateM: GeneralRowSchema.rateOrZero(wire.LiveBettingRateM),
+      liveCasinoRateM: GeneralRowSchema.rateOrZero(wire.LiveCasinoRateM),
+      propBuilderRateM: GeneralRowSchema.rateOrZero(wire.PropBuilderRateM),
+    };
+  }
+
+  /** Strict rate parser: omitted/`null` become `0`; negative, `NaN`, `Infinity`, or non-number throw. */
+  static parseRatesStrict(
+    wire: ListAgentsByAgentGeneralWireRates,
+  ): AgentTreeGeneralRates {
+    return {
+      amigoTechRate: GeneralRowSchema.parseRate(
+        wire.AmigoTechRate,
+        "AmigoTechRate",
+      ),
+      betBuilderRate: GeneralRowSchema.parseRate(
+        wire.BetBuilderRate,
+        "BetBuilderRate",
+      ),
+      casinoHeadCountRateM: GeneralRowSchema.parseRate(
+        wire.CasinoHeadCountRateM,
+        "CasinoHeadCountRateM",
+      ),
+      crashRate: GeneralRowSchema.parseRate(wire.CrashRate, "CrashRate"),
+      extPropsRate: GeneralRowSchema.parseRate(
+        wire.ExtPropsRate,
+        "ExtPropsRate",
+      ),
+      fantasyRate: GeneralRowSchema.parseRate(wire.FantasyRate, "FantasyRate"),
+      flashBetsRate: GeneralRowSchema.parseRate(
+        wire.FlashBetsRate,
+        "FlashBetsRate",
+      ),
+      gitCasinoRate: GeneralRowSchema.parseRate(
+        wire.GitCasinoRate,
+        "GitCasinoRate",
+      ),
+      headCountRateM: GeneralRowSchema.parseRate(
+        wire.HeadCountRateM,
+        "HeadCountRateM",
+      ),
+      inetHeadCountRateM: GeneralRowSchema.parseRate(
+        wire.InetHeadCountRateM,
+        "InetHeadCountRateM",
+      ),
+      liveBetting2RateM: GeneralRowSchema.parseRate(
+        wire.LiveBetting2RateM,
+        "LiveBetting2RateM",
+      ),
+      liveBettingRateM: GeneralRowSchema.parseRate(
+        wire.LiveBettingRateM,
+        "LiveBettingRateM",
+      ),
+      liveCasinoRateM: GeneralRowSchema.parseRate(
+        wire.LiveCasinoRateM,
+        "LiveCasinoRateM",
+      ),
+      propBuilderRateM: GeneralRowSchema.parseRate(
+        wire.PropBuilderRateM,
+        "PropBuilderRateM",
+      ),
+    };
+  }
+
+  static ratesToSqlColumns(
+    rates: AgentTreeGeneralRates,
+  ): GeneralSqlRateRecord {
+    return {
+      amigo_tech_rate: rates.amigoTechRate,
+      bet_builder_rate: rates.betBuilderRate,
+      casino_head_count_rate_m: rates.casinoHeadCountRateM,
+      crash_rate: rates.crashRate,
+      ext_props_rate: rates.extPropsRate,
+      fantasy_rate: rates.fantasyRate,
+      flash_bets_rate: rates.flashBetsRate,
+      git_casino_rate: rates.gitCasinoRate,
+      head_count_rate_m: rates.headCountRateM,
+      inet_head_count_rate_m: rates.inetHeadCountRateM,
+      live_betting_2_rate_m: rates.liveBetting2RateM,
+      live_betting_rate_m: rates.liveBettingRateM,
+      live_casino_rate_m: rates.liveCasinoRateM,
+      prop_builder_rate_m: rates.propBuilderRateM,
+    };
+  }
+
+  static ratesFromSqlRow(
+    row: Readonly<Partial<Record<GeneralRateSqlColumn, unknown>>>,
+  ): AgentTreeGeneralRates {
+    return {
+      amigoTechRate: GeneralRowSchema.parseRate(
+        row.amigo_tech_rate,
+        "amigo_tech_rate",
+      ),
+      betBuilderRate: GeneralRowSchema.parseRate(
+        row.bet_builder_rate,
+        "bet_builder_rate",
+      ),
+      casinoHeadCountRateM: GeneralRowSchema.parseRate(
+        row.casino_head_count_rate_m,
+        "casino_head_count_rate_m",
+      ),
+      crashRate: GeneralRowSchema.parseRate(row.crash_rate, "crash_rate"),
+      extPropsRate: GeneralRowSchema.parseRate(
+        row.ext_props_rate,
+        "ext_props_rate",
+      ),
+      fantasyRate: GeneralRowSchema.parseRate(row.fantasy_rate, "fantasy_rate"),
+      flashBetsRate: GeneralRowSchema.parseRate(
+        row.flash_bets_rate,
+        "flash_bets_rate",
+      ),
+      gitCasinoRate: GeneralRowSchema.parseRate(
+        row.git_casino_rate,
+        "git_casino_rate",
+      ),
+      headCountRateM: GeneralRowSchema.parseRate(
+        row.head_count_rate_m,
+        "head_count_rate_m",
+      ),
+      inetHeadCountRateM: GeneralRowSchema.parseRate(
+        row.inet_head_count_rate_m,
+        "inet_head_count_rate_m",
+      ),
+      liveBetting2RateM: GeneralRowSchema.parseRate(
+        row.live_betting_2_rate_m,
+        "live_betting_2_rate_m",
+      ),
+      liveBettingRateM: GeneralRowSchema.parseRate(
+        row.live_betting_rate_m,
+        "live_betting_rate_m",
+      ),
+      liveCasinoRateM: GeneralRowSchema.parseRate(
+        row.live_casino_rate_m,
+        "live_casino_rate_m",
+      ),
+      propBuilderRateM: GeneralRowSchema.parseRate(
+        row.prop_builder_rate_m,
+        "prop_builder_rate_m",
+      ),
+    };
+  }
+
+  static hasAnyNonZeroRate(rates: AgentTreeGeneralRates): boolean {
+    return GENERAL_RATE_COLUMNS.some((col) => rates[col.camelKey] > 0);
+  }
+
+  static nonZeroRates(
+    rates: AgentTreeGeneralRates,
+  ): Partial<AgentTreeGeneralRates> {
+    const out: Partial<Record<GeneralRateCamelKey, GeneralCommissionRate>> = {};
+    for (const col of GENERAL_RATE_COLUMNS) {
+      const val = rates[col.camelKey];
+      if (val > 0) out[col.camelKey] = val;
+    }
+    return out;
+  }
 }
 
 export function normalizeAgentTreeGeneralRates(
   wire: ListAgentsByAgentGeneralWireRates,
 ): AgentTreeGeneralRates {
-  return {
-    amigoTechRate: rateOrZero(wire.AmigoTechRate),
-    betBuilderRate: rateOrZero(wire.BetBuilderRate),
-    casinoHeadCountRateM: rateOrZero(wire.CasinoHeadCountRateM),
-    crashRate: rateOrZero(wire.CrashRate),
-    extPropsRate: rateOrZero(wire.ExtPropsRate),
-    fantasyRate: rateOrZero(wire.FantasyRate),
-    flashBetsRate: rateOrZero(wire.FlashBetsRate),
-    gitCasinoRate: rateOrZero(wire.GitCasinoRate),
-    headCountRateM: rateOrZero(wire.HeadCountRateM),
-    inetHeadCountRateM: rateOrZero(wire.InetHeadCountRateM),
-    liveBetting2RateM: rateOrZero(wire.LiveBetting2RateM),
-    liveBettingRateM: rateOrZero(wire.LiveBettingRateM),
-    liveCasinoRateM: rateOrZero(wire.LiveCasinoRateM),
-    propBuilderRateM: rateOrZero(wire.PropBuilderRateM),
-  };
+  return GeneralRowSchema.normalizeRates(wire);
 }
 
 export function parseListAgentsByAgentEnvelope(
@@ -236,20 +749,33 @@ export function parseListAgentsByAgentEnvelope(
 export function normalizeAgentTreeGeneralRow(
   wire: ListAgentsByAgentGeneralWireRow,
 ): AgentTreeGeneralRow | null {
-  const seqNumber = num(wire.SeqNumber);
-  const level = num(wire.Level);
-  if (!Number.isFinite(seqNumber) || !Number.isFinite(level)) return null;
-  const agentType = trimPaddedField(wire.AgentType);
-  const agentId = trimPaddedField(wire.AgentID);
-  const login = trimPaddedField(wire.Login);
-  if (agentType === "" && agentId === "" && login === "") return null;
+  const seqRaw = num(wire.SeqNumber);
+  const levelRaw = num(wire.Level);
+  if (
+    !GeneralRowSchema.isSeqNumber(seqRaw) ||
+    !GeneralRowSchema.isLevel(levelRaw)
+  ) {
+    return null;
+  }
+  const agentTypeRaw = trimPaddedField(wire.AgentType);
+  const agentIdRaw = trimPaddedField(wire.AgentID);
+  const loginRaw = trimPaddedField(wire.Login);
+  if (agentTypeRaw === "" && agentIdRaw === "" && loginRaw === "") return null;
+  const resolvedId = agentIdRaw || loginRaw;
+  const resolvedLogin = loginRaw || agentIdRaw;
+  if (
+    !GeneralRowSchema.isAgentId(resolvedId) ||
+    !GeneralRowSchema.isAgentLogin(resolvedLogin)
+  ) {
+    return null;
+  }
   return {
-    seqNumber,
-    level,
-    agentType: agentType || "unknown",
-    agentId: agentId || login,
-    login: login || agentId,
-    rates: normalizeAgentTreeGeneralRates(wire),
+    seqNumber: seqRaw,
+    level: levelRaw,
+    agentType: GeneralRowSchema.parseAgentType(agentTypeRaw),
+    agentId: resolvedId,
+    login: resolvedLogin,
+    rates: GeneralRowSchema.normalizeRates(wire),
   };
 }
 

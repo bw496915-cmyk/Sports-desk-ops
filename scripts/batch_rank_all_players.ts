@@ -19,6 +19,7 @@ import {
   type Dod6V54LifetimeReader,
 } from "../lib/dod6_v54_lifetime_reader.ts";
 import { parseBuyPointsFromDesc } from "../lib/f402_figure_date_enricher.ts";
+import { agentKeyOf } from "../lib/live_bets.ts";
 
 const FOOTBALL_KEY_NUMBER_SPREAD_RE =
   /(?:^|\s)[+-]?(?:2\.5|2½|3|3\.5|3½|6\.5|6½|7|7\.5|7½|10|14|21)(?:\s|$)/;
@@ -496,17 +497,19 @@ async function computeUncachedBatchedRanking(
   }
 
   function resolveMaster(agentId: string): string {
-    const norm = (agentId || "").trim().toUpperCase().replace(/\.+$/, "");
+    const norm = agentId.trim().toUpperCase();
+    if (!norm) return "";
     let curr = norm;
     const seen = new Set<string>();
     let master = norm;
     while (curr && !seen.has(curr)) {
       seen.add(curr);
-      const node = treeNodes[curr];
+      const stripped = curr.replace(/\.+$/, "");
+      const node = treeNodes[curr] ?? (stripped !== curr ? treeNodes[stripped] : undefined);
       if (!node) break;
       master = curr;
       if (!node.p) break;
-      curr = node.p.trim().toUpperCase().replace(/\.+$/, "");
+      curr = node.p.trim().toUpperCase();
     }
     return master;
   }
@@ -535,6 +538,7 @@ async function computeUncachedBatchedRanking(
 
   let totalLines = 0;
   let inWindowWagers = 0;
+  let missingAgentCount = 0;
   let totalHandleCents = 0;
   let totalToWinCents = 0;
 
@@ -547,11 +551,11 @@ async function computeUncachedBatchedRanking(
     const login = (rec.Login || rec.CustomerID || "UNKNOWN")
       .trim()
       .toUpperCase();
-    const rawAgent = (rec.AgentLogin || rec.AgentID || "UNKNOWN")
-      .trim()
-      .toUpperCase()
-      .replace(/\.+$/, "");
-    const master = resolveMaster(rawAgent);
+    const rawAgent = String(
+      agentKeyOf({ Login: rec.AgentLogin, AgentID: rec.AgentID }),
+    );
+    if (rawAgent === "") missingAgentCount++;
+    const master = rawAgent === "" ? "" : resolveMaster(rawAgent);
     const stakeCents = Number(rec.AmountWagered) || 0;
     const toWinCents = Number(rec.ToWinAmount) || 0;
     const isAlert =
@@ -631,38 +635,41 @@ async function computeUncachedBatchedRanking(
       }
     }
 
-    // Sub-Agent level
-    let sa = subAgentMap.get(rawAgent);
-    if (!sa) {
-      sa = {
-        agentId: rawAgent,
-        masterAgent: master,
-        count: 0,
-        handleCents: 0,
-        customers: new Map(),
-      };
-      subAgentMap.set(rawAgent, sa);
-    }
-    sa.count++;
-    sa.handleCents += stakeCents;
-    sa.customers.set(login, (sa.customers.get(login) || 0) + stakeCents);
+    // Sub-Agent and Master-Agent rollups (skip empty agents rather than fabricating UNKNOWN)
+    if (rawAgent !== "") {
+      let sa = subAgentMap.get(rawAgent);
+      if (!sa) {
+        sa = {
+          agentId: rawAgent,
+          masterAgent: master,
+          count: 0,
+          handleCents: 0,
+          customers: new Map(),
+        };
+        subAgentMap.set(rawAgent, sa);
+      }
+      sa.count++;
+      sa.handleCents += stakeCents;
+      sa.customers.set(login, (sa.customers.get(login) || 0) + stakeCents);
 
-    // Master-Agent level
-    let ma = masterAgentMap.get(master);
-    if (!ma) {
-      ma = {
-        masterAgent: master,
-        count: 0,
-        handleCents: 0,
-        subAgents: new Set(),
-        customers: new Set(),
-      };
-      masterAgentMap.set(master, ma);
+      if (master !== "") {
+        let ma = masterAgentMap.get(master);
+        if (!ma) {
+          ma = {
+            masterAgent: master,
+            count: 0,
+            handleCents: 0,
+            subAgents: new Set(),
+            customers: new Set(),
+          };
+          masterAgentMap.set(master, ma);
+        }
+        ma.count++;
+        ma.handleCents += stakeCents;
+        ma.subAgents.add(rawAgent);
+        ma.customers.add(login);
+      }
     }
-    ma.count++;
-    ma.handleCents += stakeCents;
-    ma.subAgents.add(rawAgent);
-    ma.customers.add(login);
   };
 
   // High-performance streaming: Use native Bun.JSONL.parseChunk if available
@@ -747,6 +754,12 @@ async function computeUncachedBatchedRanking(
         continue;
       }
     }
+  }
+
+  if (missingAgentCount > 0) {
+    console.warn(
+      `[batch_rank_all_players] wager.missing_agent: ${missingAgentCount} in-window row(s) missing AgentLogin/AgentID (omitted from agent rollups)`,
+    );
   }
 
   // Rollups

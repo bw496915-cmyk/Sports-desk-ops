@@ -83,7 +83,7 @@ const sectionInvariants: Record<string, string[]> = {
   ],
   network: [
     "`Bun.fetch`, `Bun.serve`, `Bun.connect`, `Bun.listen`, `Bun.udpSocket`, `Bun.FetchSession` are functions (surface checks + capabilities test).",
-    "`Bun.dns` is an object; the reference documents only `lookup`/`prefetch`/`getCacheStats` while the binary also has 15 resolver methods — see the drift section in ../bun-upstream-reference.md.",
+    "`Bun.dns` is an object; the reference (`bun.sh/reference/bun/dns`) documents 22 members (3 constants: `ADDRCONFIG`/`ALL`/`V4MAPPED`, 19 methods including `resolveTlsa`); older binaries (e.g. `1.2.14`) expose 21 and omit `resolveTlsa` — see `probeBunDnsCapabilities()` in `lib/bun_dns.ts`.",
     "`Bun.Server`, `Bun.FetchProxyOption`, and `Bun.FetchSessionInit` are types (`Server<WebSocketData>` takes a type argument).",
   ],
   image: [

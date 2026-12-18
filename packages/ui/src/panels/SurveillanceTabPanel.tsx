@@ -248,101 +248,123 @@ export function SurveillanceTabPanel({
           <div style={flexRow("12px 16px", { wrap: true, center: true })}>
             <div style={flexRow("8px", { center: true, inline: true })}>
               <span style={styles.dnsLabel}>🌐 Bun.dns Cache Telemetry:</span>
-              <span
-                style={pillStyle(
-                  dnsSummary.badge.color,
-                  dnsSummary.badge.bg,
-                  dnsSummary.badge.border,
-                )}
-              >
-                {dnsSummary.badge.label}
-              </span>
-            </div>
-
-            <span
-              style={flexRow("6px", { center: true, inline: true })}
-              title={`${dnsData.telemetry.size} of ${DNS_CACHE_CAPACITY} LRU cache slots occupied (${dnsSummary.capacityPct}%)`}
-            >
-              <span>
-                Size:{" "}
-                <b>
-                  {dnsData.telemetry.size}/{DNS_CACHE_CAPACITY}
-                </b>
-              </span>
-              <span
-                aria-hidden="true"
-                style={{
-                  display: "inline-block",
-                  width: "44px",
-                  height: "6px",
-                  borderRadius: "999px",
-                  backgroundColor: "var(--sd-surface-border)",
-                  overflow: "hidden",
-                }}
-              >
+              {dnsData.available === false ? (
                 <span
-                  style={{
-                    display: "block",
-                    width: `${Math.min(100, Math.max(0, dnsSummary.capacityPct))}%`,
-                    height: "100%",
-                    backgroundColor:
-                      dnsSummary.capacityPct >= 85
-                        ? VIZ_COLORS.accent
-                        : VIZ_COLORS.context,
-                  }}
-                />
-              </span>
-              <span style={textTone("--sd-text-muted", "11px")}>
-                ({dnsSummary.capacityPct}%)
-              </span>
-            </span>
-
-            <span>
-              Hit Rate:{" "}
-              <b style={{ color: dnsSummary.badge.color }}>
-                {dnsData.telemetry.hitRatePercent}%
-              </b>
-            </span>
-            <span>
-              Hits (Completed): <b>{dnsData.telemetry.cacheHitsCompleted}</b>
-            </span>
-            <span>
-              Hits (Inflight): <b>{dnsData.telemetry.cacheHitsInflight}</b>
-              {dnsData.telemetry.cacheHitsInflight > 0 && (
-                <span
-                  style={{
-                    marginLeft: "4px",
-                    color: "var(--sd-palette-sky-300)",
-                    fontSize: "11px",
-                  }}
-                  title="Concurrent requests coalesced onto one active lookup"
+                  style={pillStyle(
+                    "var(--sd-palette-amber-400)",
+                    tint("--sd-palette-amber-500", 14),
+                    tint("--sd-palette-amber-500", 40),
+                  )}
                 >
-                  ({dnsSummary.inflightSharePct}% coalesced)
+                  UNAVAILABLE
+                </span>
+              ) : (
+                <span
+                  style={pillStyle(
+                    dnsSummary.badge.color,
+                    dnsSummary.badge.bg,
+                    dnsSummary.badge.border,
+                  )}
+                >
+                  {dnsSummary.badge.label}
                 </span>
               )}
-            </span>
-            <span>
-              Misses: <b>{dnsData.telemetry.cacheMisses}</b>
-            </span>
-            <span>
-              Lookups: <b>{dnsSummary.totalLookups}</b>
-            </span>
-            <span>
-              Errors:{" "}
-              <b
-                style={{
-                  color:
-                    dnsSummary.errors > 0
-                      ? "var(--sd-palette-red-400)"
-                      : "var(--sd-text-muted)",
-                }}
-              >
-                {dnsSummary.errors}
-              </b>
-            </span>
-            <span>
-              TTL: <b>{dnsData.telemetry.defaultTtlSeconds}s</b>
-            </span>
+            </div>
+
+            {dnsData.available === false ? (
+              <span style={textTone("--sd-text-muted", "12px")}>
+                {dnsData.reason ||
+                  "Runtime does not expose Bun.dns cache telemetry."}
+              </span>
+            ) : (
+              <>
+                <span
+                  style={flexRow("6px", { center: true, inline: true })}
+                  title={`${dnsData.telemetry.size} of ${DNS_CACHE_CAPACITY} LRU cache slots occupied (${dnsSummary.capacityPct}%)`}
+                >
+                  <span>
+                    Size:{" "}
+                    <b>
+                      {dnsData.telemetry.size}/{DNS_CACHE_CAPACITY}
+                    </b>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      display: "inline-block",
+                      width: "44px",
+                      height: "6px",
+                      borderRadius: "999px",
+                      backgroundColor: "var(--sd-surface-border)",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: "block",
+                        width: `${Math.min(100, Math.max(0, dnsSummary.capacityPct))}%`,
+                        height: "100%",
+                        backgroundColor:
+                          dnsSummary.capacityPct >= 85
+                            ? VIZ_COLORS.accent
+                            : VIZ_COLORS.context,
+                      }}
+                    />
+                  </span>
+                  <span style={textTone("--sd-text-muted", "11px")}>
+                    ({dnsSummary.capacityPct}%)
+                  </span>
+                </span>
+
+                <span>
+                  Hit Rate:{" "}
+                  <b style={{ color: dnsSummary.badge.color }}>
+                    {dnsData.telemetry.hitRatePercent}%
+                  </b>
+                </span>
+                <span>
+                  Hits (Completed):{" "}
+                  <b>{dnsData.telemetry.cacheHitsCompleted}</b>
+                </span>
+                <span>
+                  Hits (Inflight): <b>{dnsData.telemetry.cacheHitsInflight}</b>
+                  {dnsData.telemetry.cacheHitsInflight > 0 && (
+                    <span
+                      style={{
+                        marginLeft: "4px",
+                        color: "var(--sd-palette-sky-300)",
+                        fontSize: "11px",
+                      }}
+                      title="Concurrent requests coalesced onto one active lookup"
+                    >
+                      ({dnsSummary.inflightSharePct}% coalesced)
+                    </span>
+                  )}
+                </span>
+                <span>
+                  Misses: <b>{dnsData.telemetry.cacheMisses}</b>
+                </span>
+                <span>
+                  Lookups: <b>{dnsSummary.totalLookups}</b>
+                </span>
+                <span>
+                  Errors:{" "}
+                  <b
+                    style={{
+                      color:
+                        dnsSummary.errors > 0
+                          ? "var(--sd-palette-red-400)"
+                          : "var(--sd-text-muted)",
+                    }}
+                  >
+                    {dnsSummary.errors}
+                  </b>
+                </span>
+                <span>
+                  TTL: <b>{dnsData.telemetry.defaultTtlSeconds}s</b>
+                </span>
+              </>
+            )}
 
             <div style={TOOLBAR_END}>
               {dnsSummary.observedUtc && (

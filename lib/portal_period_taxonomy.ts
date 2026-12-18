@@ -36,6 +36,7 @@ import type {
   Dollars,
 } from "../design/domain-branded-types.ts";
 import { parseBetMarket } from "./bet_market_parse.ts";
+import { preparePersistent } from "./sportsdesk_sqlite.ts";
 
 export type PortalPeriodCode = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -808,13 +809,16 @@ export function insertNormalizedWagers(
     "CREATE INDEX IF NOT EXISTS idx_nw_inserted_at ON normalized_wagers (inserted_at DESC)",
   );
 
-  const insertStmt = db.prepare(`
+  const insertStmt = preparePersistent(
+    db,
+    `
     INSERT OR REPLACE INTO normalized_wagers (
       wager_number, engine, portal_period, half, market,
       customer_id, agent_id, sport, sub_sport, risk, risk_cents,
       ticket_writer, inserted_at
     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-  `);
+  `,
+  );
 
   const runBatch = db.transaction((recs: Iterable<NormalizedWagerRecord>) => {
     let count = 0;
@@ -839,6 +843,11 @@ export function insertNormalizedWagers(
     return count;
   });
 
-  const insertedCount = runBatch(records);
+  let insertedCount: number;
+  try {
+    insertedCount = runBatch(records);
+  } finally {
+    insertStmt.finalize();
+  }
   return { insertedCount };
 }

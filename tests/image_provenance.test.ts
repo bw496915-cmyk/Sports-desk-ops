@@ -7,6 +7,7 @@ import {
   embedWebpProvenance,
   readImageProvenance,
   verifyImageProvenance,
+  verifyPngChunkCrcs,
 } from "../lib/image_provenance.ts";
 
 const MERKLE = "ab".repeat(32);
@@ -344,5 +345,33 @@ describe("R2 image provenance (header-only WebP/PNG metadata)", () => {
     expect(verifyImageProvenance(report, { streamId: "f402-weblog" }).ok).toBe(
       false,
     );
+  });
+
+  test("verifyPngChunkCrcs validates clean PNGs and flags flipped CRCs or truncation", () => {
+    const clean = embedPngProvenance(makePng(), {
+      streamId: "crc-check",
+      genU32: 7,
+      merkleRoot: MERKLE,
+    });
+    const ok = verifyPngChunkCrcs(clean);
+    expect(ok.ok).toBe(true);
+    expect(ok.badChunks).toEqual([]);
+    expect(ok.truncated).toBe(false);
+    expect(ok.missingIend).toBe(false);
+    expect(ok.checkedChunks).toBeGreaterThanOrEqual(5);
+
+    const flipped = new Uint8Array(clean);
+    flipped[16] = (flipped[16] ?? 0) ^ 0xff; // flip inside IHDR payload
+    const bad = verifyPngChunkCrcs(flipped);
+    expect(bad.ok).toBe(false);
+    expect(bad.badChunks.length).toBe(1);
+    expect(bad.badChunks[0]?.type).toBe("IHDR");
+    expect(bad.badChunks[0]?.index).toBe(0);
+
+    const truncated = clean.subarray(0, clean.length - 8);
+    const trunc = verifyPngChunkCrcs(truncated);
+    expect(trunc.ok).toBe(false);
+    expect(trunc.missingIend).toBe(true);
+    expect(trunc.truncated).toBe(true);
   });
 });
