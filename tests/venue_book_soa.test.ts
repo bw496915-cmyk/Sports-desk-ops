@@ -19,6 +19,7 @@ import {
   EXPOSURE_SOA_BYTES_PER_ROW,
   EXPOSURE_VENDOR_ID,
   EXPOSURE_VENDOR_TYPE,
+  type ExposureRowInput,
   ExposurePositionsSoA,
   KALSHI_TAKER_RATE_BPS,
   LIQUIDITY_SOA_BYTES_PER_ROW,
@@ -251,6 +252,69 @@ describe("ExposurePositionsSoA", () => {
     expect(soa.t_lineHundredths[dustIdx]).toBe(110);
     const negIdx = append(-350.5);
     expect(soa.t_lineHundredths[negIdx]).toBe(-350);
+  });
+
+  test("appendRow tolerates omitted lineHundredths; tally batch is all-or-nothing", () => {
+    const soa = new ExposurePositionsSoA(2);
+    const baseRow = {
+      marketHiKey: 0,
+      marketLoKey: 0,
+      marketType: MARKET_TYPE.TOTAL,
+      vendorId: EXPOSURE_VENDOR_ID.FANTASY_402,
+      vendorType: EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+      venueId: SOA_VENUE_ID.FANTASY_402,
+      venueType: SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+      riskCents: 0n,
+      winCents: 0n,
+      flags: 0,
+      updatedMs: 0n,
+    };
+    // Runtime JS callers may omit the field despite the required type;
+    // appendRow defaults it to 0 like the tally path instead of throwing.
+    const omittedIdx = soa.appendRow({
+      ...baseRow,
+    } as unknown as ExposureRowInput);
+    expect(soa.t_lineHundredths[omittedIdx]).toBe(0);
+    // Out-of-range still fails closed through appendRow.
+    expect(() =>
+      soa.appendRow({ ...baseRow, lineHundredths: 4294967298 }),
+    ).toThrow("t_lineHundredths must be an int32");
+    expect(soa.length).toBe(1);
+
+    const defaults = {
+      marketHiKey: 0,
+      marketLoKey: 0,
+      marketType: MARKET_TYPE.SPREAD,
+      updatedMs: 0n,
+    };
+    // A bad cell late in the batch rolls back the cells already appended.
+    expect(() =>
+      soa.appendFromGsliveTallyCells(
+        [
+          { riskCents: 100n, lineHundredths: -350 },
+          { riskCents: 100n, lineHundredths: 4294967298 },
+        ],
+        defaults,
+      ),
+    ).toThrow("t_lineHundredths must be an int32");
+    expect(soa.length).toBe(1);
+
+    // A bad default fails the same way, before anything is appended.
+    expect(() =>
+      soa.appendFromGsliveTallyCells([{ riskCents: 100n }], {
+        ...defaults,
+        lineHundredths: 4294967298,
+      }),
+    ).toThrow(RangeError);
+    expect(soa.length).toBe(1);
+
+    const added = soa.appendFromGsliveTallyCells(
+      [{ riskCents: 100n, lineHundredths: 700 }],
+      defaults,
+    );
+    expect(added).toBe(1);
+    expect(soa.length).toBe(2);
+    expect(soa.t_lineHundredths[1]).toBe(700);
   });
 
   test("target-contracts and breakeven bigint edge cases (0, boundaries, huge values, negatives)", () => {

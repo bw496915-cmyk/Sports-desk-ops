@@ -454,7 +454,9 @@ export class ExposurePositionsSoA {
       row.venueType,
       row.riskCents,
       row.winCents,
-      row.lineHundredths,
+      // Tolerate JS callers omitting the field (the tally path defaults it
+      // the same way); out-of-range integers still fail in appendRaw.
+      row.lineHundredths ?? 0,
       row.flags,
       row.updatedMs,
     );
@@ -466,29 +468,37 @@ export class ExposurePositionsSoA {
     defaults: GsliveTallyJoinContext,
   ): number {
     let added = 0;
-    for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i]!;
-      const winCents =
-        cell.winCents ??
-        (cell.openExposureCents !== undefined &&
-        cell.openExposureCents >= cell.riskCents
-          ? cell.openExposureCents - cell.riskCents
-          : cell.riskCents);
-      this.appendRaw(
-        cell.marketHiKey ?? defaults.marketHiKey,
-        cell.marketLoKey ?? defaults.marketLoKey,
-        cell.marketType ?? defaults.marketType,
-        EXPOSURE_VENDOR_ID.PARTNER_118,
-        EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
-        SOA_VENUE_ID.PARTNER_118,
-        SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
-        cell.riskCents,
-        winCents,
-        cell.lineHundredths ?? defaults.lineHundredths ?? 0,
-        cell.flags ?? defaults.flags ?? 0,
-        cell.updatedMs ?? defaults.updatedMs,
-      );
-      added++;
+    const startLength = this.length;
+    try {
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i]!;
+        const winCents =
+          cell.winCents ??
+          (cell.openExposureCents !== undefined &&
+          cell.openExposureCents >= cell.riskCents
+            ? cell.openExposureCents - cell.riskCents
+            : cell.riskCents);
+        this.appendRaw(
+          cell.marketHiKey ?? defaults.marketHiKey,
+          cell.marketLoKey ?? defaults.marketLoKey,
+          cell.marketType ?? defaults.marketType,
+          EXPOSURE_VENDOR_ID.PARTNER_118,
+          EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+          SOA_VENUE_ID.PARTNER_118,
+          SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+          cell.riskCents,
+          winCents,
+          cell.lineHundredths ?? defaults.lineHundredths ?? 0,
+          cell.flags ?? defaults.flags ?? 0,
+          cell.updatedMs ?? defaults.updatedMs,
+        );
+        added++;
+      }
+    } catch (error) {
+      // All-or-nothing: a rejected cell must not leave a partial batch
+      // behind for a caller retry to duplicate.
+      this.length = startLength;
+      throw error;
     }
     return added;
   }
