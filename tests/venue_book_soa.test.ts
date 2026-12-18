@@ -233,11 +233,24 @@ describe("ExposurePositionsSoA", () => {
       "t_lineHundredths must be an int32",
     );
     expect(() => append(2147483648)).toThrow(RangeError);
-    expect(() => append(1.5)).toThrow(RangeError);
+    // Truncate-then-check still catches wraparound fractions.
+    expect(() => append(4294967298.9)).toThrow(RangeError);
+    expect(() => append(Number.NaN)).toThrow(RangeError);
+    expect(() => append(Number.POSITIVE_INFINITY)).toThrow(RangeError);
     expect(soa.length).toBe(0);
 
     const idx = append(-350);
     expect(soa.t_lineHundredths[idx]).toBe(-350);
+    // Fractional input truncates (the old | 0 tolerance), including float
+    // dust from value * 100 producers (1.1 * 100 === 110.00000000000001).
+    // Separate statements: reading soa.t_lineHundredths before append()
+    // would index the pre-growth array.
+    const fracIdx = append(1.5);
+    expect(soa.t_lineHundredths[fracIdx]).toBe(1);
+    const dustIdx = append(1.1 * 100);
+    expect(soa.t_lineHundredths[dustIdx]).toBe(110);
+    const negIdx = append(-350.5);
+    expect(soa.t_lineHundredths[negIdx]).toBe(-350);
   });
 
   test("target-contracts and breakeven bigint edge cases (0, boundaries, huge values, negatives)", () => {

@@ -412,9 +412,12 @@ export class ExposurePositionsSoA {
         `t_marketType must be a uint8 0..255 (got ${String(marketType)})`,
       );
     }
-    if (!Int32.is(lineHundredths)) {
-      // Validate before the Int32Array store (which would wrap silently via
-      // ToInt32): 4294967298 must fail here, not land as 2.
+    // Truncate first (tolerating float dust like 1.1 * 100), then validate
+    // the integer against int32 range before the Int32Array store, which
+    // would otherwise wrap silently via ToInt32: 4294967298 must fail here,
+    // not land as 2.
+    const lineHundredthsInt32 = Math.trunc(lineHundredths);
+    if (!Int32.is(lineHundredthsInt32)) {
       throw new RangeError(
         `t_lineHundredths must be an int32 (got ${String(lineHundredths)})`,
       );
@@ -433,7 +436,7 @@ export class ExposurePositionsSoA {
     this.t_winCents[idx] = winCents;
     this.t_targetContracts[idx] = computeTargetContracts(riskCents, winCents);
     this.t_breakevenBps[idx] = computeBreakevenBps(riskCents, winCents);
-    this.t_lineHundredths[idx] = lineHundredths | 0;
+    this.t_lineHundredths[idx] = lineHundredthsInt32;
     this.t_flags[idx] = flags >>> 0;
     this.t_updatedMs[idx] = updatedMs;
     this.length = idx + 1;
