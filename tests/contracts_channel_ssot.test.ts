@@ -245,6 +245,15 @@ describe("classifyTicketWriter", () => {
     }
   });
 
+  test("should validate surface semantics independently of family against the SSOT spec", () => {
+    expect(CHANNEL_TOKEN_MAP.size).toBeGreaterThan(0);
+    for (const [key, spec] of CHANNEL_TOKEN_MAP.entries()) {
+      expect(isGsSkinSurface(spec), `channel=${String(key)}`).toBe(
+        spec.surface === "gslive" || spec.surface === "gsbuilder",
+      );
+    }
+  });
+
   test("GS skin channels are exactly the gslive and gsbuilder surfaces", () => {
     expect(isGsSkinSurface(classifyTicketWriter("GSLIVE"))).toBe(true);
     expect(isGsSkinSurface(classifyTicketWriter("GSBUILDER"))).toBe(true);

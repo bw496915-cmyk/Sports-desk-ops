@@ -214,24 +214,43 @@ export function isGsSkinGroup(group: unknown): group is GsSkinGroup {
 }
 
 /**
- * Surface-level check for callers that already hold a classification (never a raw string).
- * Validates the full classification against the SSOT channel spec so a hand-built
+ * Surface-level check for callers that hold either a classification or an SSOT channel spec
+ * (never a raw string). Validates against the SSOT channel spec so a hand-built
  * `{ surface: "gslive" }` object cannot pass; surface semantics stay independent of family
  * (a future channel with a GS skin surface is recognized by its SSOT spec, not by name equality).
  */
-export function isGsSkinSurface(classified: ClassifiedTicketWriter): boolean {
-  if (typeof classified !== "object" || classified === null) return false;
-  if (typeof classified.channel !== "string") return false;
-  const spec = CHANNEL_TOKEN_MAP.get(classified.channel.toUpperCase());
-  if (spec === undefined) return false;
-  if (spec.surface !== "gslive" && spec.surface !== "gsbuilder") return false;
-  return (
-    classified.channel === spec.channel_code &&
-    classified.surface === spec.surface &&
-    classified.disposition === spec.disposition &&
-    classified.family === spec.family &&
-    classified.clerkLogin === null
-  );
+export function isGsSkinSurface(
+  candidate: ClassifiedTicketWriter | IngestionChannelSpec,
+): boolean {
+  if (typeof candidate !== "object" || candidate === null) return false;
+  let spec: IngestionChannelSpec | undefined;
+  if ("channel_code" in candidate) {
+    if (typeof candidate.channel_code !== "string") return false;
+    spec = CHANNEL_TOKEN_MAP.get(candidate.channel_code.toUpperCase());
+    if (spec === undefined) return false;
+    if (
+      candidate.channel_code !== spec.channel_code ||
+      candidate.surface !== spec.surface ||
+      candidate.disposition !== spec.disposition ||
+      candidate.family !== spec.family
+    ) {
+      return false;
+    }
+  } else {
+    if (typeof candidate.channel !== "string") return false;
+    spec = CHANNEL_TOKEN_MAP.get(candidate.channel.toUpperCase());
+    if (spec === undefined) return false;
+    if (
+      candidate.channel !== spec.channel_code ||
+      candidate.surface !== spec.surface ||
+      candidate.disposition !== spec.disposition ||
+      candidate.family !== spec.family ||
+      candidate.clerkLogin !== null
+    ) {
+      return false;
+    }
+  }
+  return spec.surface === "gslive" || spec.surface === "gsbuilder";
 }
 
 /* -------------------------------------------------------------------------- */
