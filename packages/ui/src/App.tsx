@@ -1012,6 +1012,22 @@ export function App(): React.ReactElement {
         fetchCustomerOnDemand(upper);
       }
     }
+    const queryAgent = resolveInitialUrlParam("agent");
+    const pathMatch =
+      typeof window !== "undefined"
+        ? /^\/agent\/([^/?#]+)/i.exec(window.location.pathname)
+        : null;
+    let rawDeepLinkAgent = queryAgent;
+    if (!rawDeepLinkAgent && pathMatch?.[1]) {
+      try {
+        rawDeepLinkAgent = decodeURIComponent(pathMatch[1]);
+      } catch {
+        rawDeepLinkAgent = "";
+      }
+    }
+    if (rawDeepLinkAgent && rawDeepLinkAgent.trim() !== "") {
+      setSelectedAgentId(rawDeepLinkAgent.trim().toUpperCase());
+    }
     void fetchTiersConfig();
     void fetchLiveWagers();
     void fetchCustomersCohorts();

@@ -1300,7 +1300,35 @@ export function LiveWagersTabPanel({
                         {w.agentId} ↗
                       </a>
                     </div>
-                    <div style={styles.custSub}>Master: {w.masterAgent}</div>
+                    <div style={styles.custSub}>
+                      Master:{" "}
+                      {onSelectAgent &&
+                      w.masterAgent &&
+                      w.masterAgent !== "—" ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectAgent(w.masterAgent);
+                          }}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            padding: 0,
+                            font: "inherit",
+                            color: "var(--sd-state-accent)",
+                            cursor: "pointer",
+                            textDecoration: "underline",
+                            textDecorationColor: tint("--sd-state-accent", 45),
+                          }}
+                          title={`Inspect Master Agent ${w.masterAgent}`}
+                        >
+                          {w.masterAgent}
+                        </button>
+                      ) : (
+                        w.masterAgent
+                      )}
+                    </div>
                   </td>
                   <td style={styles.td}>
                     <div style={textWeight(600)}>{w.sport || "—"}</div>
@@ -1484,6 +1512,7 @@ export function LiveWagersTabPanel({
           copiedTicketId={copiedTicketId}
           onCopyText={onCopyText}
           onSelectCustomerById={onSelectCustomerById}
+          onSelectAgent={onSelectAgent}
           onSelectWager={onSelectWager}
           onInspectPty={onInspectPty}
           onRunPtyCommand={onRunPtyCommand}

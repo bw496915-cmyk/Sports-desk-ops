@@ -31,11 +31,21 @@ export function AgentInspectorModal({
   const [detail, setDetail] = useState<AgentDetailApiResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [showAllChildren, setShowAllChildren] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
+    setShowAllChildren(false);
     trackedFetch(`/api/agent/${encodeURIComponent(agentId)}`)
       .then(async (res) => {
         if (!res.ok) {
@@ -64,6 +74,16 @@ export function AgentInspectorModal({
         (spec) => (detail.rates?.[spec.key] ?? 0) > 0,
       )
     : [];
+
+  const secondaryHeaderBtn: React.CSSProperties = {
+    ...styles.actionBtn,
+    padding: "5px 10px",
+    fontSize: "12px",
+    whiteSpace: "nowrap",
+    backgroundColor: tint("--sd-palette-slate-800", 90),
+    border: "1px solid var(--sd-palette-slate-600)",
+    color: "var(--sd-text-primary)",
+  };
 
   return (
     <div
@@ -101,6 +121,7 @@ export function AgentInspectorModal({
             justifyContent: "space-between",
             alignItems: "center",
             gap: "12px",
+            flexWrap: "wrap",
             borderBottom: "1px solid var(--sd-palette-slate-700)",
             paddingBottom: "12px",
           }}
@@ -116,8 +137,28 @@ export function AgentInspectorModal({
                 marginTop: "2px",
               }}
             >
-              Master Trunk: <b>{detail?.masterAgent ?? "—"}</b> · Level:{" "}
-              <b>{detail?.level ?? "—"}</b> · Type:{" "}
+              Master Trunk:{" "}
+              {detail?.masterAgent ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectAgent(detail.masterAgent!)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    font: "inherit",
+                    fontWeight: 700,
+                    color: "var(--sd-state-accent)",
+                    cursor: "pointer",
+                  }}
+                  title={`Inspect Master Trunk ${detail.masterAgent}`}
+                >
+                  {detail.masterAgent}
+                </button>
+              ) : (
+                <b>—</b>
+              )}{" "}
+              · Level: <b>{detail?.level ?? "—"}</b> · Type:{" "}
               <b>
                 {detail?.agentType ?? "—"}
                 {detail?.agentTypeLabel &&
@@ -161,6 +202,7 @@ export function AgentInspectorModal({
                 ...styles.actionBtn,
                 padding: "5px 10px",
                 fontSize: "12px",
+                whiteSpace: "nowrap",
                 textDecoration: "none",
                 backgroundColor: tint("--sd-state-accent", 12),
                 border: `1px solid ${tint("--sd-state-accent", 35)}`,
@@ -171,7 +213,7 @@ export function AgentInspectorModal({
             </a>
             <button
               type="button"
-              style={styles.actionBtn}
+              style={secondaryHeaderBtn}
               onClick={() => {
                 onClose();
                 onInspectPty(agentId.toUpperCase());
@@ -179,14 +221,7 @@ export function AgentInspectorModal({
             >
               💻 Inspect in PTY
             </button>
-            <button
-              type="button"
-              style={{
-                ...styles.actionBtn,
-                borderColor: "var(--sd-palette-slate-500)",
-              }}
-              onClick={onClose}
-            >
+            <button type="button" style={secondaryHeaderBtn} onClick={onClose}>
               ✕ Close
             </button>
           </div>
@@ -337,17 +372,44 @@ export function AgentInspectorModal({
                     fontSize: "12px",
                     color: "var(--sd-text-muted)",
                     marginBottom: "6px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
                   }}
                 >
-                  Direct Downline Sub-Agents ({detail.childAgents.length}):
+                  <span>
+                    Direct Downline Sub-Agents ({detail.childAgents.length}):
+                  </span>
+                  {detail.childAgents.length > 24 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllChildren((v) => !v)}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        fontSize: "11px",
+                        color: "var(--sd-state-accent)",
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      {showAllChildren
+                        ? "Show first 24"
+                        : `Show all ${detail.childAgents.length}`}
+                    </button>
+                  )}
                 </div>
                 <div style={flexRow("6px", { wrap: true })}>
-                  {detail.childAgents.slice(0, 24).map((child) => (
+                  {(showAllChildren
+                    ? detail.childAgents
+                    : detail.childAgents.slice(0, 24)
+                  ).map((child) => (
                     <button
                       key={child}
                       type="button"
                       style={{
-                        ...styles.actionBtn,
+                        ...secondaryHeaderBtn,
                         padding: "3px 8px",
                         fontSize: "11px",
                       }}
@@ -434,7 +496,30 @@ export function AgentInspectorModal({
                     {detail.recentWagers.slice(0, 15).map((w) => (
                       <tr key={w.ticketId}>
                         <td style={styles.td}>#{w.ticketId}</td>
-                        <td style={styles.td}>{w.customerId}</td>
+                        <td style={styles.td}>
+                          {w.customerId && w.customerId !== "—" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onSelectCustomerById(w.customerId);
+                              }}
+                              style={{
+                                background: "none",
+                                border: "none",
+                                color: "var(--sd-state-accent)",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                padding: 0,
+                              }}
+                              title={`Inspect customer ${w.customerId}`}
+                            >
+                              {w.customerId}
+                            </button>
+                          ) : (
+                            w.customerId
+                          )}
+                        </td>
                         <td style={styles.td}>{w.writer}</td>
                         <td style={styles.td}>
                           {w.sport} · {w.selection}

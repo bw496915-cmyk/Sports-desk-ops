@@ -793,7 +793,36 @@ export function BetTickerTabPanel({
                       >
                         {t.agentId}
                       </a>
-                      <div style={styles.custSub}>M: {t.masterAgent}</div>
+                      <div style={styles.custSub}>
+                        M:{" "}
+                        {t.masterAgent && t.masterAgent !== "—" ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectAgent(t.masterAgent);
+                            }}
+                            style={{
+                              background: "none",
+                              border: "none",
+                              padding: 0,
+                              font: "inherit",
+                              color: "var(--sd-state-accent)",
+                              cursor: "pointer",
+                              textDecoration: "underline",
+                              textDecorationColor: tint(
+                                "--sd-state-accent",
+                                45,
+                              ),
+                            }}
+                            title={`Inspect Master Agent ${t.masterAgent}`}
+                          >
+                            {t.masterAgent}
+                          </button>
+                        ) : (
+                          t.masterAgent
+                        )}
+                      </div>
                     </td>
                     <td style={styles.td} data-bet-ticker-sport={t.ticketId}>
                       <div style={textWeight(600)}>{t.sport || "—"}</div>
