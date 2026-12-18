@@ -9,6 +9,7 @@ import type {
   WagerTier,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
+import { resolveWagerAgentKey } from "./wagers.ts";
 
 interface AgentTreeNode {
   readonly l?: number | null;
@@ -128,12 +129,7 @@ export function createAgentDetailService(
       }));
 
     const matchedWagers = wagers
-      .filter(
-        (w) =>
-          String(w.agentId ?? w.AgentID ?? "")
-            .trim()
-            .toUpperCase() === agentId,
-      )
+      .filter((w) => resolveWagerAgentKey(w) === agentId)
       .slice(0, 50)
       .map((w) => ({
         ticketId: String(w.ticketId ?? w.WagerNumber ?? "—"),

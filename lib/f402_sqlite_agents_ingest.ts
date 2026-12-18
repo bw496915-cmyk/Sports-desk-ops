@@ -174,7 +174,7 @@ export function flatAgentsFromPortalParse(
   const rows: FlatAgentRow[] = [];
   for (const row of general) {
     const agentId = GeneralRowSchema.parseAgentId(String(row.AgentID));
-    const entry = agentMap[agentId];
+    const entry = agentMap[agentId.toUpperCase()];
     if (entry === undefined) {
       // Parser port matches pinned baseHeriarchy (levels 1–12 only).
       continue;

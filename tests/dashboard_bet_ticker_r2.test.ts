@@ -607,6 +607,21 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
           alertTier: "CRITICAL",
           timestamp: "12:00",
         },
+        {
+          ticketId: "W-2",
+          customerId: "VIP2",
+          AgentID: "OLD_AGENT",
+          AgentLogin: " fakemoney ",
+          Login: "CUST_LOGIN_IGNORED",
+          sport: "NBA",
+          betType: "Spread",
+          selection: "Lakers -2",
+          riskUsd: 500,
+          toWinUsd: 450,
+          ticketWriter: "Internet",
+          alertTier: "RECREATIONAL",
+          timestamp: "12:05",
+        },
       ],
     });
 
@@ -617,7 +632,8 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(found.childAgents).toEqual(["SUB1"]);
     expect(found.conduit30d?.isProxyConduit).toBe(true);
     expect(found.customers.length).toBe(1);
-    expect(found.recentWagers.length).toBe(1);
+    expect(found.recentWagers.length).toBe(2);
+    expect(found.recentWagers.map((w) => w.ticketId)).toEqual(["W-1", "W-2"]);
     expect(found.autoExecute).toBe(false);
 
     const missing = await agentSvc.getAgentDetail("NONEXISTENT_AGENT_999");

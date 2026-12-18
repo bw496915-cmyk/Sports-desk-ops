@@ -212,7 +212,13 @@ export class GeneralRowValidationError extends Error {
   }
 }
 
-const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 const KNOWN_AGENT_TYPE_SET: ReadonlySet<string> = new Set(
   KNOWN_AGENT_TYPE_CODES,
 );
@@ -370,7 +376,7 @@ export class GeneralRowSchema {
       typeof value === "string" &&
       value.length > 0 &&
       value === value.trim() &&
-      !CONTROL_CHAR_RE.test(value)
+      !hasControlChar(value)
     );
   }
 
@@ -379,7 +385,7 @@ export class GeneralRowSchema {
       typeof value === "string" &&
       value.length > 0 &&
       value === value.trim() &&
-      !CONTROL_CHAR_RE.test(value)
+      !hasControlChar(value)
     );
   }
 
