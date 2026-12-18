@@ -3,6 +3,8 @@ import {
   assertOkJson,
   isJsonContentType,
   parsePartnerConfig,
+  parsePartnerConfigJson,
+  shouldWritePartnerConfig,
 } from "../scripts/fetch-config.ts";
 
 describe("isJsonContentType", () => {
@@ -38,12 +40,28 @@ describe("parsePartnerConfig", () => {
     expect(parsed.entryCount).toBe(2);
   });
 
+  test("accepts optional allow of string, number, boolean, or null", () => {
+    for (const allow of ["2", 1, 0, true, false, null]) {
+      const parsed = parsePartnerConfig([
+        { id: "118", name: "Buckeye 2", allow },
+      ]);
+      expect(parsed.shape).toBe("partner-array");
+      expect(parsed.data).toEqual([{ id: "118", name: "Buckeye 2", allow }]);
+    }
+    const omitted = parsePartnerConfig([{ id: "118", name: "Buckeye 2" }]);
+    expect(omitted.shape).toBe("partner-array");
+    expect(omitted.data).toEqual([{ id: "118", name: "Buckeye 2" }]);
+  });
+
   test("rejects malformed partner-array entries instead of coercing", () => {
     expect(
       parsePartnerConfig([{ id: 118, name: "Buckeye 2", allow: "1" }]).shape,
     ).toBe("unknown");
     expect(
       parsePartnerConfig([{ id: "", name: "Buckeye 2", allow: "1" }]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([{ id: "   ", name: "Buckeye 2", allow: "1" }]).shape,
     ).toBe("unknown");
     expect(parsePartnerConfig([{ id: "118", allow: "1" }]).shape).toBe(
       "unknown",
@@ -52,8 +70,46 @@ describe("parsePartnerConfig", () => {
       "unknown",
     );
     expect(
-      parsePartnerConfig([{ id: "118", name: "Buckeye 2", allow: 1 }]).shape,
+      parsePartnerConfig([{ id: "118", name: "Buckeye 2", allow: {} }]).shape,
     ).toBe("unknown");
+    expect(
+      parsePartnerConfig([{ id: "118", name: "Buckeye 2", allow: [] }]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([
+        { id: "118", name: "Buckeye 2", allow: Number.POSITIVE_INFINITY },
+      ]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([
+        { id: "118", name: "Buckeye 2", allow: "x".repeat(33) },
+      ]).shape,
+    ).toBe("unknown");
+    expect(parsePartnerConfig([]).shape).toBe("unknown");
+    expect(
+      parsePartnerConfig([
+        { id: "118", name: "Buckeye 2", allow: "1" },
+        { id: "118", name: "Duplicate", allow: "1" },
+      ]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([
+        { id: "1".repeat(33), name: "Too long id", allow: "1" },
+      ]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([{ id: "118", name: "x".repeat(129), allow: "1" }])
+        .shape,
+    ).toBe("unknown");
+  });
+
+  test("rejects more than the partner-record bound", () => {
+    const records = Array.from({ length: 65 }, (_, index) => ({
+      id: `p${index}`,
+      name: `Partner ${index}`,
+      allow: "1",
+    }));
+    expect(parsePartnerConfig(records).shape).toBe("unknown");
   });
 
   test("partners-array shape", () => {
@@ -87,6 +143,47 @@ describe("parsePartnerConfig", () => {
     expect(parsePartnerConfig(null).shape).toBe("unknown");
     expect(parsePartnerConfig("not json").shape).toBe("unknown");
     expect(parsePartnerConfig([1, 2, 3]).shape).toBe("unknown");
+  });
+});
+
+describe("parsePartnerConfigJson", () => {
+  test("parses the observed partner-array and strips unknown keys from parsed data", () => {
+    const raw = JSON.stringify([
+      { id: "118", name: "Buckeye 2", allow: "1", extra: "ignored" },
+    ]);
+    const parsed = parsePartnerConfigJson(raw);
+    expect(parsed.shape).toBe("partner-array");
+    expect(parsed.entryCount).toBe(1);
+    expect(parsed.data).toEqual([{ id: "118", name: "Buckeye 2", allow: "1" }]);
+  });
+
+  test("rejects malformed JSON and bodies over the 64KB cap before parse", () => {
+    expect(parsePartnerConfigJson("not json").shape).toBe("unknown");
+    const huge = JSON.stringify([
+      { id: "118", name: "Buckeye 2", allow: "1", pad: "x".repeat(65 * 1024) },
+    ]);
+    expect(parsePartnerConfigJson(huge).shape).toBe("unknown");
+  });
+});
+
+describe("shouldWritePartnerConfig", () => {
+  test("allows recognised shapes and refuses unknown/malformed payloads", () => {
+    expect(
+      shouldWritePartnerConfig(
+        parsePartnerConfig([{ id: "118", name: "Buckeye 2", allow: "1" }]),
+      ),
+    ).toBe(true);
+    expect(
+      shouldWritePartnerConfig(parsePartnerConfig({ partners: [{ id: "1" }] })),
+    ).toBe(true);
+    expect(
+      shouldWritePartnerConfig(
+        parsePartnerConfig([{ id: 118, name: "Buckeye 2", allow: "1" }]),
+      ),
+    ).toBe(false);
+    expect(shouldWritePartnerConfig(parsePartnerConfigJson("not json"))).toBe(
+      false,
+    );
   });
 });
 

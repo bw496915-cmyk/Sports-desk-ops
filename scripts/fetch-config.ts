@@ -40,17 +40,47 @@ export interface PartnerConfigSummary {
 /**
  * Boundary schemas — parse external JSON once with zod, no hand-rolled guards.
  * Observed 2026-11-02 response shape for GET /manager-tools/partnerConfig/ is a top-level
- * array of partner records: [{"id":"118","name":"Buckeye 2","allow":"1"}]. Validate id as a
- * non-empty string, name as human label, allow as string|boolean; reject anything else.
+ * array of partner records: [{"id":"118","name":"Buckeye 2","allow":"1"}]. Validate bounded
+ * id/name strings, allow as "0"|"1"|boolean, 1..64 unique records; reject anything else.
  */
+const PARTNER_CONFIG_MAX_RECORDS = 64;
+const PARTNER_CONFIG_MAX_RAW_BYTES = 64 * 1024;
+const PARTNER_ID_MAX_LENGTH = 32;
+const PARTNER_NAME_MAX_LENGTH = 128;
+const PARTNER_ALLOW_MAX_LENGTH = 32;
 const partnerRecordSchema = z.object({
   id: z
     .string()
-    .refine((value) => value.trim().length > 0, "partner id must be non-empty"),
-  name: z.string(),
-  allow: z.union([z.string(), z.boolean()]),
+    .refine(
+      (value) =>
+        value.trim().length > 0 && value.length <= PARTNER_ID_MAX_LENGTH,
+      "partner id must be a non-empty string within the length bound",
+    ),
+  name: z
+    .string()
+    .refine(
+      (value) =>
+        value.trim().length > 0 && value.length <= PARTNER_NAME_MAX_LENGTH,
+      "partner name must be a non-empty string within the length bound",
+    ),
+  allow: z
+    .union([
+      z.string().max(PARTNER_ALLOW_MAX_LENGTH),
+      z.number().refine(Number.isFinite, "partner allow number must be finite"),
+      z.boolean(),
+      z.null(),
+    ])
+    .optional(),
 });
-const partnerRecordsArraySchema = z.array(partnerRecordSchema);
+const partnerRecordsArraySchema = z
+  .array(partnerRecordSchema)
+  .min(1)
+  .max(PARTNER_CONFIG_MAX_RECORDS)
+  .refine(
+    (records) =>
+      new Set(records.map((record) => record.id)).size === records.length,
+    "duplicate partner id",
+  );
 const dataMetaSchema = z.object({ data: z.unknown(), meta: z.unknown() });
 const partnersArraySchema = z.object({ partners: z.array(z.unknown()) });
 const keyedMapSchema = z.record(z.string(), z.unknown());
@@ -94,6 +124,34 @@ export function parsePartnerConfig(cfg: unknown): {
   }
 
   return { shape: "unknown", data: cfg, entryCount: 0 };
+}
+
+/** Parse raw partnerConfig body text with a 64KB cap applied before JSON.parse. */
+export function parsePartnerConfigJson(raw: string): {
+  readonly shape: PartnerConfigShape;
+  readonly data: unknown;
+  readonly entryCount: number;
+} {
+  if (
+    typeof raw !== "string" ||
+    new TextEncoder().encode(raw).byteLength > PARTNER_CONFIG_MAX_RAW_BYTES
+  ) {
+    return { shape: "unknown", data: null, entryCount: 0 };
+  }
+  let cfg: unknown;
+  try {
+    cfg = JSON.parse(raw);
+  } catch {
+    return { shape: "unknown", data: null, entryCount: 0 };
+  }
+  return parsePartnerConfig(cfg);
+}
+
+/** Only validated, recognised partnerConfig shapes may be persisted. */
+export function shouldWritePartnerConfig(parsed: {
+  readonly shape: PartnerConfigShape;
+}): boolean {
+  return parsed.shape !== "unknown";
 }
 
 function countEntries(value: unknown): number {
@@ -156,11 +214,18 @@ Set GSLIVE_SESSION_ID in .env (gitignored) or export it before running (legacy G
   const response = await fetchPartnerConfig(cookie);
   assertOkJson(response);
 
-  const cfg: unknown = await response.json();
-  const summary = parsePartnerConfig(cfg);
+  const rawBody = await response.text();
+  const summary = parsePartnerConfigJson(rawBody);
+  if (!shouldWritePartnerConfig(summary)) {
+    console.error(
+      "fetch-config: partnerConfig payload does not match any known shape or exceeds the size bound; refusing to write partnerConfig.json",
+    );
+    process.exitCode = 1;
+    return;
+  }
   const { pretty, wrote } = await writeJsonFileIfChanged(
     "partnerConfig.json",
-    cfg,
+    summary.data,
   );
 
   console.log(
