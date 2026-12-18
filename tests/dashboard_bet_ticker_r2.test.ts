@@ -770,6 +770,61 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     );
   });
 
+  test("agent detail content-stamps the tree cache and validates alert tiers", async () => {
+    const dir = makeTempDir("sd-agents-stamp-");
+    const treePath = join(dir, "agent-tree.json");
+    const fixedTime = new Date("2026-11-10T00:00:00.000Z");
+    const writeTree = (root: string) => {
+      writeFileSync(
+        treePath,
+        JSON.stringify({
+          schemaVersion: 1,
+          source: "test",
+          agentCount: 3,
+          roots: [root],
+          nodes: {
+            [root]: { l: 1, p: null, t: "M" },
+            MID: { l: 2, p: root, t: "M" },
+            LEAF: { l: 3, p: "MID", t: "A" },
+          },
+        }),
+      );
+      // Same mtime and same byte length for both roots: only a content
+      // stamp can tell the rewrite apart from the cached tree.
+      utimesSync(treePath, fixedTime, fixedTime);
+    };
+    writeTree("ROOT");
+
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      getRecentWagers: async () => [
+        {
+          ticketId: "T-BOGUS",
+          customerId: "CUST9",
+          AgentLogin: "leaf",
+          alertTier: "bogus-tier",
+        },
+        {
+          ticketId: "T-STEAM",
+          customerId: "CUST9",
+          AgentLogin: "leaf",
+          alertTier: "steam",
+        },
+      ],
+    });
+    const before = await svc.getAgentDetail("LEAF");
+    expect(before.masterAgent).toBe("ROOT");
+    expect(before.recentWagers.map((w) => w.alertTier)).toEqual([
+      "RECREATIONAL",
+      "STEAM",
+    ]);
+
+    writeTree("ROKT");
+    const after = await svc.getAgentDetail("LEAF");
+    expect(after.masterAgent).toBe("ROKT");
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");

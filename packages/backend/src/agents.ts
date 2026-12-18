@@ -8,7 +8,7 @@ import type {
   AgentDetailApiResponse,
   WagerTier,
 } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, statStamp } from "./cache.ts";
+import { BoundedStampCache, contentStamp } from "./cache.ts";
 import {
   tryAgentKeyOf,
   wagerAgentKeyOf,
@@ -58,6 +58,25 @@ const AGENT_WAGER_TIER_RANK: Readonly<Record<string, number>> = {
 
 function finiteOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+const WAGER_TIERS: ReadonlySet<string> = new Set([
+  "ORIGINATOR_HIGH_RISK",
+  "STEAM_MOVE",
+  "LATENCY_ARB",
+  "BASELINE",
+  "CRITICAL",
+  "STEAM",
+  "LATENCY",
+  "RECREATIONAL",
+]);
+
+/** Validate a wire alert tier against the contract union; unknown values degrade to RECREATIONAL. */
+function wagerTierOf(value: unknown): WagerTier {
+  const tier = String(value ?? "RECREATIONAL")
+    .trim()
+    .toUpperCase();
+  return WAGER_TIERS.has(tier) ? (tier as WagerTier) : "RECREATIONAL";
 }
 
 /**
@@ -129,7 +148,9 @@ export function createAgentDetailService(
   const treeCache = new BoundedStampCache<AgentTree>(4);
 
   async function loadAgentTree(): Promise<AgentTree | null> {
-    const stamp = await statStamp(agentTreePath);
+    // Content-hash stamp: a same-size, mtime-preserved rewrite must not
+    // serve the stale hierarchy the way an mtime+size stamp would.
+    const stamp = await contentStamp(agentTreePath);
     if (stamp === null) return null;
     const hit = treeCache.getIfFresh(agentTreePath, stamp);
     if (hit !== undefined) return hit;
@@ -228,7 +249,7 @@ export function createAgentDetailService(
         riskUsd: Number(w.riskUsd ?? w.AmountWagered ?? 0) || 0,
         toWinUsd: Number(w.toWinUsd ?? w.ToWinAmount ?? 0) || 0,
         writer: String(w.ticketWriter ?? w.TicketWriter ?? "Internet").trim(),
-        alertTier: String(w.alertTier ?? "RECREATIONAL") as WagerTier,
+        alertTier: wagerTierOf(w.alertTier),
         timestamp: String(w.timestamp ?? w.InsertDateTime ?? "—"),
       }));
 
