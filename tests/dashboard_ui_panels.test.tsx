@@ -2422,6 +2422,137 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(erroredHtml).toContain("Freshness history unavailable: HTTP 500");
   });
 
+  test("R2PipelineTabPanel renders private buckets without empty href anchors, adds SLA composition and group filters, and compacts 1-sample trends", () => {
+    const noop = () => {};
+    const privateData = {
+      schemaVersion: 1 as const,
+      bucketPublicBase:
+        "r2://sportsdesk-ops-reports (private · MCP metadata snapshot)",
+      observedAt: "2026-12-18T02:35:00.000Z",
+      overallStatus: "stale" as const,
+      freshCount: 1,
+      totalCount: 2,
+      staleKeys: ["arbitrage/v1/reports/latest-all.json"],
+      dataStaleKeys: [],
+      sinks: [
+        {
+          id: "live-wagers",
+          key: "live-wagers/latest.json",
+          label: "Live Wagers",
+          description: "Private core metadata",
+          publicUrl: "",
+          resolvedRollupKey: null,
+          resolvedRollupUrl: null,
+          slaSeconds: 600,
+          state: "fresh" as const,
+          stale: false,
+          lastModified: "2026-12-18T02:30:00.000Z",
+          ageSeconds: 300,
+          dataAgeSeconds: null,
+          dataStale: false,
+          contentLength: 4923806,
+          sha256: null,
+          reason: "Metadata snapshot only",
+          remediationCommand: "bun run r2:verify",
+          sla: {
+            breachSeconds: 0,
+            utilizationPct: 50,
+            breachStartedAt: null,
+            remainingSeconds: 300,
+          },
+          metrics: [
+            { label: "Size", value: "4.92 MB" },
+            { label: "Group", value: "core" },
+          ],
+        },
+        {
+          id: "arbitrage-all",
+          key: "arbitrage/v1/reports/latest-all.json",
+          label: "Arbitrage Soak (all)",
+          description: "Private audit metadata",
+          publicUrl: "",
+          resolvedRollupKey: null,
+          resolvedRollupUrl: null,
+          slaSeconds: 86400,
+          state: "stale" as const,
+          stale: true,
+          lastModified: "2026-12-05T00:51:56.210Z",
+          ageSeconds: 1129000,
+          dataAgeSeconds: null,
+          dataStale: false,
+          contentLength: 10603,
+          sha256: null,
+          reason: "Metadata snapshot only",
+          remediationCommand: "bun run r2:verify",
+          sla: {
+            breachSeconds: 1042600,
+            utilizationPct: 1306.7,
+            breachStartedAt: "2026-12-06T00:51:56.210Z",
+            remainingSeconds: null,
+          },
+          metrics: [
+            { label: "Size", value: "10.6 KB" },
+            { label: "Group", value: "audit" },
+          ],
+        },
+      ],
+      daemon4020: {
+        online: false,
+        url: "http://127.0.0.1:4020/health",
+        status: null,
+        latencyMs: null,
+        checkedAt: "2026-12-18T02:35:00.000Z",
+        reason: "Starter Tier snapshot",
+      },
+    };
+    const oneSampleHistory = {
+      schemaVersion: 1 as const,
+      observedAt: "2026-12-18T02:35:00.000Z",
+      source: "process-memory" as const,
+      sampledSince: "2026-12-18T02:35:00.000Z",
+      minSampleIntervalSeconds: 0,
+      sinks: [
+        {
+          id: "live-wagers",
+          label: "Live Wagers",
+          slaSeconds: 600,
+          sampleCount: 1,
+          samples: [
+            {
+              at: "2026-12-18T02:35:00.000Z",
+              ageSeconds: 300,
+              state: "fresh" as const,
+              dataAgeSeconds: null,
+            },
+          ],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(R2PipelineTabPanel, {
+        data: privateData,
+        history: oneSampleHistory,
+        loading: false,
+        error: null,
+        onRefresh: noop,
+      }),
+    );
+    expect(html).toContain("Cloudflare R2 Private Metadata Pipeline");
+    expect(html).toContain("Refresh Ages");
+    expect(html).toContain("SLA Composition");
+    expect(html).toContain("All (2)");
+    expect(html).toContain("Overdue (1)");
+    expect(html).toContain("Fresh (1)");
+    expect(html).toContain("core 1/1");
+    expect(html).toContain("audit 0/1");
+    expect(html).toContain("Copy View (2)");
+    expect(html).toContain("🔒 live-wagers/latest.json");
+    expect(html).not.toContain('href=""');
+    expect(html).not.toContain("pub-d061f943df0e4477ba7ff200721eddb1.r2.dev");
+    expect(html).toContain("1 sample · awaiting 2nd probe");
+  });
+
   test("UI panels, ANSI renderer, and dashboard.md replace dead desk.bookdeskops.com/agent/ URLs with local links", () => {
     const noop = () => {};
     const custHtml = renderToStaticMarkup(

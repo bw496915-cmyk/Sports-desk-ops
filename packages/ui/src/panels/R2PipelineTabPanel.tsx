@@ -14,11 +14,73 @@ import { formatBytesDecimal } from "../format_bytes.ts";
 import {
   flexColumn,
   flexRow,
+  hairline,
   monoText,
   plainLink,
+  surface,
   textTone,
   tint,
+  toggleChip,
 } from "../style_primitives.ts";
+
+type SinkStateFilter = "all" | "fresh" | "stale" | "issue";
+type SinkSortMode = "breach" | "newest" | "oldest" | "largest" | "key";
+
+function getSinkGroup(sink: R2SinkDetail): string | null {
+  const metric = sink.metrics.find(
+    (m) => m.label.trim().toLowerCase() === "group",
+  );
+  const value = metric?.value?.trim();
+  return value && value.length > 0 ? value : null;
+}
+
+function isIssueState(state: R2SinkDetail["state"]): boolean {
+  return state === "missing" || state === "error";
+}
+
+function compareSinks(
+  a: R2SinkDetail,
+  b: R2SinkDetail,
+  sortMode: SinkSortMode,
+): number {
+  if (sortMode === "key") return a.key.localeCompare(b.key);
+  if (sortMode === "largest") {
+    return (b.contentLength ?? -1) - (a.contentLength ?? -1);
+  }
+  if (sortMode === "newest") {
+    return (a.ageSeconds ?? Number.POSITIVE_INFINITY) -
+      (b.ageSeconds ?? Number.POSITIVE_INFINITY);
+  }
+  if (sortMode === "oldest") {
+    return (b.ageSeconds ?? -1) - (a.ageSeconds ?? -1);
+  }
+  const breachDiff = (b.sla?.breachSeconds ?? 0) - (a.sla?.breachSeconds ?? 0);
+  if (breachDiff !== 0) return breachDiff;
+  return (b.ageSeconds ?? -1) - (a.ageSeconds ?? -1);
+}
+
+interface SinkGroupRollup {
+  readonly group: string;
+  readonly fresh: number;
+  readonly total: number;
+}
+
+function collectGroupRollups(
+  sinks: readonly R2SinkDetail[],
+): readonly SinkGroupRollup[] {
+  const counts = new Map<string, { fresh: number; total: number }>();
+  for (const sink of sinks) {
+    const group = getSinkGroup(sink);
+    if (!group) continue;
+    const prev = counts.get(group) ?? { fresh: 0, total: 0 };
+    prev.total += 1;
+    if (sink.state === "fresh") prev.fresh += 1;
+    counts.set(group, prev);
+  }
+  return [...counts.entries()]
+    .map(([group, stat]) => ({ group, fresh: stat.fresh, total: stat.total }))
+    .sort((a, b) => a.group.localeCompare(b.group));
+}
 
 export interface R2PipelineTabPanelProps {
   readonly data: R2PipelineApiResponse | null;
@@ -288,23 +350,62 @@ export function R2PipelineTabPanel({
   verifyTicketsError = null,
 }: R2PipelineTabPanelProps): React.ReactElement {
   const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
+  const [stateFilter, setStateFilter] = useState<SinkStateFilter>("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [sortMode, setSortMode] = useState<SinkSortMode>("breach");
   const automations = data?.automations;
   const ticketVerify = automations?.ticketVerification ?? null;
 
   const daemon = data?.daemon4020;
-  const blockerGroups = collectBlockerGroups(data?.sinks ?? []);
+  const allSinks = data?.sinks ?? [];
+  const blockerGroups = collectBlockerGroups(allSinks);
   const historySeriesById = new Map<string, R2SinkHistory>();
   for (const series of history?.sinks ?? []) {
     historySeriesById.set(series.id, series);
   }
-  // Worst breach first; the backend keeps target order for machine consumers.
-  const orderedSinks = [...(data?.sinks ?? [])].sort(
-    (a, b) => (b.sla?.breachSeconds ?? 0) - (a.sla?.breachSeconds ?? 0),
+  // Worst breach first by default; the backend keeps target order for machine consumers.
+  const orderedSinks = [...allSinks].sort((a, b) =>
+    compareSinks(a, b, sortMode),
   );
-  const breachedSinks = orderedSinks.filter(
-    (sink) => (sink.sla?.breachSeconds ?? 0) > 0,
-  );
+  const breachedSinks = [...allSinks]
+    .filter((sink) => (sink.sla?.breachSeconds ?? 0) > 0)
+    .sort((a, b) => (b.sla?.breachSeconds ?? 0) - (a.sla?.breachSeconds ?? 0));
   const worstBreachSink = breachedSinks[0] ?? null;
+  const freshSinkCount = allSinks.filter((s) => s.state === "fresh").length;
+  const staleSinkCount = allSinks.filter((s) => s.state === "stale").length;
+  const issueSinkCount = allSinks.filter((s) => isIssueState(s.state)).length;
+  const totalBytesKnown = allSinks.reduce(
+    (sum, s) =>
+      typeof s.contentLength === "number" && Number.isFinite(s.contentLength)
+        ? sum + s.contentLength
+        : sum,
+    0,
+  );
+  const groupRollups = collectGroupRollups(allSinks);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSinks = orderedSinks.filter((sink) => {
+    if (stateFilter === "fresh" && sink.state !== "fresh") return false;
+    if (stateFilter === "stale" && sink.state !== "stale") return false;
+    if (stateFilter === "issue" && !isIssueState(sink.state)) return false;
+    if (groupFilter !== "all" && getSinkGroup(sink) !== groupFilter) {
+      return false;
+    }
+    if (normalizedQuery) {
+      const grp = getSinkGroup(sink) ?? "";
+      const hay = `${sink.id} ${sink.key} ${sink.label} ${grp}`.toLowerCase();
+      if (!hay.includes(normalizedQuery)) return false;
+    }
+    return true;
+  });
+  const hasActiveFilter =
+    stateFilter !== "all" ||
+    groupFilter !== "all" ||
+    normalizedQuery.length > 0 ||
+    sortMode !== "breach";
+  const isPrivateBucket =
+    Boolean(data?.bucketPublicBase?.startsWith("r2://")) ||
+    (allSinks.length > 0 && allSinks.every((s) => !s.publicUrl));
   const authWarnings: string[] = [];
   if (daemon?.auth?.f402 && daemon.auth.f402.status !== "ok") {
     authWarnings.push(`F402 auth ${daemon.auth.f402.status}`);
@@ -350,7 +451,9 @@ export function R2PipelineTabPanel({
         <div style={flexColumn("4px")}>
           <div style={flexRow("10px", { wrap: true, center: true })}>
             <span style={textTone("--sd-palette-slate-50", "14px", 700)}>
-              ☁️ Cloudflare R2 Public Pipeline & Rollup Dereferencer
+              {isPrivateBucket
+                ? "☁️ Cloudflare R2 Private Metadata Pipeline"
+                : "☁️ Cloudflare R2 Public Pipeline & Rollup Dereferencer"}
             </span>
             {data && (
               <span
@@ -419,10 +522,7 @@ export function R2PipelineTabPanel({
             <code>latest.json</code>) is tracked separately from{" "}
             <b>Data-Window Age</b> (covered event timestamps inside each
             rollup). Bucket:{" "}
-            <code>
-              {data?.bucketPublicBase ??
-                "https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev"}
-            </code>
+            <code>{data?.bucketPublicBase || "unconfigured"}</code>
           </div>
         </div>
         <button
@@ -430,8 +530,17 @@ export function R2PipelineTabPanel({
           style={styles.actionBtn}
           onClick={() => onRefresh(true)}
           disabled={loading}
+          title={
+            isPrivateBucket
+              ? "Recompute publish ages against the current clock from the loaded metadata snapshot"
+              : "Force a fresh R2 pipeline probe"
+          }
         >
-          {loading ? "Probing R2..." : "🔄 Force R2 Probe"}
+          {loading
+            ? "Probing R2..."
+            : isPrivateBucket
+              ? "🔄 Refresh Ages"
+              : "🔄 Force R2 Probe"}
         </button>
       </div>
 
@@ -620,7 +729,236 @@ export function R2PipelineTabPanel({
         </div>
       )}
 
-      {/* 4 R2 Bridge Sink Cards */}
+      {/* SLA Composition & Filter Toolbar (shown when multiple sinks exist) */}
+      {allSinks.length >= 2 && (
+        <div style={SECTION_CARD_STYLE}>
+          <div style={flexRow("10px", { wrap: true, center: true, between: true })}>
+            <div style={flexRow("8px", { wrap: true, center: true })}>
+              <span style={textTone("--sd-palette-slate-50", "12px", 700)}>
+                SLA Composition
+              </span>
+              <span style={textTone("--sd-text-muted", "11px")}>
+                {visibleSinks.length}/{allSinks.length} shown
+                {totalBytesKnown > 0
+                  ? ` · ${formatBytesDecimal(totalBytesKnown)} total`
+                  : ""}
+              </span>
+            </div>
+            <div style={flexRow("8px", { wrap: true, center: true })}>
+              <button
+                type="button"
+                style={{
+                  ...styles.actionBtn,
+                  padding: "3px 8px",
+                  fontSize: "11px",
+                  fontFamily: "var(--sd-font-mono)",
+                }}
+                onClick={() => {
+                  const lines = visibleSinks.map(
+                    (s) =>
+                      `[${s.state.toUpperCase()}] ${s.key} age=${formatAge(s.ageSeconds)} sla=${formatSla(s.slaSeconds)}${s.contentLength !== null ? ` size=${formatBytesDecimal(s.contentLength)}` : ""}`,
+                  );
+                  void copyText(lines.join("\n"));
+                  setCopiedCmdId("summary");
+                  setTimeout(() => setCopiedCmdId(null), 1800);
+                }}
+                title="Copy visible sink statuses to clipboard"
+              >
+                {copiedCmdId === "summary"
+                  ? "✓ Copied Summary"
+                  : `📋 Copy View (${visibleSinks.length})`}
+              </button>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  style={{
+                    ...styles.actionBtn,
+                    padding: "3px 8px",
+                    fontSize: "11px",
+                  }}
+                  onClick={() => {
+                    setStateFilter("all");
+                    setGroupFilter("all");
+                    setSearchQuery("");
+                    setSortMode("breach");
+                  }}
+                >
+                  ↺ Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div
+            role="img"
+            aria-label={`SLA breakdown: ${freshSinkCount} fresh, ${staleSinkCount} stale, ${issueSinkCount} missing or error`}
+            style={{
+              display: "flex",
+              height: "8px",
+              width: "100%",
+              overflow: "hidden",
+              borderRadius: "999px",
+              backgroundColor: tint("--sd-palette-slate-800", 85),
+              border: hairline("--sd-palette-slate-700"),
+            }}
+          >
+            {freshSinkCount > 0 && (
+              <div
+                style={{
+                  width: `${(freshSinkCount / allSinks.length) * 100}%`,
+                  backgroundColor: "var(--sd-state-ok)",
+                }}
+                title={`${freshSinkCount} fresh`}
+              />
+            )}
+            {staleSinkCount > 0 && (
+              <div
+                style={{
+                  width: `${(staleSinkCount / allSinks.length) * 100}%`,
+                  backgroundColor: "var(--sd-state-warn)",
+                }}
+                title={`${staleSinkCount} stale`}
+              />
+            )}
+            {issueSinkCount > 0 && (
+              <div
+                style={{
+                  width: `${(issueSinkCount / allSinks.length) * 100}%`,
+                  backgroundColor: "var(--sd-palette-red-500)",
+                }}
+                title={`${issueSinkCount} missing/error`}
+              />
+            )}
+          </div>
+
+          <div style={flexRow("8px", { wrap: true, center: true, between: true })}>
+            <div style={flexRow("6px", { wrap: true, center: true })}>
+              {(
+                [
+                  { id: "all", label: `All (${allSinks.length})` },
+                  { id: "stale", label: `Overdue (${staleSinkCount})` },
+                  { id: "fresh", label: `Fresh (${freshSinkCount})` },
+                  ...(issueSinkCount > 0
+                    ? [
+                        {
+                          id: "issue" as const,
+                          label: `Missing/Err (${issueSinkCount})`,
+                        },
+                      ]
+                    : []),
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  aria-pressed={stateFilter === pill.id}
+                  onClick={() => setStateFilter(pill.id)}
+                  style={{
+                    ...toggleChip(stateFilter === pill.id),
+                    borderRadius: "999px",
+                    padding: "3px 9px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              {groupRollups.length >= 2 && (
+                <>
+                  <span style={textTone("--sd-palette-slate-600", "11px")}>
+                    |
+                  </span>
+                  {groupRollups.map((g) => {
+                    const active = groupFilter === g.group;
+                    return (
+                      <button
+                        key={g.group}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setGroupFilter(active ? "all" : g.group)
+                        }
+                        style={{
+                          ...toggleChip(active),
+                          borderRadius: "999px",
+                          padding: "3px 9px",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          fontFamily: "var(--sd-font-mono)",
+                        }}
+                        title={`Filter to ${g.group} group (${g.fresh}/${g.total} fresh)`}
+                      >
+                        {g.group} {g.fresh}/{g.total}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+
+            <div style={flexRow("8px", { wrap: true, center: true })}>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter key or label…"
+                aria-label="Filter R2 sinks"
+                style={{
+                  ...surface("field"),
+                  color: "var(--sd-text-primary)",
+                  padding: "4px 8px",
+                  fontSize: "11px",
+                  minWidth: "170px",
+                }}
+              />
+              <select
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SinkSortMode)}
+                aria-label="Sort R2 sinks"
+                style={{
+                  ...surface("field"),
+                  color: "var(--sd-text-primary)",
+                  padding: "4px 8px",
+                  fontSize: "11px",
+                  cursor: "pointer",
+                }}
+              >
+                <option value="breach">Sort: Worst SLA</option>
+                <option value="newest">Sort: Newest</option>
+                <option value="oldest">Sort: Oldest</option>
+                <option value="largest">Sort: Largest</option>
+                <option value="key">Sort: Key A–Z</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* R2 Sink Cards */}
+      {visibleSinks.length === 0 && allSinks.length > 0 ? (
+        <div style={SECTION_CARD_STYLE}>
+          <div style={flexRow("10px", { wrap: true, center: true, between: true })}>
+            <span style={textTone("--sd-text-muted", "12px")}>
+              No R2 sinks match the active filter or search query.
+            </span>
+            <button
+              type="button"
+              style={styles.actionBtn}
+              onClick={() => {
+                setStateFilter("all");
+                setGroupFilter("all");
+                setSearchQuery("");
+                setSortMode("breach");
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div
         style={{
           display: "grid",
@@ -628,8 +966,9 @@ export function R2PipelineTabPanel({
           gap: "16px",
         }}
       >
-        {orderedSinks.map((sink) => {
+        {visibleSinks.map((sink) => {
           const badge = stateBadgeColors(sink.state);
+          const groupName = getSinkGroup(sink);
           const series = historySeriesById.get(sink.id);
           const trend = series ? describeSlaTrend(series.samples) : null;
           return (
@@ -652,8 +991,26 @@ export function R2PipelineTabPanel({
                 }}
               >
                 <div>
-                  <div style={textTone("--sd-palette-slate-50", "15px", 700)}>
-                    {sink.label}
+                  <div style={flexRow("8px", { wrap: true, center: true })}>
+                    <span style={textTone("--sd-palette-slate-50", "15px", 700)}>
+                      {sink.label}
+                    </span>
+                    {groupName && (
+                      <span
+                        style={{
+                          padding: "1px 6px",
+                          borderRadius: "999px",
+                          fontSize: "10px",
+                          fontWeight: 600,
+                          fontFamily: "var(--sd-font-mono)",
+                          color: "var(--sd-text-secondary)",
+                          backgroundColor: tint("--sd-palette-slate-700", 50),
+                          border: hairline("--sd-palette-slate-600"),
+                        }}
+                      >
+                        {groupName}
+                      </span>
+                    )}
                   </div>
                   <div
                     style={{
@@ -753,55 +1110,71 @@ export function R2PipelineTabPanel({
                 </div>
               </div>
 
-              {history && series && (
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "6px",
-                    padding: "8px 10px",
-                    borderRadius: "6px",
-                    backgroundColor: tint("--sd-surface-chip", 70),
-                    border: `1px solid ${tint("--sd-border-emphasis", 70)}`,
-                  }}
-                >
+              {history &&
+                series &&
+                (series.samples.length >= 2 ? (
                   <div
                     style={{
                       display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      flexWrap: "wrap",
+                      flexDirection: "column",
                       gap: "6px",
-                      fontSize: "11px",
+                      padding: "8px 10px",
+                      borderRadius: "6px",
+                      backgroundColor: tint("--sd-surface-chip", 70),
+                      border: `1px solid ${tint("--sd-border-emphasis", 70)}`,
                     }}
                   >
-                    <span style={textTone("--sd-text-muted")}>
-                      Freshness Trend · process-local
-                    </span>
-                    <span
-                      style={textTone("--sd-text-secondary", undefined, 600)}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "6px",
+                        fontSize: "11px",
+                      }}
                     >
-                      {series.samples.length >= 2
-                        ? `${trend ?? "steady"} · ${series.samples.length} samples`
-                        : series.samples.length === 1
-                          ? "1 sample"
-                          : "no samples yet"}
+                      <span style={textTone("--sd-text-muted")}>
+                        Freshness Trend · process-local
+                      </span>
+                      <span
+                        style={textTone("--sd-text-secondary", undefined, 600)}
+                      >
+                        {`${trend ?? "steady"} · ${series.samples.length} samples`}
+                      </span>
+                    </div>
+                    <SlaSparkline
+                      samples={series.samples}
+                      slaSeconds={sink.slaSeconds}
+                    />
+                    <div style={textTone("--sd-palette-slate-500", "10px")}>
+                      dashed line = {formatSla(sink.slaSeconds)} publish SLA
+                      (above it = overdue) · oldest sample{" "}
+                      {history.sampledSince
+                        ? `${history.sampledSince.slice(11, 16)}Z`
+                        : "—"}{" "}
+                      · resets when the dashboard server restarts
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={flexRow("8px", {
+                      wrap: true,
+                      center: true,
+                      between: true,
+                    })}
+                  >
+                    <span style={textTone("--sd-palette-slate-500", "10px")}>
+                      Trend:{" "}
+                      {series.samples.length === 1
+                        ? "1 sample · awaiting 2nd probe"
+                        : "no samples yet"}
+                      {history.sampledSince
+                        ? ` (since ${history.sampledSince.slice(11, 16)}Z)`
+                        : ""}
                     </span>
                   </div>
-                  <SlaSparkline
-                    samples={series.samples}
-                    slaSeconds={sink.slaSeconds}
-                  />
-                  <div style={textTone("--sd-palette-slate-500", "10px")}>
-                    dashed line = {formatSla(sink.slaSeconds)} publish SLA
-                    (above it = overdue) · oldest sample{" "}
-                    {history.sampledSince
-                      ? `${history.sampledSince.slice(11, 16)}Z`
-                      : "—"}{" "}
-                    · resets when the dashboard server restarts
-                  </div>
-                </div>
-              )}
+                ))}
 
               {(sink.reason || sink.sha256 || sink.contentLength !== null) && (
                 <div
@@ -899,14 +1272,23 @@ export function R2PipelineTabPanel({
                 }}
               >
                 <div style={flexRow("10px", { wrap: true })}>
-                  <a
-                    href={sink.publicUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={plainLink("--sd-state-accent", undefined, 600)}
-                  >
-                    {sink.key} ↗
-                  </a>
+                  {sink.publicUrl ? (
+                    <a
+                      href={sink.publicUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={plainLink("--sd-state-accent", undefined, 600)}
+                    >
+                      {sink.key} ↗
+                    </a>
+                  ) : (
+                    <span
+                      style={monoText("--sd-text-secondary", "11px")}
+                      title="Private bucket (r2.dev disabled — no public object URL)"
+                    >
+                      🔒 {sink.key}
+                    </span>
+                  )}
                   {sink.resolvedRollupUrl && (
                     <a
                       href={sink.resolvedRollupUrl}
