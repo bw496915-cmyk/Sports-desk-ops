@@ -232,6 +232,33 @@ export function matchBunRoute(
   return null;
 }
 
+export type BunDispatchResult =
+  | {
+      readonly kind: "route";
+      readonly pattern: string;
+      readonly specificity: ApiRouteSpecificity;
+      readonly params: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly kind: "fetch";
+      readonly pattern: null;
+      readonly specificity: "fetch";
+      readonly params: Readonly<Record<string, string>>;
+    };
+
+/**
+ * Models `Bun.serve({ routes, fetch(req, server) })` dispatch: returns the
+ * most-specific matching route, or `{ kind: "fetch" }` when no route matches.
+ */
+export function resolveBunDispatch(
+  pathname: string,
+  patterns: readonly string[],
+): BunDispatchResult {
+  const matched = matchBunRoute(pathname, patterns);
+  if (matched !== null) return { kind: "route", ...matched };
+  return { kind: "fetch", pattern: null, specificity: "fetch", params: {} };
+}
+
 /** Extracts normalized method, path, route params, and query param KEYS ONLY (never values). */
 export function extractApiRequestMeta(
   input: ApiUsageInput,

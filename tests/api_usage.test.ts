@@ -8,6 +8,7 @@ import {
   getApiUsageSnapshot,
   matchBunRoute,
   resetApiUsage,
+  resolveBunDispatch,
   sortBunRoutesBySpecificity,
   subscribeApiUsage,
   trackedFetch,
@@ -290,5 +291,21 @@ describe("api_usage · Bun.serve route specificity & params", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test("resolveBunDispatch returns fetch fallback when no declared route matches", () => {
+    const routes = ["/theme.json", "/api/users/:id"];
+    expect(resolveBunDispatch("/api/users/99", routes)).toEqual({
+      kind: "route",
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "99" },
+    });
+    expect(resolveBunDispatch("/avatars/avatar.png", routes)).toEqual({
+      kind: "fetch",
+      pattern: null,
+      specificity: "fetch",
+      params: {},
+    });
   });
 });
