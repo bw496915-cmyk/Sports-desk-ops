@@ -591,6 +591,35 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     );
   });
 
+  test("resolve-from-many-threads passes verbatim", () => {
+    const result = runVendored("resolve-from-many-threads.test.ts");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain("3 pass");
+    expect(result.output).toContain(" 0 fail");
+  });
+
+  test("resolver-permission-denied pins 1.4.5 error wording divergence", () => {
+    const result = runVendored("resolver-permission-denied-ancestor.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("1 fail");
+    expect(result.output).toContain("CouldntReadCurrentDirectory");
+  });
+
+  test("require-esm-while-loading pins 1.4.5 settle divergences", () => {
+    const result = runVendored("require-esm-while-loading.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("7 pass");
+    expect(result.output).toContain("14 fail");
+  }, 30_000);
+
+  test("import-of-a-module-being-evaluated pins 1.4.5 divergences", () => {
+    const result = runVendored("import-of-a-module-being-evaluated.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("7 pass");
+    expect(result.output).toContain("10 fail");
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
