@@ -1378,6 +1378,8 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
     },
   } satisfies Record<string, IdParamMethodHandlers>;
 
+  // `Bun.serve({ routes })` specificity order (most specific first):
+  // 1) exact staticRoutes  2) :id paramRoutes  3) /incident/*, /heatmap/*, /api/* wildcards
   const routes = {
     ...staticRoutes,
     ...paramRoutes,

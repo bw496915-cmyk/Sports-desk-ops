@@ -10,8 +10,42 @@
 
 import { useSyncExternalStore } from "react";
 
+export type ApiRouteSpecificity =
+  | "static"
+  | "param"
+  | "wildcard"
+  | "catch-all";
+
+/** Evaluation precedence for `Bun.serve({ routes })`, most specific first. */
+export const BUN_ROUTE_SPECIFICITY_ORDER: readonly ApiRouteSpecificity[] = [
+  "static",
+  "param",
+  "wildcard",
+  "catch-all",
+] as const;
+
+export interface BunRouteMatch {
+  readonly pattern: string;
+  readonly specificity: ApiRouteSpecificity;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+export interface ApiRequestMeta {
+  readonly key: string;
+  readonly method: string;
+  readonly path: string;
+  readonly routeParams: readonly string[];
+  readonly queryParamNames: readonly string[];
+  readonly specificity: ApiRouteSpecificity;
+}
+
 export interface ApiUsageRow {
   readonly key: string;
+  readonly method: string;
+  readonly path: string;
+  readonly routeParams: readonly string[];
+  readonly queryParamNames: readonly string[];
+  readonly specificity: ApiRouteSpecificity;
   readonly calls: number;
   readonly ok: number;
   readonly failed: number;
@@ -34,6 +68,11 @@ export interface ApiUsageSnapshot {
 }
 
 interface MutableRow {
+  method: string;
+  path: string;
+  routeParams: readonly string[];
+  queryParamNames: Set<string>;
+  specificity: ApiRouteSpecificity;
   calls: number;
   ok: number;
   failed: number;
@@ -84,11 +123,120 @@ function normalizeSegment(segment: string): string {
   return segment;
 }
 
-/** `GET /api/agent/:id` — query strings and identifiers are intentionally omitted. */
-export function apiUsageKey(
+function normalizePath(pathname: string): string {
+  const normalized = pathname
+    .replace(/^(\/(?:api\/)?incident)\/(?!normalize\/)[^/]+\//, "$1/:id/")
+    .replace(/^(\/(?:api\/)?heatmap)\/[^/]+\.png$/, "$1/:id.png")
+    .split("/")
+    .map(normalizeSegment)
+    .join("/")
+    .replace(/\/+$/, "");
+  return normalized === "" ? "/" : normalized;
+}
+
+function extractRouteParamNames(pathPattern: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of pathPattern.split("/")) {
+    const paramMatch = /^(:[A-Za-z_][A-Za-z0-9_]*)/.exec(seg);
+    const token = paramMatch ? paramMatch[1] : seg === "*" ? "*" : null;
+    if (token && !seen.has(token)) {
+      seen.add(token);
+      found.push(token);
+    }
+  }
+  return found;
+}
+
+/** Classifies a `Bun.serve({ routes })` pattern into its specificity tier. */
+export function classifyRouteSpecificity(pattern: string): ApiRouteSpecificity {
+  if (pattern === "/*" || pattern === "*") return "catch-all";
+  if (pattern.includes("*")) return "wildcard";
+  if (/:[A-Za-z_][A-Za-z0-9_]*/.test(pattern)) return "param";
+  return "static";
+}
+
+/** Sort key for `Bun.serve({ routes })`: lower tuple ranks more specific. */
+export function rankBunRoutePattern(
+  pattern: string,
+): readonly [number, number, number] {
+  const spec = classifyRouteSpecificity(pattern);
+  const tier = BUN_ROUTE_SPECIFICITY_ORDER.indexOf(spec);
+  const segments = pattern.split("/").filter(Boolean);
+  const staticCount = segments.filter(
+    (s) => !s.startsWith(":") && s !== "*",
+  ).length;
+  return [tier, -staticCount, -pattern.length];
+}
+
+/** Returns route patterns ordered most-specific-first matching `Bun.serve({ routes })`. */
+export function sortBunRoutesBySpecificity(
+  patterns: readonly string[],
+): string[] {
+  return [...patterns].sort((a, b) => {
+    const ra = rankBunRoutePattern(a);
+    const rb = rankBunRoutePattern(b);
+    return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2] || a.localeCompare(b);
+  });
+}
+
+/**
+ * Matches a pathname against `Bun.serve({ routes })` patterns (most specific first)
+ * and extracts `req.params` without altering input routes.
+ */
+export function matchBunRoute(
+  pathname: string,
+  patterns: readonly string[],
+): BunRouteMatch | null {
+  const cleanPath = pathname.split("?")[0] || "/";
+  const pathSegs = cleanPath.split("/").filter(Boolean);
+
+  for (const pattern of sortBunRoutesBySpecificity(patterns)) {
+    const specificity = classifyRouteSpecificity(pattern);
+    if (specificity === "catch-all") {
+      return { pattern, specificity, params: {} };
+    }
+    const patSegs = pattern.split("/").filter(Boolean);
+    if (specificity === "wildcard") {
+      const starIdx = patSegs.indexOf("*");
+      const prefixSegs = patSegs.slice(0, starIdx);
+      if (
+        prefixSegs.length <= pathSegs.length &&
+        prefixSegs.every((s, i) => s.startsWith(":") || s === pathSegs[i])
+      ) {
+        const params: Record<string, string> = Object.create(null);
+        prefixSegs.forEach((s, i) => {
+          if (s.startsWith(":")) {
+            params[s.slice(1)] = decodeURIComponent(pathSegs[i] ?? "");
+          }
+        });
+        return { pattern, specificity, params };
+      }
+      continue;
+    }
+    if (patSegs.length !== pathSegs.length) continue;
+    const params: Record<string, string> = Object.create(null);
+    let matched = true;
+    for (let i = 0; i < patSegs.length; i++) {
+      const p = patSegs[i] ?? "";
+      const actual = pathSegs[i] ?? "";
+      if (p.startsWith(":")) {
+        params[p.slice(1)] = decodeURIComponent(actual);
+      } else if (p !== actual) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return { pattern, specificity, params };
+  }
+  return null;
+}
+
+/** Extracts normalized method, path, route params, and query param KEYS ONLY (never values). */
+export function extractApiRequestMeta(
   input: ApiUsageInput,
   method?: string | null,
-): string {
+): ApiRequestMeta {
   let rawUrl: string;
   let requestMethod = method ?? "GET";
   if (typeof input === "string") {
@@ -101,25 +249,56 @@ export function apiUsageKey(
   }
 
   let pathname = rawUrl;
+  const queryParamNames = new Set<string>();
   try {
-    pathname = new URL(rawUrl, "http://dashboard.local").pathname;
+    const parsed = new URL(rawUrl, "http://dashboard.local");
+    pathname = parsed.pathname;
+    for (const name of parsed.searchParams.keys()) {
+      const trimmed = name.trim();
+      if (trimmed.length > 0) queryParamNames.add(trimmed);
+    }
   } catch {
     // ignore: malformed URL retains raw value as the API usage key
   }
-  const normalized = pathname
-    .replace(/^(\/(?:api\/)?incident)\/(?!normalize\/)[^/]+\//, "$1/:id/")
-    .replace(/^(\/(?:api\/)?heatmap)\/[^/]+\.png$/, "$1/:id.png")
-    .split("/")
-    .map(normalizeSegment)
-    .join("/")
-    .replace(/\/+$/, "");
-  return `${requestMethod.toUpperCase()} ${normalized === "" ? "/" : normalized}`;
+  const normalizedMethod = requestMethod.toUpperCase();
+  const path = normalizePath(pathname);
+  return {
+    key: `${normalizedMethod} ${path}`,
+    method: normalizedMethod,
+    path,
+    routeParams: extractRouteParamNames(path),
+    queryParamNames: [...queryParamNames].sort(),
+    specificity: classifyRouteSpecificity(path),
+  };
+}
+
+/** `GET /api/agent/:id` — query strings and identifiers are intentionally omitted. */
+export function apiUsageKey(
+  input: ApiUsageInput,
+  method?: string | null,
+): string {
+  return extractApiRequestMeta(input, method).key;
+}
+
+function splitUsageKey(key: string): { method: string; path: string } {
+  const spaceIdx = key.indexOf(" ");
+  if (spaceIdx <= 0) return { method: "GET", path: key || "/" };
+  return {
+    method: key.slice(0, spaceIdx).toUpperCase(),
+    path: key.slice(spaceIdx + 1) || "/",
+  };
 }
 
 function mutableRow(key: string): MutableRow {
   let row = rows.get(key);
   if (row === undefined) {
+    const { method, path } = splitUsageKey(key);
     row = {
+      method,
+      path,
+      routeParams: extractRouteParamNames(path),
+      queryParamNames: new Set<string>(),
+      specificity: classifyRouteSpecificity(path),
       calls: 0,
       ok: 0,
       failed: 0,
@@ -142,11 +321,19 @@ function notify(): void {
 }
 
 /** Begin one API call; pair with {@link endApiCall}. Exported for tests. */
-export function beginApiCall(key: string, coalesced = false): ApiCallToken {
+export function beginApiCall(
+  key: string,
+  coalesced = false,
+  queryParamNames: readonly string[] = [],
+): ApiCallToken {
   const row = mutableRow(key);
   row.calls += 1;
   row.pending += 1;
   if (coalesced) row.coalesced += 1;
+  for (const name of queryParamNames) {
+    const trimmed = name.trim();
+    if (trimmed.length > 0) row.queryParamNames.add(trimmed);
+  }
   notify();
   return { key, startedAtMs: performance.now(), coalesced };
 }
@@ -185,6 +372,11 @@ function buildSnapshot(): ApiUsageSnapshot {
     completed += row.completed;
     snapshotRows.push({
       key,
+      method: row.method,
+      path: row.path,
+      routeParams: row.routeParams,
+      queryParamNames: [...row.queryParamNames].sort(),
+      specificity: row.specificity,
       calls: row.calls,
       ok: row.ok,
       failed: row.failed,
@@ -271,11 +463,15 @@ export async function trackedFetch(
   input: ApiUsageInput,
   init?: RequestInit,
 ): Promise<Response> {
-  const usageKey = apiUsageKey(input, init?.method);
+  const meta = extractApiRequestMeta(input, init?.method);
   const coalescable = coalescableGet(input, init);
   const requestKey = coalescable ? `GET ${absoluteUrl(input)}` : null;
   const shared = requestKey === null ? undefined : inFlightGet.get(requestKey);
-  const token = beginApiCall(usageKey, shared !== undefined);
+  const token = beginApiCall(
+    meta.key,
+    shared !== undefined,
+    meta.queryParamNames,
+  );
 
   if (shared !== undefined) {
     try {

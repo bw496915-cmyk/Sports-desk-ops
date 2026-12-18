@@ -1731,12 +1731,22 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       expect(empty).toContain('data-api-usage-card="true"');
       expect(empty).toContain("No API calls recorded this session");
 
-      endApiCall(beginApiCall("GET /api/kpis"), 200);
+      endApiCall(beginApiCall("GET /api/kpis", false, ["window"]), 200);
       endApiCall(beginApiCall("GET /api/kpis"), 503);
+      endApiCall(beginApiCall("GET /api/agent/:id", false, ["depth"]), 200);
       const html = renderToStaticMarkup(React.createElement(ApiUsageCard));
-      expect(html).toContain("GET /api/kpis");
-      expect(html).toContain("2 calls");
-      expect(html).toContain("1 ok");
+      expect(html).toContain('data-api-usage-row="GET /api/kpis"');
+      expect(html).toContain('data-api-usage-method="GET"');
+      expect(html).toContain('data-api-usage-endpoint="/api/kpis"');
+      expect(html).toContain('data-api-usage-endpoint="/api/agent/:id"');
+      expect(html).toContain(">Method<");
+      expect(html).toContain(">Endpoint<");
+      expect(html).toContain(">Params<");
+      expect(html).toContain("?window");
+      expect(html).toContain(":id");
+      expect(html).toContain("?depth");
+      expect(html).toContain("3 calls");
+      expect(html).toContain("2 ok");
       expect(html).toContain("1 failed");
       expect(html).toContain("Reset meter");
       // No request-specific values leak into the meter.

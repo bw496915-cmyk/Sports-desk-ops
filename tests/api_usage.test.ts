@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   apiUsageKey,
   beginApiCall,
+  classifyRouteSpecificity,
   endApiCall,
+  extractApiRequestMeta,
   getApiUsageSnapshot,
+  matchBunRoute,
   resetApiUsage,
+  sortBunRoutesBySpecificity,
   subscribeApiUsage,
   trackedFetch,
 } from "../packages/ui/src/api_usage.ts";
@@ -195,6 +199,94 @@ describe("api_usage · trackedFetch", () => {
       expect(snapshot.rows[0]?.key).toBe("GET /api/live-wagers");
       expect(snapshot.rows[0]?.failed).toBe(1);
       expect(snapshot.rows[0]?.lastStatus).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("api_usage · Bun.serve route specificity & params", () => {
+  beforeEach(() => resetApiUsage());
+
+  test("orders routes most-specific-first matching Bun.serve({ routes })", () => {
+    const unordered = [
+      "/*",
+      "/api/*",
+      "/api/users/:id",
+      "/api/users/me",
+    ];
+    expect(sortBunRoutesBySpecificity(unordered)).toEqual([
+      "/api/users/me",
+      "/api/users/:id",
+      "/api/*",
+      "/*",
+    ]);
+    expect(classifyRouteSpecificity("/api/users/me")).toBe("static");
+    expect(classifyRouteSpecificity("/api/users/:id")).toBe("param");
+    expect(classifyRouteSpecificity("/api/*")).toBe("wildcard");
+    expect(classifyRouteSpecificity("/*")).toBe("catch-all");
+
+    expect(matchBunRoute("/api/users/me", unordered)).toEqual({
+      pattern: "/api/users/me",
+      specificity: "static",
+      params: {},
+    });
+    expect(matchBunRoute("/api/users/42", unordered)).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "42" },
+    });
+    expect(matchBunRoute("/api/other/thing", unordered)).toEqual({
+      pattern: "/api/*",
+      specificity: "wildcard",
+      params: {},
+    });
+    expect(matchBunRoute("/about", unordered)).toEqual({
+      pattern: "/*",
+      specificity: "catch-all",
+      params: {},
+    });
+  });
+
+  test("extracts method, path, route params, and query keys without storing values", () => {
+    const meta = extractApiRequestMeta(
+      "/api/dns/benchmark?host=fantasy402.com&window=24",
+      "get",
+    );
+    expect(meta).toEqual({
+      key: "GET /api/dns/benchmark",
+      method: "GET",
+      path: "/api/dns/benchmark",
+      routeParams: [],
+      queryParamNames: ["host", "window"],
+      specificity: "static",
+    });
+
+    const paramMeta = extractApiRequestMeta(
+      "/api/agent/GP301?depth=2&includeRates=true",
+    );
+    expect(paramMeta).toEqual({
+      key: "GET /api/agent/:id",
+      method: "GET",
+      path: "/api/agent/:id",
+      routeParams: [":id"],
+      queryParamNames: ["depth", "includeRates"],
+      specificity: "param",
+    });
+  });
+
+  test("trackedFetch records split method/path/params without leaking query values", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("ok", { status: 200 })) as unknown as typeof fetch;
+    try {
+      await trackedFetch("/api/bet-ticker?window=24&agent=SECRET1");
+      const row = getApiUsageSnapshot().rows[0];
+      expect(row?.method).toBe("GET");
+      expect(row?.path).toBe("/api/bet-ticker");
+      expect(row?.queryParamNames).toEqual(["agent", "window"]);
+      expect(JSON.stringify(row)).not.toContain("SECRET1");
+      expect(JSON.stringify(row)).not.toContain("window=24");
     } finally {
       globalThis.fetch = originalFetch;
     }
