@@ -218,6 +218,61 @@ describe("JSON5 loader (upstream resolve/json5)", () => {
   });
 });
 
+describe("repeated file loads (upstream resolve/load-same-*-a-lot)", () => {
+  const metaPath = fixture("load-same-js-file-a-lot.js");
+  const emptyPath = fixture("load-same-empty-js-file-a-lot.js");
+
+  test("load the same file 10000 times", async () => {
+    const meta = {
+      url: metaPath.toLocaleLowerCase(),
+      dir: resolve(ROOT, "fixtures/bun-resolve-upstream").toLocaleLowerCase(),
+      file: "load-same-js-file-a-lot.js",
+      path: metaPath.toLocaleLowerCase(),
+      dirname: resolve(
+        ROOT,
+        "fixtures/bun-resolve-upstream",
+      ).toLocaleLowerCase(),
+      filename: metaPath.toLocaleLowerCase(),
+    };
+    const prev = Bun.unsafe.gcAggressionLevel();
+    Bun.unsafe.gcAggressionLevel(0);
+    try {
+      for (let i = 0; i < 10_000; i++) {
+        const {
+          default: { url, dir, file, path, dirname, filename },
+        } = (await import(`${metaPath}?i=${i}`)) as {
+          default: Record<string, string>;
+        };
+        expect(url).toBe(`file://${meta.url}?i=${i}`);
+        expect(dir).toBe(meta.dir);
+        expect(file).toBe(meta.file);
+        expect(path).toBe(meta.path);
+        expect(dirname).toBe(meta.dirname);
+        expect(filename).toBe(meta.filename);
+      }
+    } finally {
+      Bun.gc(true);
+      Bun.unsafe.gcAggressionLevel(prev);
+    }
+  }, 30_000);
+
+  test("load the same empty JS file 10000 times", async () => {
+    const prev = Bun.unsafe.gcAggressionLevel();
+    Bun.unsafe.gcAggressionLevel(0);
+    try {
+      for (let i = 0; i < 10_000; i++) {
+        const { default: obj } = (await import(`${emptyPath}?i=${i}`)) as {
+          default: unknown;
+        };
+        expect(obj).toEqual({});
+      }
+    } finally {
+      Bun.gc(true);
+      Bun.unsafe.gcAggressionLevel(prev);
+    }
+  }, 30_000);
+});
+
 describe("JSONC loader (upstream resolve/jsonc.test.ts)", () => {
   function runEntry(dir: string, entry: string): string {
     const result = Bun.spawnSync([process.execPath, entry], {
