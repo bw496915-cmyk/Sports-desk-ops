@@ -153,12 +153,12 @@ export function ApiUsageCard(): React.ReactElement {
               fontSize: "11px",
               fontWeight: 600,
               appearance: "none",
-              backgroundColor: "var(--sd-palette-slate-800)",
-              border: "1px solid var(--sd-palette-slate-700)",
+              backgroundColor: "var(--sd-surface-elevated)",
+              border: "1px solid var(--sd-surface-border)",
               color:
                 usage.calls === 0
-                  ? "var(--sd-palette-slate-600)"
-                  : "var(--sd-palette-slate-200)",
+                  ? "var(--sd-text-muted)"
+                  : "var(--sd-text-primary)",
               cursor: usage.calls === 0 ? "default" : "pointer",
             }}
           >

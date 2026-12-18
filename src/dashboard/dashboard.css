@@ -44,7 +44,7 @@ th {
 }
 
 tr:nth-child(even) td {
-  background-color: rgba(30, 41, 59, 0.35);
+  background-color: color-mix(in srgb, var(--sd-surface-raised) 35%, transparent);
 }
 
 tr:hover td {
@@ -53,8 +53,8 @@ tr:hover td {
 
 code {
   font-family: var(--sd-font-mono);
-  color: var(--sd-tier-steam);
-  background: rgba(30, 41, 59, 0.65);
+  color: var(--sd-text-secondary);
+  background: var(--sd-surface-cli);
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 12px;
