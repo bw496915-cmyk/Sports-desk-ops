@@ -296,6 +296,9 @@ jobs:
       - name: Colocated test suites (lib/, scripts/, workers/)
         timeout-minutes: 3
         run: bun run test:colocated --only-failures
+      - name: Upstream coverage gate (colocated subset aggregate floor)
+        timeout-minutes: 6
+        run: bun run test:colocated --coverage --only-failures && bun run scripts/check_coverage_floor.ts
       - name: PM contract suite
         run: bun run test:pm-contracts --only-failures
       - name: Changed dsh-plugin bundles (verify-load)
@@ -579,6 +582,9 @@ jobs:
       - name: Colocated test suites (lib/, scripts/, workers/)
         timeout-minutes: 3
         run: bun run test:colocated --only-failures
+      - name: Upstream coverage gate (colocated subset aggregate floor)
+        timeout-minutes: 6
+        run: bun run test:colocated --coverage --only-failures && bun run scripts/check_coverage_floor.ts
       - name: Archive Test Results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
