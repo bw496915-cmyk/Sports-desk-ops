@@ -1106,6 +1106,7 @@ export interface NormalizedRankingsResult {
   readonly conduits: readonly ProxyConduit30d[];
   /** Rows dropped because a required field was missing or non-numeric. */
   readonly rejectedRows: number;
+  readonly provenance?: DashboardSourceProvenance | null | undefined;
 }
 
 function finiteOrNull(val: unknown): number | null {
@@ -1295,6 +1296,33 @@ export function normalizeRankingsResponse(
     players,
     conduits,
     rejectedRows,
+    ...(typeof rec.provenance === "object" &&
+    rec.provenance !== null &&
+    typeof (rec.provenance as Record<string, unknown>).kind === "string"
+      ? {
+          provenance: {
+            kind: (rec.provenance as Record<string, unknown>)
+              .kind as DashboardSourceProvenance["kind"],
+            label:
+              typeof (rec.provenance as Record<string, unknown>).label ===
+              "string"
+                ? ((rec.provenance as Record<string, unknown>).label as string)
+                : "",
+            sourcePath:
+              typeof (rec.provenance as Record<string, unknown>).sourcePath ===
+              "string"
+                ? ((rec.provenance as Record<string, unknown>)
+                    .sourcePath as string)
+                : null,
+            observedAt:
+              typeof (rec.provenance as Record<string, unknown>).observedAt ===
+              "string"
+                ? ((rec.provenance as Record<string, unknown>)
+                    .observedAt as string)
+                : "",
+          },
+        }
+      : {}),
   };
 }
 

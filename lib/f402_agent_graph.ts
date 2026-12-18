@@ -28,8 +28,8 @@ import {
 } from "./f402_list_agents_by_agent.ts";
 import type { PortalHierarchyParserContext } from "./f402_portal_hierarchy_parser.ts";
 import {
-  AGENTS_SELECT_COLUMNS_SQL,
   ensureAgentsSchema,
+  selectAgentsColumnsSql,
 } from "./f402_sqlite_agents_ingest.ts";
 import type { F402ReplayTransport } from "./f402_replay_transport.ts";
 import { openSportsdeskSqlite } from "./sportsdesk_sqlite.ts";
@@ -75,10 +75,9 @@ export function cytoscapeGraphFromAgentsDb(
   db: Database,
   options?: { readonly weekly?: StoredWeeklyFigureLite | null },
 ): CytoscapeGraphExport {
+  const selectSql = selectAgentsColumnsSql(db);
   const agents = db
-    .query(
-      `SELECT ${AGENTS_SELECT_COLUMNS_SQL} FROM agents ORDER BY level, agent_id`,
-    )
+    .query(`SELECT ${selectSql} FROM agents ORDER BY level, agent_id`)
     .all() as AgentRow[];
   const nodes = agents.map((a) => {
     const id = GeneralRowSchema.parseAgentId(a.agent_id, "agent_id");

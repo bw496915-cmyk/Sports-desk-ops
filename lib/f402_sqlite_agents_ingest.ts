@@ -208,6 +208,28 @@ export function flatAgentsFromPortalParse(
   return rows;
 }
 
+/**
+ * Build a SELECT column list containing core columns plus only the rate columns
+ * present in `agents`, allowing read-only queries against unmigrated legacy DBs.
+ */
+export function selectAgentsColumnsSql(db: Database): string {
+  const existingCols = new Set(
+    (
+      db.query("PRAGMA table_info(agents)").all() as { readonly name: string }[]
+    ).map((col) => col.name),
+  );
+  if (existingCols.size === 0) {
+    return AGENTS_SELECT_COLUMNS_SQL;
+  }
+  const cols: string[] = [...GENERAL_CORE_SQL_COLUMNS];
+  for (const col of AGENT_RATE_SQL_COLUMNS) {
+    if (existingCols.has(col)) {
+      cols.push(col);
+    }
+  }
+  return cols.join(", ");
+}
+
 export function ensureAgentsSchema(db: Database): void {
   db.exec(AGENTS_TABLE_DDL);
   const existingCols = new Set(

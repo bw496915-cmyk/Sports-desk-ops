@@ -271,6 +271,13 @@ describe("GeneralRowSchema columns, types, and branding", () => {
     expectCode(() => GeneralRowSchema.parseRate(-0.5, "BetBuilderRate"), "ERR_INVALID_AGENT_RATE");
     expectCode(() => GeneralRowSchema.parseRate(Number.NaN, "CrashRate"), "ERR_INVALID_AGENT_RATE");
     expectCode(() => GeneralRowSchema.parseRate("1", "HeadCountRateM"), "ERR_INVALID_AGENT_RATE");
+    expect(GeneralRowSchema.parseRate(0n, "HeadCountRateM")).toBe(0);
+    expect(GeneralRowSchema.parseRate(3n, "InetHeadCountRateM")).toBe(3);
+    expectCode(() => GeneralRowSchema.parseRate(-1n, "CrashRate"), "ERR_INVALID_AGENT_RATE");
+    expectCode(
+      () => GeneralRowSchema.parseRate(BigInt(Number.MAX_SAFE_INTEGER) + 1n, "CrashRate"),
+      "ERR_INVALID_AGENT_RATE",
+    );
   });
 
   test("strict rates round-trip camelCase <-> SQLite snake_case with decimals", () => {

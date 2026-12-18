@@ -572,6 +572,24 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     const agentSvc = createAgentDetailService({
       cwd: dir,
       agentTreePath: treePath,
+      provenance: {
+        kind: "fixture",
+        label: "Test hierarchy oracle",
+        sourcePath: "tests/fixtures/f402-general-oracle-production.json",
+        observedAt: "2026-11-04T00:00:00.000Z",
+      },
+      getAgentMeta: (id) =>
+        id === "FAKEMONEY"
+          ? {
+              seqNumber: 5271,
+              agentType: "M",
+              rates: {
+                betBuilderRate: 0.5,
+                inetHeadCountRateM: 3.5,
+                liveBetting2RateM: 12.5,
+              },
+            }
+          : null,
       getConduits: async () => [
         {
           agentId: "FAKEMONEY",
@@ -629,6 +647,11 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(found.found).toBe(true);
     expect(found.agentId).toBe("FAKEMONEY");
     expect(found.masterAgent).toBe("NOLAWOLF");
+    expect(found.agentTypeLabel).toBe("Agent");
+    expect(found.seqNumber).toBe(5271);
+    expect(found.rates?.inetHeadCountRateM).toBe(3.5);
+    expect(found.rates?.liveBetting2RateM).toBe(12.5);
+    expect(found.provenance?.kind).toBe("fixture");
     expect(found.childAgents).toEqual(["SUB1"]);
     expect(found.conduit30d?.isProxyConduit).toBe(true);
     expect(found.customers.length).toBe(1);

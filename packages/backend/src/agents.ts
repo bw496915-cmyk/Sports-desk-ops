@@ -6,6 +6,8 @@
 import { resolve } from "node:path";
 import type {
   AgentDetailApiResponse,
+  AgentHierarchyRates,
+  DashboardSourceProvenance,
   WagerTier,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
@@ -41,9 +43,27 @@ export interface AgentCustomerInput {
   readonly holdPct: number;
 }
 
+export interface AgentHierarchyMetaInput {
+  readonly level?: number | null | undefined;
+  readonly agentType?: string | null | undefined;
+  readonly agentTypeLabel?: string | null | undefined;
+  readonly seqNumber?: number | null | undefined;
+  readonly rates?: AgentHierarchyRates | null | undefined;
+}
+
 export interface AgentDetailServiceOptions {
   readonly cwd?: string | undefined;
   readonly agentTreePath?: string | undefined;
+  readonly provenance?: DashboardSourceProvenance | null | undefined;
+  readonly getAgentMeta?:
+    | ((
+        agentId: string,
+      ) =>
+        | Promise<AgentHierarchyMetaInput | null | undefined>
+        | AgentHierarchyMetaInput
+        | null
+        | undefined)
+    | undefined;
   readonly getConduits?:
     (() => Promise<readonly AgentConduitSummaryInput[]>) | undefined;
   readonly getCustomers?:
@@ -52,6 +72,14 @@ export interface AgentDetailServiceOptions {
     | undefined;
   readonly getRecentWagers?:
     (() => Promise<ReadonlyArray<Record<string, unknown>>>) | undefined;
+}
+
+function labelForAgentType(rawType: string | null): string | null {
+  if (rawType === null) return null;
+  const trimmed = rawType.trim().toUpperCase();
+  if (trimmed === "A") return "Agent";
+  if (trimmed === "M") return "Master";
+  return rawType.trim() === "" ? null : rawType.trim();
 }
 
 export function createAgentDetailService(
@@ -88,7 +116,7 @@ export function createAgentDetailService(
     const agentId = rawId.trim().toUpperCase();
     const observedAt = new Date().toISOString();
 
-    const [tree, conduits, customers, wagers] = await Promise.all([
+    const [tree, conduits, customers, wagers, meta] = await Promise.all([
       loadAgentTree(),
       options.getConduits
         ? options.getConduits().catch(() => [])
@@ -99,6 +127,9 @@ export function createAgentDetailService(
       options.getRecentWagers
         ? options.getRecentWagers().catch(() => [])
         : Promise.resolve([] as ReadonlyArray<Record<string, unknown>>),
+      options.getAgentMeta
+        ? Promise.resolve(options.getAgentMeta(agentId)).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const nodes = tree?.nodes ?? {};
@@ -152,20 +183,46 @@ export function createAgentDetailService(
           ? matchedConduit.masterAgent.trim().toUpperCase()
           : null;
 
+    const agentType =
+      typeof node?.t === "string"
+        ? node.t
+        : typeof meta?.agentType === "string"
+          ? meta.agentType
+          : null;
+    const agentTypeLabel =
+      typeof meta?.agentTypeLabel === "string" &&
+      meta.agentTypeLabel.trim() !== ""
+        ? meta.agentTypeLabel.trim()
+        : labelForAgentType(agentType);
+    const level =
+      typeof node?.l === "number"
+        ? node.l
+        : typeof meta?.level === "number"
+          ? meta.level
+          : null;
+    const seqNumber =
+      typeof meta?.seqNumber === "number" ? meta.seqNumber : null;
+    const rates = meta?.rates ?? null;
+
     const found =
       node !== undefined ||
       childAgents.length > 0 ||
       matchedConduit !== undefined ||
       matchedCustomers.length > 0 ||
-      matchedWagers.length > 0;
+      matchedWagers.length > 0 ||
+      meta != null;
 
     return {
       schemaVersion: 1,
       agentId,
       found,
       masterAgent,
-      level: typeof node?.l === "number" ? node.l : null,
-      agentType: typeof node?.t === "string" ? node.t : null,
+      level,
+      agentType,
+      ...(agentTypeLabel !== null ? { agentTypeLabel } : {}),
+      ...(seqNumber !== null ? { seqNumber } : {}),
+      ...(rates !== null ? { rates } : {}),
+      ...(options.provenance ? { provenance: options.provenance } : {}),
       childAgents,
       conduit30d: matchedConduit
         ? {

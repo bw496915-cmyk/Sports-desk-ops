@@ -777,6 +777,34 @@ export interface R2ImageProvenanceApiResponse {
   readonly report: ImageProvenanceReport;
 }
 
+export const AGENT_HIERARCHY_RATE_SPECS = [
+  { key: "amigoTechRate", label: "Amigo Tech", masterScoped: false },
+  { key: "betBuilderRate", label: "Bet Builder", masterScoped: false },
+  {
+    key: "casinoHeadCountRateM",
+    label: "Casino Headcount",
+    masterScoped: true,
+  },
+  { key: "crashRate", label: "Crash", masterScoped: false },
+  { key: "extPropsRate", label: "Ext Props", masterScoped: false },
+  { key: "fantasyRate", label: "Fantasy", masterScoped: false },
+  { key: "flashBetsRate", label: "Flash Bets", masterScoped: false },
+  { key: "gitCasinoRate", label: "Git Casino", masterScoped: false },
+  { key: "headCountRateM", label: "Headcount", masterScoped: true },
+  { key: "inetHeadCountRateM", label: "Inet Headcount", masterScoped: true },
+  { key: "liveBetting2RateM", label: "Live Betting 2", masterScoped: true },
+  { key: "liveBettingRateM", label: "Live Betting", masterScoped: true },
+  { key: "liveCasinoRateM", label: "Live Casino", masterScoped: true },
+  { key: "propBuilderRateM", label: "Prop Builder", masterScoped: true },
+] as const;
+
+export type AgentHierarchyRateKey =
+  (typeof AGENT_HIERARCHY_RATE_SPECS)[number]["key"];
+
+export type AgentHierarchyRates = Partial<
+  Readonly<Record<AgentHierarchyRateKey, number>>
+>;
+
 export interface AgentDetailApiResponse {
   readonly schemaVersion: 1;
   readonly agentId: string;
@@ -784,6 +812,10 @@ export interface AgentDetailApiResponse {
   readonly masterAgent: string | null;
   readonly level: number | null;
   readonly agentType: string | null;
+  readonly agentTypeLabel?: string | null | undefined;
+  readonly seqNumber?: number | null | undefined;
+  readonly rates?: AgentHierarchyRates | null | undefined;
+  readonly provenance?: DashboardSourceProvenance | null | undefined;
   readonly childAgents: readonly string[];
   readonly conduit30d: {
     readonly handleUsd: number;

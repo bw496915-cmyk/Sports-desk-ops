@@ -499,19 +499,33 @@ export class GeneralRowSchema {
     return parsed;
   }
 
-  /** Validate one wire rate: `undefined`/`null` default to `0`; invalid defined values throw. */
+  /** Validate one wire or SQLite rate: `undefined`/`null` default to `0`; invalid defined values throw. */
   static parseRate(raw: unknown, field: string): GeneralCommissionRate {
     if (raw === undefined || raw === null) {
       return GeneralRowSchema.zeroRate();
     }
-    if (typeof raw !== "number" || !GeneralRowSchema.isCommissionRate(raw)) {
+    let numeric: unknown = raw;
+    if (typeof raw === "bigint") {
+      if (raw < 0n || raw > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new GeneralRowValidationError(
+          "ERR_INVALID_AGENT_RATE",
+          field,
+          `expected safe non-negative integer bigint for ${field}, got ${raw.toString()}`,
+        );
+      }
+      numeric = Number(raw);
+    }
+    if (
+      typeof numeric !== "number" ||
+      !GeneralRowSchema.isCommissionRate(numeric)
+    ) {
       throw new GeneralRowValidationError(
         "ERR_INVALID_AGENT_RATE",
         field,
         `expected finite number >= 0 for ${field}, got ${String(raw)}`,
       );
     }
-    return raw;
+    return numeric;
   }
 
   static zeroRate(): GeneralCommissionRate {

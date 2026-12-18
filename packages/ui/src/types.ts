@@ -327,6 +327,11 @@ export interface HealthData {
   readonly operationalStatus?: "ok" | "degraded" | "down" | undefined;
   readonly dataStatus?: "ok" | "stale" | undefined;
   readonly httpStatus?: number | undefined;
+  readonly capabilities?:
+    | {
+        readonly ws?: boolean | undefined;
+      }
+    | undefined;
   readonly uptimeSeconds: number;
   readonly build?:
     | {

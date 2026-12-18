@@ -144,7 +144,7 @@ export const styles = {
   }),
   tabNav: {
     display: "flex",
-    flexWrap: "nowrap" as const,
+    flexWrap: "wrap" as const,
     overflowX: "auto" as const,
     gap: "6px",
     paddingBottom: "2px",

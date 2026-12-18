@@ -1,3 +1,4 @@
+import { AGENT_HIERARCHY_RATE_SPECS } from "@sportsdesk-ops/contracts";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { styles } from "../dashboard_styles.ts";
@@ -58,6 +59,12 @@ export function AgentInspectorModal({
     };
   }, [agentId]);
 
+  const nonZeroRateEntries = detail?.rates
+    ? AGENT_HIERARCHY_RATE_SPECS.filter(
+        (spec) => (detail.rates?.[spec.key] ?? 0) > 0,
+      )
+    : [];
+
   return (
     <div
       style={{
@@ -111,7 +118,38 @@ export function AgentInspectorModal({
             >
               Master Trunk: <b>{detail?.masterAgent ?? "—"}</b> · Level:{" "}
               <b>{detail?.level ?? "—"}</b> · Type:{" "}
-              <b>{detail?.agentType ?? "—"}</b> · autoExecute: false
+              <b>
+                {detail?.agentType ?? "—"}
+                {detail?.agentTypeLabel &&
+                detail.agentTypeLabel !== detail.agentType
+                  ? ` (${detail.agentTypeLabel})`
+                  : ""}
+              </b>
+              {typeof detail?.seqNumber === "number" ? (
+                <>
+                  {" "}
+                  · Seq: <b>#{detail.seqNumber}</b>
+                </>
+              ) : null}{" "}
+              · autoExecute: false
+              {detail?.provenance ? (
+                <>
+                  {" "}
+                  ·{" "}
+                  <span
+                    style={{
+                      color:
+                        detail.provenance.kind === "live"
+                          ? "var(--sd-state-ok)"
+                          : "var(--sd-palette-amber-400)",
+                      fontWeight: 600,
+                    }}
+                  >
+                    [{detail.provenance.kind.toUpperCase()}]{" "}
+                    {detail.provenance.label}
+                  </span>
+                </>
+              ) : null}
             </div>
           </div>
           <div style={flexRow("8px", { center: true })}>
@@ -205,6 +243,90 @@ export function AgentInspectorModal({
                     {detail.conduit30d.topCustomer ?? "—"})
                   </div>
                 </div>
+              </div>
+            )}
+
+            {detail?.rates && (
+              <div
+                style={{
+                  padding: "12px",
+                  borderRadius: "8px",
+                  backgroundColor: tint("--sd-border-subtle", 70),
+                  border: "1px solid var(--sd-palette-slate-700)",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "12px",
+                    color: "var(--sd-text-muted)",
+                    marginBottom: nonZeroRateEntries.length > 0 ? "8px" : "0",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span>
+                    Commission &amp; Product Rates (
+                    {nonZeroRateEntries.length}/
+                    {AGENT_HIERARCHY_RATE_SPECS.length} non-zero)
+                  </span>
+                  <span style={{ fontSize: "11px" }}>
+                    (M) = master-scoped column
+                  </span>
+                </div>
+                {nonZeroRateEntries.length > 0 ? (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        "repeat(auto-fit, minmax(145px, 1fr))",
+                      gap: "8px",
+                    }}
+                  >
+                    {nonZeroRateEntries.map((spec) => (
+                      <div
+                        key={spec.key}
+                        style={{
+                          padding: "6px 8px",
+                          borderRadius: "6px",
+                          backgroundColor: tint("--sd-state-accent", 10),
+                          border: `1px solid ${tint("--sd-state-accent", 28)}`,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "10px",
+                            color: "var(--sd-text-muted)",
+                            textTransform: "uppercase",
+                            letterSpacing: "0.03em",
+                          }}
+                        >
+                          {spec.label}
+                          {spec.masterScoped ? " (M)" : ""}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: "14px",
+                            fontWeight: 700,
+                            color: "var(--sd-state-accent)",
+                          }}
+                        >
+                          {detail.rates?.[spec.key]}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      ...textTone("--sd-palette-slate-500", "12px"),
+                      marginTop: "4px",
+                    }}
+                  >
+                    All {AGENT_HIERARCHY_RATE_SPECS.length} rate columns are 0.
+                  </div>
+                )}
               </div>
             )}
 
