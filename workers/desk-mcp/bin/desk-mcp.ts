@@ -101,6 +101,7 @@ async function runForeground(cmd: readonly string[]): Promise<never> {
     try {
       child.kill(signal);
     } catch {
+      // ignore: child already exited
       // child already exited
     }
   };

@@ -65,6 +65,7 @@ function originOf(baseUrl: string): string {
   try {
     return new URL(baseUrl).origin;
   } catch {
+    // ignore: non-URL base string passes through unchanged
     return baseUrl;
   }
 }

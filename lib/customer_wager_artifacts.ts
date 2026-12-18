@@ -259,6 +259,7 @@ async function readArtifact(
     const value: unknown = await bunFile.json();
     return { value, file: { ...base, records: null, note: skewNote } };
   } catch {
+    // ignore: unparseable JSON kept as exists:true with unknown rows, not zero rows
     return {
       value: null,
       file: {

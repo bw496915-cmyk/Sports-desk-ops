@@ -46,6 +46,7 @@ function readConfigJson(configPath: string): Record<string, unknown> | null {
     const json = readJsoncStrictSync(configPath);
     return isRecord(json) ? json : null;
   } catch {
+    // ignore: unreadable or invalid config reads as no config
     return null;
   }
 }
@@ -178,6 +179,7 @@ function findProjectConfigs(rootDir: string): string[] {
     try {
       realDir = realpathSync(dir);
     } catch {
+      // ignore: skip directories that vanish mid-scan
       continue;
     }
     if (visitedDirs.has(realDir)) continue;
@@ -186,6 +188,7 @@ function findProjectConfigs(rootDir: string): string[] {
     try {
       entries = readdirSync(dir);
     } catch {
+      // ignore: skip directories that vanish mid-scan
       continue;
     }
     for (const name of entries) {
@@ -195,6 +198,7 @@ function findProjectConfigs(rootDir: string): string[] {
       try {
         isDir = statSync(full).isDirectory();
       } catch {
+        // ignore: skip entries that vanish mid-scan
         continue;
       }
       if (isDir) {

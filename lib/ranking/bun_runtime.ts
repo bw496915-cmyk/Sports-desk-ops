@@ -81,10 +81,12 @@ async function looksLikeBetJsonl(path: string): Promise<boolean> {
         )
           return true;
       } catch {
+        // ignore: keep scanning the next line
         // keep scanning the next line
       }
     }
   } catch {
+    // ignore: unparseable line is not a match
     return false;
   }
   return false;

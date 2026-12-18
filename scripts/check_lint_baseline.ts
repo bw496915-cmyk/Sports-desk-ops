@@ -267,6 +267,7 @@ function parseJsonLoosely(raw: string): unknown {
     try {
       return JSON.parse(trimmed.slice(start, end + 1));
     } catch {
+      // ignore: unparseable JSON slice reads as no findings
       return null;
     }
   }
@@ -348,6 +349,7 @@ async function readTextFile(path: string): Promise<string | null> {
   try {
     return await Bun.file(path).text();
   } catch {
+    // ignore: unreadable baseline file reads as null
     return null;
   }
 }

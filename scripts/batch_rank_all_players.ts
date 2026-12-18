@@ -413,6 +413,7 @@ function fileStatStamp(path: string): string {
     const st = statSync(path);
     return `${st.size}:${Math.round(st.mtimeMs)}`;
   } catch {
+    // ignore: stat failure reads as missing file
     return "missing";
   }
 }
@@ -487,6 +488,7 @@ if (typeof process !== "undefined") {
     try {
       proc.on("memoryPressure", memoryPressureHandler);
     } catch {
+      // ignore: runtime does not expose memoryPressure event
       // Runtime does not expose the event; ignore.
     }
   }
@@ -694,6 +696,7 @@ function flushBatch(
             acc.keyNumberBuysCount = (acc.keyNumberBuysCount ?? 0) + 1;
         }
       } catch {
+        // ignore: enricher is best-effort; malformed ShortDesc must never abort the batch
         // Enricher is best-effort; a malformed ShortDesc must never abort the batch.
       }
     }

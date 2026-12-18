@@ -312,12 +312,14 @@ export default {
               try {
                 await stub.resetIsolate();
               } catch {
+                // ignore: expected: abort terminates the isolate mid-RPC
                 // Expected: ctx.abort() terminates the isolate mid-RPC.
               }
               activeStub = env.PPM_TICKS_COLLECTOR.getByName(name);
             }
             await env.OPS_STATE.put("ppm_code_version", currentVersion);
           } catch {
+            // ignore: KV failure must never block the watchdog path
             // KV failure must never block the watchdog path below.
           }
         }

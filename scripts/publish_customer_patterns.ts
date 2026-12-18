@@ -792,6 +792,7 @@ export async function resolveSearchMcpToken(
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: keychain read failure treated as unset
     return null;
   }
 }
@@ -808,6 +809,7 @@ function parseMcpJsonRpcText(text: string): unknown {
       try {
         last = JSON.parse(line.slice("data:".length).trim());
       } catch {
+        // ignore: keep scanning the next SSE line
         // keep scanning
       }
     }
@@ -924,6 +926,7 @@ export async function resolveLedgerToken(): Promise<string | null> {
     const trimmed = fromKeychain?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: keychain read failure treated as unset
     return null;
   }
 }

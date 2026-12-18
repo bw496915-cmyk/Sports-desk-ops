@@ -923,6 +923,7 @@ async function readLineageManifest(
       ? (parsed as unknown as ManualAgentManifestV1)
       : null;
   } catch {
+    // ignore: missing or invalid manifest reads as null
     return null;
   }
 }
@@ -1334,6 +1335,7 @@ async function verifyPublicLineage(
     if (!isRecord(parsed)) return false;
     previous = parsed as unknown as ManualAgentManifestV1;
   } catch {
+    // ignore: invalid manifest JSON does not match the expected generation
     return false;
   }
   if (previous.generationKey !== key || previous.sha256 !== sha) return false;
@@ -1377,6 +1379,7 @@ export async function verifyPublicArtifacts(
         status: res.status,
       };
     } catch {
+      // ignore: fetch failure yields null bytes and status
       return { bytes: null, status: null };
     }
   };

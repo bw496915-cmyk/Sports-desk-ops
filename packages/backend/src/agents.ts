@@ -155,6 +155,7 @@ export function createAgentDetailService(
     try {
       options.onDiagnostic?.(diagnostic);
     } catch {
+      // ignore: diagnostic sink failure contained; tree fallback below still applies
       // sink failure contained; the tree fallback below still applies
     }
   };

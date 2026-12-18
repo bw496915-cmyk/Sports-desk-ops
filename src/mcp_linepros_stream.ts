@@ -58,6 +58,7 @@ export function lineprosMemoryFootprintBytes(): number | null {
       ? Bun.unsafe.memoryFootprint()
       : null;
   } catch {
+    // ignore: memory footprint unavailable on this runtime
     return null;
   }
 }
@@ -2790,6 +2791,7 @@ function closeCursorStream(cursor: ClientCursor): void {
     try {
       ctrl.close();
     } catch {
+      // ignore: stream already closed
       // already closed
     }
   }
@@ -2896,6 +2898,7 @@ export function createLineProsMcpStream(
           try {
             controller.close();
           } catch {
+            // ignore: stream already closed
             // already closed
           }
         };
@@ -3637,6 +3640,7 @@ export function createLineProsMcpStream(
           try {
             session.disconnect();
           } catch {
+            // ignore: session already disconnected
             // already disconnected
           }
         }
@@ -3909,6 +3913,7 @@ export function startLineProsMcpServer(
       try {
         ws.close(1001, "SERVER_CLOSED");
       } catch {
+        // ignore: socket already closed
         // already closed
       }
     }
@@ -3967,10 +3972,12 @@ export async function cleanOrphanSnapshotTmp(dir: string): Promise<number> {
         await Bun.file(join(absDir, name)).delete();
         removed += 1;
       } catch {
+        // ignore: concurrent delete already removed the file
         // ignore concurrent delete
       }
     }
   } catch {
+    // ignore: directory may not exist yet on first boot
     // directory may not exist yet on first boot
   }
   return removed;
@@ -4117,6 +4124,7 @@ async function rotateAndPruneSnapshots(
   try {
     renameSync(latestPath, rotated);
   } catch {
+    // ignore: first snapshot has no prior latest file to rotate
     // first snapshot has no prior latest.jsonl.zst to rotate
   }
   const glob = new Bun.Glob("linepros-*.jsonl.zst");
@@ -4148,6 +4156,7 @@ function rotateAndPruneSnapshotsSync(
   try {
     renameSync(latestPath, rotated);
   } catch {
+    // ignore: first snapshot has no prior latest file to rotate
     // first snapshot has no prior latest.jsonl.zst to rotate
   }
   const glob = new Bun.Glob("linepros-*.jsonl.zst");
@@ -4161,6 +4170,7 @@ function rotateAndPruneSnapshotsSync(
     try {
       unlinkSync(files[i]!);
     } catch {
+      // ignore: concurrent delete already removed the file
       // ignore concurrent delete
     }
   }
@@ -4253,6 +4263,7 @@ export function saveRingSnapshotZstSync(
     try {
       unlinkSync(tmpPath);
     } catch {
+      // ignore: cleanup failure must not mask the original error
       // ignore cleanup error
     }
     throw err;
@@ -4314,6 +4325,7 @@ export async function saveRingSnapshotZst(
     try {
       unlinkSync(tmpPath);
     } catch {
+      // ignore: cleanup failure must not mask the original error
       // ignore cleanup error
     }
     throw err;

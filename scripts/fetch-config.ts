@@ -145,6 +145,7 @@ export function parsePartnerConfigJson(raw: string): {
   try {
     cfg = JSON.parse(raw);
   } catch {
+    // ignore: unparseable config reads as unknown shape
     return { shape: "unknown", data: null, entryCount: 0 };
   }
   return parsePartnerConfig(cfg);
@@ -208,6 +209,7 @@ export async function readResponseTextCapped(
     try {
       reader.releaseLock();
     } catch {
+      // ignore: reader already closed or cancelled
       // reader already closed/cancelled
     }
   }
