@@ -708,6 +708,68 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(rejected.masterAgent).toBeNull();
   });
 
+  test("agent detail reports tree cycles, missing parents, and schema rejection via onDiagnostic", async () => {
+    const dir = makeTempDir("sd-agents-diag-");
+    const treePath = join(dir, "agent-tree.json");
+    let tick = 0;
+    const writeTree = (payload: unknown) => {
+      writeFileSync(treePath, JSON.stringify(payload));
+      const at = new Date(Date.now() + 1000 * ++tick);
+      utimesSync(treePath, at, at);
+    };
+    const nodes = {
+      CYCA: { l: 2, p: "CYCB", t: "A" },
+      CYCB: { l: 2, p: "CYCA", t: "M" },
+      ORPH: { l: 2, p: "GHOST", t: "A" },
+    };
+    writeTree({
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 3,
+      roots: [],
+      nodes,
+    });
+
+    const diags: Array<{ readonly code: string; readonly message: string }> =
+      [];
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      onDiagnostic: (d) => diags.push(d),
+    });
+    const cyc = await svc.getAgentDetail("CYCA");
+    expect(cyc.found).toBe(true);
+    expect(cyc.masterAgent).toBeNull();
+    expect(cyc.childAgents).toEqual(["CYCB"]);
+    expect(diags.map((d) => d.code)).toContain("agent_tree.cycles");
+    expect(diags.map((d) => d.code)).toContain("agent_tree.missing_parents");
+    expect(
+      diags.find((d) => d.code === "agent_tree.missing_parents")?.message,
+    ).toContain("GHOST");
+
+    const schemaDiags: Array<{
+      readonly code: string;
+      readonly message: string;
+    }> = [];
+    const schemaSvc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      onDiagnostic: (d) => schemaDiags.push(d),
+    });
+    writeTree({
+      schemaVersion: 2,
+      source: "test",
+      agentCount: 3,
+      roots: [],
+      nodes,
+    });
+    const rejected = await schemaSvc.getAgentDetail("CYCA");
+    expect(rejected.found).toBe(false);
+    expect(schemaDiags.map((d) => d.code)).toContain(
+      "agent_tree.schema_unsupported",
+    );
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");

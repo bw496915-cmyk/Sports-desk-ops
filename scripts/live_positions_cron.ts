@@ -48,6 +48,7 @@ import {
   writeCaptureHealth,
   type LiveCaptureRecord,
 } from "../lib/live_capture.ts";
+import { readAgentTreeFile } from "../lib/agent_tree.ts";
 import {
   buildArtifact,
   hierarchyIndexFromTree,
@@ -646,6 +647,18 @@ export function formatTelegramPulseHtml(
   ].join("\n");
 }
 
+/**
+ * Validates an `agent-tree.json` payload through the lib reader before
+ * indexing. Unsupported schemas and garbage payloads omit the hierarchy
+ * index (`undefined`) instead of being cast and indexed blindly.
+ */
+export function hierarchyIndexFromAgentTreePayload(
+  payload: unknown,
+): ReturnType<typeof hierarchyIndexFromTree> | undefined {
+  const file = readAgentTreeFile(payload);
+  return file === null ? undefined : hierarchyIndexFromTree(file);
+}
+
 export async function runLivePositionsPulse(options?: {
   readonly schedule?: string;
   readonly chatIdOverride?: string;
@@ -935,14 +948,13 @@ export async function runLivePositionsPulse(options?: {
   const agentTreePath = resolve(REPO_ROOT, "data/agent-tree.json");
   let hierarchyIndex: ReturnType<typeof hierarchyIndexFromTree> | undefined;
   if (existsSync(agentTreePath)) {
-    hierarchyIndex = hierarchyIndexFromTree(
-      (await Bun.file(agentTreePath).json()) as {
-        nodes: Record<
-          string,
-          { l?: number | null; t?: string | null; a?: boolean }
-        >;
-      },
-    );
+    try {
+      hierarchyIndex = hierarchyIndexFromAgentTreePayload(
+        await Bun.file(agentTreePath).json(),
+      );
+    } catch {
+      hierarchyIndex = undefined;
+    }
   }
 
   const recentOpenSlice = open24hItems;

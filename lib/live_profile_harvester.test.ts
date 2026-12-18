@@ -257,6 +257,7 @@ describe("hierarchy lookup accounts for AgentID != AgentLogin", () => {
       writeFileSync(
         join(root, "data/agent-tree.json"),
         JSON.stringify({
+          schemaVersion: 1,
           nodes: {
             NOLAWOLF: { p: null },
             NOLAPPH: { p: "NOLAWOLF" },
@@ -271,6 +272,43 @@ describe("hierarchy lookup accounts for AgentID != AgentLogin", () => {
       const profile = result.profiles.find((p) => p.id === "CUST_ALIAS");
       expect(profile?.agentId).toBe("JAKEMASTER");
       expect(profile?.masterAgent).toBe("NOLAWOLF");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a schema-v2 tree is malformed and the master falls back to the login key", async () => {
+    const root = mkdtempSync(join(tmpdir(), "harvester-tree-v2-"));
+    try {
+      mkdirSync(join(root, "data"), { recursive: true });
+      writeFileSync(
+        join(root, "data/live-wagers.json"),
+        JSON.stringify({
+          LIST: [
+            wagerRow("CUST_ALIAS", "2026-11-10 10:00:00.000", {
+              AgentID: "JAKEMASTER",
+              AgentLogin: "BLUEMASTER",
+            }),
+          ],
+        }),
+      );
+      writeFileSync(
+        join(root, "data/agent-tree.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          nodes: {
+            NOLAWOLF: { l: 1, p: null, t: "M" },
+            BLUEMASTER: { l: 3, p: "NOLAWOLF", t: "A" },
+          },
+        }),
+      );
+      const result = await harvestLiveCustomerProfiles({
+        repoRoot: root,
+        limit: 10,
+      });
+      expect(result.sources.agentTree).toBe("malformed");
+      const profile = result.profiles.find((p) => p.id === "CUST_ALIAS");
+      expect(profile?.masterAgent).toBe("BLUEMASTER");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

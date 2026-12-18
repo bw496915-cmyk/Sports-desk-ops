@@ -19,6 +19,7 @@ import {
   rootAgentKeyOf,
   type AgentTree,
 } from "../../../lib/agent_tree.ts";
+import type { LoadDiagnostic } from "../../../lib/errors/policy.ts";
 
 export interface AgentConduitSummaryInput {
   readonly agentId: string;
@@ -115,6 +116,8 @@ export interface AgentDetailServiceOptions {
     | undefined;
   readonly getRecentWagers?:
     (() => Promise<ReadonlyArray<Record<string, unknown>>>) | undefined;
+  /** Receives agent-tree load diagnostics (schema, cycles, missing parents) when wired. */
+  readonly onDiagnostic?: ((diagnostic: LoadDiagnostic) => void) | undefined;
 }
 
 export function createAgentDetailService(
@@ -134,11 +137,38 @@ export function createAgentDetailService(
     try {
       const raw: unknown = await Bun.file(agentTreePath).json();
       const file = readAgentTreeFile(raw);
-      if (file === null) return null;
-      const built = buildAgentTree(file).tree;
+      if (file === null) {
+        options.onDiagnostic?.({
+          code: "agent_tree.schema_unsupported",
+          message: `agent tree schemaVersion is not 1 (${agentTreePath}); treating tree as unavailable`,
+        });
+        return null;
+      }
+      const { tree: built, problems } = buildAgentTree(
+        file,
+        options.onDiagnostic === undefined
+          ? undefined
+          : { onDiagnostic: options.onDiagnostic },
+      );
+      if (problems.cycles.length > 0) {
+        options.onDiagnostic?.({
+          code: "agent_tree.cycles",
+          message: `${problems.cycles.length} parent cycle(s) in agent tree: ${problems.cycles.map((cycle) => cycle.join("->")).join("; ")}`,
+        });
+      }
+      if (problems.missingParents.length > 0) {
+        options.onDiagnostic?.({
+          code: "agent_tree.missing_parents",
+          message: `${problems.missingParents.length} missing parent(s) in agent tree: ${problems.missingParents.join(", ")}`,
+        });
+      }
       treeCache.set(agentTreePath, stamp, built);
       return built;
-    } catch {
+    } catch (error) {
+      options.onDiagnostic?.({
+        code: "agent_tree.unreadable",
+        message: `agent tree unreadable (${agentTreePath}): ${error instanceof Error ? error.message : String(error)}`,
+      });
       // signal-honesty: intentional-agent-tree-optional-fallback
       return null;
     }
