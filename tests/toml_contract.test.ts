@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { stripNullishForToml, toTomlDocument } from "../lib/toml_safe.ts";
 import { parseTokensToml } from "../lib/gen_tokens/tokens_ssot.ts";
 import { findTemporal } from "../scripts/validate_dashboard_config.ts";
@@ -60,8 +61,8 @@ describe("Bun.TOML contract", () => {
   test("parseTokensToml strips injected poison keys before building the SSOT", async () => {
     const base = await Bun.file("design/tokens.toml").text();
     const poisoned = base.replace(
-      "[meta]",
-      '"__proto__" = { polluted = true }\n\n[meta]',
+      "\n[meta]\n",
+      '\n"__proto__" = { polluted = true }\n\n[meta]\n',
     );
     expect(poisoned).not.toBe(base);
     const parsed = parseTokensToml(poisoned);
@@ -491,6 +492,81 @@ describe("Bun.TOML contract", () => {
     expect(() => toTomlDocument({ zdt }, { header: "must fail" })).toThrow(
       /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
     );
+  });
+
+  test("TOML-safe projection rejects non-plain objects instead of coercing", () => {
+    const unsupported = [
+      new Uint8Array([1, 2]),
+      new Map([["a", 1]]),
+      new Set([1]),
+      Temporal.PlainYearMonth.from("2026-12"),
+      Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
+      Temporal.Duration.from({ seconds: 1 }),
+    ];
+    for (const value of unsupported) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+      expect(() => toTomlDocument({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+    }
+    const plain = Object.assign(Object.create(null), { a: 1 });
+    expect(stripNullishForToml({ plain })).toEqual({ plain: { a: 1 } });
+  });
+
+  test("TOML-safe projection rejects cycles and non-table top-level values", () => {
+    const selfObject: Record<string, unknown> = { a: 1 };
+    selfObject.self = selfObject;
+    const selfArray: unknown[] = [];
+    selfArray.push(selfArray);
+    const nested: Record<string, unknown> = { a: {} };
+    (nested.a as Record<string, unknown>).back = nested;
+    for (const cyclic of [selfObject, selfArray, nested]) {
+      expect(() => stripNullishForToml(cyclic)).toThrow(
+        /ERR_TOML_CIRCULAR_STRUCTURE/,
+      );
+      expect(() => toTomlDocument(cyclic)).toThrow(
+        /ERR_TOML_CIRCULAR_STRUCTURE/,
+      );
+    }
+    const shared = { x: 1 };
+    expect(stripNullishForToml({ a: shared, b: shared })).toEqual({
+      a: { x: 1 },
+      b: { x: 1 },
+    });
+    for (const nonTable of [
+      new Date("2026-01-01T00:00:00Z"),
+      Temporal.Instant.from("2026-01-01T00:00:00Z"),
+    ]) {
+      expect(() => toTomlDocument(nonTable)).toThrow(
+        /toTomlDocument expects an object at the top level/,
+      );
+    }
+  });
+
+  test("TOML-safe projection accepts cross-realm plain tables and rejects non-plains", () => {
+    const crossPlain = runInNewContext(
+      "({ nested: { x: 1 }, items: [1, { y: 2 }] })",
+    );
+    expect(Object.getPrototypeOf(crossPlain)).not.toBe(Object.prototype);
+    expect(stripNullishForToml({ crossPlain })).toEqual({
+      crossPlain: { nested: { x: 1 }, items: [1, { y: 2 }] },
+    });
+    const crossArray = runInNewContext("[1, { x: 2 }]");
+    expect(stripNullishForToml(crossArray)).toEqual([1, { x: 2 }]);
+
+    const crossNonPlain = [
+      runInNewContext("new Map([['a', 1]])"),
+      runInNewContext("new Set([1])"),
+      runInNewContext("new Uint8Array([1, 2])"),
+      runInNewContext("class Box {}; new Box()"),
+    ];
+    for (const value of crossNonPlain) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+    }
   });
 
   test("stringify refuses values TOML cannot represent", () => {

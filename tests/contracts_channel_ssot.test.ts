@@ -77,8 +77,11 @@ describe("contracts tokens.toml copy", () => {
       const code = await entry.text();
       expect(code).toContain("GS_SKIN_GSLIVE_L23");
       expect(code).toContain("GS_SKIN_BRIDGE_3C");
-      expect(code).not.toContain('from "./tokens.toml"');
+      expect(code).not.toMatch(
+        /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*)["'][^"']*tokens\.toml["']/,
+      );
       expect(code).not.toMatch(/with\s*\{\s*type:\s*["']toml["']\s*\}/);
+      expect(code).not.toContain("Bun.TOML.parse");
     } finally {
       rmSync(outdir, { recursive: true, force: true });
     }

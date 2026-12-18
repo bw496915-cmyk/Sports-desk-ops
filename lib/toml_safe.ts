@@ -23,6 +23,25 @@ const TOML_TEMPORAL_TAGS = new Set([
  * and calendar, so passing it through would silently lossy-serialize.
  */
 export function stripNullishForToml(value: unknown): unknown {
+  return projectTomlValue(value, new Set<object>());
+}
+
+function circularTomlError(): TypeError {
+  return new TypeError(
+    "ERR_TOML_CIRCULAR_STRUCTURE: cannot project circular value; Bun.TOML.stringify cannot represent cycles",
+  );
+}
+
+function isPlainTomlTable(value: object, tag: string): boolean {
+  if (tag !== "[object Object]") return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto === null) return true;
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctor: unknown = proto.constructor;
+  return typeof ctor === "function" && ctor.name === "Object";
+}
+
+function projectTomlValue(value: unknown, ancestors: Set<object>): unknown {
   if (value === null || value === undefined) return undefined;
   if (value instanceof Date) return value;
   const tag = Object.prototype.toString.call(value);
@@ -35,17 +54,36 @@ export function stripNullishForToml(value: unknown): unknown {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(stripNullishForToml).filter((item) => item !== undefined);
+    if (ancestors.has(value)) throw circularTomlError();
+    ancestors.add(value);
+    try {
+      return value
+        .map((item) => projectTomlValue(item, ancestors))
+        .filter((item) => item !== undefined);
+    } finally {
+      ancestors.delete(value);
+    }
   }
   if (typeof value === "object") {
-    // Null-prototype map: an own `__proto__` key from parsed TOML must stay an
-    // ordinary property instead of mutating this object's prototype.
-    const out: Record<string, unknown> = Object.create(null);
-    for (const [key, entry] of Object.entries(value)) {
-      const cleaned = stripNullishForToml(entry);
-      if (cleaned !== undefined) out[key] = cleaned;
+    if (!isPlainTomlTable(value, tag)) {
+      throw new TypeError(
+        `ERR_TOML_UNSUPPORTED_OBJECT: cannot project non-plain ${tag}; only plain tables, arrays, Date and supported Temporal values are TOML-safe`,
+      );
     }
-    return out;
+    if (ancestors.has(value)) throw circularTomlError();
+    ancestors.add(value);
+    try {
+      // Null-prototype map: an own `__proto__` key from parsed TOML must stay an
+      // ordinary property instead of mutating this object's prototype.
+      const out: Record<string, unknown> = Object.create(null);
+      for (const [key, entry] of Object.entries(value)) {
+        const cleaned = projectTomlValue(entry, ancestors);
+        if (cleaned !== undefined) out[key] = cleaned;
+      }
+      return out;
+    } finally {
+      ancestors.delete(value);
+    }
   }
   return value;
 }
@@ -65,6 +103,12 @@ export function toTomlDocument(
     typeof cleaned !== "object" ||
     Array.isArray(cleaned)
   ) {
+    throw new TypeError(
+      "toTomlDocument expects an object at the top level (a TOML document is a table)",
+    );
+  }
+  const topProto = Object.getPrototypeOf(cleaned);
+  if (topProto !== Object.prototype && topProto !== null) {
     throw new TypeError(
       "toTomlDocument expects an object at the top level (a TOML document is a table)",
     );
