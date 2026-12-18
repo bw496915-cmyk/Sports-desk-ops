@@ -574,6 +574,25 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     );
   });
 
+  test("tsconfig-extends-leak passes (debug-alloc case skips on release pin)", () => {
+    const result = runVendored("tsconfig-extends-leak.test.ts");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("1 skip");
+    expect(result.output).toContain(" 0 fail");
+  });
+
+  test("import-below-a-refused-require pins 1.4.5 settle divergences", () => {
+    const result = runVendored("import-below-a-refused-require.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("0 pass");
+    expect(result.output).toContain("8 fail");
+    expect(result.output).toContain(
+      "(fail) an import() below a require() settles > a module of a cycle that isn't refused",
+    );
+    expect(result.output).toContain("timed out after 5000ms");
+  }, 30_000);
+
   test("tsconfig-extends pins 1.4.5 decorator/jsxImportSource divergences", () => {
     const result = runVendored("tsconfig-extends.test.ts");
     expect(result.exitCode).toBe(1);
