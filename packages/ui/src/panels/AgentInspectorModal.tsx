@@ -160,11 +160,12 @@ export function AgentInspectorModal({
               )}{" "}
               · Level: <b>{detail?.level ?? "—"}</b> · Type:{" "}
               <b>
-                {detail?.agentType ?? "—"}
-                {detail?.agentTypeLabel &&
-                detail.agentTypeLabel !== detail.agentType
-                  ? ` (${detail.agentTypeLabel})`
-                  : ""}
+                {detail?.agentType
+                  ? detail.agentTypeLabel &&
+                    detail.agentTypeLabel !== detail.agentType
+                    ? `${detail.agentType} (${detail.agentTypeLabel})`
+                    : detail.agentType
+                  : (detail?.agentTypeLabel ?? "—")}
               </b>
               {typeof detail?.seqNumber === "number" ? (
                 <>
@@ -454,19 +455,21 @@ export function AgentInspectorModal({
                   {(showAllChildren
                     ? detail.childAgents
                     : detail.childAgents.slice(0, 24)
-                  ).map((child) => (
-                    <button
-                      key={child}
-                      type="button"
-                      style={{
-                        ...secondaryHeaderBtn,
-                        padding: "3px 8px",
-                        fontSize: "11px",
-                      }}
-                      onClick={() => onSelectAgent(child)}
-                    >
-                      {child}
-                    </button>
+                  ).map((child, idx) => (
+                    <Fragment key={child}>
+                      {idx > 0 ? " " : null}
+                      <button
+                        type="button"
+                        style={{
+                          ...secondaryHeaderBtn,
+                          padding: "3px 8px",
+                          fontSize: "11px",
+                        }}
+                        onClick={() => onSelectAgent(child)}
+                      >
+                        {child}
+                      </button>
+                    </Fragment>
                   ))}
                 </div>
               </div>
