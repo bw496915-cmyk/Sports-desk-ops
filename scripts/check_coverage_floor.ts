@@ -18,8 +18,8 @@ import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const DEFAULT_LCOV_PATH = path.join(REPO_ROOT, "coverage", "lcov.info");
-const DEFAULT_LINE_FLOOR = 0.46;
-const DEFAULT_FUNCTION_FLOOR = 0.5;
+export const DEFAULT_LINE_FLOOR = 0.46;
+export const DEFAULT_FUNCTION_FLOOR = 0.5;
 
 interface CoverageTotals {
   readonly files: number;
@@ -53,7 +53,7 @@ function parseFloor(flag: string, raw: string | undefined): number {
   return value;
 }
 
-function parseArgs(argv: readonly string[]): CoverageFloorOptions {
+export function parseArgs(argv: readonly string[]): CoverageFloorOptions {
   let lcovPath = DEFAULT_LCOV_PATH;
   let lineFloor = DEFAULT_LINE_FLOOR;
   let functionFloor = DEFAULT_FUNCTION_FLOOR;
@@ -87,7 +87,7 @@ function countField(prefix: string, line: string): number {
   return value;
 }
 
-function sumLcovTotals(text: string): CoverageTotals {
+export function sumLcovTotals(text: string): CoverageTotals {
   let files = 0;
   let linesFound = 0;
   let linesHit = 0;
@@ -156,4 +156,6 @@ function main(): number {
   return 0;
 }
 
-process.exit(main());
+if (import.meta.main) {
+  process.exit(main());
+}
