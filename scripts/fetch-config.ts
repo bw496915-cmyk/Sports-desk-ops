@@ -30,14 +30,27 @@ const PARTNER_CONFIG_URL =
   "https://plive.sportswidgets.pro/manager-tools/partnerConfig/";
 
 export type PartnerConfigShape =
-  "partners-array" | "keyed-map" | "data-meta" | "unknown";
+  "partner-array" | "partners-array" | "keyed-map" | "data-meta" | "unknown";
 
 export interface PartnerConfigSummary {
   readonly shape: PartnerConfigShape;
   readonly entryCount: number;
 }
 
-/** Boundary schemas — parse external JSON once with zod, no hand-rolled guards. */
+/**
+ * Boundary schemas — parse external JSON once with zod, no hand-rolled guards.
+ * Observed 2026-11-02 response shape for GET /manager-tools/partnerConfig/ is a top-level
+ * array of partner records: [{"id":"118","name":"Buckeye 2","allow":"1"}]. Validate id as a
+ * non-empty string, name as human label, allow as string|boolean; reject anything else.
+ */
+const partnerRecordSchema = z.object({
+  id: z
+    .string()
+    .refine((value) => value.trim().length > 0, "partner id must be non-empty"),
+  name: z.string(),
+  allow: z.union([z.string(), z.boolean()]),
+});
+const partnerRecordsArraySchema = z.array(partnerRecordSchema);
 const dataMetaSchema = z.object({ data: z.unknown(), meta: z.unknown() });
 const partnersArraySchema = z.object({ partners: z.array(z.unknown()) });
 const keyedMapSchema = z.record(z.string(), z.unknown());
@@ -47,6 +60,15 @@ export function parsePartnerConfig(cfg: unknown): {
   readonly data: unknown;
   readonly entryCount: number;
 } {
+  const partnerRecords = partnerRecordsArraySchema.safeParse(cfg);
+  if (partnerRecords.success) {
+    return {
+      shape: "partner-array",
+      data: partnerRecords.data,
+      entryCount: partnerRecords.data.length,
+    };
+  }
+
   const dataMeta = dataMetaSchema.safeParse(cfg);
   if (dataMeta.success) {
     const entryCount = countEntries(dataMeta.data.data);

@@ -20,6 +20,42 @@ describe("isJsonContentType", () => {
 });
 
 describe("parsePartnerConfig", () => {
+  test("partner-array shape (observed 2026-11-02 response)", () => {
+    const parsed = parsePartnerConfig([
+      { id: "118", name: "Buckeye 2", allow: "1" },
+    ]);
+    expect(parsed.shape).toBe("partner-array");
+    expect(parsed.entryCount).toBe(1);
+    expect(parsed.data).toEqual([{ id: "118", name: "Buckeye 2", allow: "1" }]);
+  });
+
+  test("partner-array accepts boolean allow and multiple records", () => {
+    const parsed = parsePartnerConfig([
+      { id: "118", name: "Buckeye 2", allow: false },
+      { id: "119", name: "Second", allow: "0" },
+    ]);
+    expect(parsed.shape).toBe("partner-array");
+    expect(parsed.entryCount).toBe(2);
+  });
+
+  test("rejects malformed partner-array entries instead of coercing", () => {
+    expect(
+      parsePartnerConfig([{ id: 118, name: "Buckeye 2", allow: "1" }]).shape,
+    ).toBe("unknown");
+    expect(
+      parsePartnerConfig([{ id: "", name: "Buckeye 2", allow: "1" }]).shape,
+    ).toBe("unknown");
+    expect(parsePartnerConfig([{ id: "118", allow: "1" }]).shape).toBe(
+      "unknown",
+    );
+    expect(parsePartnerConfig([{ id: "118", name: 5, allow: "1" }]).shape).toBe(
+      "unknown",
+    );
+    expect(
+      parsePartnerConfig([{ id: "118", name: "Buckeye 2", allow: 1 }]).shape,
+    ).toBe("unknown");
+  });
+
   test("partners-array shape", () => {
     const { shape, entryCount } = parsePartnerConfig({
       partners: [{ id: "1" }, { id: "2" }],
