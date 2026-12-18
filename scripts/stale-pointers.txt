@@ -6,3 +6,4 @@
 # This file is meant to grow: when a rename/dedupe lands, add the retired
 # name here in the same commit so CI guards against its return.
 test:colocated:coverage	deduped to test:colocated --coverage (see package.json)
+TENNIS_NPM_TOKEN	tennis-hq registry dropped 2026-11-10 (dotfiles c0afcb0); export removed from kalshi.sh 2026-12-18

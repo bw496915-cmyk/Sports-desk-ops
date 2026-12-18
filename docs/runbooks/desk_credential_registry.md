@@ -94,8 +94,8 @@ Seen by a scan but not recorded, because they are not credentials used by that r
   and `AUTH_TOKEN` (`lib/cli/secret-patterns.ts`; `API_KEY` in `bin/claude-bench.ts` is a local
   variable).
 - **Vendored or documentation-only mentions:** deepseek-chat `GITHUB_TOKEN`, `NODE_AUTH_TOKEN` and
-  `MYSQL_PASSWORD` (vendored Bun docs); dotfiles `NODE_AUTH_TOKEN`, `BUILDKITE_API_TOKEN` (a doc
-  table, nothing reads it) and `TENNIS_NPM_TOKEN` (a README convention example).
+  `MYSQL_PASSWORD` (vendored Bun docs); dotfiles `NODE_AUTH_TOKEN` and `BUILDKITE_API_TOKEN`
+  (doc tables, nothing reads them).
 - **Generated cross-project inventory:** dotfiles `cursor/templates/code-projects.surface.toml`
   lists names inferred from many projects, and its dotfiles section holds only
   `OP_SERVICE_ACCOUNT_TOKEN` as a credential. Names found only there were left out:
