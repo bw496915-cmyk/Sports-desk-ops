@@ -1,6 +1,6 @@
 {
   "countsByKind": {
-    "doc": 123,
+    "doc": 124,
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 27,
@@ -3855,6 +3855,30 @@
       "path": "tests/fixtures/backtest/README.md",
       "summary": "Synthetic backtest fixture (P1.1) — This directory holds a synthetic input pair for",
       "surface": "package-readme"
+    },
+    {
+      "id": "doc:tests/fixtures/bun-resolve-upstream/UPSTREAM.md",
+      "keywords": [
+        "bun",
+        "bun-resolve-upstream",
+        "doc",
+        "fixtures",
+        "hex",
+        "oven",
+        "oven-sh",
+        "redacted",
+        "redacted_hex",
+        "resolve",
+        "sh",
+        "tests",
+        "upstream",
+        "vendored"
+      ],
+      "kind": "doc",
+      "name": "UPSTREAM.md",
+      "path": "tests/fixtures/bun-resolve-upstream/UPSTREAM.md",
+      "summary": "Vendored from oven-sh/bun@[REDACTED_HEX]",
+      "surface": "doc"
     },
     {
       "id": "doc:tests/fixtures/captures/blob-live-bets/README.md",
@@ -15739,5 +15763,5 @@
     }
   ],
   "schemaVersion": 1,
-  "totalEntries": 685
+  "totalEntries": 686
 }
