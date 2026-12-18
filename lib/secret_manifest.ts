@@ -15,6 +15,8 @@
  * required only when its feature runs cannot be expressed there, so this file does not claim it.
  */
 
+/// <reference path="../types/env.d.ts" />
+
 export type SecretGroup =
   | "search"
   | "ledger"

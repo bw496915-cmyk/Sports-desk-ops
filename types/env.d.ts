@@ -134,6 +134,10 @@ declare module "bun" {
     readonly BLOB_TICKET_SECRET?: string;
     /** Bearer token for BookLedgerDO / `bookdeskops-mcp` write and timing-ring routes. */
     readonly LEDGER_WRITE_TOKEN?: string;
+    /** Customer-pattern graph sync token (environment or own keychain service). */
+    readonly SEARCH_MCP_TOKEN?: string;
+    /** Shared token for the F402 replay proxy host/daemon env. */
+    readonly DOCPROXY_API_TOKEN?: string;
     readonly BLOB_MAX_UPLOAD_BYTES?: string;
     readonly BLOB_MAX_PIXELS?: string;
     readonly BLOB_PORT?: string;
