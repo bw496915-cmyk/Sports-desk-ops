@@ -30,7 +30,9 @@ const server = Bun.serve({
       GET: (req: BunRequest<"/params/:value">): Response =>
         Response.json({
           value: req.params.value,
-          codes: [...req.params.value].map((char) => char.codePointAt(0)),
+          codes: Array.from(req.params.value).map((char) =>
+            char.codePointAt(0),
+          ),
         }),
     },
     "/surface/:id": {

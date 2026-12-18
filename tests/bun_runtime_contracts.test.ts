@@ -63,16 +63,21 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     // Note: bun-types@1.4.5 widens TOML/YAML/XML `input` to include `Blob`, so
     // `BunFile` (`Bun.file(...)`) type-checks WITHOUT `as never` yet fails at runtime.
     const refusals = [
-      () => Bun.TOML.parse(handle), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
-      () => Bun.YAML.parse(handle), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
-      () => Bun.XML.parse(handle), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
-      () => Bun.XML.parse(handle, { compact: false }), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
-      () => Bun.JSON5.parse(handle as never), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      () => Bun.TOML.parse(handle),
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      () => Bun.YAML.parse(handle),
+      () => Bun.XML.parse(handle),
+      () => Bun.XML.parse(handle, { compact: false }),
+      () => Bun.JSON5.parse(handle as never),
       // A slice and a wrapping Blob keep the file-backed tag.
-      () => Bun.TOML.parse(handle.slice(0)), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
-      () => Bun.TOML.parse(new Blob([handle])), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      () => Bun.TOML.parse(handle.slice(0)),
+      // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
+      () => Bun.TOML.parse(new Blob([handle])),
       // Refused before any read: a missing handle is not an ENOENT here.
-      () => Bun.YAML.parse(Bun.file(`${import.meta.path}.missing`)), // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      // audit:bun-failclosed-ignore BUN-PARSE-FILE-HANDLE
+      () => Bun.YAML.parse(Bun.file(`${import.meta.path}.missing`)),
     ];
     for (const refusal of refusals) {
       let error: unknown;
@@ -90,11 +95,15 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
 
     // Hydrated content is accepted natively without casts: in-memory Blob,
     // Uint8Array, and a DOM File (which carries content, unlike the lazy BunFile tag).
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.TOML.parse(new Blob(["a = 1"]))).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new Blob(["a: 1"]))).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new File(["a: 1"], "a.yaml"))).toEqual({
       a: 1,
     });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new TextEncoder().encode("a: 1"))).toEqual({
       a: 1,
     });
@@ -107,14 +116,18 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     const handle = Bun.file(import.meta.path);
 
     // String() is the fallback for everything outside string | bytes | Blob.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse({ a: 1 } as never)).toEqual(["object Object"]);
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(Promise.resolve("a: 1") as never)).toEqual([
       "object Promise",
     ]);
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(handle.stream() as never)).toEqual([
       "object ReadableStream",
     ]);
     // The other parsers coerce too, then reject or parse the coerced text.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(() => Bun.TOML.parse({ a: 1 } as never)).toThrow(SyntaxError);
     expect(() => Bun.XML.parse(Promise.resolve("x") as never)).toThrow(
       SyntaxError,
@@ -128,6 +141,7 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     // different message than the file-blob refusal, but the same code.
     let nullError: unknown;
     try {
+      // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
       Bun.TOML.parse(null as never);
     } catch (caught) {
       nullError = caught;
@@ -140,7 +154,9 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     const tomlBytes = new TextEncoder().encode("a = 1");
     const yamlBytes = new TextEncoder().encode("a: 1");
     const xmlBytes = new TextEncoder().encode('<feed><item id="1"/></feed>');
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.TOML.parse(tomlBytes.buffer)).toEqual({ a: 1 });
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(new DataView(yamlBytes.buffer))).toEqual({
       a: 1,
     });
@@ -282,6 +298,7 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
 
     // The same coercion makes a forgotten `await` silent:
     // String(Promise) is "[object Promise]", which parses as a YAML sequence.
+    // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING
     expect(Bun.YAML.parse(Promise.resolve("a: 1") as never)).toEqual([
       "object Promise",
     ]);
@@ -590,20 +607,8 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
       maxBuffer: 1024,
       env: process.env,
     });
-    if (process.platform === "linux") {
-      // Measured on 1.4.5 Linux: the maxBuffer kill races the child; exit is 0 or null.
-      expect([0, null]).toContain(syncFlood.exitCode);
-    } else {
-      const syncSignal = syncFlood.signalCode;
-      expect(
-        typeof syncSignal === "undefined" ||
-          syncSignal === null ||
-          syncSignal === "SIGTERM",
-      ).toBe(true);
-      expect(syncFlood.exitCode === null || syncFlood.exitCode !== 0).toBe(
-        true,
-      );
-    }
+    expect(syncFlood.signalCode).toBe("SIGTERM");
+    expect(syncFlood.exitCode).toBeNull();
 
     const asyncFlood = Bun.spawn({
       cmd: [process.execPath, "-e", "process.stdout.write('X'.repeat(16384))"],
@@ -612,19 +617,8 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
       env: process.env,
     });
     const asyncExit = await asyncFlood.exited;
-    // Linux reports the maxBuffer kill as an exit code with no signal; macOS reports SIGTERM.
-    const asyncSignal = asyncFlood.signalCode;
-    expect(
-      typeof asyncSignal === "undefined" ||
-        asyncSignal === null ||
-        asyncSignal === "SIGTERM",
-    ).toBe(true);
-    if (process.platform === "linux") {
-      // The async exit code is timing-dependent on Linux; the signal/truncation is the contract.
-      expect(typeof asyncExit).toBe("number");
-    } else {
-      expect(asyncExit === 143 || asyncExit !== 0).toBe(true);
-    }
+    expect(asyncFlood.signalCode).toBe("SIGTERM");
+    expect(asyncExit).toBe(143);
 
     // 8. `argv0` simulates a symlink name without filesystem changes.
     const argv0Probe = Bun.spawnSync({
@@ -637,35 +631,30 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     // 9. POSIX PTY (`terminal`): child sees `isTTY === true`, and `stdin`/`stdout`/`stderr`
     // are `null` at runtime (even though `Out` defaults to `"pipe"` -> `ReadableStream` in types).
     if (process.platform !== "win32") {
-      try {
-        const ptyChunks: string[] = [];
-        const ptyChild = Bun.spawn({
-          cmd: [
-            process.execPath,
-            "-e",
-            "console.log(JSON.stringify({ inTTY: Boolean(process.stdin.isTTY), outTTY: Boolean(process.stdout.isTTY) }))",
-          ],
-          env: process.env,
-          terminal: {
-            cols: 80,
-            rows: 24,
-            data(_term, data) {
-              ptyChunks.push(new TextDecoder().decode(data));
-            },
+      const ptyChunks: string[] = [];
+      const ptyChild = Bun.spawn({
+        cmd: [
+          process.execPath,
+          "-e",
+          "console.log(JSON.stringify({ inTTY: Boolean(process.stdin.isTTY), outTTY: Boolean(process.stdout.isTTY) }))",
+        ],
+        env: process.env,
+        terminal: {
+          cols: 80,
+          rows: 24,
+          data(_term, data) {
+            ptyChunks.push(new TextDecoder().decode(data));
           },
-        });
-        const ptyCode = await ptyChild.exited;
-        ptyChild.terminal?.close();
-        expect(ptyCode).toBe(0);
-        expect(ptyChild.signalCode).toBeNull();
-        expect(ptyChild.stdin as unknown).toBeNull();
-        expect(ptyChild.stdout as unknown).toBeNull();
-        expect(ptyChild.stderr as unknown).toBeNull();
-        expect(ptyChunks.join("")).toContain('{"inTTY":true,"outTTY":true}');
-      } catch (err) {
-        // Sandboxed runners may be unable to open a PTY; the rest of the contract still runs.
-        if (!String(err).includes("Failed to open PTY")) throw err;
-      }
+        },
+      });
+      const ptyCode = await ptyChild.exited;
+      ptyChild.terminal?.close();
+      expect(ptyCode).toBe(0);
+      expect(ptyChild.signalCode).toBeNull();
+      expect(ptyChild.stdin as unknown).toBeNull();
+      expect(ptyChild.stdout as unknown).toBeNull();
+      expect(ptyChild.stderr as unknown).toBeNull();
+      expect(ptyChunks.join("")).toContain('{"inTTY":true,"outTTY":true}');
     }
 
     // 10. Real `node` child IPC works with `serialization: "json"` (`ipc(msg, subprocess)` 2nd-arg handle).

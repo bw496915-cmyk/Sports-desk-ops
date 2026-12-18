@@ -4,11 +4,13 @@ import { join } from "node:path";
 
 import {
   describeListAgentsByAgentProbeResponse,
+  enforceSeqIntegrity,
   F402_GENERAL_SEQ_BASE_AT_INDEX_ZERO,
   F402_PLAYERS_TYPICAL_COUNT,
   generalSeqNumbersMatchBasePlusIndex,
   normalizeAgentTreeGeneralRow,
   normalizeAgentTreeGeneralRows,
+  seqIntegrityDiagnosticsFromRows,
   normalizeAgentTreePlayerRow,
   normalizeAgentTreePlayerRows,
   parseListAgentsByAgentEnvelope,
@@ -16,7 +18,14 @@ import {
   redactListAgentsByAgentEnvelope,
   summarizeListAgentsByAgent,
   summarizeListAgentsByAgentPlayers,
+  type ListAgentsByAgentGeneralWireRow,
 } from "./f402_list_agents_by_agent.ts";
+
+import {
+  PROD_LOAD_CONTEXT,
+  STRICT_LOAD_CONTEXT,
+  type LoadDiagnostic,
+} from "./errors/policy.ts";
 
 const fixture = join(
   import.meta.dir,
@@ -199,5 +208,65 @@ describe("getListAgenstByAgent PLAYERS", () => {
     expect(line).toContain("GENERAL=4");
     expect(line).toContain("PLAYERS=1");
     expect(line).toContain("dummyRow=true");
+  });
+});
+
+describe("Seq integrity enforcement", () => {
+  const row = (
+    seq: number | undefined,
+    agentId = "A1",
+  ): ListAgentsByAgentGeneralWireRow => ({
+    AgentID: agentId,
+    Login: agentId,
+    ...(seq === undefined ? {} : { SeqNumber: seq }),
+    Level: 1,
+    AgentType: "A",
+  });
+
+  test("normalization reports dropped rows once and throws under strict", () => {
+    const seen: LoadDiagnostic[] = [];
+    const rows = normalizeAgentTreeGeneralRows(
+      [row(1), row(undefined, "A2"), { SeqNumber: 3, Level: 1 }],
+      { onDiagnostic: (d) => seen.push(d) },
+    );
+    expect(rows).toHaveLength(1);
+    expect(seen).toEqual([
+      {
+        code: "hierarchy.row_dropped",
+        message:
+          "2 row(s) dropped during normalization (invalid SeqNumber/Level or blank identity)",
+      },
+    ]);
+    expect(() =>
+      normalizeAgentTreeGeneralRows([row(undefined)], {
+        loadContext: STRICT_LOAD_CONTEXT,
+      }),
+    ).toThrow(/hierarchy\.row_dropped/);
+  });
+
+  test("duplicate and gap diagnostics collect in PROD and throw in STRICT", () => {
+    const wire = [row(10, "A1"), row(10, "A2"), row(12, "A3")];
+    expect(seqIntegrityDiagnosticsFromRows(wire).map((d) => d.code)).toEqual([
+      "hierarchy.duplicate_seq",
+      "hierarchy.seq_gaps",
+    ]);
+
+    const seen: LoadDiagnostic[] = [];
+    const returned = enforceSeqIntegrity(wire, {
+      loadContext: PROD_LOAD_CONTEXT,
+      onDiagnostic: (d) => seen.push(d),
+    });
+    expect(returned.map((d) => d.code)).toEqual([
+      "hierarchy.duplicate_seq",
+      "hierarchy.seq_gaps",
+    ]);
+    expect(seen).toEqual(returned);
+
+    expect(() =>
+      enforceSeqIntegrity(wire, { loadContext: STRICT_LOAD_CONTEXT }),
+    ).toThrow(/hierarchy\.duplicate_seq/);
+    expect(
+      enforceSeqIntegrity([row(5, "A1"), row(6, "A2"), row(7, "A3")]),
+    ).toEqual([]);
   });
 });

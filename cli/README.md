@@ -12,6 +12,7 @@ The table below is generated from the root `package.json` `bin`/`scripts` maps; 
 | `bun x blob-formdata` | `bun run blob:formdata` | `bin/blob-formdata.ts` | Echo the fields of a multipart or urlencoded body. |
 | `bun x bun-dts-snapshot` | `bun run bun:dts-snapshot` | `packages/sportsdesk-ops/src/bin/bun-dts-snapshot.ts` | Bun runtime declaration snapshot (DOD-DEHARDCODE-02 / GATE-BUN-DOC-BLOB-SHA-01). |
 | `bun x bun-surface` | `bun run bun:surface` | `bin/bun_surface.ts` | What this Bun build can actually do, and where its declarations disagree. |
+| `bun x desk-mcp` | `bun run desk-mcp:build` | `workers/desk-mcp/bin/desk-mcp.ts` | Manage the edge-native SportsDesk MCP Worker. |
 | `bun x desk-provenance` | `bun run desk:provenance` | `bin/desk-provenance.ts` | Self-contained desk provenance CLI: inspects the active Bun binary ('Bun.version', |
 | `bun x dx` | `bun run dx` | `bin/dx` | SportsDesk & Dotfiles Zero-Friction DX Runner (bin/dx) |
 | `bun x image-meta` | `bun run image:meta` | `bin/image-meta.ts` | Native 'Bun.file().image()' & 'Bun.Image' metadata, SHA-256, and LQIP inspector. |

@@ -26,7 +26,7 @@ import {
   type DeletedWagerLegRow,
 } from "../../lib/f402_deleted_wager_list.ts";
 import { acquireProfileLock } from "../../lib/f402_profile_lock.ts";
-import { buildDnsPrefetchExpression } from "../../lib/f402_report_context.ts";
+import { warmPortalOrigin } from "../../lib/f402_report_context.ts";
 import { preflight, warmCaptureNetwork } from "../../lib/preflight.ts";
 import { resolveAgentId } from "./f402_probe.ts";
 import { loginF402 } from "./f402_login.ts";
@@ -330,7 +330,7 @@ async function main(): Promise<void> {
     agentId: string;
   };
   if (agentId === "" && credCheck.agentId !== "") agentId = credCheck.agentId;
-  await view.evaluate(buildDnsPrefetchExpression(base));
+  await warmPortalOrigin(view, base);
 
   console.error(
     `[capture:deleted-45d] signed in on ${backend} (${JSON.stringify(credCheck)}); querying getDeleteWager for last ${days} days...`,

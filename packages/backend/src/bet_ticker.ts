@@ -4,38 +4,27 @@
  */
 
 import { basename, relative, resolve } from "node:path";
-import type {
-  BetTickerApiResponse,
-  BetTickerBridge3aSnapshot,
-  BetTickerCaptureHealthSummary,
-  BetTickerChannelBucket,
-  BetTickerPendingGamesSummary,
-  BetTickerTicketRow,
-  BetTickerTypeBucket,
-  DashboardSourceProvenance,
+import {
+  labelForWagerType,
+  writerChannelOf,
+  writerGroupOf,
+  type BetTickerApiResponse,
+  type BetTickerBridge3aSnapshot,
+  type BetTickerCaptureHealthSummary,
+  type BetTickerChannelBucket,
+  type BetTickerPendingGamesSummary,
+  type BetTickerTicketRow,
+  type BetTickerTypeBucket,
+  type DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
-import { writerChannelOf, writerGroupOf } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, statStamp } from "./cache.ts";
+import { BoundedStampCache, contentStamp } from "./cache.ts";
 import {
   classifyWagerCandidateSource,
   isSentinelTickerWriter,
   type ParsedShortDescLike,
+  type WagerLoadDiagnostic,
 } from "./wagers.ts";
-
-const WAGER_TYPE_LABELS: Readonly<Record<string, string>> = {
-  S: "Spread",
-  M: "Moneyline",
-  P: "Parlay",
-  L: "Live / Alt",
-  T: "Teaser",
-  I: "If-Bet",
-  C: "Contest / Futures",
-};
-
-function labelForWagerType(code: string): string {
-  const upper = code.trim().toUpperCase();
-  return WAGER_TYPE_LABELS[upper] ?? (upper || "Unknown");
-}
+import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
 
 function toCents(rawDollarOrCents: unknown): number {
   const parsed = Number(rawDollarOrCents);
@@ -70,6 +59,9 @@ export interface BetTickerServiceOptions {
     Promise<ReadonlySet<string>> | ReadonlySet<string>;
   readonly getBridge3aSnapshot?:
     (() => Promise<BetTickerBridge3aSnapshot>) | undefined;
+  /** Receives per-payload diagnostics (e.g. wager.missing_agent) when wired. */
+  readonly onDiagnostic?:
+    ((diagnostic: WagerLoadDiagnostic) => void) | undefined;
 }
 
 interface CachedCaptureData {
@@ -104,7 +96,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
 
   async function loadCaptureFeed(): Promise<CachedCaptureData | null> {
     for (const candidatePath of candidatePaths) {
-      const stamp = await statStamp(candidatePath);
+      const stamp = await contentStamp(candidatePath);
       if (stamp === null) continue;
       const hit = captureCache.getIfFresh(candidatePath, stamp);
       if (hit !== undefined) return hit;
@@ -154,7 +146,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
   }
 
   async function loadPendingSummary(): Promise<BetTickerPendingGamesSummary> {
-    const stamp = await statStamp(pendingBetsPath);
+    const stamp = await contentStamp(pendingBetsPath);
     if (stamp === null) {
       return {
         available: false,
@@ -220,7 +212,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
   async function loadCaptureHealth(
     nowMs: number,
   ): Promise<BetTickerCaptureHealthSummary> {
-    const stamp = await statStamp(captureHealthPath);
+    const stamp = await contentStamp(captureHealthPath);
     if (stamp === null) {
       return {
         available: false,
@@ -354,6 +346,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
     let totalWageredCents = 0;
     let totalVolumeCents = 0;
     let totalToWinCents = 0;
+    let missingAgentCount = 0;
     let volumeDiffersCount = 0;
     let vipCount = 0;
     let liveCount = 0;
@@ -368,13 +361,15 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
       const customerId = String(
         item.CustomerID ?? item.customerId ?? item.Login ?? `CUST-${idx}`,
       ).trim();
-      const agentId = String(item.AgentID ?? item.agentId ?? "AG01").trim();
-      const masterAgent = String(
-        item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
-      ).trim();
+      const agentKey = wagerAgentKeyOf(item);
+      if (agentKey === null) missingAgentCount += 1;
+      const agentId = agentKey ?? "";
+      const masterAgent = String(item.masterAgent ?? "").trim();
       const ticketWriter = normalizeWriterKey(
         String(item.TicketWriter ?? item.ticketWriter ?? "Internet"),
       );
+      const writer = writerGroupOf(ticketWriter);
+      const channel = writerChannelOf(ticketWriter);
       const isSentinel = isSentinelTickerWriter(ticketWriter);
       const wagerType = String(item.WagerType ?? item.wagerType ?? "S")
         .trim()
@@ -487,8 +482,8 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
         agentId,
         masterAgent,
         ticketWriter,
-        writer: writerGroupOf(ticketWriter),
-        channel: writerChannelOf(ticketWriter),
+        writer,
+        channel,
         wagerType,
         wagerTypeLabel,
         amountWageredCents,
@@ -545,6 +540,13 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
           sourcePath: null,
           observedAt: nowIso,
         };
+
+    if (missingAgentCount > 0) {
+      options.onDiagnostic?.({
+        code: "wager.missing_agent",
+        message: `${missingAgentCount} wager row(s) missing agent; agent left unattributed`,
+      });
+    }
 
     return {
       schemaVersion: 1,

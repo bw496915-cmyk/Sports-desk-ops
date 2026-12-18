@@ -1100,7 +1100,7 @@ export function buildLedgerCustomers(opts: {
       row.masterAgentId,
     );
     customers.push({
-      customerId: row.customerId,
+      customerId: ledgerCustomerId(row.customerId),
       agentId: row.agentId,
       masterAgentId: master,
       venues: row.venues,
@@ -1123,7 +1123,10 @@ export function buildLedgerCustomers(opts: {
     for (const subnet of row.ipSubnets) {
       const clamped = clampIpSubnet(subnet);
       if (clamped !== null) {
-        subnets.push({ customerId: row.customerId, subnet: clamped });
+        subnets.push({
+          customerId: ledgerCustomerId(row.customerId),
+          subnet: clamped,
+        });
       }
     }
   }

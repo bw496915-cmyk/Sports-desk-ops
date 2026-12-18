@@ -24,6 +24,7 @@ import {
   enrichedRows,
   loadHierarchy,
 } from "../lib/hierarchy_store.ts";
+import { readAgentTreeFile } from "../lib/agent_tree.ts";
 import type { RawHierarchyTree } from "../lib/hierarchy_view.ts";
 import { openSportsdeskSqlite } from "../lib/sportsdesk_sqlite.ts";
 
@@ -73,10 +74,16 @@ for (const entry of raw) {
 const db = openSportsdeskSqlite(resolve(values.db ?? ""));
 try {
   // Loading is idempotent, so a first run does not need a separate setup step.
-  loadHierarchy(
-    db,
-    (await Bun.file(resolve(values.tree ?? "")).json()) as RawHierarchyTree,
-  );
+  const treePayload: unknown = await Bun.file(
+    resolve(values.tree ?? ""),
+  ).json();
+  if (readAgentTreeFile(treePayload) === null) {
+    console.error(
+      `hierarchy:enrich: unsupported agent tree schema (expected schemaVersion 1): ${values.tree ?? ""}`,
+    );
+    process.exit(2);
+  }
+  loadHierarchy(db, treePayload as RawHierarchyTree);
   const applied = applyAccountInfo(db, accounts);
   const groups = groupByOfficeStore(enrichedRows(db));
   const enriched = groups.reduce((total, group) => total + group.nodes, 0);

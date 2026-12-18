@@ -18,9 +18,9 @@
  *   bun run build:agent-tree --graph scratch/agent-graph.json --hierarchy scratch/raw-f402-list-agents.json
  */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { agentKeyOf, readHierarchyRows } from "../lib/live_bets.ts";
+import { readHierarchyRows, tryAgentKeyOf } from "../lib/live_bets.ts";
 import {
   type AgentTreeFile,
   type AgentTreeWireNode,
@@ -101,10 +101,12 @@ interface CytoscapeGraph {
 async function main(): Promise<void> {
   const args = parseArgs(Bun.argv.slice(2));
 
-  const graphFile = Bun.file(resolve(process.cwd(), args.graph));
+  const graphPath = resolve(process.cwd(), args.graph);
+  const graphFile = Bun.file(graphPath);
   if (!(await graphFile.exists())) {
     throw new Error(`agent graph not found: ${args.graph}`);
   }
+  const observedAt = statSync(graphPath).mtime.toISOString();
   const graph = (await graphFile.json()) as CytoscapeGraph;
 
   const nodes = graph.nodes ?? [];
@@ -125,8 +127,8 @@ async function main(): Promise<void> {
   const idsByKey = new Map<string, Set<string>>();
   for (const row of rows) {
     const agentId = String(row.AgentID ?? "").trim();
-    const key = agentKeyOf(row);
-    if (agentId === "" || key === "") continue;
+    const key = tryAgentKeyOf(row);
+    if (agentId === "" || key === null) continue;
     keyByAgentId.set(agentId, key);
     types.set(key, (row.AgentType as string | undefined) ?? null);
     const ids = idsByKey.get(key) ?? new Set<string>();
@@ -146,8 +148,7 @@ async function main(): Promise<void> {
   // Ambiguous keys stay in the tree so their children keep a parent; they are flagged and
   // never given a level, because two agents own the key and picking one would be a guess.
   const canonical = (agentId: string): string | null => {
-    const key = keyByAgentId.get(agentId) ?? agentKeyOf({ AgentID: agentId });
-    return key === "" ? null : key;
+    return keyByAgentId.get(agentId) ?? tryAgentKeyOf({ AgentID: agentId });
   };
 
   const levels = new Map<string, number | null>();
@@ -206,6 +207,12 @@ async function main(): Promise<void> {
 
   const file: AgentTreeFile = {
     schemaVersion: 1,
+    observedAt,
+    _meta: {
+      asOf: observedAt,
+      producer: "build_agent_tree",
+      source: args.graph,
+    },
     source: args.graph,
     agentCount: keys.length,
     roots,
@@ -243,8 +250,8 @@ async function main(): Promise<void> {
       }
     > = {};
     for (const row of rows) {
-      const key = agentKeyOf(row);
-      if (key === "") continue;
+      const key = tryAgentKeyOf(row);
+      if (key === null) continue;
       const id = String(row.AgentID ?? "").trim();
       const s = Number(row.SeqNumber);
       agents[key] = {
@@ -271,6 +278,12 @@ async function main(): Promise<void> {
       indexPath,
       `${JSON.stringify({
         schemaVersion: 1,
+        observedAt,
+        _meta: {
+          asOf: observedAt,
+          producer: "build_agent_tree",
+          source: args.hierarchy ?? args.graph,
+        },
         source: args.hierarchy,
         agentCount: Object.keys(agents).length,
         agents,

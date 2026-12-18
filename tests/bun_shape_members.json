@@ -390,6 +390,7 @@
     "readableStreamToArray": [],
     "readableStreamToArrayBuffer": [],
     "readableStreamToFormData": [],
+    "readableStreamToText": [],
     "sha": [],
     "SHA1": ["byteLength", "hash"],
     "SHA224": ["byteLength", "hash"],

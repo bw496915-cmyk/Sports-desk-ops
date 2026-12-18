@@ -63,6 +63,7 @@ import {
   warmSportsDeskNetwork,
 } from "../lib/bun_dns.ts";
 import type { CustomerRow } from "../lib/customer_profile.ts";
+import { createDiagnosticHandler } from "../lib/errors/policy.ts";
 import { peekCachedRankedPlayer } from "../lib/customer_rankings.ts";
 import {
   createDod6V54LifetimeReader,
@@ -571,8 +572,10 @@ export function startDashboardServer(
     },
     getBridge3aSnapshot: () => r2PipelineService.getLatestBetTickerBridge3a(),
   });
+  const agentTreeDiagnostics = createDiagnosticHandler();
   const agentDetailService = createAgentDetailService({
     cwd,
+    onDiagnostic: agentTreeDiagnostics.onDiagnostic,
     getConduits: async () => {
       const { runBatchedRanking } = await import("../lib/customer_rankings.ts");
       const data = await runBatchedRanking({ limitPlayers: 50 });

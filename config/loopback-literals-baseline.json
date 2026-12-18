@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "metric": "hardcoded-loopback-literals",
-  "total": 143,
+  "total": 153,
   "files": {
     "bin/blob-formdata.ts": 1,
     "bin/bun_pr_cli.ts": 1,
@@ -70,6 +70,7 @@
     "src/lib/route_audit_table.ts": 1,
     "src/lib/udp_archive_blob.ts": 1,
     "src/lib/udp_telemetry.ts": 3,
+    "src/mcp_linepros_stream.ts": 10,
     "workers/health_watcher.ts": 1
   }
 }

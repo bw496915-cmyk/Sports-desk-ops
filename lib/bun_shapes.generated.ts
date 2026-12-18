@@ -72,8 +72,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
     name: "BunFile",
     kind: "type",
     subsystem: "process",
-    heading: "Bun.BunFile (type, declared-only)",
-    status: "declared-only",
+    heading: "Bun.BunFile (type)",
     evidence: [
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_file_blob_contract.test.ts",
@@ -166,7 +165,6 @@ export const BUN_SHAPES: readonly BunShape[] = [
     kind: "value",
     subsystem: "process",
     heading: "Bun.generateHeapSnapshot",
-    status: "declared-only",
     evidence: ["test:tests/bun_modules_surface.test.ts"],
   },
   {
@@ -474,11 +472,11 @@ export const BUN_SHAPES: readonly BunShape[] = [
     kind: "value",
     subsystem: "process",
     heading: "Bun.unsafe",
-    status: "declared-only",
     evidence: [
       "test:tests/bun_modules_surface.test.ts",
       "test:tests/fixtures/bun-resolve-upstream/resolve/load-file-loader-a-lot.test.ts",
       "test:tests/fixtures/bun-resolve-upstream/resolve/load-same-js-file-a-lot.test.ts",
+      "test:tests/mcp_linepros_stream.test.ts",
     ],
   },
   {
@@ -799,8 +797,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "surface:Transpiler",
       "test:packages/contracts/src/weblog_detectors.test.ts",
+      "test:tests/contracts_package_boundary.test.ts",
       "test:tests/fixtures/bun-resolve-upstream/resolve/import-defer.test.ts",
-      "test:tests/fixtures/bun-resolve-upstream/resolve/import-meta-glob.test.ts",
     ],
   },
   {
@@ -1076,7 +1074,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/live_provenance.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_ingest.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_transport.test.ts",
-      "test:scripts/r2_manifest_cas_promote.test.ts",
+      "test:scripts/fetch_manual_agent_pdf.test.ts",
     ],
   },
   {
@@ -1255,6 +1253,17 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:tests/bun_formats_and_utilities.test.ts",
       "test:tests/bun_modules_surface.test.ts",
+    ],
+  },
+  {
+    name: "readableStreamToText",
+    kind: "value",
+    subsystem: "crypto",
+    heading: "Bun.readableStreamToText",
+    status: "declared-only",
+    evidence: [
+      "test:tests/bun_formats_and_utilities.test.ts",
+      "probe:proc.stdio",
     ],
   },
   {
@@ -1623,6 +1632,16 @@ export const BUN_SHAPES: readonly BunShape[] = [
     ],
   },
   {
+    name: "WebSocketHandler",
+    kind: "type",
+    subsystem: "network",
+    heading: "Bun.WebSocketHandler (type)",
+    evidence: [
+      "test:tests/bun_shapes_manifest.test.ts",
+      "test:tests/ws_limits.test.ts",
+    ],
+  },
+  {
     name: "WebSocketOptions",
     kind: "type",
     subsystem: "network",
@@ -1663,10 +1682,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "meta",
     heading: "Bun.env",
     evidence: [
+      "test:lib/mtime.test.ts",
       "test:lib/wagers_capture_config.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_transport.test.ts",
       "test:scripts/gslive_wagers_by_state.test.ts",
-      "test:scripts/wagers_by_state_history.test.ts",
     ],
   },
   {

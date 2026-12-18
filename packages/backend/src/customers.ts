@@ -8,7 +8,8 @@ import type {
   CustomersCohortsSummary,
   DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, statStamp } from "./cache.ts";
+import { BoundedStampCache, contentStamp } from "./cache.ts";
+import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
 
 export interface GenericCustomerRow {
   readonly customer_id?: string | undefined;
@@ -72,7 +73,7 @@ export function createCustomerRowFinder<
     if (!normId) return null;
 
     for (const enrichedPath of candidatePaths) {
-      const stamp = await statStamp(enrichedPath);
+      const stamp = await contentStamp(enrichedPath);
       if (stamp === null) continue;
       try {
         let byId = indexCache.getIfFresh(enrichedPath, stamp);
@@ -97,7 +98,7 @@ export function createCustomerRowFinder<
       }
     }
 
-    const profilesStamp = await statStamp(profilesPath);
+    const profilesStamp = await contentStamp(profilesPath);
     if (profilesStamp !== null) {
       try {
         let byId = indexCache.getIfFresh(profilesPath, profilesStamp);
@@ -129,7 +130,7 @@ export function createCustomerRowFinder<
     // 3. Fallback: harvested live profiles. Model-derived, and the artifact publishes no lifetime
     // volume, so the row omits it rather than guessing one from net.
     const harvestedPath = resolve(cwd, "reports/harvested-live-profiles.json");
-    const harvestedStamp = await statStamp(harvestedPath);
+    const harvestedStamp = await contentStamp(harvestedPath);
     if (harvestedStamp !== null) {
       try {
         let byId = indexCache.getIfFresh(harvestedPath, harvestedStamp);
@@ -158,7 +159,7 @@ export function createCustomerRowFinder<
     }
 
     // 3b. Fallback: 4-week backtest leaderboard (`docs/backtest-4wk-cfb-nba.json`).
-    const backtestStamp = await statStamp(backtestPath);
+    const backtestStamp = await contentStamp(backtestPath);
     if (backtestStamp !== null) {
       try {
         let byId = indexCache.getIfFresh(backtestPath, backtestStamp);
@@ -193,7 +194,7 @@ export function createCustomerRowFinder<
     // tickets, so the row carries identity and the sample but no lifetime aggregates unless DOD6
     // matches the customer's settled lifetime record.
     const liveWagersPath = resolve(cwd, "data/live-wagers.json");
-    const liveWagersStamp = await statStamp(liveWagersPath);
+    const liveWagersStamp = await contentStamp(liveWagersPath);
     if (liveWagersStamp !== null) {
       try {
         const rows = liveWagerRows(await Bun.file(liveWagersPath).json());
@@ -557,10 +558,10 @@ function liveWagersCustomerRow(
   let agent: string | null = null;
   const tickets: Record<string, unknown>[] = [];
   for (const row of mine) {
-    agent ??=
-      nonEmptyText(row.AgentID) ??
-      nonEmptyText(row.agentId) ??
-      nonEmptyText(row.AgentLogin);
+    // Same precedence as ranking/projection (AgentLogin > AgentID): profile
+    // synthesis must not attribute the wager to a different agent than the
+    // ranking surfaces do when AgentID and AgentLogin differ.
+    agent ??= wagerAgentKeyOf(row);
     if (tickets.length < 10) tickets.push(liveTicket(row));
   }
   return {

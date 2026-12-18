@@ -950,7 +950,7 @@ export function createBlobLiveBetsServer(options: BlobLiveBetsOptions): {
       if (closed) return;
       closed = true;
       process.removeListener("memoryPressure", memoryPressure);
-      server.stop(force);
+      void server.stop(force);
     },
     publish(channel: string, event: unknown): ServerWebSocketSendStatus {
       if (!CHANNEL_PATTERN.test(channel)) {

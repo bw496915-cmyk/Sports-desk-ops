@@ -155,10 +155,18 @@ function number(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Kept local instead of importing the alias table: the VPS bundle must not resolve `packages/` at
+ * runtime. Mirrors the SSOT aliases that fold to a non-`other` writer group (the six unpilled
+ * channel codes already land in `other` on both sides); `tests/wager_channels.test.ts` asserts the
+ * two classifiers agree on every `wire_alias` in `design/tokens.toml`.
+ */
 const WRITERS: Readonly<Record<string, WagerChannel>> = {
   gslive: "gslive",
   gsbuilder: "gsbuilder",
   internet: "internet",
+  mobile: "internet",
+  wap: "internet",
   alert: "alert",
   blocked: "blocked",
 };

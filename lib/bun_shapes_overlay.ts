@@ -338,6 +338,7 @@ export const SHAPE_EVIDENCE_FALLBACK: Readonly<
   nanoseconds: ["probe:proc.timing"],
   openInEditor: ["probe:proc.paths"],
   randomUUIDv7: ["probe:crypto.hash"],
+  readableStreamToText: ["probe:proc.stdio"],
   resolveSync: ["probe:proc.paths"],
   Server: ["test:tests/raw_http_proxy.test.ts"],
   ServerWebSocket: ["test:tests/raw_http_proxy.test.ts"],
@@ -349,6 +350,9 @@ export const SHAPE_EVIDENCE_FALLBACK: Readonly<
   stdout: ["probe:proc.stdio"],
   stringWidth: ["probe:text.width"],
   version: ["probe:proc.meta"],
+  // Exercised through the dashboard handler object `createDashboardWebSocketHandler`
+  // returns for `Bun.serve`'s websocket option; no test names the type itself.
+  WebSocketHandler: ["test:tests/ws_limits.test.ts"],
   wrapAnsi: ["probe:text.width"],
   zstdCompress: ["probe:crypto.compress"],
   zstdCompressSync: ["probe:crypto.compress"],
@@ -441,6 +445,7 @@ export const SHAPE_SUBSYSTEMS_BY_NAME: Readonly<
   readableStreamToArray: "crypto",
   readableStreamToArrayBuffer: "crypto",
   readableStreamToFormData: "crypto",
+  readableStreamToText: "crypto",
   redis: "storage",
   RedisClient: "storage",
   ResourceUsage: "process",
@@ -496,6 +501,7 @@ export const SHAPE_SUBSYSTEMS_BY_NAME: Readonly<
   version: "meta",
   version_with_sha: "meta",
   WebSocket: "network",
+  WebSocketHandler: "network",
   WebSocketOptions: "network",
   WebView: "image",
   which: "process",

@@ -10,7 +10,8 @@
     "../../tests/search_index_hydrator.test.ts",
     "../../tests/search_index_hash.test.ts",
     "../../types/bundle.d.ts",
-    "../../types/assets.d.ts"
+    "../../types/assets.d.ts",
+    "../../types/env.d.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

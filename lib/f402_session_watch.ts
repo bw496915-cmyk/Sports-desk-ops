@@ -9,6 +9,8 @@
  * filesystem, so the thresholds are unit-tested without a live agent.
  */
 
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
+
 /** Two missed 5-minute ticks plus slack. */
 export const DEFAULT_WATCH_MAX_AGE_MINUTES = 12;
 
@@ -105,10 +107,14 @@ export function evaluateSessionWatch(
     2,
     options?.repeatedFailures ?? DEFAULT_WATCH_REPEATED_FAILURES,
   );
+  const futureMtime =
+    input.journalMtimeMs !== null &&
+    isFutureTimestamp(input.nowMs, input.journalMtimeMs);
+  // A skewed mtime has no trustworthy age; 0.0 would read as "just refreshed".
   const ageMinutes =
-    input.journalMtimeMs === null
+    input.journalMtimeMs === null || futureMtime
       ? null
-      : Math.max(0, (input.nowMs - input.journalMtimeMs) / 60_000);
+      : ageMs(input.nowMs, input.journalMtimeMs) / 60_000;
   const ticks = input.recentLines
     .map(parseWatchTick)
     .filter((tick): tick is SessionWatchTick => tick !== null);
@@ -136,6 +142,13 @@ export function evaluateSessionWatch(
       "alert",
       "journal-missing",
       `F402 session refresh journal is missing (the agent may not be installed). ${base}`,
+    );
+  }
+  if (futureMtime) {
+    return verdict(
+      "alert",
+      "journal-stale",
+      `F402 session refresh journal mtime is in the future (clock skew), so its age cannot be trusted. ${base}`,
     );
   }
   if (ageMinutes !== null && ageMinutes > maxAge) {

@@ -144,20 +144,20 @@ A second evidence level now exists: an operator's browser network log names the 
 calls. **URLs only** — no methods, request bodies, headers, cookies or responses were captured, and
 none are reproduced here.
 
-| URL observed                                          | Appears to be                                       | Contract status                                                                                                                                                                                                         |
-| ----------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/manager-tools/ajax.php` (4 calls)                   | Report/data transport                               | `blocked_contract` — action, method, auth, body, response all unknown                                                                                                                                                   |
-| `/manager-tools/usersList/?t=<ms>`                    | Player/user list (JSON)                             | `blocked_contract`; unauthenticated `GET` → **401** (`text/html`, `no-store`) — see §2.7                                                                                                                                |
-| `/api/v3/manager-tools/signin/`                       | Session sign-in / bootstrap                         | **observed 2026-11-05**: `POST {"username","password"}` → **403** + "Username or password are incorrect" for rejected credentials; `POST {"checkSession":true}` → `ganchrowSessionId` when a session exists — see §2.10 |
-| `/api/v3/manager-tools/login/`                        | Legacy credential login                             | **observed 2026-11-05**: `POST {"username","password"}` → **403** for rejected credentials and only a pre-auth `GSID` cookie; the SPA uses `signin/` — see §2.10                                                        |
-| `/api/v3/manager-tools/common/`                       | Session bootstrap                                   | **observed**: unauthenticated `GET` → `200` `{"FLAVOR":"live","partner":118}` — see §2.5                                                                                                                                |
-| `/manager-tools/partnerConfig/`                       | Partner configuration                               | `blocked_contract`; responds **401** to an unauthenticated GET (verified 2026-11-02); one response body observed — see §2.3                                                                                             |
-| `/manager-tools/groups/`                              | Group/agent hierarchy (the SPA preloads it as JSON) | `blocked_contract`; 401 unauthenticated GET; client builds `GET {group, withSle:true}` — §2.8                                                                                                                           |
-| `/manager-tools/liveEvents/`                          | Live-event list / admin actions (legacy)            | **observed 2026-11-05** (source): GET list + 16 actions; source-only, no response captured — see §2.11                                                                                                                  |
-| `/manager-tools/translations/v2/getI18nResources/...` | UI strings                                          | public, no report data                                                                                                                                                                                                  |
-| `/manager-tools/assets/components/*/*.html`           | UI component templates (ag-Grid/React fragments)    | public static assets; no data contract                                                                                                                                                                                  |
-| `/betLobbyV2/logic/`                                  | Bet lobby action dispatcher (`POST` + `{"a": …}`)   | **observed**: unauthenticated `POST {"a":"sportPeriods"}` → `200` JSON catalog — see §2.4                                                                                                                               |
-| `/live/data?...`                                      | Sports/league/country catalog                       | **observed**: unauthenticated `GET` → `200` JSON, 80/29,938/383 entries — see §2.6; not a manager report surface                                                                                                        |
+| URL observed                                          | Appears to be                                       | Contract status                                                                                                                                                                                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/manager-tools/ajax.php` (4 calls)                   | Report/data transport                               | `blocked_contract` — action, method, auth, body, response all unknown                                                                                                                                                                                       |
+| `/manager-tools/usersList/?t=<ms>`                    | Player/user list (JSON)                             | `blocked_contract`; unauthenticated `GET` → **401** (`text/html`, `no-store`) — see §2.7                                                                                                                                                                    |
+| `/api/v3/manager-tools/signin/`                       | Session sign-in / bootstrap                         | **observed 2026-11-05**: `POST {"username","password"}` → **403** + "Username or password are incorrect" for rejected credentials; `POST {"checkSession":true}` → `ganchrowSessionId` when a session exists — see §2.10                                     |
+| `/api/v3/manager-tools/login/`                        | Legacy credential login                             | **observed 2026-11-05**: `POST {"username","password"}` → **403** for rejected credentials and only a pre-auth `GSID` cookie; the SPA uses `signin/` — see §2.10                                                                                            |
+| `/api/v3/manager-tools/common/`                       | Session bootstrap                                   | **observed**: unauthenticated `GET` → `200` `{"FLAVOR":"live","partner":118}` — see §2.5                                                                                                                                                                    |
+| `/manager-tools/partnerConfig/`                       | Partner configuration                               | `blocked_contract`; responds **401** to an unauthenticated GET (verified 2026-11-02); re-probe attempt **2026-12-18**: stored keychain GSID returned text/html login page, browser GET 401 (record still unverified); one response body observed — see §2.3 |
+| `/manager-tools/groups/`                              | Group/agent hierarchy (the SPA preloads it as JSON) | `blocked_contract`; 401 unauthenticated GET; client builds `GET {group, withSle:true}` — §2.8                                                                                                                                                               |
+| `/manager-tools/liveEvents/`                          | Live-event list / admin actions (legacy)            | **observed 2026-11-05** (source): GET list + 16 actions; source-only, no response captured — see §2.11                                                                                                                                                      |
+| `/manager-tools/translations/v2/getI18nResources/...` | UI strings                                          | public, no report data                                                                                                                                                                                                                                      |
+| `/manager-tools/assets/components/*/*.html`           | UI component templates (ag-Grid/React fragments)    | public static assets; no data contract                                                                                                                                                                                                                      |
+| `/betLobbyV2/logic/`                                  | Bet lobby action dispatcher (`POST` + `{"a": …}`)   | **observed**: unauthenticated `POST {"a":"sportPeriods"}` → `200` JSON catalog — see §2.4                                                                                                                                                                   |
+| `/live/data?...`                                      | Sports/league/country catalog                       | **observed**: unauthenticated `GET` → `200` JSON, 80/29,938/383 entries — see §2.6; not a manager report surface                                                                                                                                            |
 
 What this changes: the earlier statement that **no** URL had ever been observed is now too strong,
 so it is corrected at the top of this document. What it does **not** change: `ajax.php` remains
@@ -215,17 +215,27 @@ is display-label only; it asserts nothing about transport.
 One response body from an authenticated `GET /manager-tools/partnerConfig/` was supplied by an
 operator on 2026-11-02. The request was **not stored**: no capture file, no cookies, no request
 headers. It is recorded here only because it is small, carries no customer data, and names the
-tenant. Unauthenticated `GET` returns **401**.
+tenant. Unauthenticated `GET` returns **401**. Re-probe attempt **2026-12-18**: the stored keychain
+`GSLIVE_SESSION_ID` returned a text/html login page and a browser GET returned **401**, so the
+observed tenant record below remains unverified since 2026-11-02.
 
 ```json
 [{ "id": "118", "name": "Buckeye 2", "allow": "1" }]
 ```
 
-| Field   | Observed JSON type | Observed value | Notes                                                                     |
-| ------- | ------------------ | -------------- | ------------------------------------------------------------------------- |
-| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number       |
-| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                   |
-| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed |
+| Field   | Observed JSON type | Observed value | Notes                                                                                                              |
+| ------- | ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number                                                |
+| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                                                            |
+| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed. Parser accepts optional bounded `string | number | boolean | null`and missing`allow` |
+
+**Parser contract (`scripts/fetch-config.ts`, 2026-12-18):** top-level partner array is recognised
+as `partner-array` with 1–64 unique records; `id` is a non-empty string ≤32 chars, `name` a non-empty
+string ≤128 chars, `allow` optional bounded `string | number | boolean | null`; raw response body is
+capped at 64KB (UTF-8 bytes) before `JSON.parse`. `partnerConfig.json` stores the validated parsed
+records (`summary.data`), and the CLI refuses to write on an unknown shape, empty array, or
+oversized/malformed body (exit 1). Legacy `partners-array`, `data-meta` and `keyed-map` shapes are
+still recognised for older fixtures.
 
 What this establishes: the path answers with a JSON **array** of partner records and the
 `"Buckeye 2"` tenant label (wire tenant id `118`). What it does **not**: the record set for any other session (one row is not "always one row"),

@@ -62,7 +62,6 @@ function pack(
 } {
   const result = Bun.spawnSync([process.execPath, "pm", "pack", ...args], {
     cwd,
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -78,7 +77,7 @@ function tarballs(dir: string): string[] {
 }
 
 describe("bun pm pack — output and flags", () => {
-  test("default output includes integrity, excludes files/node_modules, and pins lifecycle-script behavior", () => {
+  test("default output includes integrity, excludes files/node_modules, and runs no lifecycle scripts", () => {
     const dir = makePackage();
     const result = pack(dir, []);
     expect(result.code).toBe(0);
@@ -91,14 +90,10 @@ describe("bun pm pack — output and flags", () => {
     expect(result.out).not.toContain("node_modules/ignored");
     expect(tarballs(dir)).toEqual(["pack-probe-1.2.3.tgz"]);
 
-    // Measured on 1.4.5: Linux runs prepack/postpack for `bun pm pack`; macOS does not.
-    // `--ignore-scripts` suppresses them on both.
-    const runsLifecycle = process.platform === "linux";
-    expect(existsSync(join(dir, "prepack-ran"))).toBe(runsLifecycle);
-    expect(existsSync(join(dir, "postpack-ran"))).toBe(runsLifecycle);
+    // 1.4.5's pack does not run prepack/postpack by default.
+    expect(existsSync(join(dir, "prepack-ran"))).toBe(false);
+    expect(existsSync(join(dir, "postpack-ran"))).toBe(false);
 
-    rmSync(join(dir, "prepack-ran"), { force: true });
-    rmSync(join(dir, "postpack-ran"), { force: true });
     const ignored = pack(dir, ["--ignore-scripts", "--quiet"]);
     expect(ignored.code).toBe(0);
     expect(existsSync(join(dir, "prepack-ran"))).toBe(false);

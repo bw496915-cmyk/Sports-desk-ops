@@ -5,6 +5,12 @@
  * `check:features` runs this checker directly (no generator first): stale committed artifacts
  * fail instead of being silently rewritten. It validates the README FLAGS block, the example
  * target matrix, the dashboard SSOT config, the Registry type test and the SSOT contract.
+ * @description Validate only the generated FLAGS block in types/README.md.
+ *
+ * `check:features` also git-diffs the fully generated type-test and dashboard files. The README
+ * has unrelated documentation above the FLAGS block, so a repo-wide README diff would turn red
+ * for reasons that have nothing to do with feature flags. This checker parses just the block
+ * between the markers and compares it with FEATURES/DESCRIPTIONS via the shared helper.
  */
 import { fileURLToPath } from "node:url";
 import { checkFeatureTypeTest } from "../lib/feature_flag_type_tests.ts";

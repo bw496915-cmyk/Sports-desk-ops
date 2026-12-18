@@ -5,7 +5,11 @@
  */
 
 import type { ListAgentsByAgentEnvelope } from "./f402_list_agents_by_agent.ts";
-import { normalizeAgentTreeGeneralRows } from "./f402_list_agents_by_agent.ts";
+import {
+  enforceSeqIntegrity,
+  normalizeAgentTreeGeneralRows,
+  type SeqIntegrityOptions,
+} from "./f402_list_agents_by_agent.ts";
 
 export function stableStringify(value: unknown): string {
   return `${JSON.stringify(value, stableReplacer)}\n`;
@@ -36,7 +40,9 @@ export async function fastBodyFingerprint(
 
 export async function envelopeTreeHash(
   envelope: ListAgentsByAgentEnvelope,
+  options?: SeqIntegrityOptions,
 ): Promise<string> {
-  const tree = normalizeAgentTreeGeneralRows(envelope.GENERAL);
+  const tree = normalizeAgentTreeGeneralRows(envelope.GENERAL, options);
+  enforceSeqIntegrity(envelope.GENERAL, options);
   return sha256Hex(stableStringify(tree));
 }

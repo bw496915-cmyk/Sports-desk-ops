@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#08111f"/><stop offset="0.55" stop-color="#0c1628"/><stop offset="1" stop-color="#070c17"/></linearGradient>
+<linearGradient id="accent" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/></filter>
+<marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L0,6 L9,3 z" fill="#64748b"/></marker>
+</defs>
+<rect width="1600" height="1180" fill="url(#bg)"/>
+<text x="64" y="64" font-family="Menlo,monospace" font-size="17" letter-spacing="2.5" fill="#5eead4">DATA CONTRACT · 2026-12-17 · STANDARDIZATION PASS</text>
+<text x="64" y="128" font-family="Helvetica Neue,Arial" font-weight="700" font-size="56" fill="#f8fafc">From raw row to a defensible number</text>
+<text x="64" y="170" font-family="Helvetica Neue,Arial" font-size="23" fill="#94a3b8">The contract is the product: identity → definition → source → failure state → envelope.</text>
+<rect x="64.0" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="80.0" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">01</text>
+<text x="107.0" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">IDENTITY</text>
+<rect x="247.8" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="263.8" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">02</text>
+<text x="290.8" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">SCHEMA</text>
+<rect x="431.6" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="447.6" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">03</text>
+<text x="474.6" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">CONFIG</text>
+<rect x="615.4" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="631.4" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">04</text>
+<text x="658.4" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">CLI</text>
+<rect x="799.2" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="815.2" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">05</text>
+<text x="842.2" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">ENVELOPE</text>
+<rect x="983.0" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="999.0" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">06</text>
+<text x="1026.0" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">ERRORS</text>
+<rect x="1166.8" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="1182.8" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">07</text>
+<text x="1209.8" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">README</text>
+<rect x="1350.6" y="202" width="173.8" height="54" rx="13" fill="#101b2e" stroke="#23334b" filter="url(#shadow)"/>
+<text x="1366.6" y="224" font-family="Menlo,monospace" font-size="15" fill="#22d3ee">08</text>
+<text x="1393.6" y="236" font-family="Helvetica Neue,Arial" font-weight="700" font-size="17" fill="#e2e8f0">PROOF</text>
+<text x="64" y="286" font-family="Helvetica Neue,Arial" font-weight="700" font-size="15" letter-spacing="1.2" fill="#64748b">ONE ROW, FIVE FACTS</text>
+<rect x="64" y="304" width="970" height="205" rx="18" fill="#0f1b2c" stroke="#1c8c98" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="92" y="343" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#67e8f9">01 · IDENTITY — whose is it?</text>
+<rect x="92" y="365" width="914" height="50" rx="9" fill="#0a1524" stroke="#203349"/>
+<text x="108" y="396" font-family="Menlo,monospace" font-size="16" fill="#cbd5e1">WAGER  AgentID JAKEMASTER · AgentLogin BLUEMASTER · Login CUST_123</text>
+<rect x="92" y="438" width="150" height="42" rx="9" fill="#123b43" stroke="#22d3ee"/>
+<text x="112" y="465" font-family="Menlo,monospace" font-size="16" fill="#a5f3fc">agentKeyOf()</text>
+<text x="262" y="466" font-family="Menlo,monospace" font-size="20" fill="#64748b">→</text>
+<rect x="294" y="438" width="280" height="42" rx="9" fill="#133a31" stroke="#34d399"/>
+<text x="312" y="465" font-family="Menlo,monospace" font-size="16" fill="#a7f3d0">AgentKey = BLUEMASTER</text>
+<text x="592" y="466" font-family="Helvetica Neue,Arial" font-size="17" fill="#e2e8f0">walk tree parents → <tspan font-family="Menlo,monospace" fill="#a7f3d0">masterAgent = NOLAWOLF</tspan></text>
+<text x="92" y="505" font-family="Helvetica Neue,Arial" font-size="15" fill="#94a3b8">GENERAL: AgentID + Login only (e.g. "BILLY667  ") · precedence AgentLogin &gt; Login &gt; AgentID · ≥1 required</text>
+<path d="M549 510 L549 522" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="64" y="526" width="970" height="172" rx="18" fill="#0f1b2c" stroke="#7a5a18" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="92" y="565" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#fbbf24">02 · ACCUMULATE — keep the units honest</text>
+<rect x="92" y="581" width="265" height="38" rx="8" fill="#1a2437" stroke="#334155"/><text x="108" y="606" font-family="Menlo,monospace" font-size="15" fill="#e2e8f0">handleCents  (integer cents)</text>
+<rect x="377" y="581" width="265" height="38" rx="8" fill="#1a2437" stroke="#334155"/><text x="393" y="606" font-family="Menlo,monospace" font-size="15" fill="#e2e8f0">wagerCount</text>
+<rect x="662" y="581" width="265" height="38" rx="8" fill="#1a2437" stroke="#334155"/><text x="678" y="606" font-family="Menlo,monospace" font-size="15" fill="#e2e8f0">settledCount</text>
+<text x="92" y="649" font-family="Menlo,monospace" font-size="17" fill="#fde68a">handleUsd = handleCents / 100   ← exactly once, at export</text>
+<text x="92" y="678" font-family="Helvetica Neue,Arial" font-size="15" fill="#94a3b8">exclude ALERT mirrors · BLOCKED · lost FreePlay · duplicate legs · missing CLV = null (never 0)</text>
+<rect x="64" y="716" width="970" height="168" rx="18" fill="#0f1b2c" stroke="#3455a6" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="92" y="755" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#93c5fd">03 · SCHEMA — one name, one meaning</text>
+<rect x="92" y="769" width="914" height="37" rx="8" fill="#101b2c" stroke="#2a4268"/><text x="108" y="793" font-family="Menlo,monospace" font-size="16" fill="#dbeafe">customerId · agentKey · handleUsd · wagerCount · settledCount</text>
+<text x="92" y="833" font-family="Helvetica Neue,Arial" font-size="16" fill="#cbd5e1">CSV → JSON: bettor→customerId · lifetime_staked→handleUsd · lifetime_bets→wagerCount</text>
+<text x="92" y="861" font-family="Helvetica Neue,Arial" font-size="16" fill="#94a3b8">group by <tspan font-family="Menlo,monospace" fill="#93c5fd">agentKey</tspan>; masterAgent is the root walked from it.</text>
+<rect x="64" y="902" width="970" height="165" rx="18" fill="#0f1b2c" stroke="#53388a" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="92" y="941" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#d8b4fe">04 · ENVELOPE → CONSUMER — provenance travels with the data</text>
+<rect x="92" y="952" width="914" height="56" rx="8" fill="#0a1524" stroke="#30405b"/>
+<text x="108" y="974" font-family="Menlo,monospace" font-size="14" fill="#cbd5e1">{ meta: { schemaVersion: 2, runId, generatedAt, dataWindowMaxAt, sourceKind,</text>
+<text x="117" y="996" font-family="Menlo,monospace" font-size="14" fill="#cbd5e1">sourceRef, inputStamp, dataStatus: ok|degraded|partial, degradedReasons }, data }</text>
+<text x="92" y="1027" font-family="Helvetica Neue,Arial" font-size="16" fill="#cbd5e1">readOutputEnvelope(): v2 + legacy v1 shim   ·   [script] status → stderr   ·   stdout = data</text>
+<text x="92" y="1052" font-family="Helvetica Neue,Arial" font-size="15" fill="#94a3b8">dataStatus = ok | degraded | partial — anything other than ok MUST state degradedReasons.</text>
+<rect x="1062" y="304" width="474" height="205" rx="18" fill="#0f1b2c" stroke="#2a6178" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="1086" y="343" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#7dd3fc">CONFIG — where did it come from?</text>
+<text x="1086" y="377" font-family="Menlo,monospace" font-size="16" fill="#e2e8f0">loadAppConfig(overrides, env)</text>
+<text x="1086" y="407" font-family="Helvetica Neue,Arial" font-size="15" fill="#94a3b8">SourceRef is a discriminated union:</text>
+<rect x="1086" y="419" width="204" height="22" rx="5" fill="#112b3a" stroke="#2b6178"/><text x="1094" y="435" font-family="Menlo,monospace" font-size="13" fill="#7dd3fc">r2_manifest</text>
+<rect x="1306" y="419" width="204" height="22" rx="5" fill="#112b3a" stroke="#2b6178"/><text x="1314" y="435" font-family="Menlo,monospace" font-size="13" fill="#7dd3fc">live_api</text>
+<rect x="1086" y="447" width="204" height="22" rx="5" fill="#112b3a" stroke="#2b6178"/><text x="1094" y="463" font-family="Menlo,monospace" font-size="13" fill="#7dd3fc">local_exempt</text>
+<rect x="1306" y="447" width="204" height="22" rx="5" fill="#112b3a" stroke="#2b6178"/><text x="1314" y="463" font-family="Menlo,monospace" font-size="13" fill="#7dd3fc">fixture</text>
+<text x="1086" y="493" font-family="Helvetica Neue,Arial" font-size="14" fill="#94a3b8">section-level partials only · no DeepPartial · secrets never in AppConfig</text>
+<rect x="1062" y="523" width="474" height="210" rx="18" fill="#0f1b2c" stroke="#8a3b3b" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="1086" y="562" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#fca5a5">ERROR POLICY — how do we react?</text>
+<text x="1086" y="591" font-family="Menlo,monospace" font-size="13" letter-spacing="1" fill="#f87171">UNCONDITIONALLY FATAL — never downgraded</text>
+<text x="1086" y="617" font-family="Menlo,monospace" font-size="15" fill="#fecaca">• unresolvedGapCents !== 0n</text>
+<text x="1086" y="640" font-family="Menlo,monospace" font-size="15" fill="#fecaca">• totalPicks > 64</text>
+<text x="1086" y="663" font-family="Menlo,monospace" font-size="15" fill="#fecaca">• HTTP 412</text>
+<text x="1086" y="686" font-family="Menlo,monospace" font-size="15" fill="#fecaca">• login HTML on HTTP 200</text>
+<text x="1086" y="715" font-family="Helvetica Neue,Arial" font-size="14" fill="#94a3b8">strict/prod only govern warnings → stderr + warningCount → exit 2</text>
+<rect x="1062" y="747" width="474" height="171" rx="18" fill="#0f1b2c" stroke="#3f5e4a" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="1086" y="786" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#86efac">PROOF — did any meaning change?</text>
+<text x="1086" y="817" font-family="Menlo,monospace" font-size="14" fill="#d1fae5">2,276 agent keys before = after</text>
+<text x="1086" y="839" font-family="Menlo,monospace" font-size="13" fill="#86efac">sha256 518ced16…  ·  4 roots  ·  1 collision (BRANDON)</text>
+<text x="1086" y="868" font-family="Helvetica Neue,Arial" font-size="15" fill="#d1fae5">34 new tests · typecheck:ws 294 files clean</text>
+<text x="1086" y="894" font-family="Helvetica Neue,Arial" font-size="13" fill="#94a3b8">Known blocker: filtered typecheck still sees 139 pre-existing UI errors.</text>
+<rect x="1062" y="932" width="474" height="135" rx="18" fill="#0f1b2c" stroke="#625121" stroke-width="1.6" filter="url(#shadow)"/>
+<text x="1086" y="971" font-family="Helvetica Neue,Arial" font-weight="700" font-size="20" fill="#fde68a">THE ONE RULE</text>
+<text x="1086" y="1006" font-family="Helvetica Neue,Arial" font-size="21" fill="#fff7d6">If you cannot name the identity, unit,</text>
+<text x="1086" y="1035" font-family="Helvetica Neue,Arial" font-size="21" fill="#fff7d6">source, time and failure mode,</text>
+<text x="1086" y="1064" font-family="Helvetica Neue,Arial" font-size="21" font-weight="700" fill="#fde68a">it is not a metric yet.</text>
+<line x1="64" y1="1100" x2="1536" y2="1100" stroke="#1f2c42"/>
+<text x="64" y="1135" font-family="Menlo,monospace" font-size="14" fill="#64748b">Contracts: lib/identity/agent_key.ts · lib/ranking/SCHEMA.md · lib/config/index.ts · lib/cli/parse.ts · lib/output/envelope.ts · lib/errors/policy.ts</text>
+<text x="64" y="1160" font-family="Helvetica Neue,Arial" font-size="13" fill="#475569">A number is only as trustworthy as its contract. Build the contract first; the number can then be defended.</text>
+</svg>

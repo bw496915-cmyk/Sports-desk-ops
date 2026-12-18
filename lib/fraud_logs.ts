@@ -22,6 +22,8 @@
 import { readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
+import { readAgentTreeFile } from "./agent_tree.ts";
+import { tryAgentKeyOf } from "./identity/agent_key.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 import { ipv6GroupStrings, ipv6Prefix64 } from "./ipv6.ts";
 import { classifyIp, parseAccessMs } from "./f402_weblog.ts";
@@ -41,7 +43,7 @@ import {
   type GroupIntegrityPolicy,
   type GroupIntegritySummary,
 } from "./fraud_integrity.ts";
-import { asRecord } from "./json_fetch.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 
 /* -------------------------------------------------------------------------- */
 /* Constants                                                                   */
@@ -53,14 +55,14 @@ export const FRAUD_CONFIG_REL_PATH = "config/fraud-model.json";
 export const FRAUD_MODEL_FIT_COMMAND =
   "bun run cli/sportsdesk_fraud_cli.ts model fit --write --json";
 /** The command an operator runs to refresh the missing GSLive WebLog activity artifact. */
-const GSLIVE_WEBLOG_ACTIVITY_COMMAND = GSLIVE_WEBLOG_REFRESH_COMMAND;
+export const GSLIVE_WEBLOG_ACTIVITY_COMMAND = GSLIVE_WEBLOG_REFRESH_COMMAND;
 /** Largest file this module will re-hash on discovery; bigger sources need a sha256 sidecar. */
 const MAX_INLINE_SHA256_BYTES = 2 * 1024 * 1024;
 
 export type Provenance =
   "live-api" | "api-log-rollup" | "derived" | "fixture" | "missing";
 
-type FraudSourceId =
+export type FraudSourceId =
   | "gslive_bet_report"
   | "gslive_wagers_by_state"
   | "f402_live_bets"
@@ -235,7 +237,7 @@ export interface FraudFinding {
   readonly insufficientData: boolean;
 }
 
-interface WeblogPostureFile {
+export interface WeblogPostureFile {
   readonly path: string;
   readonly ageSeconds: number | null;
   readonly sha256: string | null;
@@ -244,14 +246,14 @@ interface WeblogPostureFile {
   readonly error: string | null;
 }
 
-interface WeblogGate {
+export interface WeblogGate {
   readonly gate: string;
   readonly status: "pass" | "fail";
   readonly detail: string;
 }
 
 /** F402 WebLog rollup posture: counts only. Account attribution is unavailable from a rollup. */
-interface WeblogPosture {
+export interface WeblogPosture {
   readonly kind: "f402-weblog";
   readonly sourcePath: string;
   readonly generatedAtIso: string | null;
@@ -293,7 +295,7 @@ interface WeblogPosture {
 }
 
 /** F402 live ticket, normalized to the watchlist vocabulary. */
-interface TicketEvent {
+export interface TicketEvent {
   readonly source: "f402_live_bets" | "f402_live_wagers";
   readonly ticketId: string | null;
   readonly wagerNumber: string | null;
@@ -311,7 +313,7 @@ interface TicketEvent {
   readonly status: string | null;
 }
 
-interface FraudTickets {
+export interface FraudTickets {
   readonly bets: readonly TicketEvent[];
   readonly wagers: readonly TicketEvent[];
   readonly betsCapturedAt: string | null;
@@ -328,11 +330,18 @@ export interface AgentIndexEntry {
   readonly sequence: number | null;
 }
 
-interface FraudAgentIndex {
+export interface FraudAgentIndex {
   readonly sourcePath: string;
   readonly treePath: string | null;
   readonly agentCount: number;
   readonly agents: ReadonlyMap<string, AgentIndexEntry>;
+  /**
+   * Canonical AgentID → index key, from the producer's `i` bridge field.
+   * Corpus records carry AgentID-first ids while index/tree keys are Login
+   * keys; without this map alias agents (JAKEMASTER → BLUEMASTER) miss every
+   * hierarchy lookup. Collision keys (array `i`) are never aliased.
+   */
+  readonly aliases: ReadonlyMap<string, string>;
   readonly roots: readonly string[];
   readonly collisions: readonly {
     readonly key: string;
@@ -340,7 +349,7 @@ interface FraudAgentIndex {
   }[];
 }
 
-interface SuspectAuditSummary {
+export interface SuspectAuditSummary {
   readonly path: string;
   readonly generatedAt: string | null;
   readonly targetAccount: string | null;
@@ -354,7 +363,7 @@ interface SuspectAuditSummary {
   readonly note: string;
 }
 
-interface WeblogCaptureSummary {
+export interface WeblogCaptureSummary {
   readonly path: string;
   readonly capturedAt: string | null;
   readonly status: number | null;
@@ -366,7 +375,7 @@ interface WeblogCaptureSummary {
   readonly note: string;
 }
 
-interface CorpusWindow {
+export interface CorpusWindow {
   readonly fromEpochSec: number | null;
   readonly toEpochSec: number | null;
   readonly fromIso: string | null;
@@ -376,7 +385,7 @@ interface CorpusWindow {
   readonly measuredToIso: string | null;
 }
 
-interface IpClusterNode {
+export interface IpClusterNode {
   readonly tag: string;
   readonly masked: string;
   readonly prefix24: string;
@@ -449,7 +458,7 @@ export interface FraudPerception {
 /* Config (config/fraud-model.json; built-in defaults when absent)             */
 /* -------------------------------------------------------------------------- */
 
-interface FraudCorpusConfig {
+export interface FraudCorpusConfig {
   readonly primaryRelPath: string;
   readonly fallbackRelPaths: readonly string[];
   readonly sha256SidecarRelPath: string;
@@ -457,7 +466,7 @@ interface FraudCorpusConfig {
   readonly staleAfterSeconds: number | null;
 }
 
-interface FraudSourceConfig {
+export interface FraudSourceConfig {
   readonly relPath: string | null;
   readonly relDir: string | null;
   readonly altRelPath: string | null;
@@ -466,7 +475,7 @@ interface FraudSourceConfig {
   readonly staleAfterSeconds: number | null;
 }
 
-interface FraudDetectorConfig {
+export interface FraudDetectorConfig {
   readonly sharedIpMinAccounts: number;
   readonly sharedIpTop: number;
   readonly accountFanoutMinIps: number;
@@ -755,6 +764,12 @@ export const DEFAULT_FRAUD_CONFIG: FraudPluginConfig = {
   ],
 };
 
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 function finiteNumber(value: unknown): number | null {
   const parsed =
     typeof value === "number"
@@ -866,7 +881,7 @@ function parseGroupIntegrityPolicy(raw: unknown): GroupIntegrityPolicy {
   if (raw === undefined || raw === null) {
     return { ...DEFAULT_GROUP_INTEGRITY_POLICY };
   }
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     throw new FraudConfigError(
       "config groupIntegrity must be a JSON object when present",
@@ -938,7 +953,7 @@ function mergeSourceConfig(
   defaults: FraudSourceConfig,
   raw: unknown,
 ): FraudSourceConfig {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) return defaults;
   const stale = finiteNumber(record["staleAfterSeconds"]);
   return {
@@ -984,7 +999,7 @@ export async function loadFraudConfig(
           }); built-in defaults used`,
     };
   }
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return {
       config: DEFAULT_FRAUD_CONFIG,
@@ -993,10 +1008,10 @@ export async function loadFraudConfig(
       note: `config at ${configRelPath} is not a JSON object; built-in defaults used`,
     };
   }
-  const corpus = asRecord(record["corpus"]);
-  const detectors = asRecord(record["detectors"]);
-  const model = asRecord(record["model"]);
-  const sources = asRecord(record["sources"]);
+  const corpus = asPlainRecord(record["corpus"]);
+  const detectors = asPlainRecord(record["detectors"]);
+  const model = asPlainRecord(record["model"]);
+  const sources = asPlainRecord(record["sources"]);
   const groupIntegrity = parseGroupIntegrityPolicy(record["groupIntegrity"]);
   const featuresRaw = record["features"];
   const sourceEntries = Object.entries(DEFAULT_FRAUD_CONFIG.sources) as Array<
@@ -1009,11 +1024,11 @@ export async function loadFraudConfig(
     ]),
   ) as Record<FraudSourceId, FraudSourceConfig>;
   const fallbacks = stringList(corpus?.["fallbackRelPaths"]);
-  const bands = asRecord(model?.["scoreBands"]);
+  const bands = asPlainRecord(model?.["scoreBands"]);
   const features: FraudFeatureConfig[] = [];
   if (Array.isArray(featuresRaw)) {
     for (const featureRaw of featuresRaw) {
-      const feature = asRecord(featureRaw);
+      const feature = asPlainRecord(featureRaw);
       if (feature === null) continue;
       const id = nonEmptyText(feature["id"]);
       const label = nonEmptyText(feature["label"]);
@@ -1286,6 +1301,10 @@ export function ipPrefixKeyOf(rawIp: string): string | null {
   return null;
 }
 
+export function isBotRingIp(rawIp: string): boolean {
+  return classifyIp(rawIp.trim()) === "BOT_RING_140_248";
+}
+
 /** Datacenter/relay class for one address (classification rules live in lib/f402_weblog.ts). */
 export function ipClassOf(rawIp: string): string {
   const ip = rawIp.trim();
@@ -1316,14 +1335,14 @@ export function dollarsToCents(value: unknown): number | null {
   return Math.round(parsed * 100);
 }
 
-type TicketOutcome = "win" | "lose" | "void" | "open";
+export type TicketOutcome = "win" | "lose" | "void" | "open";
 
 /**
  * Ticket outcome from `ticketResultCents` (`betGroupResult`). The lifecycle `state` column is not
  * an outcome: `state=2` covers won, lost and void tickets alike, and `state=1` marks open tickets
  * whose result is still null. Absent (older fixtures) is `open`, never a loss.
  */
-function ticketOutcomeOf(
+export function ticketOutcomeOf(
   ticketResultCents: number | null | undefined,
 ): TicketOutcome {
   const cents = ticketResultCents ?? null;
@@ -1334,7 +1353,7 @@ function ticketOutcomeOf(
 }
 
 /** Numeric code for the model: win=1, lose=0, void=0.5, open/unknown=0. */
-function ticketOutcomeCode(
+export function ticketOutcomeCode(
   ticketResultCents: number | null | undefined,
 ): number {
   const outcome = ticketOutcomeOf(ticketResultCents);
@@ -1406,9 +1425,14 @@ interface StateInput {
 function buildSourceState(input: StateInput): FraudSourceState {
   const exists = input.mtime !== null;
   const ageSeconds = input.ageSeconds;
+  // A future mtime is clock skew: age clamps to 0, which must not read as fresh.
+  const futureMtime =
+    input.mtime !== null &&
+    isFutureTimestamp(input.now.getTime(), input.mtime.getTime());
   const stale =
-    exists && ageSeconds !== null && input.staleAfterSeconds !== null
-      ? ageSeconds > input.staleAfterSeconds
+    exists && input.staleAfterSeconds !== null
+      ? futureMtime ||
+        (ageSeconds !== null && ageSeconds > input.staleAfterSeconds)
       : false;
   const derivedState: FraudSourceState["state"] =
     input.state === "ok" && stale ? "stale" : input.state;
@@ -1521,7 +1545,7 @@ async function readSha256Sidecar(
 
 function ageSecondsOf(now: Date, then: Date | null): number | null {
   if (then === null) return null;
-  return Math.max(0, Math.floor((now.getTime() - then.getTime()) / 1000));
+  return Math.floor(ageMs(now.getTime(), then.getTime()) / 1000);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1621,9 +1645,9 @@ async function parseCorpusDocument(
   path: string,
 ): Promise<Record<string, unknown>> {
   const parsed: unknown = await Bun.file(path).json();
-  const document = asRecord(parsed);
+  const document = asPlainRecord(parsed);
   if (document === null) throw new Error("corpus root is not a JSON object");
-  const payload = asRecord(document["r"]);
+  const payload = asPlainRecord(document["r"]);
   if (payload === null || !Array.isArray(payload["bets"])) {
     throw new Error('corpus does not carry an "r.bets" array');
   }
@@ -1826,7 +1850,7 @@ export async function parseFraudCorpus(
 }> {
   const startedAt = performance.now();
   const document = await parseCorpusDocument(path);
-  const bets = (asRecord(document["r"])?.["bets"] ?? []) as unknown[];
+  const bets = (asPlainRecord(document["r"])?.["bets"] ?? []) as unknown[];
   // Validate every component row BEFORE any ticket dedupe: ownership/conflict detection needs the
   // rows a financial dedupe would remove. This pass is independent of the normalization loop.
   const integrity = buildGroupIntegrity(bets, {
@@ -1843,7 +1867,7 @@ export async function parseFraudCorpus(
     malformed: 0,
   };
   for (const raw of bets) {
-    const row = asRecord(raw);
+    const row = asPlainRecord(raw);
     if (row === null) {
       accumulator.malformed += 1;
       continue;
@@ -1908,19 +1932,19 @@ function normalizeLiveBets(raw: unknown): {
   capturedAt: string | null;
   pendingCount: number | null;
 } {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return { tickets: [], capturedAt: null, pendingCount: null };
   }
   const games = Array.isArray(record["games"]) ? record["games"] : [];
   const tickets: TicketEvent[] = [];
   for (const gameRaw of games) {
-    const game = asRecord(gameRaw);
+    const game = asPlainRecord(gameRaw);
     if (game === null) continue;
     const accountId =
       nonEmptyText(game["customerID"]) ?? nonEmptyText(game["login"]);
     if (accountId === null) continue;
-    const agent = asRecord(game["agent"]);
+    const agent = asPlainRecord(game["agent"]);
     tickets.push({
       source: "f402_live_bets",
       ticketId: nonEmptyText(game["ticketNumber"]),
@@ -1956,14 +1980,14 @@ function normalizeLiveWagers(raw: unknown): {
   observedAt: string | null;
   partial: boolean | null;
 } {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return { tickets: [], observedAt: null, partial: null };
   }
   const rows = Array.isArray(record["LIST"]) ? record["LIST"] : [];
   const tickets: TicketEvent[] = [];
   for (const rowRaw of rows) {
-    const row = asRecord(rowRaw);
+    const row = asPlainRecord(rowRaw);
     if (row === null) continue;
     const accountId =
       nonEmptyText(row["Login"]) ??
@@ -2060,7 +2084,7 @@ async function loadWeblogPosture(
     let raw: Record<string, unknown> | null = null;
     let error: string | null = null;
     try {
-      raw = asRecord(await Bun.file(absolute).json());
+      raw = asPlainRecord(await Bun.file(absolute).json());
       if (raw === null) error = "not a JSON object";
     } catch {
       error = "not valid JSON";
@@ -2074,7 +2098,7 @@ async function loadWeblogPosture(
       error =
         "unsupported schemaVersion/kind (expected schemaVersion 1, kind f402-weblog)";
     }
-    const rowsRecord = asRecord(raw?.["rows"]);
+    const rowsRecord = asPlainRecord(raw?.["rows"]);
     files.push({
       path: `${relDir}/${name}`,
       ageSeconds: info === null ? null : ageSecondsOf(now, info.mtime),
@@ -2110,8 +2134,13 @@ async function loadWeblogPosture(
   const latestInfo = await statFile(join(dirPath, latestName));
   const latestAge = ageSecondsOf(now, latestMtime);
   const staleAfter = sourceConfig.staleAfterSeconds;
+  const latestMtimeMs = (latestInfo?.mtime ?? latestMtime)?.getTime() ?? null;
   const stale =
-    staleAfter !== null && latestAge !== null && latestAge > staleAfter;
+    staleAfter !== null &&
+    latestAge !== null &&
+    ((latestMtimeMs !== null &&
+      isFutureTimestamp(now.getTime(), latestMtimeMs)) ||
+      latestAge > staleAfter);
   const state = buildSourceState({
     id: "f402_weblog_rollup",
     root,
@@ -2141,15 +2170,15 @@ function buildWeblogPosture(
   mtime: Date | null,
   earlierFiles: readonly WeblogPostureFile[],
 ): WeblogPosture {
-  const rowsRecord = asRecord(raw["rows"]) ?? {};
-  const sessions = asRecord(raw["sessions"]) ?? {};
-  const joinRecord = asRecord(raw["join"]) ?? {};
-  const flags = asRecord(raw["flags"]) ?? {};
-  const windowRecord = asRecord(raw["window"]) ?? {};
+  const rowsRecord = asPlainRecord(raw["rows"]) ?? {};
+  const sessions = asPlainRecord(raw["sessions"]) ?? {};
+  const joinRecord = asPlainRecord(raw["join"]) ?? {};
+  const flags = asPlainRecord(raw["flags"]) ?? {};
+  const windowRecord = asPlainRecord(raw["window"]) ?? {};
   const gates: WeblogGate[] = [];
   if (Array.isArray(raw["gates"])) {
     for (const gateRaw of raw["gates"]) {
-      const gate = asRecord(gateRaw);
+      const gate = asPlainRecord(gateRaw);
       const name = nonEmptyText(gate?.["gate"]);
       const status = gate?.["status"];
       const detail = typeof gate?.["detail"] === "string" ? gate["detail"] : "";
@@ -2158,7 +2187,7 @@ function buildWeblogPosture(
     }
   }
   const ipClasses: Record<string, number> = {};
-  const ipClassesRaw = asRecord(raw["ipClasses"]) ?? {};
+  const ipClassesRaw = asPlainRecord(raw["ipClasses"]) ?? {};
   for (const [key, value] of Object.entries(ipClassesRaw)) {
     const parsed = finiteNumber(value);
     if (parsed !== null) ipClasses[key] = parsed;
@@ -2250,10 +2279,10 @@ async function loadWagersByState(
   let note =
     "derived summary of the GSLive getBetReport capture (no IP column)";
   try {
-    const raw = asRecord(await Bun.file(absolute).json());
-    const totals = asRecord(raw?.["totals"]);
+    const raw = asPlainRecord(await Bun.file(absolute).json());
+    const totals = asPlainRecord(raw?.["totals"]);
     records = finiteNumber(totals?.["legs"]);
-    const identity = asRecord(raw?.["identity"]);
+    const identity = asPlainRecord(raw?.["identity"]);
     const distinctWagers = finiteNumber(identity?.["distinctWagers"]);
     if (records !== null && distinctWagers !== null) {
       note = `derived: ${records} legs / ${distinctWagers} wagers (no IP)`;
@@ -2387,7 +2416,7 @@ async function loadLiveSource(
 }
 
 /** One recorded outcome of `bun run gslive:weblogs:refresh` (written by the refresh script). */
-interface GsliveWeblogRefreshJournal {
+export interface GsliveWeblogRefreshJournal {
   readonly schemaVersion: number;
   readonly source: "gslive_weblogs";
   readonly command: string;
@@ -2400,7 +2429,7 @@ interface GsliveWeblogRefreshJournal {
   readonly artifactWritten: boolean;
 }
 
-const GSLIVE_WEBLOG_REFRESH_JOURNAL_FILENAME = "refresh-journal.json";
+export const GSLIVE_WEBLOG_REFRESH_JOURNAL_FILENAME = "refresh-journal.json";
 
 function isRefreshJournal(value: unknown): value is GsliveWeblogRefreshJournal {
   if (typeof value !== "object" || value === null) return false;
@@ -2598,7 +2627,7 @@ async function loadSuspectAudit(
   let raw: Record<string, unknown> | null = null;
   let error: string | null = null;
   try {
-    raw = asRecord(await Bun.file(absolute).json());
+    raw = asPlainRecord(await Bun.file(absolute).json());
     if (raw === null) error = "not a JSON object";
   } catch {
     error = "not valid JSON";
@@ -2676,21 +2705,21 @@ async function loadCapture(
   }
   let raw: Record<string, unknown> | null = null;
   try {
-    raw = asRecord(await Bun.file(absolute).json());
+    raw = asPlainRecord(await Bun.file(absolute).json());
   } catch {
     raw = null;
   }
-  const response = asRecord(raw?.["response"]);
-  const skeleton = asRecord(response?.["bodySkeleton"]);
-  const listField = asRecord(skeleton?.["fields"])?.["LIST"];
+  const response = asPlainRecord(raw?.["response"]);
+  const skeleton = asPlainRecord(response?.["bodySkeleton"]);
+  const listField = asPlainRecord(skeleton?.["fields"])?.["LIST"];
   const responseBytes = finiteNumber(response?.["bytes"]);
   const status = finiteNumber(response?.["status"]);
-  const redaction = asRecord(raw?.["redaction"]);
+  const redaction = asPlainRecord(raw?.["redaction"]);
   const redactionClean =
     typeof redaction?.["clean"] === "boolean"
       ? (redaction["clean"] as boolean)
       : null;
-  const listDeclared = asRecord(listField)?.["type"] === "array";
+  const listDeclared = asPlainRecord(listField)?.["type"] === "array";
   const rowsMissing =
     listDeclared && responseBytes !== null && responseBytes <= 64;
   const note = rowsMissing
@@ -2753,17 +2782,19 @@ async function loadAgentIndex(
   const treeAbsolute = treeRelative === null ? null : join(root, treeRelative);
   const treeInfo = treeAbsolute === null ? null : await statFile(treeAbsolute);
   let agents = new Map<string, AgentIndexEntry>();
+  const aliases = new Map<string, string>();
   let roots: string[] = [];
   let collisions: { key: string; ids: readonly string[] }[] = [];
+  let treeSchemaUnsupported = false;
   let agentCount = 0;
   let error: string | null = null;
   try {
-    const raw = asRecord(await Bun.file(absolute).json());
-    const agentsRaw = asRecord(raw?.["agents"]);
+    const raw = asPlainRecord(await Bun.file(absolute).json());
+    const agentsRaw = asPlainRecord(raw?.["agents"]);
     agentCount = finiteNumber(raw?.["agentCount"]) ?? 0;
     if (agentsRaw !== null) {
       for (const [id, entryRaw] of Object.entries(agentsRaw)) {
-        const entry = asRecord(entryRaw);
+        const entry = asPlainRecord(entryRaw);
         agents.set(id, {
           id,
           level: finiteNumber(entry?.["l"]),
@@ -2771,44 +2802,41 @@ async function loadAgentIndex(
           parent: null,
           sequence: finiteNumber(entry?.["s"]),
         });
+        const rawAgentId = entry?.["i"];
+        if (typeof rawAgentId === "string") {
+          const aliasKey = tryAgentKeyOf({ AgentID: rawAgentId });
+          const canonicalKey = tryAgentKeyOf({ AgentID: id });
+          if (
+            aliasKey !== null &&
+            canonicalKey !== null &&
+            String(aliasKey) !== String(canonicalKey)
+          ) {
+            aliases.set(String(aliasKey), id);
+          }
+        }
       }
     }
     if (treeInfo !== null && treeAbsolute !== null) {
-      const treeRaw = asRecord(await Bun.file(treeAbsolute).json());
-      const nodes = asRecord(treeRaw?.["nodes"]);
-      if (nodes !== null) {
-        for (const [id, nodeRaw] of Object.entries(nodes)) {
-          const node = asRecord(nodeRaw);
+      const treeFile = readAgentTreeFile(await Bun.file(treeAbsolute).json());
+      if (treeFile === null) {
+        treeSchemaUnsupported = true;
+      } else {
+        for (const [id, node] of Object.entries(treeFile.nodes)) {
           const existing = agents.get(id);
           agents.set(id, {
             id,
-            level: finiteNumber(node?.["l"]) ?? existing?.level ?? null,
-            type: textAt(node?.["t"]) ?? existing?.type ?? null,
-            parent: textAt(node?.["p"]),
+            level: finiteNumber(node.l) ?? existing?.level ?? null,
+            type: textAt(node.t) ?? existing?.type ?? null,
+            parent: textAt(node.p),
             sequence: existing?.sequence ?? null,
           });
         }
-      }
-      const treeRoots = treeRaw?.["roots"];
-      if (Array.isArray(treeRoots)) {
-        roots = treeRoots.filter(
-          (value): value is string => typeof value === "string",
-        );
-      }
-      const treeCollisions = treeRaw?.["collisions"];
-      if (Array.isArray(treeCollisions)) {
-        collisions = treeCollisions.flatMap((collisionRaw) => {
-          const collision = asRecord(collisionRaw);
-          const key = textAt(collision?.["key"]);
-          const ids = collision?.["agentIds"];
-          if (key === null || !Array.isArray(ids)) return [];
-          return [
-            {
-              key,
-              ids: ids.filter((id): id is string => typeof id === "string"),
-            },
-          ];
-        });
+        roots = [...treeFile.roots];
+        collisions =
+          treeFile.collisions?.map((collision) => ({
+            key: collision.key,
+            ids: [...collision.agentIds],
+          })) ?? collisions;
       }
     }
   } catch {
@@ -2818,7 +2846,9 @@ async function loadAgentIndex(
     `derived agent index: ${agentCount} agents`,
     treeInfo === null
       ? "agent-tree.json missing (hierarchy null)"
-      : "parent chain from agent-tree.json",
+      : treeSchemaUnsupported
+        ? "agent-tree.json schema unsupported (hierarchy from agent index only)"
+        : "parent chain from agent-tree.json",
     ...(collisions.length > 0
       ? [`${collisions.length} id collisions reported`]
       : []),
@@ -2829,6 +2859,7 @@ async function loadAgentIndex(
       treePath: treeInfo === null ? null : (treeRelative ?? null),
       agentCount,
       agents,
+      aliases,
       roots,
       collisions,
     },
@@ -2920,12 +2951,14 @@ export const SETTLEMENT_VERIFICATION = {
   note: "Ownership and financial-field integrity are validated from captured rows; settlement correctness needs a same-book settlement ledger that is not available.",
 } as const;
 
+export type SettlementVerification = typeof SETTLEMENT_VERIFICATION;
+
 /** Raw row fields the integrity pass reads; compact copies keep the cohort in memory small. */
 function compactIntegrityRow(
   raw: unknown,
   policy: GroupIntegrityPolicy,
 ): unknown {
-  const row = asRecord(raw);
+  const row = asPlainRecord(raw);
   if (row === null) return raw;
   const compact: Record<string, unknown> = {
     betGroupId: row["betGroupId"],
@@ -2978,7 +3011,7 @@ export async function loadGroupIntegrityCohort(
       if (sha256 !== null && seenHashes.has(sha256)) continue;
       if (sha256 !== null) seenHashes.add(sha256);
       const document: unknown = await Bun.file(absolute).json();
-      const bets = asRecord(asRecord(document)?.["r"])?.["bets"];
+      const bets = asPlainRecord(asPlainRecord(document)?.["r"])?.["bets"];
       if (!Array.isArray(bets)) continue;
       captures.push({
         captureId: relative,
@@ -3166,13 +3199,13 @@ export interface BetsFilters {
   readonly includeBots: boolean;
 }
 
-interface VocabularyBreakdownRow {
+export interface VocabularyBreakdownRow {
   /** API value exactly as sent; null means the source did not carry the field. */
   readonly value: string | null;
   readonly rows: number;
 }
 
-interface BetsAggregate {
+export interface BetsAggregate {
   readonly rows: number;
   readonly accounts: number;
   readonly agents: number;
@@ -3365,7 +3398,7 @@ export function listIpClusters(
   return clusters.slice(0, limit);
 }
 
-interface IpGraphSummary {
+export interface IpGraphSummary {
   readonly distinctIps: number;
   readonly sharedIps: number;
   readonly accountsMultiIp: number;
@@ -3431,69 +3464,257 @@ export function listPrefixClusters(
 /* Dossier helpers                                                             */
 /* -------------------------------------------------------------------------- */
 
-interface DossierHierarchy {
-  readonly agentId: string | null;
-  readonly parentAgent: string | null;
+export interface DossierAgentLink {
+  readonly id: string;
   readonly level: number | null;
-  readonly agentType: string | null;
-  readonly rootAgent: string | null;
-  readonly chain: readonly {
-    readonly id: string;
-    readonly level: number | null;
-  }[];
 }
 
-/** Walk the agent-tree parent chain to a root; cycles are cut, not followed forever. */
+/**
+ * Invariants (pinned by tests): `nodeCount === chain.length`;
+ * `terminalId` is the last chain id (or null when empty); a non-null
+ * `rootId` implies `resolved`; `truncated` implies `rootId === null`.
+ * `edges` counts parent links actually walked (`nodeCount - 1`, min 0) —
+ * deliberately not named "depth", which consumers read as hops-to-root.
+ */
+export interface DossierHierarchy {
+  readonly chain: readonly DossierAgentLink[];
+  readonly rootId: string | null;
+  readonly terminalId: string | null;
+  readonly nodeCount: number;
+  readonly edges: number;
+  readonly resolved: boolean;
+  readonly truncated: boolean;
+  readonly cycleAt?: string | undefined;
+  readonly missingAt?: string | undefined;
+  readonly reason?:
+    | "no_agent"
+    | "not_indexed"
+    | "unknown_agent"
+    | "cycle"
+    | "missing_parent"
+    | undefined;
+}
+
+interface AgentNodeLike {
+  readonly id?: string | undefined;
+  readonly level?: number | null | undefined;
+  readonly parentId?: string | null | undefined;
+  readonly parentAgentId?: string | null | undefined;
+  readonly parent?: string | null | undefined;
+}
+
+function asAgentNode(value: unknown): AgentNodeLike | undefined {
+  return value && typeof value === "object"
+    ? (value as AgentNodeLike)
+    : undefined;
+}
+
+function getAgentNode(
+  index: FraudAgentIndex | null,
+  id: string,
+): AgentNodeLike | undefined {
+  if (!index) return undefined;
+
+  const idx = index as unknown as {
+    get?: (key: string) => unknown;
+    byId?: { get?: (key: string) => unknown } | Record<string, unknown>;
+    agents?: { get?: (key: string) => unknown } | Record<string, unknown>;
+  };
+
+  if (typeof idx.get === "function") return asAgentNode(idx.get(id));
+
+  for (const bag of [idx.byId, idx.agents]) {
+    if (!bag) continue;
+    if (typeof (bag as { get?: unknown }).get === "function") {
+      return asAgentNode((bag as { get: (k: string) => unknown }).get(id));
+    }
+    return asAgentNode((bag as Record<string, unknown>)[id]);
+  }
+
+  return asAgentNode((idx as Record<string, unknown>)[id]);
+}
+
+function getParentId(node: AgentNodeLike): string | null {
+  const raw = node.parentId ?? node.parentAgentId ?? node.parent ?? null;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function levelOf(node: AgentNodeLike): number | null {
+  return typeof node.level === "number" && Number.isFinite(node.level)
+    ? node.level
+    : null;
+}
+
+function emptyHierarchy(reason: "no_agent" | "not_indexed"): DossierHierarchy {
+  return {
+    chain: [],
+    rootId: null,
+    terminalId: null,
+    nodeCount: 0,
+    edges: 0,
+    resolved: false,
+    truncated: false,
+    reason,
+  };
+}
+
+/**
+ * Resolve any agent id form (exact key, canonical Login key, or raw AgentID
+ * alias via the index `i` bridge) to the actual `agents` map key, or null.
+ */
+function resolveAgentIndexKey(
+  agentIndex: FraudAgentIndex,
+  rawId: string,
+): string | null {
+  const agents = agentIndex.agents as unknown as {
+    has?: (key: string) => boolean;
+    get?: (key: string) => unknown;
+  } & Record<string, unknown>;
+  const hasKey = (key: string): boolean =>
+    typeof agents.has === "function"
+      ? agents.has(key)
+      : agents[key] !== undefined;
+  const trimmed = rawId.trim();
+  if (hasKey(trimmed)) return trimmed;
+  const key = tryAgentKeyOf({ AgentID: rawId });
+  if (key === null) return null;
+  const canonical = String(key);
+  if (hasKey(canonical)) return canonical;
+  const alias = agentIndex.aliases?.get(canonical);
+  return alias !== undefined && hasKey(alias) ? alias : null;
+}
+
+/**
+ * Walk the agent-tree parent chain to a root; cycles are cut, not followed
+ * forever. Every hop canonicalizes through the alias-aware resolver first,
+ * so AgentID-form and lowercase ids walk the same chain as Login keys.
+ * Unresolved walks report `resolved: false` with a reason instead of
+ * presenting the queried id as its own root.
+ */
 export function agentHierarchy(
   agentIndex: FraudAgentIndex | null,
   agentId: string | null,
 ): DossierHierarchy {
-  if (agentId === null) {
+  const start = typeof agentId === "string" ? agentId.trim() : "";
+  if (!start) return emptyHierarchy("no_agent");
+
+  if (!agentIndex) {
     return {
-      agentId: null,
-      parentAgent: null,
-      level: null,
-      agentType: null,
-      rootAgent: null,
-      chain: [],
+      ...emptyHierarchy("not_indexed"),
+      chain: [{ id: start, level: null }],
+      terminalId: start,
+      nodeCount: 1,
+      edges: 0,
     };
   }
-  if (agentIndex === null) {
-    return {
-      agentId,
-      parentAgent: null,
-      level: null,
-      agentType: null,
-      rootAgent: null,
-      chain: [],
-    };
-  }
-  const entry = agentIndex.agents.get(agentId) ?? null;
-  const chain: { id: string; level: number | null }[] = [];
+
+  const chain: DossierAgentLink[] = [];
   const seen = new Set<string>();
-  let cursor: string | null = agentId;
-  let rootAgent: string | null = null;
-  while (cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    const node = agentIndex.agents.get(cursor);
-    chain.push({ id: cursor, level: node?.level ?? null });
-    rootAgent = cursor;
-    cursor = node?.parent ?? null;
+  let current: string | null = start;
+  let missingAt: string | undefined;
+  let cycleAt: string | undefined;
+
+  while (current !== null) {
+    const resolved = resolveAgentIndexKey(agentIndex, current) ?? current;
+    if (seen.has(resolved)) {
+      cycleAt = resolved;
+      break;
+    }
+    current = resolved;
+
+    const node = getAgentNode(agentIndex, current);
+    if (!node) {
+      if (chain.length === 0) chain.push({ id: current, level: null });
+      missingAt = current;
+      break;
+    }
+
+    seen.add(current);
+    const id =
+      typeof node.id === "string" && node.id.trim().length > 0
+        ? node.id.trim()
+        : current;
+
+    chain.push({ id, level: levelOf(node) });
+    current = getParentId(node);
   }
+
+  const truncated = missingAt !== undefined || cycleAt !== undefined;
+  const terminalId = chain.length > 0 ? chain[chain.length - 1]!.id : null;
+  const rootId = !truncated ? terminalId : null;
+
+  const reason = cycleAt
+    ? ("cycle" as const)
+    : missingAt
+      ? missingAt === start && chain.length === 1
+        ? ("unknown_agent" as const)
+        : ("missing_parent" as const)
+      : undefined;
+
   return {
-    agentId,
-    parentAgent: entry?.parent ?? null,
-    level: entry?.level ?? null,
-    agentType: entry?.type ?? null,
-    rootAgent,
     chain,
+    rootId,
+    terminalId,
+    nodeCount: chain.length,
+    edges: Math.max(0, chain.length - 1),
+    resolved: !truncated,
+    truncated,
+    ...(cycleAt !== undefined ? { cycleAt } : {}),
+    ...(missingAt !== undefined ? { missingAt } : {}),
+    ...(reason !== undefined ? { reason } : {}),
   };
+}
+
+/**
+ * Upper-cased raw corpus keys that belong to an agent subject: the subject
+ * id itself, its canonical subtree (descendants included, via the index
+ * parent links), and every alias that targets a subtree key. Corpus rows
+ * carry raw AgentID forms while the hierarchy is keyed by canonical Login,
+ * so matching must expand the subject side — never canonicalize per record.
+ * Unresolvable subjects map to themselves only.
+ */
+function expandedAgentRawKeys(
+  subjectId: string,
+  agentIndex: FraudAgentIndex | null | undefined,
+): ReadonlySet<string> {
+  const keys = new Set<string>([subjectId.trim().toUpperCase()]);
+  if (agentIndex === null || agentIndex === undefined) return keys;
+  const canonical = resolveAgentIndexKey(agentIndex, subjectId);
+  if (canonical === null) return keys;
+
+  const childrenOf = new Map<string, string[]>();
+  for (const [key, entry] of agentIndex.agents) {
+    if (entry.parent === null) continue;
+    const parentKey =
+      resolveAgentIndexKey(agentIndex, entry.parent) ?? entry.parent;
+    const siblings = childrenOf.get(parentKey) ?? [];
+    siblings.push(key);
+    childrenOf.set(parentKey, siblings);
+  }
+
+  const subtree = new Set<string>();
+  const stack = [canonical];
+  while (stack.length > 0) {
+    const key = stack.pop()!;
+    if (subtree.has(key)) continue;
+    subtree.add(key);
+    for (const child of childrenOf.get(key) ?? []) stack.push(child);
+  }
+
+  for (const key of subtree) keys.add(key.trim().toUpperCase());
+  for (const [aliasKey, target] of agentIndex.aliases) {
+    if (subtree.has(target)) keys.add(aliasKey.trim().toUpperCase());
+  }
+  return keys;
 }
 
 /** Bet aggregate for one account or one agent (dossier). */
 export function subjectBetAggregate(
   corpus: FraudCorpus,
   subject: { readonly kind: "account" | "agent"; readonly id: string },
+  agentIndex?: FraudAgentIndex | null,
 ): BetsAggregate & {
   readonly firstPlacedAtIso: string | null;
   readonly lastPlacedAtIso: string | null;
@@ -3501,10 +3722,15 @@ export function subjectBetAggregate(
   readonly toWinUsd: number;
   readonly avgOddsPlaced: number | null;
 } {
+  const agentRawKeys =
+    subject.kind === "agent"
+      ? expandedAgentRawKeys(subject.id, agentIndex)
+      : null;
   const matched = corpus.records.filter((record) =>
     subject.kind === "account"
       ? record.userId.toUpperCase() === subject.id.toUpperCase()
-      : record.agentId?.toUpperCase() === subject.id.toUpperCase(),
+      : record.agentId !== null &&
+        agentRawKeys!.has(record.agentId.trim().toUpperCase()),
   );
   const aggregate = aggregateBets(matched);
   const seenTicket = new Set<string>();
@@ -3566,7 +3792,10 @@ export function resolveDossierSubject(
       return { kind: "agent", id };
     }
   }
-  if (perception.agentIndex?.agents.has(id.trim()) === true) {
+  if (
+    perception.agentIndex !== null &&
+    resolveAgentIndexKey(perception.agentIndex, id) !== null
+  ) {
     return { kind: "agent", id };
   }
   return null;

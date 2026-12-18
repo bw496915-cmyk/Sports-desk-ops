@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
+import { STRICT_LOAD_CONTEXT } from "./errors/policy.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -487,6 +488,24 @@ describe("identity keys", () => {
     expect(String(unassigned.key)).toBe("");
     expect(unassigned.level).toBeNull();
   });
+
+  test("resolveAgent reports wager rows with no agent through the diagnostic channel", () => {
+    const { index } = buildHierarchyIndex(hierarchyRows, {
+      onCollision: "skip",
+    });
+    const seen: string[] = [];
+    const unassigned = resolveAgent({}, index, {
+      onDiagnostic: (d) => seen.push(d.code),
+    });
+    expect(String(unassigned.key)).toBe("");
+    expect(seen).toEqual(["wager.missing_agent"]);
+
+    const knownSeen: string[] = [];
+    resolveAgent({ agentID: "HRGROUP" }, index, {
+      onDiagnostic: (d) => knownSeen.push(d.code),
+    });
+    expect(knownSeen).toEqual([]);
+  });
 });
 
 describe("buildHierarchyIndex", () => {
@@ -505,6 +524,23 @@ describe("buildHierarchyIndex", () => {
     expect(collisions[0]?.seqNumbers).toEqual([5452, 6132]);
     expect(index.has("BRANDON" as never)).toBe(false);
     expect(index.get("HRGROUP" as never)?.level).toBe(6);
+  });
+
+  test("skip mode reports collisions through diagnostics; strict context throws regardless", () => {
+    const seen: string[] = [];
+    buildHierarchyIndex(hierarchyRows, {
+      onCollision: "skip",
+      onDiagnostic: (d) => seen.push(`${d.code}:${d.message}`),
+    });
+    expect(seen).toEqual([
+      "hierarchy.collisions_skipped:1 ambiguous login key(s) omitted from hierarchy index",
+    ]);
+    expect(() =>
+      buildHierarchyIndex(hierarchyRows, {
+        onCollision: "skip",
+        loadContext: STRICT_LOAD_CONTEXT,
+      }),
+    ).toThrow(/login collisions/);
   });
 
   test("readHierarchyRows accepts the wire envelope and bare arrays", () => {
