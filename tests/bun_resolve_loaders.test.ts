@@ -655,6 +655,30 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain("19 fail");
   });
 
+  test("build-error pins 1.4.5 divergences (7 pass / 12 fail)", () => {
+    const result = runVendored("build-error.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("7 pass");
+    expect(result.output).toContain("12 fail");
+    expect(result.output).toContain("(fail) BuildError is modifiable");
+  });
+
+  test("commonjs-file-runs-once pins 1.4.5 double-run divergences", () => {
+    const result = runVendored("commonjs-file-runs-once.test.ts");
+    expect(result.exitCode).toBe(1);
+    // Pass/fail tallies vary run-to-run on this pin; pin the signature of
+    // the divergence (CJS file evaluated twice across require/import).
+    expect(result.output).toContain('"2 object 0"');
+    expect(result.output).toContain("(fail) a .cjs file without exports");
+  });
+
+  test("import-meta is blocked on this pin (bun:internal-for-testing missing)", () => {
+    const result = runVendored("import-meta.test.js");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("0 pass");
+    expect(result.output).toContain("bun:internal-for-testing");
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
