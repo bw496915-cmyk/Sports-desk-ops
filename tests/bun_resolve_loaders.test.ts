@@ -679,6 +679,26 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain("bun:internal-for-testing");
   });
 
+  test("builtin-esm-lazy-exports passes verbatim", () => {
+    const result = runVendored("builtin-esm-lazy-exports.test.ts");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain("25 pass");
+    expect(result.output).toContain(" 0 fail");
+  });
+
+  test("commonjs-import-order pins 1.4.5 divergences (counts vary)", () => {
+    const result = runVendored("commonjs-import-order.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("(fail)");
+  });
+
+  test("import-meta-glob pins missing import.meta.glob on this pin", () => {
+    const result = runVendored("import-meta-glob.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("110 fail");
+    expect(result.output).toContain("import.meta.glob is not a function");
+  }, 60_000);
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
