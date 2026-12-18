@@ -13,6 +13,8 @@ export function resolveFourcRoot(
     join(home, "4c-odds-integration"),
     join(codeRoot, "4c-odds-integration"),
     join(home, "4c-odds-intergration"),
+    join(codeRoot, "4c-odds-integration"),
+    join(home, "4c-odds-integration"),
     join(codeRoot, "4c-odds-intergration"),
   ];
   for (const candidate of candidates) {

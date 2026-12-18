@@ -30,6 +30,7 @@ describe("bun:bundle Registry type-test helper", () => {
     );
     const missingIf = SOURCE.replace(
       '    if (feature("DEBUG")) {\n      // Type-level check only: the branch body is intentionally empty.\n    }\n',
+      '    if (feature("DEBUG")) {\n    }\n',
       "",
     );
     expect(checkFeatureTypeTest(missingIf)).toContain(

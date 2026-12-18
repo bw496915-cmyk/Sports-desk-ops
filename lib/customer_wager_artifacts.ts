@@ -21,6 +21,7 @@
 import { resolve } from "node:path";
 import { summarizeCardCorpus, type CardCorpus } from "./wager_card.ts";
 import { ticketWriterDisposition } from "./live_writer_policy.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 import { WIRE_MONEY_PER_USD, usdFromWireCents } from "./wire_money.ts";
 import { asRecord as asRow } from "./json_fetch.ts";
 import { trimmedTextOrNull as text } from "./shared_primitives.ts";
@@ -119,6 +120,8 @@ export interface ArtifactFile {
   readonly bytes: number | null;
   readonly mtimeIso: string | null;
   readonly ageMinutes: number | null;
+  /** True when the file's mtime is ahead of the clock, so `ageMinutes` (0) is not freshness. */
+  readonly futureMtime: boolean;
   /** Rows the file carries for ANY customer; null when the file is missing or unparseable. */
   readonly records: number | null;
   readonly note: string | null;
@@ -232,6 +235,7 @@ async function readArtifact(
         bytes: null,
         mtimeIso: null,
         ageMinutes: null,
+        futureMtime: false,
         records: null,
         note: null,
       },
@@ -239,6 +243,7 @@ async function readArtifact(
   }
   const stat = await bunFile.stat();
   const mtimeMs = stat.mtimeMs;
+  const futureMtime = isFutureTimestamp(nowMs, mtimeMs);
   const base = {
     id,
     label,
@@ -246,18 +251,25 @@ async function readArtifact(
     exists: true,
     bytes: stat.size,
     mtimeIso: new Date(mtimeMs).toISOString(),
-    ageMinutes: Math.max(0, (nowMs - mtimeMs) / 60_000),
+    ageMinutes: ageMs(nowMs, mtimeMs) / 60_000,
+    futureMtime,
   } as const;
+  const skewNote = futureMtime ? "mtime is in the future (clock skew)" : null;
   try {
     const value: unknown = await bunFile.json();
-    return { value, file: { ...base, records: null, note: null } };
+    return { value, file: { ...base, records: null, note: skewNote } };
   } catch {
     return {
       value: null,
       file: {
         ...base,
         records: null,
-        note: "unparseable JSON: kept as exists:true with unknown rows, not zero rows",
+        note: [
+          skewNote,
+          "unparseable JSON: kept as exists:true with unknown rows, not zero rows",
+        ]
+          .filter((part): part is string => part !== null)
+          .join("; "),
       },
     };
   }
@@ -898,6 +910,7 @@ export async function loadCustomerWagerArtifacts(
           bytes: null,
           mtimeIso: null,
           ageMinutes: null,
+          futureMtime: false,
           records: null,
           note: "no Scratch/gslive-reports-*/users-report-*.json found",
         }

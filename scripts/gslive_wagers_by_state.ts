@@ -2919,9 +2919,11 @@ async function main(args: readonly string[]): Promise<void> {
         : parseBetReportRequest(await bunFile(payloadPath).json());
 
     const nowSec = Math.floor(Date.now() / 1000);
+    // Partner 118 getBetReport truncates ascending at ~5,000 rows; a 7-day lookback caps ~5 days
+    // in the past and triggers upstream_staleness_flagged in R2 Doctor. Default to 24h (86,400s).
     const fromEpochSec =
       suppliedPayload?.from ??
-      (values.from === undefined ? nowSec - 604_800 : Number(values.from));
+      (values.from === undefined ? nowSec - 86_400 : Number(values.from));
     const toEpochSec =
       suppliedPayload?.to ??
       (values.to === undefined ? nowSec : Number(values.to));

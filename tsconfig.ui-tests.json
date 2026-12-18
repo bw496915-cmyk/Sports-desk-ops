@@ -1,0 +1,12 @@
+{
+  "extends": "./packages/ui/tsconfig.json",
+  "include": [
+    "tests/**/*.tsx",
+    "tests/fixtures/bun-resolve-upstream/*.test.ts",
+    "packages/ui/src/**/*.ts",
+    "packages/ui/src/**/*.tsx",
+    "types/bundle.d.ts",
+    "types/assets.d.ts",
+    "types/bun-dom-compat.d.ts"
+  ]
+}

@@ -59,6 +59,7 @@ export const REQUIRED_ACTIVE_RULES = [
   "unicorn/no-abusive-eslint-disable",
   "unicorn/require-module-attributes",
   "unicorn/prefer-array-flat-map",
+  "oxc/bad-bitwise-operator",
   "bun:test/prefer-snapshot-hint",
   "bun:test/no-large-snapshots",
   "bun:test/no-interpolation-in-snapshots",

@@ -1,17 +1,33 @@
 /**
  * @file packages/backend/src/cache.ts
- * @description Stat-stamped bounded caches and JSON readers for the SportsDesk dashboard backend.
+ * @description Content-stamped bounded caches and JSON readers for the SportsDesk dashboard backend.
  */
 
-/** Return a compact mtime+size cache stamp for a file, or `null` if unavailable. */
-export async function statStamp(filePath: string): Promise<string | null> {
-  const st = await Bun.file(filePath)
-    .stat()
-    .catch(() => null);
-  return st === null ? null : `${st.mtimeMs}:${st.size}`;
+const CONTENT_STAMP_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Return a sha256 content stamp for a file, or `null` if unavailable.
+ * Unlike an mtime+size stamp, a same-size rewrite with a preserved mtime
+ * still invalidates — the stamp changes whenever the bytes do. Hashing is
+ * chunked so large files are never held whole in memory; the cost is one
+ * sequential read per check (backend files here are a few MB at most).
+ */
+export async function contentStamp(filePath: string): Promise<string | null> {
+  const file = Bun.file(filePath);
+  const st = await file.stat().catch(() => null);
+  if (st === null) return null;
+  const hasher = new Bun.CryptoHasher("sha256");
+  for (let offset = 0; offset < st.size; offset += CONTENT_STAMP_CHUNK_BYTES) {
+    hasher.update(
+      await file
+        .slice(offset, Math.min(st.size, offset + CONTENT_STAMP_CHUNK_BYTES))
+        .bytes(),
+    );
+  }
+  return hasher.digest("hex");
 }
 
-/** Bounded key-value cache keyed by file stamp (`mtimeMs:size`). */
+/** Bounded key-value cache keyed by an opaque file stamp string. */
 export class BoundedStampCache<T> {
   private readonly store = new Map<
     string,
@@ -58,14 +74,14 @@ export interface CachedJsonReader {
   clear: () => void;
 }
 
-/** Create a stat-stamped JSON file reader bounded to `maxEntries` paths. */
+/** Create a content-stamped JSON file reader bounded to `maxEntries` paths. */
 export function createCachedJsonReader(maxEntries = 24): CachedJsonReader {
   const cache = new BoundedStampCache<unknown>(maxEntries);
   return {
     async readCachedJson<T>(
       filePath: string,
     ): Promise<{ stamp: string; value: T } | null> {
-      const stamp = await statStamp(filePath);
+      const stamp = await contentStamp(filePath);
       if (stamp === null) {
         cache.delete(filePath);
         return null;

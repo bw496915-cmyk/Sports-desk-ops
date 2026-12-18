@@ -10,6 +10,7 @@
  *  - Token boundary (`ERR_CF_TOKEN_BLEED_10000`, exit 77)
  *  - Pre-promotion dollar conservation (`BigInt(unresolved_gap_cents) === 0n`, exit 65)
  *  - Zero manifest CAS rebases on HTTP 412 (`ERR_R2_MANIFEST_CAS_REJECTED`, exit 74)
+ *  - Freshness diagnostics (`freshness`, `warnings`) for the legacy summary and manifest data window
  *
  * Usage:
  *   bun run wagers:publish-snapshot --from scratch/gslive-wagers-by-state.summary.json --dry-run
@@ -19,6 +20,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { deskDateOf } from "../lib/desk_clock.ts";
 import { portalIso } from "../lib/bet_flags.ts";
 import { sha256Hex, stableJson } from "../lib/f402_bet_ticker_delta.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
@@ -52,6 +54,7 @@ import {
 const LEGACY_SUMMARY_KEY = "wagers-by-state/latest.json";
 const LIVE_WAGERS_SOURCE_KEY = "live-wagers/latest.json";
 const WAGERS_BY_STATE_MANIFEST_KEY = "manifests/wagers-by-state/latest";
+const DATA_STALE_AFTER_MINUTES = 1_440;
 
 const FORBIDDEN =
   /^(login|customerid|customer|agent|agentid|agentlogin|ticket|ticketnumber|wagernumber|betgroupid|ipaddress|ip|userid|playername|team1|team2)$/i;
@@ -85,6 +88,17 @@ export interface LiveTickerDocument {
   readonly LIST?: readonly RawTickerRow[];
 }
 
+export interface PublishWagersFreshness {
+  readonly dataWindowSource: "summary" | "live-ticker";
+  readonly dataWindowAgeMinutes: number;
+  readonly dataWindowStale: boolean;
+  readonly legacySummary: {
+    readonly observedEnd: string;
+    readonly ageMinutes: number;
+    readonly stale: boolean;
+  } | null;
+}
+
 export interface PublishWagersSnapshotResult {
   readonly dryRun: boolean;
   readonly manifestKey: string;
@@ -101,6 +115,8 @@ export interface PublishWagersSnapshotResult {
   readonly newETag: string | null;
   readonly syndicateRingsInitialized: boolean;
   readonly legacySummaryUpdated: boolean;
+  readonly freshness: PublishWagersFreshness;
+  readonly warnings: readonly string[];
 }
 
 function text(value: unknown): string {
@@ -120,19 +136,11 @@ function walkKeys(value: unknown, path = ""): string[] {
   ]);
 }
 
-const CHICAGO_YMD_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
+/** Desk date for an ISO instant; the zone reading lives in `lib/desk_clock.ts`. */
 function chicagoDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) throw new Error(`invalid timestamp ${iso}`);
-  const parts = CHICAGO_YMD_FORMAT.formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) throw new Error(`invalid timestamp ${iso}`);
+  return deskDateOf(ms);
 }
 
 const SPORT_CODE6_MAP: ReadonlyArray<readonly [RegExp, number]> = [
@@ -409,6 +417,11 @@ export function buildSanitizedSummaryArtifact(
   readonly sourceKind: string;
   readonly artifactSha: string;
   readonly observedEndMs: number;
+  readonly freshness: {
+    readonly observedEnd: string;
+    readonly ageMinutes: number;
+    readonly stale: boolean;
+  };
 } {
   const raw =
     typeof input === "string"
@@ -421,7 +434,13 @@ export function buildSanitizedSummaryArtifact(
     throw new Error("summary.window.observedEnd is missing");
   }
   const windowEndMs = new Date(observedEnd).getTime();
-  const ageMinutes = Math.max(0, Math.round((nowMs - windowEndMs) / 60_000));
+  if (!Number.isFinite(windowEndMs)) {
+    throw new Error(
+      `summary.window.observedEnd is not a valid timestamp: ${observedEnd}`,
+    );
+  }
+  const ageMs = Math.max(0, nowMs - windowEndMs);
+  const ageMinutes = Math.round(ageMs / 60_000);
   const generatedAt = new Date(nowMs).toISOString();
   const deskDate = chicagoDate(observedEnd);
   const rangeStart = text(window.observedStart) || null;
@@ -445,8 +464,8 @@ export function buildSanitizedSummaryArtifact(
     },
     staleness: {
       ageMinutesAtPublish: ageMinutes,
-      stale: ageMinutes > 1_440,
-      staleAfterMinutes: 1_440,
+      stale: ageMs > DATA_STALE_AFTER_MINUTES * 60_000,
+      staleAfterMinutes: DATA_STALE_AFTER_MINUTES,
     },
     source: {
       kind: text(source.kind) || "offline-csv",
@@ -487,7 +506,7 @@ export function buildSanitizedSummaryArtifact(
       generatedAt,
       capturedAt: observedEnd,
       ageMinutes,
-      stale: ageMinutes > 1_440,
+      stale: ageMs > DATA_STALE_AFTER_MINUTES * 60_000,
       sourceKind: payload.sourceKind,
       sha256: artifactSha,
       summaryMtime:
@@ -500,6 +519,11 @@ export function buildSanitizedSummaryArtifact(
     sourceKind,
     artifactSha,
     observedEndMs: windowEndMs,
+    freshness: {
+      observedEnd,
+      ageMinutes,
+      stale: ageMs > DATA_STALE_AFTER_MINUTES * 60_000,
+    },
   };
 }
 
@@ -563,12 +587,52 @@ export async function publishWagersByStateSnapshotToR2(options: {
   const watermarkPrefix =
     summaryArtifact?.artifactSha.slice(0, 16) ?? merkleRootSha256.slice(0, 16);
   const watermarkCursor = `${watermarkPrefix}:${store.length}`;
-  const dataWindowMaxEpochMs =
+  const dataWindowSource: PublishWagersFreshness["dataWindowSource"] =
     summaryArtifact !== null &&
     Number.isFinite(summaryArtifact.observedEndMs) &&
     summaryArtifact.observedEndMs > tickerMaxMs
+      ? "summary"
+      : "live-ticker";
+  const dataWindowMaxEpochMs =
+    dataWindowSource === "summary" && summaryArtifact !== null
       ? summaryArtifact.observedEndMs
       : tickerMaxMs;
+  const dataWindowAgeMs = Math.max(0, nowMs - dataWindowMaxEpochMs);
+  const dataWindowAgeMinutes = Math.round(dataWindowAgeMs / 60_000);
+  const dataWindowStale = dataWindowAgeMs > DATA_STALE_AFTER_MINUTES * 60_000;
+  const warnings: string[] = [];
+  if (!hasSummaryFile && options.summaryPath !== undefined) {
+    warnings.push(
+      `summary file ${options.summaryPath} not found; ${LEGACY_SUMMARY_KEY} will not be updated`,
+    );
+  }
+  if (summaryArtifact !== null && summaryArtifact.freshness.stale) {
+    warnings.push(
+      `summary ${LEGACY_SUMMARY_KEY} observedEnd ${summaryArtifact.freshness.observedEnd} is ` +
+        `${summaryArtifact.freshness.ageMinutes} min old (>${DATA_STALE_AFTER_MINUTES}); ` +
+        "published legacy summary will carry staleness.stale=true",
+    );
+  }
+  if (dataWindowStale) {
+    warnings.push(
+      `manifest data window ${new Date(dataWindowMaxEpochMs).toISOString()} is ` +
+        `${dataWindowAgeMinutes} min old (>${DATA_STALE_AFTER_MINUTES}); ` +
+        "R2 sink will remain data-stale",
+    );
+  }
+  const freshness: PublishWagersFreshness = {
+    dataWindowSource,
+    dataWindowAgeMinutes,
+    dataWindowStale,
+    legacySummary:
+      summaryArtifact === null
+        ? null
+        : {
+            observedEnd: summaryArtifact.freshness.observedEnd,
+            ageMinutes: summaryArtifact.freshness.ageMinutes,
+            stale: summaryArtifact.freshness.stale,
+          },
+  };
 
   if (options.dryRun) {
     return {
@@ -587,6 +651,8 @@ export async function publishWagersByStateSnapshotToR2(options: {
       newETag: null,
       syndicateRingsInitialized: false,
       legacySummaryUpdated: false,
+      freshness,
+      warnings,
     };
   }
 
@@ -715,6 +781,8 @@ export async function publishWagersByStateSnapshotToR2(options: {
     newETag: wagersPromo.newETag,
     syndicateRingsInitialized,
     legacySummaryUpdated,
+    freshness,
+    warnings,
   };
 }
 

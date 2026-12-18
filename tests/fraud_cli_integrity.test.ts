@@ -420,3 +420,69 @@ describe("same-book control in status", () => {
     expect(objectOf(sameBook["corpus"])["verified"]).toBe(false);
   });
 });
+
+describe("dossier hierarchy legacy fields", () => {
+  function aliasRoot(): string {
+    const root = cleanRoot({ agentIndex: false });
+    writeAt(root, "data/agent-index.json", {
+      schemaVersion: 1,
+      agentCount: 4,
+      agents: {
+        NOLAWOLF: { i: "NOLAWOLF", l: 1, t: "M", s: 1 },
+        NOLAPPH: { i: "NOLAPPH", l: 2, t: "M", s: 2 },
+        BLUEMASTER: { i: "JAKEMASTER", l: 3, t: "A", s: 3 },
+        ORPHAN: { i: "ORPHAN", l: 2, t: "A", s: 4 },
+      },
+    });
+    writeAt(root, "data/agent-tree.json", {
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 4,
+      roots: ["NOLAWOLF"],
+      nodes: {
+        NOLAWOLF: { l: 1, p: null, t: "M" },
+        NOLAPPH: { l: 2, p: "NOLAWOLF", t: "M" },
+        BLUEMASTER: { l: 3, p: "NOLAPPH", t: "A" },
+        ORPHAN: { l: 2, p: "GHOST", t: "A" },
+      },
+    });
+    return root;
+  }
+
+  test("alias input echoes the raw id but resolves canonical hierarchy fields", () => {
+    const root = aliasRoot();
+    const result = runCli(root, ["dossier", "JAKEMASTER"]);
+    expect(result.code).toBe(0);
+    const hierarchy = objectOf(result.body["hierarchy"]);
+    // Legacy agentId echoes the queried raw id; resolved fields are canonical.
+    expect(hierarchy["agentId"]).toBe("JAKEMASTER");
+    expect(hierarchy["parentAgent"]).toBe("NOLAPPH");
+    expect(hierarchy["level"]).toBe(3);
+    expect(hierarchy["agentType"]).toBe("A");
+    expect(hierarchy["rootAgent"]).toBe("NOLAWOLF");
+    expect(hierarchy["rootId"]).toBe("NOLAWOLF");
+    expect(hierarchy["resolved"]).toBe(true);
+    expect(hierarchy["nodeCount"]).toBe(3);
+    expect(hierarchy["edges"]).toBe(2);
+    expect(hierarchy["terminalId"]).toBe("NOLAWOLF");
+  });
+
+  test("broken chain surfaces the missing parent and nulls the root explicitly", () => {
+    const root = aliasRoot();
+    const result = runCli(root, ["dossier", "ORPHAN"]);
+    expect(result.code).toBe(0);
+    const hierarchy = objectOf(result.body["hierarchy"]);
+    expect(hierarchy["agentId"]).toBe("ORPHAN");
+    expect(hierarchy["parentAgent"]).toBe("GHOST");
+    expect(hierarchy["level"]).toBe(2);
+    expect(hierarchy["rootAgent"]).toBeNull();
+    expect(hierarchy["rootId"]).toBeNull();
+    expect(hierarchy["resolved"]).toBe(false);
+    expect(hierarchy["truncated"]).toBe(true);
+    expect(hierarchy["reason"]).toBe("missing_parent");
+    expect(hierarchy["missingAt"]).toBe("GHOST");
+    expect(hierarchy["nodeCount"]).toBe(1);
+    expect(hierarchy["edges"]).toBe(0);
+    expect(hierarchy["terminalId"]).toBe("ORPHAN");
+  });
+});

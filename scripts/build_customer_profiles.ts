@@ -15,6 +15,7 @@
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { readAgentTreeFile } from "../lib/agent_tree.ts";
 import {
   buildCustomerProfiles,
   isSyntheticCustomerId,
@@ -226,7 +227,16 @@ for (const live of liveRows) {
   rowById.set(live.customer_id, merged);
 }
 
-const tree = (await Bun.file(resolve(values.tree ?? "")).json()) as TreeIndex;
+const treeFile = readAgentTreeFile(
+  await Bun.file(resolve(values.tree ?? "")).json(),
+);
+if (treeFile === null) {
+  console.error(
+    `customers:profiles: unsupported agent tree schema (expected schemaVersion 1): ${values.tree ?? ""}`,
+  );
+  process.exit(2);
+}
+const tree: TreeIndex = treeFile;
 const rowsWithChannels = rows.map((row) => {
   const evidence = channelEvidence.get(row.customer_id.trim().toUpperCase());
   return evidence === undefined ? row : { ...row, channel_evidence: evidence };

@@ -90,15 +90,19 @@ export function evaluateMonotonicAlerts(
   let incomingMask32 = 0;
 
   if (metrics.downlineExposureCents > policy.maxDownlineExposureCents) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     incomingMask32 |= ALERT_BIT.DOWNLINE_EXPOSURE_BREACH;
   }
   if (metrics.partnerLiquidityRatioBps < policy.minPartnerLiquidityRatioBps) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     incomingMask32 |= ALERT_BIT.PARTNER_LIQUIDITY_LOW;
   }
   if (metrics.churnTopDecileLiftBps > policy.maxChurnTopDecileLiftBps) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     incomingMask32 |= ALERT_BIT.CHURN_DECILE_SPIKE;
   }
   if (metrics.bridgeLagMs > policy.maxBridgeLagMs) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     incomingMask32 |= ALERT_BIT.BRIDGE_LAG_SLA_BREACH;
   }
 

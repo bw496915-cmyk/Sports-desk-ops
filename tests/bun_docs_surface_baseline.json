@@ -331,6 +331,10 @@
       "documented": true,
       "link": "https://bun.com/docs/runtime/utils#bun-readablestreamto"
     },
+    "readableStreamToText": {
+      "documented": true,
+      "link": "https://bun.com/guides/streams/to-string"
+    },
     "ReadableSubprocess": {
       "documented": false,
       "link": null
@@ -550,6 +554,10 @@
     "WebSocket": {
       "documented": true,
       "link": "https://bun.com/docs/runtime/http/websockets"
+    },
+    "WebSocketHandler": {
+      "documented": true,
+      "link": "https://bun.com/docs/runtime/http/websockets#reference"
     },
     "WebSocketOptions": {
       "documented": false,

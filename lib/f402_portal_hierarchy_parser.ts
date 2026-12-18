@@ -2,7 +2,11 @@
  * TypeScript port of pinned `baseHeriarchy` (manager.js) — diff target for portal oracle.
  */
 
-import { type PortalGeneralRow } from "./f402_portal_hierarchy_oracle.ts";
+import {
+  normalizeNested,
+  type PortalGeneralRow,
+} from "./f402_portal_hierarchy_oracle.ts";
+import { tryAgentKeyOf } from "./identity/agent_key.ts";
 
 export interface PortalHierarchyParserContext {
   readonly masterId: string;
@@ -54,7 +58,9 @@ export function runBaseHeriarchyParserWithAgentMap(
     const v = m[y];
     if (v === undefined) continue;
     v.Login = v.Login.toString().trim().toUpperCase();
-    const A = v.AgentID.toString().trim().toUpperCase();
+    // Canonical agent key (trim + uppercase) via the identity module; the
+    // AgentID-only input preserves this parser's field choice exactly.
+    const A = String(tryAgentKeyOf({ AgentID: v.AgentID.toString() }) ?? "");
     const level = v.Level;
 
     if (level === 1) {
@@ -304,4 +310,8 @@ function slot(parent: SparseNode, key: string): SparseNode {
 function emptySparseArray(): SparseNode {
   const keyed: SparseNode = {};
   return Object.assign([], keyed);
+}
+
+export function normalizeParserNested(value: unknown): unknown {
+  return normalizeNested(value);
 }

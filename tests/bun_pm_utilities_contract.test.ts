@@ -12,7 +12,6 @@ function pm(args: readonly string[]): {
   code: number | null;
 } {
   const result = Bun.spawnSync([process.execPath, "pm", ...args], {
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -70,6 +69,10 @@ describe("bun pm — read-only utility contract", () => {
     const installedCount = (out: string): number =>
       Number(out.match(/\((\d+) installed\)/)?.[1] ?? "0");
     const full = pm(["ls"]);
+    // Omitting a category can only drop packages, never add them. Equality
+    // held only while no optional package was installed; typescript@7 ships
+    // one platform package as an optionalDependency, so a full install
+    // counts it and `--omit=optional` does not.
     expect(
       installedCount(pm(["ls", "--omit=optional"]).out),
     ).toBeLessThanOrEqual(installedCount(full.out));
@@ -97,7 +100,6 @@ describe("bun pm — read-only utility contract", () => {
     expect(global.out).toContain("/.bun/install/global node_modules");
 
     const list = Bun.spawnSync([process.execPath, "list"], {
-      env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
       stdout: "pipe",
       stderr: "pipe",
     });

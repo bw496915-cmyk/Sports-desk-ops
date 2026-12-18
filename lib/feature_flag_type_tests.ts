@@ -28,11 +28,7 @@ export function renderFeatureTypeTest(
     );
   }
   for (const feature of features) {
-    lines.push(
-      `    if (feature("${feature}")) {`,
-      "      // Type-level check only: the branch body is intentionally empty.",
-      "    }",
-    );
+    lines.push(`    if (feature("${feature}")) {`, "    }");
   }
   lines.push(
     "  });",
@@ -40,12 +36,10 @@ export function renderFeatureTypeTest(
     '  test("invalid feature flags produce compile-time type errors", () => {',
     '    // @ts-expect-error - "DBUG" is a typo, not in Registry["features"]',
     '    if (feature("DBUG")) {',
-    "      // Type-level check only: the branch body is intentionally empty.",
     "    }",
     "",
     '    // @ts-expect-error - "UNKNOWN" is not in Registry["features"]',
     '    if (feature("UNKNOWN")) {',
-    "      // Type-level check only: the branch body is intentionally empty.",
     "    }",
     "  });",
     "});",
@@ -56,9 +50,6 @@ export function renderFeatureTypeTest(
 function compactTypeTest(source: string): string {
   return source.replace(/\s+/g, "").replace(/,(?=[)\]])/g, "");
 }
-
-const TYPE_LEVEL_COMPACT =
-  "//Type-levelcheckonly:thebranchbodyisintentionallyempty.";
 
 /** Return drift errors for tests/bundle_types.test-d.ts; empty means it matches FEATURES. */
 export function checkFeatureTypeTest(
@@ -72,10 +63,7 @@ export function checkFeatureTypeTest(
     if (!compact.includes(assertion)) {
       errors.push(`missing valid type assertion for ${feature}`);
     }
-    if (
-      !compact.includes(`if(feature("${feature}")){${TYPE_LEVEL_COMPACT}}`) &&
-      !compact.includes(`if(feature("${feature}")){}`)
-    ) {
+    if (!compact.includes(`if(feature("${feature}")){}`)) {
       errors.push(`missing valid if condition for ${feature}`);
     }
   }
@@ -92,10 +80,7 @@ export function checkFeatureTypeTest(
   ] as const) {
     if (!compact.includes(note))
       errors.push(`missing @ts-expect-error for ${flag}`);
-    if (
-      !compact.includes(`if(feature("${flag}")){${TYPE_LEVEL_COMPACT}}`) &&
-      !compact.includes(`if(feature("${flag}")){}`)
-    ) {
+    if (!compact.includes(`if(feature("${flag}")){}`)) {
       errors.push(`missing negative if condition for ${flag}`);
     }
   }

@@ -3,26 +3,71 @@
  * @description Resolve terminal `profile` targets from book corpora, rankings, and live wagers
  * (same sources as `/api/customers/*`), not only the static KNOWN_CUSTOMERS demo matrix.
  *
- * Customer **tiers** follow ranked wager data (`calculateCompositeScore` / 30d rankings), or
+ * Customer **tiers** follow ranked wager data (30d rankings composite score), or
  * explicit `tier` / `tierLabel` on the book row — never hardcoded sharp_score cutoffs.
  */
 
 import { resolve } from "node:path";
 import { createCustomerRowFinder } from "../packages/backend/src/customers.ts";
-import { runBatchedRanking } from "./customer_rankings.ts";
+import {
+  bandCompositeScore,
+  runBatchedRanking,
+  type PlayerRankingRecord,
+} from "./customer_rankings.ts";
 import { liveWagerCustomerId, liveWagerRows } from "./customer_source_rows.ts";
 import {
-  calculateCompositeScore,
+  compositeScore,
+  computeGini,
   type CustomerAccumulator,
 } from "../scripts/batch_rank_all_players.ts";
-import type { PlayerRankingRecord } from "../scripts/batch_rank_all_players.ts";
 import type { TerminalCustomerRecord } from "./terminal_emulator.ts";
 import { finiteNumberOrNull as finiteNumber } from "./number_math.ts";
 import { trimmedTextOrNull as nonEmptyText } from "./shared_primitives.ts";
 
 type JsonRow = Record<string, unknown>;
 
-type CompositeScoring = ReturnType<typeof calculateCompositeScore>;
+interface CompositeScoring {
+  readonly score: number;
+  readonly tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5";
+  readonly tierLabel: string;
+  readonly limitUsd: number;
+  readonly delaySec: number;
+  readonly shadeCents: number;
+  readonly shadowCopy: number;
+}
+
+function medianOf(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 0
+    ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
+    : (sorted[mid] ?? 0);
+}
+
+/** Score an accumulator with the slim ranking engine's composite, banded for display. */
+function scoreAccumulator(acc: CustomerAccumulator): CompositeScoring {
+  const stakesUsd = acc.stakesSample.map((c) => c / 100);
+  const handleUsd = acc.handleCents / 100;
+  const score = compositeScore({
+    customerId: acc.login,
+    agentId: acc.agentId,
+    agentKey: acc.agentKey,
+    masterAgent: acc.masterAgent,
+    totalWagers: acc.wagerCount,
+    handleUsd,
+    avgStakeUsd: acc.wagerCount > 0 ? handleUsd / acc.wagerCount : 0,
+    medianStakeUsd: medianOf(stakesUsd),
+    maxStakeUsd: stakesUsd.reduce((m, v) => Math.max(m, v), 0),
+    toWinUsd: acc.toWinCents / 100,
+    stakeGini: computeGini(stakesUsd),
+    alertRatePct:
+      acc.wagerCount > 0 ? (acc.alertCount / acc.wagerCount) * 100 : 0,
+    dominantSport: "unknown",
+    dominantBetType: "unknown",
+  });
+  return { score, ...bandCompositeScore(score) };
+}
 
 let _finder: ReturnType<typeof createCustomerRowFinder<JsonRow>> | null = null;
 let _rankingCache: Promise<readonly PlayerRankingRecord[]> | null = null;
@@ -151,6 +196,7 @@ function emptyAccumulator(login: string, row: JsonRow): CustomerAccumulator {
   return {
     login,
     agentId: agent,
+    agentKey: agent.trim().toUpperCase(),
     masterAgent: str(row, "master_agent", agent),
     wagerCount: 0,
     handleCents: 0,
@@ -162,6 +208,11 @@ function emptyAccumulator(login: string, row: JsonRow): CustomerAccumulator {
     sports: {},
     minDate: "",
     maxDate: "",
+    keyNumberBuysCount: 0,
+    halfPointBuysCount: 0,
+    seatIds: new Set(),
+    maxStakeCents: 0,
+    agentCandidates: new Map(),
   };
 }
 
@@ -203,7 +254,7 @@ async function compositeScoringFromRow(
       ? await accumulatorFromLiveCapture(login, row)
       : (accumulatorFromBookTickets(login, row) ??
         (await accumulatorFromLiveCapture(login, row)));
-  return acc === null ? null : calculateCompositeScore(acc);
+  return acc === null ? null : scoreAccumulator(acc);
 }
 
 function tierLabelFromData(

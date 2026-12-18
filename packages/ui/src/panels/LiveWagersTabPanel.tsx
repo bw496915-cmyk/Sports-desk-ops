@@ -4,6 +4,9 @@ import {
   GS_SKIN_GROUPS,
   WAGER_CHANNEL_LABELS,
   wagerChannelOf,
+  writerChannelOf,
+  writerGroupLabel,
+  writerGroupOf,
   type WagerChannel,
 } from "@sportsdesk-ops/contracts";
 import { styles } from "../dashboard_styles.ts";
@@ -22,7 +25,9 @@ import {
   PENDING_WAGERS_PROVENANCE,
 } from "../hydration.ts";
 import {
+  DASHBOARD_API,
   DASHBOARD_FRESHNESS,
+  DASHBOARD_PANELS,
   DASHBOARD_THRESHOLDS,
 } from "../config/dashboard.ts";
 import {
@@ -195,7 +200,7 @@ function describeEmptyWagers(
   loadedCount: number,
   provenance: DashboardSourceProvenance,
 ): string {
-  const endpoint = provenance.sourcePath ?? "/api/wagers";
+  const endpoint = provenance.sourcePath ?? DASHBOARD_API.wagers;
   if (loadedCount > 0) return "No wagers match the current filters.";
   switch (provenance.kind) {
     case "pending":
@@ -456,7 +461,10 @@ export function LiveWagersTabPanel({
 
   // Hard render bound from wagers.toml: the feed may carry more rows than the
   // desk wants mounted in one table pass.
-  const visibleWagers = filteredWagers.slice(0, WAGERS_TABLE.max_rows);
+  const visibleWagers = filteredWagers.slice(
+    0,
+    Math.min(WAGERS_TABLE.max_rows, DASHBOARD_PANELS.live_wagers_limit),
+  );
   const wagersAgeSeconds =
     wagersLastUpdatedAt === null
       ? null
@@ -1095,7 +1103,7 @@ export function LiveWagersTabPanel({
                     fontSize: "11px",
                   }}
                   onClick={onRefreshWagers}
-                  title="Fetch /api/wagers now (the table also auto-refreshes every 10s)"
+                  title={`Fetch ${DASHBOARD_API.wagers} now (the table also auto-refreshes every ${DASHBOARD_FRESHNESS.poll_wagers_seconds}s)`}
                 >
                   ↻ Refresh
                 </button>
@@ -1119,6 +1127,15 @@ export function LiveWagersTabPanel({
                       ? "▲"
                       : "▼"
                     : ""}
+                </th>
+                <th
+                  style={styles.th}
+                  title="Exact SSOT channel code from TicketWriter; — when unknown"
+                >
+                  Channel
+                </th>
+                <th style={styles.th} title="Writer family from TicketWriter">
+                  Writer
                 </th>
                 <th style={styles.th}>Customer</th>
                 <th style={styles.th}>Sub-Agent / Master</th>
@@ -1247,6 +1264,14 @@ export function LiveWagersTabPanel({
                       ) : null}
                     </div>
                     <div style={styles.custSub}>{w.timestamp}</div>
+                  </td>
+                  <td style={styles.td} data-wager-channel={w.ticketId}>
+                    <code style={{ fontSize: "11px", color: "#cbd5e1" }}>
+                      {writerChannelOf(w.ticketWriter ?? "") ?? "—"}
+                    </code>
+                  </td>
+                  <td style={styles.td} data-wager-writer={w.ticketId}>
+                    {writerGroupLabel(writerGroupOf(w.ticketWriter ?? ""))}
                   </td>
                   <td style={styles.td}>
                     <div style={flexRow("6px", { center: true })}>
@@ -1451,7 +1476,7 @@ export function LiveWagersTabPanel({
               {visibleWagers.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={showSubSportColumn ? 13 : 12}
+                    colSpan={showSubSportColumn ? 15 : 14}
                     data-wagers-empty={activeProvenance.kind}
                     style={{
                       ...styles.td,

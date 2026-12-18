@@ -67,7 +67,16 @@ describe("v3 signal routes", () => {
   let server: ReturnType<typeof startServer>;
   const fixture = kalshiFixtureFetch();
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    // The fixture feed is injected: the live poller rewrites
+    // `docs/graph-live-feed.json` in place, which would flip provenance from
+    // fixture to live and change the verdict under test.
+    const feed = await Bun.file(
+      new URL(
+        "./fixtures/signals/graph-live-feed.fixture.json",
+        import.meta.url,
+      ),
+    ).json();
     server = startServer({
       port: 0,
       hostname: "127.0.0.1",
@@ -75,6 +84,7 @@ describe("v3 signal routes", () => {
       kalshiFetch: fixture.fetch,
       kalshiNow: () => 1_790_000_000_000,
       kalshiEnv: {},
+      watchlistSignalInputs: { feed, wagers: null, liveBets: null },
     });
   });
 

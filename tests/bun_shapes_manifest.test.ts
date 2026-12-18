@@ -131,6 +131,7 @@ describe("manifest", () => {
       "Subprocess",
       "TerminalOptions",
       "WebSocket",
+      "WebSocketHandler",
       "WebSocketOptions",
       "Worker",
       "udp",

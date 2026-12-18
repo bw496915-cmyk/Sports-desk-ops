@@ -750,6 +750,7 @@ export function isPeriodValidForSportId(
   let unionMask = 0;
   for (let s = 0; s < SUBSPORT_COUNT; s++) {
     if (SUBSPORT_PARENT_SPORT_ID[s] === sportId) {
+      // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
       unionMask |= SUBSPORT_VALID_PERIOD_MASK[s] ?? 0;
     }
   }

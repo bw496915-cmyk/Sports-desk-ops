@@ -118,6 +118,7 @@ describe("evaluateMonotonicAlerts", () => {
       ),
     );
     expect(evaluation.nextMask32).toBe(
+      // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional mask union assertion
       asBitSet32(previous | evaluation.newlyTriggeredMask32),
     );
   });

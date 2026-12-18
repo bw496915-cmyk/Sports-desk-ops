@@ -122,12 +122,7 @@ export function classifyHostname(host: string): HostClassification {
     };
   }
 
-  if (
-    h === "fantasy402.com" ||
-    h === "www.fantasy402.com" ||
-    h === "fantasy402.net" ||
-    h === "www.fantasy402.net"
-  ) {
+  if (h === "fantasy402.com" || h === "www.fantasy402.com") {
     return {
       role: "source",
       originDomainId: "ORIGIN_SPORTSBOOK_FANTASY402",
@@ -145,7 +140,7 @@ export function classifyHostname(host: string): HostClassification {
       role: "source",
       originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
       venueId: "gslive_partner118",
-      category: "GSLIVE",
+      category: "GSLive Partner 118",
     };
   }
 
@@ -193,15 +188,6 @@ export function classifyHostname(host: string): HostClassification {
       originDomainId: "ORIGIN_STORAGE_R2_LAKEHOUSE",
       venueId: "lakehouse",
       category: "Cloudflare R2 Storage / Gateway",
-    };
-  }
-
-  if (h === "mcp.bookdeskops.com" || h === "search.bookdeskops.com") {
-    return {
-      role: "sink",
-      originDomainId: null,
-      venueId: null,
-      category: "BookDeskOps Ledger / Search Graph",
     };
   }
 
@@ -261,9 +247,7 @@ export function classifyHostname(host: string): HostClassification {
     h === "code.claude.com" ||
     h === "registry.npmjs.org" ||
     h === "snyk.io" ||
-    h === "sansec.io" ||
-    h === "docs.linepros.com" ||
-    h === "developer.mozilla.org"
+    h === "sansec.io"
   ) {
     return {
       role: "doc",

@@ -117,6 +117,7 @@ function flagBitOf(flag: SliceFlag): number {
 export function encodeSliceFlagsMask(flags: readonly SliceFlag[]): number {
   let mask = 0;
   for (let i = 0; i < flags.length; i++) {
+    // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional flag-mask OR
     mask |= flagBitOf(flags[i]!);
   }
   return mask >>> 0;

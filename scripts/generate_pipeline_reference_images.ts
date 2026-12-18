@@ -162,7 +162,7 @@ export function fitSvgTextToWidth(
       const metrics = TEXT_CLASS_METRICS[classMatch[1]!];
       if (!metrics) return whole;
 
-      const chars = [...decodeXmlEntities(content)].length;
+      const chars = Array.from(decodeXmlEntities(content)).length;
       if (chars === 0) return whole;
       const available = rightEdge - Number(xMatch[1]) - EDGE_MARGIN;
       const estimated = chars * metrics.size * metrics.advance;

@@ -5,6 +5,7 @@
  */
 
 import { TOML } from "bun";
+import { importTomlFile } from "./config/toml_import.ts";
 import { z } from "zod";
 import { auditConfig } from "./audit_log.ts";
 import {
@@ -16,6 +17,11 @@ import {
   validate,
 } from "../src/config/wagerTiers.ts";
 import type { Tier, WagerTiersConfig } from "../src/config/wagerTiers.types.ts";
+// Bundled defaults via the toml loader: the default-path load serves this
+// snapshot; reloadTomlConfigIfChanged remains the disk-live path, and any
+// non-default path is still read (and can fail) dynamically.
+import bundledTiersToml from "../config/wager_tiers.toml" with { type: "toml" };
+import bundledTokensToml from "../design/tokens.toml" with { type: "toml" };
 
 export type { Tier, WagerTiersConfig };
 export { getTier, resolveTier };
@@ -135,6 +141,10 @@ export const surveillanceSchema = z.object({
   velocityBurstCount: z.number().int().optional(),
   maxWagerPerTicketUsd: z.number().optional(),
   maxWagerPerMinuteUsd: z.number().optional(),
+  capEnforcementMode: z.enum(["ALERT_AND_AUDIT_ONLY"]).optional(),
+  cumulativeCustomerSoftAlertUsd: z.number().nonnegative().optional(),
+  cumulativeEventSoftAlertUsd: z.number().nonnegative().optional(),
+  perMinuteCombinedView: z.boolean().optional(),
   correlationWindowSeconds: z.number().int().optional(),
   staleLineSeconds: z.number().int().optional(),
   minSampleSizeForClv: z.number().int().optional(),
@@ -189,10 +199,13 @@ let lastLoadedConfig: { path: string; config: WagerTiersConfig } | null = null;
 export async function loadTokens(
   tokensPath: string = DEFAULT_TOKENS_CONFIG_PATH,
 ): Promise<Record<string, string>> {
+  if (tokensPath === DEFAULT_TOKENS_CONFIG_PATH) {
+    const bundled = bundledTokensToml as unknown as Record<string, unknown>;
+    return { ...((bundled?.tokens ?? {}) as Record<string, string>) };
+  }
   const file = Bun.file(tokensPath);
   if (!(await file.exists())) return {};
-  const text = await file.text();
-  const parsed = TOML.parse(text) as Record<string, unknown>;
+  const parsed = (await importTomlFile(tokensPath)) as Record<string, unknown>;
   return (parsed?.tokens ?? {}) as Record<string, string>;
 }
 
@@ -240,18 +253,27 @@ function getDistinctTiersCount(cfg: WagerTiersConfig): number {
 /**
  * Loads and validates declarative wager tier configuration from a TOML file.
  * Uses native Bun.TOML with strict Zod schema validation and @token:* resolution.
+ * The default path serves the bundled toml-loader snapshot; non-default paths
+ * are read dynamically. reloadTomlConfigIfChanged always reads disk.
  * When options.dedupeAudit is true, suppresses redundant audit log entries if config is unchanged.
  */
 export async function loadTomlConfig(
   path: string = DEFAULT_WAGER_TIERS_CONFIG_PATH,
   options?: { dedupeAudit?: boolean },
 ): Promise<WagerTiersConfig> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
-    throw new Error(`Config file not found: ${path}`);
+  let raw: unknown;
+  if (path === DEFAULT_WAGER_TIERS_CONFIG_PATH) {
+    // Bundled snapshot (toml loader). parseAndValidateWagerConfig deep-clones
+    // before token/env resolution, so the import object is never mutated.
+    // Use reloadTomlConfigIfChanged for disk-live default-path reads.
+    raw = bundledTiersToml;
+  } else {
+    const file = Bun.file(path);
+    if (!(await file.exists())) {
+      throw new Error(`Config file not found: ${path}`);
+    }
+    raw = await importTomlFile(path);
   }
-  const text = await file.text();
-  const raw = TOML.parse(text);
   const parsed = await parseAndValidateWagerConfig(raw);
 
   const shouldAudit =

@@ -385,6 +385,27 @@ describe("liveWagerToTickPreview", () => {
       shortDesc: "Football - Chiefs -3",
     });
   });
+
+  test("maps current projected /api/live-wagers fields (not only legacy tick shape)", () => {
+    const preview = liveWagerToTickPreview({
+      ticketId: "773005090",
+      timestamp: "4:35:03 PM ET",
+      customerId: "RT7324",
+      agentId: "JSONN",
+      masterAgent: "JSONN",
+      ticketWriter: "Internet",
+      selection: "Jordan Watkins Anytime TD Scorer +850",
+      occurredAtEpochMs: 1797546903390,
+    });
+    expect(preview).toMatchObject({
+      login: "RT7324",
+      agentLogin: "JSONN",
+      ticketWriter: "Internet",
+      wagerNumber: "773005090",
+      shortDesc: "Jordan Watkins Anytime TD Scorer +850",
+    });
+    expect(preview?.insertedAt).toBe(new Date(1797546903390).toISOString());
+  });
 });
 
 describe("describeLiveWagersTickerSource", () => {

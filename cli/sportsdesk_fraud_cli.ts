@@ -31,6 +31,7 @@ import {
   FraudConfigError,
   SETTLEMENT_VERIFICATION,
   aggregateBets,
+  agentHierarchy,
   compactSourceStates,
   filterBets,
   ipGraphSummary,
@@ -1662,43 +1663,37 @@ async function cmdDossier(
           (record) => record.userId.toUpperCase() === subject.id.toUpperCase(),
         )?.agentId ?? null)
       : subject.id;
+  const resolvedHierarchy = agentHierarchy(
+    perception.agentIndex,
+    subjectAgentId,
+  );
+  const hierarchyEntry =
+    resolvedHierarchy.chain[0] === undefined
+      ? null
+      : (perception.agentIndex?.agents.get(resolvedHierarchy.chain[0].id) ??
+        null);
   const hierarchy = {
-    ...(perception.agentIndex === null
-      ? {
-          agentId: subjectAgentId,
-          parentAgent: null,
-          level: null,
-          agentType: null,
-          rootAgent: null,
-          chain: [],
-        }
-      : ((): Record<string, unknown> => {
-          const chain: { id: string; level: number | null }[] = [];
-          const seen = new Set<string>();
-          let cursor = subjectAgentId;
-          let rootAgent: string | null = null;
-          while (cursor !== null && !seen.has(cursor)) {
-            seen.add(cursor);
-            const node = perception.agentIndex?.agents.get(cursor) ?? null;
-            chain.push({ id: cursor, level: node?.level ?? null });
-            rootAgent = cursor;
-            cursor = node?.parent ?? null;
-          }
-          const node =
-            subjectAgentId === null
-              ? null
-              : (perception.agentIndex?.agents.get(subjectAgentId) ?? null);
-          return {
-            agentId: subjectAgentId,
-            parentAgent: node?.parent ?? null,
-            level: node?.level ?? null,
-            agentType: node?.type ?? null,
-            rootAgent,
-            chain,
-          };
-        })()),
+    ...resolvedHierarchy,
+    // Legacy fields: `agentId` echoes the queried id (raw), while
+    // parent/level/type/rootAgent describe the resolved chain. On a broken
+    // chain the missing/cycle parent surfaces via missingAt/cycleAt instead
+    // of vanishing, and rootAgent is null (no unverified root claims).
+    agentId: subjectAgentId,
+    parentAgent:
+      resolvedHierarchy.chain[1]?.id ??
+      (resolvedHierarchy.reason === "missing_parent"
+        ? (resolvedHierarchy.missingAt ?? null)
+        : resolvedHierarchy.reason === "cycle"
+          ? (resolvedHierarchy.cycleAt ?? null)
+          : null),
+    level: resolvedHierarchy.chain[0]?.level ?? null,
+    agentType: hierarchyEntry?.type ?? null,
+    rootAgent: resolvedHierarchy.rootId,
   };
-  const bets = corpus === null ? null : subjectBetAggregate(corpus, subject);
+  const bets =
+    corpus === null
+      ? null
+      : subjectBetAggregate(corpus, subject, perception.agentIndex);
   const modelResult = await readFraudModel(context.root);
   const modelPayload: Record<string, unknown> =
     modelResult.artifact === null

@@ -22,6 +22,12 @@ import {
   type Dod6LifetimeLookupTarget,
   type Dod6V54LifetimeReader,
 } from "./dod6_v54_lifetime_reader.ts";
+import {
+  buildAgentTree,
+  readAgentTreeFile,
+  rootAgentKeyOf,
+  type AgentTree,
+} from "./agent_tree.ts";
 import { normalizeCanonicalCustomer } from "./dod6_spine_overlay.ts";
 import { ticketWriterDisposition } from "./live_writer_policy.ts";
 import { positionIdentity } from "./position_identity.ts";
@@ -170,6 +176,8 @@ interface RawAccumulator {
   id: string;
   canonicalId: string;
   agentId: string;
+  /** AgentLogin (canonical hierarchy key); may differ from agentId when the portal aliases an AgentID. */
+  agentLogin: string;
   openRisk24hCents: number;
   openToWin24hCents: number;
   openTickets24h: number;
@@ -253,21 +261,14 @@ function parseSubAccountSuffix(customerId: string): {
   return { subAccountIndex: null, rootAccountId: undefined };
 }
 
-function resolveMasterAgent(
-  agentId: string,
-  treeNodes: Record<string, { p?: string | null }> | null,
-): string {
+function resolveMasterAgent(agentId: string, tree: AgentTree | null): string {
   const norm = agentId.trim().toUpperCase();
-  if (!norm || !treeNodes) return norm || "HOUSE";
-  let curr = norm;
-  let guard = 0;
-  while (guard++ < 12) {
-    const node = treeNodes[curr];
-    const parent = node?.p?.trim().toUpperCase();
-    if (!parent || parent === curr || parent === "ROOT") break;
-    curr = parent;
-  }
-  return curr;
+  if (!norm) return "HOUSE";
+  if (tree === null) return norm;
+  // Canonical walk via the lib builder: unknown ids, cycles, and missing
+  // parents resolve to the agent itself rather than an unverified parent.
+  const root = rootAgentKeyOf(tree, agentId);
+  return root === null ? norm : String(root);
 }
 
 /** Largest number of wagers that fall inside any `windowMs` span. */
@@ -290,7 +291,7 @@ function maxWagersInWindow(
 function buildProfileFromAccumulator(
   acc: RawAccumulator,
   agentRiskMap: ReadonlyMap<string, number>,
-  treeNodes: Record<string, { p?: string | null }> | null,
+  tree: AgentTree | null,
   dodTarget: Dod6LifetimeLookupTarget,
   hasDodMatch: boolean,
 ): HarvestedLiveProfile {
@@ -527,7 +528,9 @@ function buildProfileFromAccumulator(
         ? "MONITOR"
         : "ALLOW";
 
-  const masterAgent = resolveMasterAgent(acc.agentId, treeNodes);
+  // agent-tree is keyed by AgentLogin, not AgentID. The portal has aliases
+  // (e.g. AgentID JAKEMASTER / Login BLUEMASTER), so walk from the login key first.
+  const masterAgent = resolveMasterAgent(acc.agentLogin || acc.agentId, tree);
 
   const labelTag = flags.includes("WHALE_SINGLE_AGENT_CONDUIT")
     ? "24h Whale Conduit"
@@ -646,6 +649,7 @@ export async function harvestLiveCustomerProfiles(
         id,
         canonicalId: normalizeCanonicalCustomer(id),
         agentId,
+        agentLogin: "",
         openRisk24hCents: 0,
         openToWin24hCents: 0,
         openTickets24h: 0,
@@ -747,6 +751,10 @@ export async function harvestLiveCustomerProfiles(
         if (!cid) continue;
         const ag = String(r.AgentID ?? r.AgentLogin ?? "").trim();
         const acc = getOrCreate(cid, ag);
+        const agentLogin = String(r.AgentLogin ?? "")
+          .trim()
+          .toUpperCase();
+        if (agentLogin !== "") acc.agentLogin = agentLogin;
         const writer = String(r.TicketWriter ?? "")
           .trim()
           .toLowerCase();
@@ -933,17 +941,21 @@ export async function harvestLiveCustomerProfiles(
     }
   }
 
-  // 5. Load `data/agent-tree.json`
-  let treeNodes: Record<string, { p?: string | null }> | null = null;
+  // 5. Load `data/agent-tree.json` through the lib reader/builder so key
+  // canonicalization and schema gating match every other consumer.
+  let agentTree: AgentTree | null = null;
   if (existsSync(agentTreePath)) {
     try {
-      const tree = JSON.parse(readFileSync(agentTreePath, "utf8")) as {
-        nodes?: Record<string, { p?: string | null }>;
-      };
-      treeNodes = tree.nodes ?? null;
-      sources.agentTree = "ok";
+      const raw: unknown = JSON.parse(readFileSync(agentTreePath, "utf8"));
+      const file = readAgentTreeFile(raw);
+      if (file === null) {
+        sources.agentTree = "malformed";
+      } else {
+        agentTree = buildAgentTree(file).tree;
+        sources.agentTree = "ok";
+      }
     } catch {
-      treeNodes = null;
+      agentTree = null;
       sources.agentTree = "malformed";
     }
   }
@@ -988,7 +1000,7 @@ export async function harvestLiveCustomerProfiles(
     const profile = buildProfileFromAccumulator(
       acc,
       agentRiskMap,
-      treeNodes,
+      agentTree,
       dodTarget,
       hasDod,
     );

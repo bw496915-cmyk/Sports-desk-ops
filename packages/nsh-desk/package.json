@@ -9,6 +9,7 @@
     "check": "bun run --cwd ../.. nsh:check",
     "build": "bun run --cwd ../.. nsh:build",
     "test": "bun run --cwd ../.. nsh:test",
+    "typecheck": "bun check --no-script -p tsconfig.json",
     "verify": "bun run --cwd ../.. nsh:verify",
     "package:web": "bun run --cwd ../.. nsh:package:web",
     "sign:verify": "bun run --cwd ../.. nsh:sign:verify",

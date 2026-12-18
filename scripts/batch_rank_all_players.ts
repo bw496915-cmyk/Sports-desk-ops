@@ -7,21 +7,108 @@
  *
  * Usage:
  *   bun run scripts/batch_rank_all_players.ts [--batch 50000] [--out data/player_rankings_30d.json]
+ *
+ * Options:
+ *   --batch <n>      Rows per stream batch (default 50000; clamped to 1000–250000)
+ *   --input <path>   Override the 30-day corpus JSONL path
+ *   --out <path>     Output ranking JSON path (default data/player_rankings_30d.json)
+ *   --limit <n>      Process at most N lines (useful for smoke tests)
+ *   --print-top <n>  Print the top N ranked players to the console (default 20)
+ *   --inspect-player <id>  Print one ranked record (Bun.inspect) and exit
+ *   --strict         Fail fast on the first malformed corpus line
+ *   -h, --help       Show this help
  */
 
-import { existsSync, createReadStream } from "node:fs";
-import { resolve } from "node:path";
+import { createReadStream, statSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
+import { fileURLToPath } from "node:url";
+
+import {
+  F402_BETS_JSONL_OPERATOR_DEFAULT,
+  resolveF402BetsJsonlPath,
+} from "../lib/f402_bets_corpus_path.ts";
+import {
+  contentStamp,
+  formatRecord,
+  isMainModule,
+  newRunId,
+  padEndWidth,
+  resolveCorpus,
+  startTimer,
+  yieldTick,
+} from "../lib/ranking/bun_runtime.ts";
+import {
+  CliUsageError,
+  cliStatus,
+  parseCli as parseSharedCli,
+  requireLimit,
+} from "../lib/cli/parse.ts";
+import { loadAppConfig, sourceRefPath } from "../lib/config/index.ts";
+import {
+  PROD_LOAD_CONTEXT,
+  STRICT_LOAD_CONTEXT,
+  createDiagnosticHandler,
+  exitCodeForWarnings,
+  type DiagnosticHandler,
+  type LoadContext,
+  type LoadDiagnostic,
+} from "../lib/errors/policy.ts";
+import { wrapEnvelope } from "../lib/output/envelope.ts";
 import {
   createDod6V54LifetimeReader,
-  type Dod6LifetimeLookupTarget,
   type Dod6V54LifetimeReader,
 } from "../lib/dod6_v54_lifetime_reader.ts";
 import { parseBuyPointsFromDesc } from "../lib/f402_figure_date_enricher.ts";
+import { wagerAgentKeyOf } from "../lib/identity/agent_key.ts";
 
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const DEFAULT_BATCH_SIZE = 50_000;
+const MIN_BATCH_SIZE = 1_000;
+const MAX_BATCH_SIZE = 250_000;
+
+/** Reservoir-sample cap per customer; keeps per-player memory bounded. */
+const STAKES_SAMPLE_CAP = 256;
+
+/** LRU capacity for fully-ranked corpus results. */
+const RANKING_CACHE_MAX = 4;
+
+/** Emit progress every N source lines. */
+const PROGRESS_EVERY_LINES = 250_000;
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+
+/** Football key-number spread detector (2.5, 3, 3.5, 6.5, 7, 7.5, 10, 14, 21). */
 const FOOTBALL_KEY_NUMBER_SPREAD_RE =
   /(?:^|\s)[+-]?(?:2\.5|2½|3|3\.5|3½|6\.5|6½|7|7\.5|7½|10|14|21)(?:\s|$)/;
+
+const SPORT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\b(?:nfl|football|ncaaf|cfb)\b/i, "football"],
+  [/\b(?:nba|basketball|ncaab|cbb)\b/i, "basketball"],
+  [/\b(?:mlb|baseball)\b/i, "baseball"],
+  [/\b(?:nhl|hockey)\b/i, "hockey"],
+  [/\b(?:soccer|mls|uefa|fifa|premier\s+league)\b/i, "soccer"],
+  [/\b(?:tennis|atp|wta)\b/i, "tennis"],
+  [/\b(?:golf|pga)\b/i, "golf"],
+  [/\b(?:mma|ufc|boxing)\b/i, "fighting"],
+  [/\b(?:nascar|formula\s*1|f1|motogp)\b/i, "motorsport"],
+];
+
+const SCORE_WEIGHTS = {
+  logHandle: 2,
+  avgStake: 5,
+  consistency: 3,
+  volume: 4,
+  alertPenalty: 0.1,
+} as const;
+
+// ---------------------------------------------------------------------------
+// Public types
+// ---------------------------------------------------------------------------
 
 export interface RawBetRow {
   Login?: string;
@@ -36,106 +123,50 @@ export interface RawBetRow {
   ShortDesc?: string;
 }
 
-interface CachedBatchedRanking {
-  readonly baseResult: Omit<BatchedRankingResult, "topRankedPlayers">;
-  readonly allRankedPlayers: readonly PlayerRankingRecord[];
-  readonly playerById: ReadonlyMap<string, PlayerRankingRecord>;
-}
-
-const RANKING_CACHE_MAX = 4;
-const batchedRankingCache = new Map<string, CachedBatchedRanking>();
-const inflightRankings = new Map<string, Promise<CachedBatchedRanking>>();
-
-let cachedDod6Entry: {
-  readonly stamp: string;
-  readonly reader: Dod6V54LifetimeReader | null;
-} | null = null;
-
-async function getCachedDod6Reader(
-  dodbinPath = resolve(
-    import.meta.dir,
-    "../data/sportsdesk_unified_baseline_v54.dodbin",
-  ),
-): Promise<Dod6V54LifetimeReader | null> {
-  const stamp = await fileStatStamp(dodbinPath);
-  if (cachedDod6Entry !== null && cachedDod6Entry.stamp === stamp) {
-    return cachedDod6Entry.reader;
-  }
-  if (stamp === "missing") {
-    cachedDod6Entry = { stamp, reader: null };
-    return null;
-  }
-  try {
-    const reader = await createDod6V54LifetimeReader(dodbinPath);
-    cachedDod6Entry = { stamp, reader };
-    return reader;
-  } catch {
-    cachedDod6Entry = { stamp, reader: null };
-    return null;
-  }
-}
-
-export function resetBatchedRankingCache(): void {
-  batchedRankingCache.clear();
-  inflightRankings.clear();
-  cachedDod6Entry = null;
-}
-
-/** Non-blocking O(1) lookup against already-computed 30d rankings cache (never scans disk cold). */
-export function peekCachedRankedPlayer(
-  customerId: string,
-): PlayerRankingRecord | null {
-  const norm = customerId.trim().toUpperCase();
-  if (!norm) return null;
-  const canonical = norm.replace(/_\d+$/, "");
-  for (const cached of batchedRankingCache.values()) {
-    const exact = cached.playerById.get(norm);
-    if (exact) return exact;
-    if (canonical && canonical !== norm) {
-      const fallback = cached.playerById.get(canonical);
-      if (fallback) return fallback;
-    }
-  }
-  return null;
-}
-
-// Memory pressure notification listener (Bun 1.4 native)
-if (typeof process !== "undefined" && typeof process.on === "function") {
-  try {
-    process.on("memoryPressure", (level: string) => {
-      batchedRankingCache.clear();
-      console.warn(
-        `[SportsDesk Engine] Host memory pressure level: ${level}. Compacting temporary caches.`,
-      );
-    });
-  } catch {
-    // ignore: memoryPressure event listener is unsupported on older runtimes
-  }
-}
-
 export interface CustomerAccumulator {
   login: string;
   agentId: string;
+  /** Canonical Login-first agent-tree bucket key (AgentID and Login can differ). */
+  agentKey: string;
   masterAgent: string;
   wagerCount: number;
   handleCents: number;
   toWinCents: number;
   alertCount: number;
   blockedCount: number;
+  /** Reservoir sample of stake sizes (in cents). */
   stakesSample: number[];
   types: Record<string, number>;
   sports: Record<string, number>;
   minDate: string;
   maxDate: string;
-  keyNumberBuysCount?: number;
-  halfPointBuysCount?: number;
-  seatIds?: Set<string>;
+  keyNumberBuysCount: number;
+  halfPointBuysCount: number;
+  seatIds: Set<string>;
+  /** Exact max stake in cents — the reservoir sample max is only an estimate. */
+  maxStakeCents: number;
+  /**
+   * Per-agent attribution candidates keyed by wager agent key ("" =
+   * unattributed). A login seen under several agents attributes to the
+   * candidate with the most handle, not the first row's agent.
+   */
+  agentCandidates: Map<
+    string,
+    {
+      agentId: string;
+      agentKey: string;
+      masterAgent: string;
+      handleCents: number;
+    }
+  >;
 }
 
 export interface PlayerRankingRecord {
   rank: number;
   customerId: string;
   agentId: string;
+  /** Canonical Login-first agent-tree bucket key (not the raw AgentID). */
+  agentKey: string;
   masterAgent: string;
   totalWagers: number;
   handleUsd: number;
@@ -148,257 +179,702 @@ export interface PlayerRankingRecord {
   dominantSport: string;
   dominantBetType: string;
   compositeScore: number;
-  tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5";
-  tierLabel: string;
-  recommendedLimitUsd: number;
-  recommendedDelaySeconds: number;
-  recommendedLineShadeCents: number;
-  shadowCopyRatio: number;
-  isProxyConduit: boolean;
+  keyNumberBuys30d?: number;
+  halfPointBuys30d?: number;
+  halfPointBuyRatePct?: number;
+  seatCount?: number;
+  /** True only for the top customer of a >=80%-concentrated, >=$500k-handle agent group. */
+  isProxyConduit?: boolean;
+  isKeyNumberBuyer?: boolean;
+  isHalfPointHookBuyer?: boolean;
+  isMultiSeatCluster?: boolean;
   lastWagerAt?: string;
   clvBps?: number | null;
   clvLegs?: number;
   dodSharpScore?: number | null;
   lifetimeNetUsd?: number | null;
   sharpCandidateGatePassed?: boolean;
-  scoreComponents?: {
-    readonly clv: number;
-    readonly volume: number;
-    readonly sizing: number;
-    readonly timing: number;
-    readonly combo: number;
-  };
-  keyNumberBuys30d?: number;
-  halfPointBuys30d?: number;
-  halfPointBuyRatePct?: number;
-  seatCount?: number;
-  isKeyNumberBuyer?: boolean;
-  isHalfPointHookBuyer?: boolean;
-  isMultiSeatCluster?: boolean;
-  autoExecute: false;
-}
-
-export interface FormulaCohortSummary {
-  readonly activeAccounts: number;
-  readonly clvMeasuredCount: number;
-  readonly positiveClvCount: number;
-  readonly poweredPositiveClvCount: number;
-  readonly eliteClv100BpsCount: number;
-  readonly profitablePositiveClvCount: number;
-  readonly keyNumberBuyersCount: number;
-  readonly halfPointHookBuyersCount: number;
-  readonly proxyConduitPlayersCount: number;
-  readonly multiSeatClustersCount: number;
-  readonly hookOrSyndicateCount: number;
-  readonly meanClvBps: number | null;
-}
-
-export interface SubAgentRollup {
-  agentId: string;
-  masterAgent: string;
-  totalHandleUsd: number;
-  totalWagers: number;
-  customerCount: number;
-  topCustomer: string;
-  topCustomerHandleUsd: number;
-  topCustomerConcentrationPct: number;
-  isProxyConduit: boolean;
-}
-
-export interface MasterAgentRollup {
-  masterAgent: string;
-  totalHandleUsd: number;
-  totalWagers: number;
-  subAgentCount: number;
-  customerCount: number;
 }
 
 export interface BatchedRankingResult {
-  generatedAtIso: string;
+  generatedAt: string;
+  runId: string;
+  inputPath: string;
+  batchSize: number;
+  /** Observed corpus window (min/max InsertDateTime date), "": no dated rows. */
   windowStart: string;
   windowEnd: string;
   totalWagersScanned: number;
-  inWindowWagers: number;
+  totalPlayers: number;
+  totalWagers: number;
   totalHandleUsd: number;
-  totalToWinUsd: number;
-  activeCustomerCount: number;
-  activeSubAgentCount: number;
-  activeMasterAgentCount: number;
-  conduitSubAgentCount: number;
-  topMasterAgents: MasterAgentRollup[];
-  topSubAgents: SubAgentRollup[];
-  topRankedPlayers: PlayerRankingRecord[];
-  formulaCohorts?: FormulaCohortSummary;
+  rankedPlayers: PlayerRankingRecord[];
 }
 
-export function computeGini(values: number[]): number {
-  const n = values.length;
-  if (n <= 1) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const sum = sorted.reduce((acc, v) => acc + v, 0);
-  if (sum === 0) return 0;
-  let diffSum = 0;
-  for (let i = 0; i < n; i++) {
-    const val = sorted[i] ?? 0;
-    diffSum += val * (2 * i - n + 1);
+interface CachedBatchedRanking {
+  readonly baseResult: Omit<BatchedRankingResult, "rankedPlayers">;
+  readonly allRankedPlayers: readonly PlayerRankingRecord[];
+  readonly playerById: ReadonlyMap<string, PlayerRankingRecord>;
+}
+
+// ---------------------------------------------------------------------------
+// Process-local caches
+// ---------------------------------------------------------------------------
+
+/** LRU map; insertion order == recency order after `cacheGet` touches. */
+const batchedRankingCache = new Map<string, CachedBatchedRanking>();
+const inflightRankings = new Map<string, Promise<CachedBatchedRanking>>();
+
+let cachedDod6Entry: {
+  readonly stamp: string;
+  readonly reader: Dod6V54LifetimeReader | null;
+} | null = null;
+
+// ---------------------------------------------------------------------------
+// Filesystem helpers
+// ---------------------------------------------------------------------------
+
+/** Cheap (stat-only) change stamp for a file, or "missing". */
+function fileStatStamp(path: string): string {
+  try {
+    const st = statSync(path);
+    return `${st.size}:${Math.round(st.mtimeMs)}`;
+  } catch {
+    return "missing";
   }
-  return Math.max(0, Math.min(1, diffSum / (n * sum)));
 }
 
-export interface CompositeScoreComponents {
-  readonly clv: number;
-  readonly volume: number;
-  readonly sizing: number;
-  readonly timing: number;
-  readonly combo: number;
+export function resetBatchedRankingCache(): void {
+  batchedRankingCache.clear();
+  inflightRankings.clear();
+  cachedDod6Entry = null;
 }
 
-export function calculateCompositeScore(acc: CustomerAccumulator): {
-  score: number;
-  tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5";
-  tierLabel: string;
-  limitUsd: number;
-  delaySec: number;
-  shadeCents: number;
-  shadowCopy: number;
-  components: CompositeScoreComponents;
-} {
-  const gini = computeGini(acc.stakesSample);
-  const alertRate = acc.wagerCount > 0 ? acc.alertCount / acc.wagerCount : 0;
-  const parlayRatio =
-    acc.wagerCount > 0 ? (acc.types["P"] ?? 0) / acc.wagerCount : 0;
-  const liveRatio =
-    acc.wagerCount > 0 ? (acc.types["L"] ?? 0) / acc.wagerCount : 0;
+function cacheGet(key: string): CachedBatchedRanking | undefined {
+  const hit = batchedRankingCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh LRU position.
+  batchedRankingCache.delete(key);
+  batchedRankingCache.set(key, hit);
+  return hit;
+}
 
-  // 1. CLV Edge / Alert Score (0.0 to 3.0 pts)
-  const sClv = Math.min(3.0, alertRate * 4.0);
+function cacheSet(key: string, value: CachedBatchedRanking): void {
+  batchedRankingCache.set(key, value);
+  while (batchedRankingCache.size > RANKING_CACHE_MAX) {
+    const oldest = batchedRankingCache.keys().next().value;
+    if (oldest === undefined) break;
+    batchedRankingCache.delete(oldest);
+  }
+}
 
-  // 2. Volume & Stake Weight (0.0 to 2.5 pts)
-  const avgStake =
-    acc.wagerCount > 0 ? acc.handleCents / 100 / acc.wagerCount : 0;
-  const sStake = Math.min(2.5, Math.log10(Math.max(1, avgStake)) * 0.6);
-
-  // 3. Stake Sizing Discipline / Low Gini (0.0 to 1.5 pts)
-  const sGini = Math.max(0, 1.5 * (1.0 - gini));
-
-  // 4. Timing & Market Selectivity (0.0 to 2.0 pts)
-  const sTiming =
-    (acc.blockedCount > 0 ? 1.0 : 0.0) + (liveRatio > 0.4 ? 1.0 : 0.5);
-
-  // 5. Correlated Combination Risk (0.0 to 1.0 pts)
-  const sCombo = parlayRatio > 0.2 ? 1.0 : parlayRatio * 5.0;
-
-  const rawScore = sClv + sStake + sGini + sTiming + sCombo;
-  const score = Number(Math.max(0.5, Math.min(10.0, rawScore)).toFixed(2));
-
-  // Round component scores to 2dp while preserving exact integer-cents conservation against `score`.
-  const r2 = (v: number) => Math.round(v * 100) / 100;
-  let clv = r2(sClv);
-  let volume = r2(sStake);
-  let sizing = r2(sGini);
-  let timing = r2(sTiming);
-  let combo = r2(sCombo);
-  const targetUnits = Math.round(score * 100);
-  const deltaUnits =
-    targetUnits - Math.round((clv + volume + sizing + timing + combo) * 100);
-  if (deltaUnits !== 0) {
-    const entries: Array<{
-      key: "clv" | "volume" | "sizing" | "timing" | "combo";
-      val: number;
-      cap: number;
-    }> = [
-      { key: "clv", val: clv, cap: 3.0 },
-      { key: "volume", val: volume, cap: 2.5 },
-      { key: "sizing", val: sizing, cap: 1.5 },
-      { key: "timing", val: timing, cap: 2.0 },
-      { key: "combo", val: combo, cap: 1.0 },
-    ];
-    entries.sort((a, b) => b.val - a.val);
-    const chosen = entries.find(
-      (e) =>
-        Math.round(e.val * 100) + deltaUnits >= 0 &&
-        Math.round(e.val * 100) + deltaUnits <= Math.round(e.cap * 100),
-    );
-    if (chosen) {
-      const next = (Math.round(chosen.val * 100) + deltaUnits) / 100;
-      if (chosen.key === "clv") clv = next;
-      else if (chosen.key === "volume") volume = next;
-      else if (chosen.key === "sizing") sizing = next;
-      else if (chosen.key === "timing") timing = next;
-      else combo = next;
+/**
+ * Non-blocking O(cache-size) lookup against already-computed 30d rankings
+ * (never scans disk cold). Entries are searched newest-first: the cache is
+ * LRU-ordered (hits refresh position), so the most recently computed/touched
+ * window wins instead of returning a stale-window record. There is
+ * deliberately no corpus filter: with several corpora cached, the newest
+ * entry containing the player wins regardless of source file.
+ */
+export function peekCachedRankedPlayer(
+  customerId: string,
+): PlayerRankingRecord | null {
+  const norm = customerId.trim().toUpperCase();
+  if (!norm) return null;
+  const canonical = norm.replace(/_\d+$/, "");
+  for (const cached of [...batchedRankingCache.values()].reverse()) {
+    const exact = cached.playerById.get(norm);
+    if (exact) return exact;
+    if (canonical && canonical !== norm) {
+      const fallback = cached.playerById.get(canonical);
+      if (fallback) return fallback;
     }
   }
-  const components: CompositeScoreComponents = {
-    clv,
-    volume,
-    sizing,
-    timing,
-    combo,
-  };
+  return null;
+}
 
-  if (score >= 8.8) {
-    return {
-      score,
-      tier: "TIER_1",
-      tierLabel: "Tier 1: Elite Originator",
-      limitUsd: 250,
-      delaySec: 3.0,
-      shadeCents: 15,
-      shadowCopy: 1.0,
-      components,
-    };
-  } else if (score >= 8.0) {
-    return {
-      score,
-      tier: "TIER_2",
-      tierLabel: "Tier 2: Steam Syndicate",
-      limitUsd: 500,
-      delaySec: 2.0,
-      shadeCents: 10,
-      shadowCopy: 0.5,
-      components,
-    };
-  } else if (score >= 7.0) {
-    return {
-      score,
-      tier: "TIER_3",
-      tierLabel: "Tier 3: Disciplined Sharp",
-      limitUsd: 1000,
-      delaySec: 1.0,
-      shadeCents: 5,
-      shadowCopy: 0.0,
-      components,
-    };
-  } else if (score >= 5.5) {
-    return {
-      score,
-      tier: "TIER_4",
-      tierLabel: "Tier 4: Semi-Sharp / Mixed",
-      limitUsd: 2500,
-      delaySec: 0.0,
-      shadeCents: 0,
-      shadowCopy: 0.0,
-      components,
-    };
-  } else {
-    return {
-      score,
-      tier: "TIER_5",
-      tierLabel: "Tier 5: Recreational / Retail",
-      limitUsd: 5000,
-      delaySec: 0.0,
-      shadeCents: 0,
-      shadowCopy: 0.0,
-      components,
-    };
+// ---------------------------------------------------------------------------
+// Memory-pressure handler (Bun 1.4 native event; safe no-op elsewhere)
+// ---------------------------------------------------------------------------
+
+const memoryPressureHandler = (level: string): void => {
+  batchedRankingCache.clear();
+  console.warn(
+    `[batch_rank] host memory pressure (${level}); compacting ${RANKING_CACHE_MAX}-slot ranking cache.`,
+  );
+};
+
+interface ProcessLike {
+  on?: (event: string, listener: (level: string) => void) => unknown;
+}
+
+if (typeof process !== "undefined") {
+  const proc = process as unknown as ProcessLike;
+  if (typeof proc.on === "function") {
+    try {
+      proc.on("memoryPressure", memoryPressureHandler);
+    } catch {
+      // Runtime does not expose the event; ignore.
+    }
   }
 }
 
-async function fileStatStamp(path: string): Promise<string> {
-  const st = await Bun.file(path)
-    .stat()
-    .catch(() => null);
-  return st === null ? "missing" : `${st.mtimeMs}:${st.size}`;
+// ---------------------------------------------------------------------------
+// Dod6 lifetime reader cache
+// ---------------------------------------------------------------------------
+
+export async function getCachedDod6Reader(
+  dodbinPath = resolve(
+    SCRIPT_DIR,
+    "../data/sportsdesk_unified_baseline_v54.dodbin",
+  ),
+): Promise<Dod6V54LifetimeReader | null> {
+  const stamp = fileStatStamp(dodbinPath);
+  if (cachedDod6Entry !== null && cachedDod6Entry.stamp === stamp) {
+    return cachedDod6Entry.reader;
+  }
+  if (stamp === "missing") {
+    cachedDod6Entry = { stamp, reader: null };
+    return null;
+  }
+  try {
+    const reader = await createDod6V54LifetimeReader(dodbinPath);
+    cachedDod6Entry = { stamp, reader };
+    return reader;
+  } catch (err) {
+    console.warn(
+      `[batch_rank] failed to open Dod6 lifetime reader: ${(err as Error).message}`,
+    );
+    cachedDod6Entry = { stamp, reader: null };
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Streaming aggregation
+// ---------------------------------------------------------------------------
+
+interface AggregateOptions {
+  inputPath: string;
+  batchSize: number;
+  limit?: number;
+  /** ISO date (YYYY-MM-DD); rows with InsertDateTime before this are excluded. */
+  windowCutoff?: string;
+  resolveMaster: (agentId: string) => string;
+  /** STRICT fails fast on the first malformed line; PROD collects diagnostics. */
+  loadContext?: LoadContext;
+  onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+}
+
+async function aggregateCorpus(opts: AggregateOptions): Promise<{
+  accumulators: Map<string, CustomerAccumulator>;
+  totalLines: number;
+}> {
+  const accumulators = new Map<string, CustomerAccumulator>();
+  const stream = createReadStream(opts.inputPath, { encoding: "utf8" });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+
+  let lineNumber = 0;
+  let scanned = 0;
+  let accepted = 0;
+  let pending: RawBetRow[] = [];
+
+  try {
+    for await (const line of rl) {
+      lineNumber++;
+      if (!line.trim()) continue;
+
+      let row: RawBetRow;
+      try {
+        row = JSON.parse(line) as RawBetRow;
+      } catch {
+        const diagnostic = {
+          code: "batch_rank.malformed_json",
+          message: `malformed JSON at line ${lineNumber}; skipping`,
+        };
+        if (opts.loadContext?.strict === true) {
+          throw new Error(
+            `[load][fatal] ${diagnostic.code}: ${diagnostic.message}`,
+          );
+        }
+        (
+          opts.onDiagnostic ??
+          ((d: LoadDiagnostic) => cliStatus("batch_rank", d.message))
+        )(diagnostic);
+        continue;
+      }
+
+      scanned += 1;
+      // The row limit counts in-window rows only, so a smoke run against a
+      // corpus whose head predates the window still ranks players.
+      if (
+        opts.windowCutoff !== undefined &&
+        (row.InsertDateTime ?? "").trim() < opts.windowCutoff
+      )
+        continue;
+      accepted += 1;
+      pending.push(row);
+
+      if (pending.length >= opts.batchSize) {
+        flushBatch(pending, accumulators, opts);
+        pending = [];
+        await yieldTick();
+      }
+
+      if (opts.limit !== undefined && accepted >= opts.limit) break;
+
+      if (lineNumber % PROGRESS_EVERY_LINES === 0) {
+        cliStatus(
+          "batch_rank",
+          `processed ${lineNumber} lines · ${accumulators.size} players`,
+        );
+      }
+    }
+    if (pending.length > 0) flushBatch(pending, accumulators, opts);
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+
+  return { accumulators, totalLines: scanned };
+}
+
+function flushBatch(
+  rows: readonly RawBetRow[],
+  accumulators: Map<string, CustomerAccumulator>,
+  opts: AggregateOptions,
+): void {
+  for (const row of rows) {
+    const inserted = (row.InsertDateTime ?? "").trim();
+    if (opts.windowCutoff !== undefined && inserted < opts.windowCutoff)
+      continue;
+
+    // Players are keyed by Login; CustomerID suffixes (_0, _1, …) are seats
+    // of the same player, not separate players.
+    const key = (row.Login || row.CustomerID || "").trim().toUpperCase();
+    if (!key) continue;
+
+    let acc = accumulators.get(key);
+    if (!acc) {
+      acc = createAccumulator(key, row, opts.resolveMaster);
+      accumulators.set(key, acc);
+    }
+
+    // Corpus amounts are already in cents (5000 = $50.00); do not scale again.
+    const stakeCents = rawCents(row.AmountWagered);
+    const toWinCents = rawCents(row.ToWinAmount);
+    acc.wagerCount += 1;
+    acc.handleCents += stakeCents;
+    acc.toWinCents += toWinCents;
+    if (stakeCents > acc.maxStakeCents) acc.maxStakeCents = stakeCents;
+
+    const candidateKey = wagerAgentKeyOf(row) ?? "";
+    let candidate = acc.agentCandidates.get(candidateKey);
+    if (candidate === undefined) {
+      const candidateAgentId = (row.AgentLogin || row.AgentID || "").trim();
+      candidate = {
+        agentId: candidateAgentId,
+        agentKey: candidateKey,
+        masterAgent: opts.resolveMaster(candidateAgentId),
+        handleCents: 0,
+      };
+      acc.agentCandidates.set(candidateKey, candidate);
+    }
+    candidate.handleCents += stakeCents;
+
+    // Alerts/blocked are TicketWriter states, never WagerType codes (S/M/P/L/…).
+    const writer = row.TicketWriter ?? "";
+    const isAlert = writer.includes("ALERT");
+    const isBlocked = writer.includes("BLOCKED");
+    if (isAlert) acc.alertCount += 1;
+    if (isBlocked) acc.blockedCount += 1;
+
+    const wagerType = (row.WagerType ?? "").trim().toUpperCase() || "UNKNOWN";
+    acc.types[wagerType] = (acc.types[wagerType] ?? 0) + 1;
+
+    const desc = row.ShortDesc ?? "";
+    const sport = inferSport(desc);
+    acc.sports[sport] = (acc.sports[sport] ?? 0) + 1;
+
+    reservoirPush(
+      acc.stakesSample,
+      stakeCents,
+      acc.wagerCount,
+      STAKES_SAMPLE_CAP,
+    );
+
+    if (inserted) {
+      if (!acc.minDate || inserted < acc.minDate) acc.minDate = inserted;
+      if (!acc.maxDate || inserted > acc.maxDate) acc.maxDate = inserted;
+    }
+
+    // Alert/blocked duplicate rows carry no seat or buy evidence.
+    if (!isAlert && !isBlocked) {
+      const seatId = (row.CustomerID ?? "").trim().toUpperCase();
+      if (seatId) acc.seatIds.add(seatId);
+      try {
+        const buyPoints = parseBuyPointsFromDesc(desc);
+        if (buyPoints > 0) {
+          if (buyPoints === 0.5) acc.halfPointBuysCount += 1;
+          if (sport === "football" && FOOTBALL_KEY_NUMBER_SPREAD_RE.test(desc))
+            acc.keyNumberBuysCount += 1;
+        }
+      } catch {
+        // Enricher is best-effort; a malformed ShortDesc must never abort the batch.
+      }
+    }
+  }
+}
+
+function createAccumulator(
+  key: string,
+  row: RawBetRow,
+  resolveMaster: (agentId: string) => string,
+): CustomerAccumulator {
+  const agentId = (row.AgentLogin || row.AgentID || "").trim();
+  const agentKey =
+    wagerAgentKeyOf(row) ?? ("" as CustomerAccumulator["agentKey"]);
+  return {
+    login: key,
+    agentId,
+    agentKey,
+    masterAgent: resolveMaster(agentId),
+    wagerCount: 0,
+    handleCents: 0,
+    toWinCents: 0,
+    alertCount: 0,
+    blockedCount: 0,
+    stakesSample: [],
+    types: {},
+    sports: {},
+    minDate: "",
+    maxDate: "",
+    keyNumberBuysCount: 0,
+    halfPointBuysCount: 0,
+    seatIds: new Set(),
+    maxStakeCents: 0,
+    agentCandidates: new Map([
+      [
+        agentKey,
+        {
+          agentId,
+          agentKey,
+          masterAgent: resolveMaster(agentId),
+          handleCents: 0,
+        },
+      ],
+    ]),
+  };
+}
+
+/** Reservoir sampling: O(1) memory, uniform sample over all seen stakes. */
+function reservoirPush(
+  sample: number[],
+  value: number,
+  seenCount: number,
+  cap: number,
+): void {
+  if (sample.length < cap) {
+    sample.push(value);
+    return;
+  }
+  const j = Math.floor(Math.random() * seenCount);
+  if (j < cap) sample[j] = value;
+}
+
+/** Corpus amounts are denominated in cents; this only coerces untrusted input. */
+function rawCents(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function inferSport(description: string): string {
+  for (const [pattern, sport] of SPORT_PATTERNS) {
+    if (pattern.test(description)) return sport;
+  }
+  return "other";
+}
+
+// ---------------------------------------------------------------------------
+// Statistics & ranking
+// ---------------------------------------------------------------------------
+
+function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 0
+    ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
+    : (sorted[mid] ?? 0);
+}
+
+/** Gini coefficient over a sample; 0 = perfect equality, 1 = perfect inequality. */
+function gini(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  let sum = 0;
+  let weighted = 0;
+  for (let i = 0; i < n; i++) {
+    sum += sorted[i] ?? 0;
+    weighted += (i + 1) * (sorted[i] ?? 0);
+  }
+  if (sum === 0) return 0;
+  const raw = (2 * weighted) / (n * sum) - (n + 1) / n;
+  return Math.max(0, Math.min(1, raw));
+}
+
+/** Exported alias for callers that score accumulators outside the ranking pass. */
+export function computeGini(values: readonly number[]): number {
+  return gini(values);
+}
+
+function topKey(record: Record<string, number>): string {
+  let best = "unknown";
+  let bestCount = -1;
+  for (const [k, v] of Object.entries(record)) {
+    if (v > bestCount) {
+      best = k;
+      bestCount = v;
+    }
+  }
+  return best;
+}
+
+export function compositeScore(
+  p: Omit<PlayerRankingRecord, "rank" | "compositeScore">,
+): number {
+  const logHandle = Math.log10(Math.max(1, p.handleUsd));
+  const stakeTerm = Math.min(1, p.avgStakeUsd / 1_000) * SCORE_WEIGHTS.avgStake;
+  const consistency =
+    (1 - Math.min(1, p.stakeGini)) * SCORE_WEIGHTS.consistency;
+  const volume = Math.min(1, p.totalWagers / 500) * SCORE_WEIGHTS.volume;
+  const alertPenalty = p.alertRatePct * SCORE_WEIGHTS.alertPenalty;
+  return (
+    logHandle * SCORE_WEIGHTS.logHandle +
+    stakeTerm +
+    consistency +
+    volume -
+    alertPenalty
+  );
+}
+
+function buildRankings(
+  accumulators: Map<string, CustomerAccumulator>,
+  dodReader: Dod6V54LifetimeReader | null,
+): PlayerRankingRecord[] {
+  const pre: Array<Omit<PlayerRankingRecord, "rank" | "compositeScore">> = [];
+
+  for (const [customerId, acc] of accumulators) {
+    if (acc.wagerCount === 0) continue;
+
+    const stakesUsd = acc.stakesSample.map((c) => c / 100);
+    const handleUsd = acc.handleCents / 100;
+    const toWinUsd = acc.toWinCents / 100;
+    // Exact max from every row seen; the reservoir sample max underestimates.
+    const maxStakeUsd = acc.maxStakeCents / 100;
+    // Dominant agent by handle (first candidate wins ties by insertion order).
+    let dominant = acc.agentCandidates.values().next().value;
+    for (const candidate of acc.agentCandidates.values()) {
+      if (
+        dominant === undefined ||
+        candidate.handleCents > dominant.handleCents
+      )
+        dominant = candidate;
+    }
+    const avgStakeUsd = handleUsd / acc.wagerCount;
+    const alertRatePct = (acc.alertCount / acc.wagerCount) * 100;
+
+    let dodHit: ReturnType<Dod6V54LifetimeReader["lookup"]> = null;
+    if (dodReader !== null) {
+      dodHit = dodReader.lookup(customerId);
+      if (dodHit === null) {
+        const canonical = customerId.replace(/_\d+$/, "");
+        if (canonical !== customerId) dodHit = dodReader.lookup(canonical);
+      }
+    }
+
+    pre.push({
+      customerId,
+      agentId: dominant?.agentId ?? acc.agentId,
+      agentKey: dominant?.agentKey ?? acc.agentKey,
+      masterAgent: dominant?.masterAgent ?? acc.masterAgent,
+      totalWagers: acc.wagerCount,
+      handleUsd,
+      avgStakeUsd,
+      medianStakeUsd: median(stakesUsd),
+      maxStakeUsd,
+      toWinUsd,
+      stakeGini: gini(stakesUsd),
+      alertRatePct,
+      dominantSport: topKey(acc.sports),
+      dominantBetType: topKey(acc.types),
+      keyNumberBuys30d: acc.keyNumberBuysCount,
+      halfPointBuys30d: acc.halfPointBuysCount,
+      halfPointBuyRatePct:
+        acc.wagerCount > 0
+          ? Math.round((acc.halfPointBuysCount / acc.wagerCount) * 1000) / 10
+          : 0,
+      seatCount: acc.seatIds.size,
+      isKeyNumberBuyer: acc.keyNumberBuysCount >= 3,
+      isHalfPointHookBuyer:
+        acc.halfPointBuysCount >= 5 &&
+        acc.wagerCount > 0 &&
+        acc.halfPointBuysCount / acc.wagerCount >= 0.05,
+      isMultiSeatCluster: acc.seatIds.size >= 2,
+      ...(acc.maxDate ? { lastWagerAt: acc.maxDate } : {}),
+      ...(dodHit === null
+        ? {}
+        : {
+            clvBps: dodHit.clvBps,
+            clvLegs: dodHit.clvLegs,
+            dodSharpScore: dodHit.sharpScore,
+            lifetimeNetUsd: dodHit.lifetimeNetUsd,
+            sharpCandidateGatePassed: dodHit.sharpCandidateGatePassed,
+          }),
+    });
+  }
+
+  const scored = pre.map((p) => ({
+    ...p,
+    compositeScore: compositeScore(p),
+  }));
+
+  scored.sort(
+    (a, b) => b.compositeScore - a.compositeScore || b.handleUsd - a.handleUsd,
+  );
+
+  // Proxy-conduit flag: sole/top customer holding >=80% of an agent group's
+  // handle with >= $500k group handle (same rule as the wrapper rollups).
+  const handleByAgent = new Map<string, number>();
+  const topByAgent = new Map<
+    string,
+    { customerId: string; handleUsd: number }
+  >();
+  for (const p of scored) {
+    const key = p.agentId.trim() || "UNKNOWN";
+    handleByAgent.set(key, (handleByAgent.get(key) ?? 0) + p.handleUsd);
+    const top = topByAgent.get(key);
+    if (top === undefined || p.handleUsd > top.handleUsd)
+      topByAgent.set(key, { customerId: p.customerId, handleUsd: p.handleUsd });
+  }
+  for (const p of scored) {
+    const key = p.agentId.trim() || "UNKNOWN";
+    const total = handleByAgent.get(key) ?? 0;
+    if (
+      total >= 500_000 &&
+      topByAgent.get(key)?.customerId === p.customerId &&
+      (p.handleUsd / total) * 100 >= 80
+    ) {
+      p.isProxyConduit = true;
+    }
+  }
+
+  return scored.map((p, i) => ({ ...p, rank: i + 1 }));
+}
+
+function buildBaseResult(
+  inputPath: string,
+  batchSize: number,
+  ranked: readonly PlayerRankingRecord[],
+  windowStart: string,
+  windowEnd: string,
+  totalWagersScanned: number,
+  runId: string,
+): Omit<BatchedRankingResult, "rankedPlayers"> {
+  let totalWagers = 0;
+  let totalHandleUsd = 0;
+  for (const r of ranked) {
+    totalWagers += r.totalWagers;
+    totalHandleUsd += r.handleUsd;
+  }
+  return {
+    generatedAt: new Date().toISOString(),
+    runId,
+    inputPath,
+    batchSize,
+    windowStart,
+    windowEnd,
+    totalWagersScanned,
+    totalPlayers: ranked.length,
+    totalWagers,
+    totalHandleUsd,
+  };
+}
+
+function corpusWindow(accumulators: ReadonlyMap<string, CustomerAccumulator>): {
+  windowStart: string;
+  windowEnd: string;
+} {
+  let windowStart = "";
+  let windowEnd = "";
+  for (const acc of accumulators.values()) {
+    const start = acc.minDate.slice(0, 10);
+    const end = acc.maxDate.slice(0, 10);
+    if (start !== "" && (windowStart === "" || start < windowStart))
+      windowStart = start;
+    if (end !== "" && (windowEnd === "" || end > windowEnd)) windowEnd = end;
+  }
+  return { windowStart, windowEnd };
+}
+
+// ---------------------------------------------------------------------------
+// Orchestration with inflight dedup + LRU cache
+// ---------------------------------------------------------------------------
+
+/** Trailing-30d cutoff (America/New_York), matching the pre-slim engine. */
+function defaultWindowCutoff(): string {
+  const temporal = (
+    globalThis as {
+      Temporal?: {
+        Now: {
+          zonedDateTimeISO: (id: string) => {
+            subtract: (d: { days: number }) => {
+              toPlainDate: () => { toString: () => string };
+            };
+          };
+        };
+      };
+    }
+  ).Temporal;
+  if (temporal !== undefined) {
+    return temporal.Now.zonedDateTimeISO("America/New_York")
+      .subtract({ days: 30 })
+      .toPlainDate()
+      .toString();
+  }
+  return new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+}
+
+async function loadMasterResolver(
+  treePath = resolve(SCRIPT_DIR, "../data/agent-tree.json"),
+): Promise<(agentId: string) => string> {
+  let nodes: Record<string, { p?: string | null }> = {};
+  const treeFile = Bun.file(treePath);
+  if (await treeFile.exists()) {
+    try {
+      const raw = (await treeFile.json()) as {
+        nodes?: Record<string, { p?: string | null }>;
+      };
+      nodes = raw.nodes ?? {};
+    } catch {
+      nodes = {};
+    }
+  }
+  return (agentId: string): string => {
+    let curr = agentId.trim().toUpperCase().replace(/\.+$/, "");
+    const seen = new Set<string>();
+    let master = curr;
+    while (curr !== "" && !seen.has(curr)) {
+      seen.add(curr);
+      const node = nodes[curr];
+      if (node === undefined) break;
+      master = curr;
+      if (!node.p) break;
+      curr = node.p.trim().toUpperCase().replace(/\.+$/, "");
+    }
+    return master;
+  };
 }
 
 /**
@@ -418,643 +894,286 @@ export function advanceJsonlStringRemainder(
   return end < 0 ? text.slice(at) : text.slice(end + 1);
 }
 
-export async function runBatchedRanking(
-  options: {
-    corpusPath?: string;
-    treePath?: string;
-    batchSize?: number;
+export async function getOrComputeRanking(
+  inputPath: string,
+  batchSize: number,
+  limit?: number,
+  options?: {
     windowCutoff?: string;
-    limitPlayers?: number;
-  } = {},
-): Promise<BatchedRankingResult> {
-  const corpus = options.corpusPath ?? resolveF402BetsJsonlPath();
-  const treePath =
-    options.treePath ?? resolve(import.meta.dir, "../data/agent-tree.json");
-  const _batchSize = options.batchSize ?? 50000;
-  const windowCutoff =
-    options.windowCutoff ??
-    (typeof Temporal !== "undefined"
-      ? Temporal.Now.zonedDateTimeISO("America/New_York")
-          .subtract({ days: 30 })
-          .toPlainDate()
-          .toString()
-      : new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
-  const limitPlayers = options.limitPlayers ?? 100;
-
-  const [corpusStamp, treeStamp] = await Promise.all([
-    fileStatStamp(corpus),
-    fileStatStamp(treePath),
-  ]);
-  const cacheKey = `${corpus}|${corpusStamp}|${treePath}|${treeStamp}|${windowCutoff}`;
-
-  const hit = batchedRankingCache.get(cacheKey);
-  if (hit !== undefined) {
-    return {
-      ...hit.baseResult,
-      topRankedPlayers: hit.allRankedPlayers.slice(0, limitPlayers),
-    };
-  }
-
-  let pending = inflightRankings.get(cacheKey);
-  if (pending === undefined) {
-    pending = computeUncachedBatchedRanking(
-      corpus,
-      treePath,
-      windowCutoff,
-    ).finally(() => {
-      inflightRankings.delete(cacheKey);
-    });
-    inflightRankings.set(cacheKey, pending);
-  }
-
-  const computed = await pending;
-  if (corpusStamp !== "missing") {
-    if (batchedRankingCache.size >= RANKING_CACHE_MAX) {
-      batchedRankingCache.clear();
-    }
-    batchedRankingCache.set(cacheKey, computed);
-  }
-
-  return {
-    ...computed.baseResult,
-    topRankedPlayers: computed.allRankedPlayers.slice(0, limitPlayers),
-  };
-}
-
-async function computeUncachedBatchedRanking(
-  corpus: string,
-  treePath: string,
-  windowCutoff: string,
+    treePath?: string;
+    loadContext?: LoadContext;
+    onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+  },
 ): Promise<CachedBatchedRanking> {
-  let treeNodes: Record<string, { p?: string | null; l?: number | null }> = {};
-  const treeFile = Bun.file(treePath);
-  if (await treeFile.exists()) {
-    const treeRaw = (await treeFile.json()) as {
-      nodes?: Record<string, { p?: string | null; l?: number | null }>;
-    };
-    treeNodes = treeRaw.nodes ?? {};
+  const resolved = resolve(inputPath);
+  const stamp = await contentStamp(Bun.file(resolved));
+  if (stamp === "missing") {
+    throw new Error(`Bet corpus not found: ${resolved}`);
   }
+  const windowCutoff = options?.windowCutoff ?? defaultWindowCutoff();
+  const treePath =
+    options?.treePath ?? resolve(SCRIPT_DIR, "../data/agent-tree.json");
+  const treeStamp = fileStatStamp(treePath);
 
-  function resolveMaster(agentId: string): string {
-    const norm = (agentId || "").trim().toUpperCase().replace(/\.+$/, "");
-    let curr = norm;
-    const seen = new Set<string>();
-    let master = norm;
-    while (curr && !seen.has(curr)) {
-      seen.add(curr);
-      const node = treeNodes[curr];
-      if (!node) break;
-      master = curr;
-      if (!node.p) break;
-      curr = node.p.trim().toUpperCase().replace(/\.+$/, "");
-    }
-    return master;
-  }
+  const cacheKey = `${resolved}::${batchSize}::${limit ?? "all"}::${options?.loadContext?.name ?? "prod"}::${windowCutoff}::${treePath}::${treeStamp}::${stamp}`;
+  const hit = cacheGet(cacheKey);
+  if (hit) return hit;
 
-  const customerMap = new Map<string, CustomerAccumulator>();
-  const subAgentMap = new Map<
-    string,
-    {
-      agentId: string;
-      masterAgent: string;
-      count: number;
-      handleCents: number;
-      customers: Map<string, number>;
-    }
-  >();
-  const masterAgentMap = new Map<
-    string,
-    {
-      masterAgent: string;
-      count: number;
-      handleCents: number;
-      subAgents: Set<string>;
-      customers: Set<string>;
-    }
-  >();
+  const existing = inflightRankings.get(cacheKey);
+  if (existing) return existing;
 
-  let totalLines = 0;
-  let inWindowWagers = 0;
-  let totalHandleCents = 0;
-  let totalToWinCents = 0;
+  const task = (async (): Promise<CachedBatchedRanking> => {
+    try {
+      const resolveMaster = await loadMasterResolver(treePath);
+      const { accumulators, totalLines } = await aggregateCorpus({
+        inputPath: resolved,
+        batchSize,
+        windowCutoff,
+        resolveMaster,
+        ...(limit === undefined ? {} : { limit }),
+        ...(options?.loadContext === undefined
+          ? {}
+          : { loadContext: options.loadContext }),
+        ...(options?.onDiagnostic === undefined
+          ? {}
+          : { onDiagnostic: options.onDiagnostic }),
+      });
+      const dodReader = await getCachedDod6Reader();
+      const ranked = buildRankings(accumulators, dodReader);
+      const { windowStart, windowEnd } = corpusWindow(accumulators);
 
-  const processRow = (rec: RawBetRow) => {
-    totalLines++;
-    const dt = rec.InsertDateTime ?? "";
-    if (dt < windowCutoff) return;
+      const playerById = new Map<string, PlayerRankingRecord>();
+      for (const p of ranked) playerById.set(p.customerId, p);
 
-    inWindowWagers++;
-    const login = (rec.Login || rec.CustomerID || "UNKNOWN")
-      .trim()
-      .toUpperCase();
-    const rawAgent = (rec.AgentLogin || rec.AgentID || "UNKNOWN")
-      .trim()
-      .toUpperCase()
-      .replace(/\.+$/, "");
-    const master = resolveMaster(rawAgent);
-    const stakeCents = Number(rec.AmountWagered) || 0;
-    const toWinCents = Number(rec.ToWinAmount) || 0;
-    const isAlert =
-      (rec.TicketWriter && rec.TicketWriter.includes("ALERT")) || false;
-    const isBlocked =
-      (rec.TicketWriter && rec.TicketWriter.includes("BLOCKED")) || false;
-
-    totalHandleCents += stakeCents;
-    totalToWinCents += toWinCents;
-
-    // Customer level
-    let c = customerMap.get(login);
-    if (!c) {
-      c = {
-        login,
-        agentId: rawAgent,
-        masterAgent: master,
-        wagerCount: 0,
-        handleCents: 0,
-        toWinCents: 0,
-        alertCount: 0,
-        blockedCount: 0,
-        stakesSample: [],
-        types: {},
-        sports: {},
-        minDate: dt,
-        maxDate: dt,
-        keyNumberBuysCount: 0,
-        halfPointBuysCount: 0,
-        seatIds: new Set<string>(),
+      const result: CachedBatchedRanking = {
+        baseResult: buildBaseResult(
+          resolved,
+          batchSize,
+          ranked,
+          windowStart,
+          windowEnd,
+          totalLines,
+          newRunId(),
+        ),
+        allRankedPlayers: ranked,
+        playerById,
       };
-      customerMap.set(login, c);
+      cacheSet(cacheKey, result);
+      return result;
+    } finally {
+      inflightRankings.delete(cacheKey);
     }
-    c.wagerCount++;
-    c.handleCents += stakeCents;
-    c.toWinCents += toWinCents;
-    if (isAlert) c.alertCount++;
-    if (isBlocked) c.blockedCount++;
-    if (c.stakesSample.length < 500) {
-      c.stakesSample.push(stakeCents / 100);
-    }
-    if (dt && (!c.minDate || dt < c.minDate)) c.minDate = dt;
-    if (dt && (!c.maxDate || dt > c.maxDate)) c.maxDate = dt;
+  })();
 
-    const wt = rec.WagerType || "OTHER";
-    c.types[wt] = (c.types[wt] || 0) + 1;
-
-    const desc = rec.ShortDesc || "";
-    let sp = "OTHER";
-    if (
-      desc.includes("Football") ||
-      desc.includes("NFL") ||
-      desc.includes("CFB")
-    )
-      sp = "FOOTBALL";
-    else if (desc.includes("Basketball") || desc.includes("NBA"))
-      sp = "BASKETBALL";
-    else if (desc.includes("Baseball") || desc.includes("MLB")) sp = "BASEBALL";
-    else if (desc.includes("Soccer")) sp = "SOCCER";
-    else if (desc.includes("Hockey") || desc.includes("NHL")) sp = "HOCKEY";
-    else if (desc.includes("Tennis")) sp = "TENNIS";
-    c.sports[sp] = (c.sports[sp] || 0) + 1;
-
-    if (!isAlert && !isBlocked) {
-      const seatId = (rec.CustomerID || "").trim().toUpperCase();
-      if (seatId && c.seatIds) c.seatIds.add(seatId);
-      if (desc.includes("buying") || desc.includes("Buying")) {
-        const bp = parseBuyPointsFromDesc(desc);
-        if (bp > 0) {
-          if (bp === 0.5) {
-            c.halfPointBuysCount = (c.halfPointBuysCount ?? 0) + 1;
-          }
-          if (sp === "FOOTBALL" && FOOTBALL_KEY_NUMBER_SPREAD_RE.test(desc)) {
-            c.keyNumberBuysCount = (c.keyNumberBuysCount ?? 0) + 1;
-          }
-        }
-      }
-    }
-
-    // Sub-Agent level
-    let sa = subAgentMap.get(rawAgent);
-    if (!sa) {
-      sa = {
-        agentId: rawAgent,
-        masterAgent: master,
-        count: 0,
-        handleCents: 0,
-        customers: new Map(),
-      };
-      subAgentMap.set(rawAgent, sa);
-    }
-    sa.count++;
-    sa.handleCents += stakeCents;
-    sa.customers.set(login, (sa.customers.get(login) || 0) + stakeCents);
-
-    // Master-Agent level
-    let ma = masterAgentMap.get(master);
-    if (!ma) {
-      ma = {
-        masterAgent: master,
-        count: 0,
-        handleCents: 0,
-        subAgents: new Set(),
-        customers: new Set(),
-      };
-      masterAgentMap.set(master, ma);
-    }
-    ma.count++;
-    ma.handleCents += stakeCents;
-    ma.subAgents.add(rawAgent);
-    ma.customers.add(login);
-  };
-
-  // High-performance streaming: Use native Bun.JSONL.parseChunk if available
-  const hasNativeJsonl =
-    typeof Bun !== "undefined" &&
-    typeof (
-      Bun as unknown as {
-        JSONL?: {
-          parseChunk?: (s: string) => {
-            values: unknown[];
-            read: number;
-            done: boolean;
-            error: unknown;
-          };
-        };
-      }
-    ).JSONL?.parseChunk === "function";
-
-  if (hasNativeJsonl && existsSync(corpus)) {
-    const file = Bun.file(corpus);
-    const stream = file.stream();
-    const reader = stream.getReader();
-    let remainder = "";
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) {
-        if (remainder.trim()) {
-          const last = (
-            Bun as unknown as {
-              JSONL: {
-                parseChunk: (s: string) => {
-                  values: unknown[];
-                  read: number;
-                  done: boolean;
-                  error: unknown;
-                };
-              };
-            }
-          ).JSONL.parseChunk(remainder);
-          for (const item of (last.values ?? []) as RawBetRow[]) {
-            processRow(item);
-          }
-        }
-        break;
-      }
-
-      const chunkText = remainder + decoder.decode(value, { stream: true });
-      const result = (
-        Bun as unknown as {
-          JSONL: {
-            parseChunk: (s: string) => {
-              values: unknown[];
-              read: number;
-              done: boolean;
-              error: unknown;
-            };
-          };
-        }
-      ).JSONL.parseChunk(chunkText);
-      for (const item of (result.values ?? []) as RawBetRow[]) {
-        processRow(item);
-      }
-      remainder = advanceJsonlStringRemainder(chunkText, result);
-    }
-  } else {
-    // Node.js fallback readline streaming
-    const fileStream = createReadStream(corpus);
-    const rl = createInterface({ input: fileStream, crlfDelay: Infinity });
-
-    for await (const line of rl) {
-      if (!line.trim()) continue;
-      try {
-        const item = JSON.parse(line) as RawBetRow;
-        processRow(item);
-      } catch (err) {
-        console.warn(
-          "[batch_rank_all_players] skipping malformed JSONL bet row:",
-          err instanceof Error ? err.message : String(err),
-        );
-        continue;
-      }
-    }
-  }
-
-  // Rollups
-  const topMasters: MasterAgentRollup[] = Array.from(masterAgentMap.values())
-    .map((m) => ({
-      masterAgent: m.masterAgent,
-      totalHandleUsd: m.handleCents / 100,
-      totalWagers: m.count,
-      subAgentCount: m.subAgents.size,
-      customerCount: m.customers.size,
-    }))
-    .sort((a, b) => b.totalHandleUsd - a.totalHandleUsd);
-
-  let conduitSubAgentCount = 0;
-  const topSubAgents: SubAgentRollup[] = Array.from(subAgentMap.values())
-    .map((sa) => {
-      let topCust = "NONE";
-      let topCustCents = 0;
-      for (const [cust, cHandle] of sa.customers.entries()) {
-        if (cHandle > topCustCents) {
-          topCustCents = cHandle;
-          topCust = cust;
-        }
-      }
-      const topCustomerConcentrationPct =
-        sa.handleCents > 0
-          ? Number(((topCustCents / sa.handleCents) * 100).toFixed(1))
-          : 0;
-      const isProxyConduit =
-        topCustomerConcentrationPct >= 80.0 && sa.handleCents >= 50000000; // >= $500k handle
-      if (isProxyConduit) conduitSubAgentCount++;
-
-      return {
-        agentId: sa.agentId,
-        masterAgent: sa.masterAgent,
-        totalHandleUsd: sa.handleCents / 100,
-        totalWagers: sa.count,
-        customerCount: sa.customers.size,
-        topCustomer: topCust,
-        topCustomerHandleUsd: topCustCents / 100,
-        topCustomerConcentrationPct,
-        isProxyConduit,
-      };
-    })
-    .sort((a, b) => b.totalHandleUsd - a.totalHandleUsd);
-
-  // Player scoring (O(1) sub-agent & DOD6 lookup)
-  const subAgentById = new Map<string, SubAgentRollup>();
-  for (const sa of topSubAgents) {
-    subAgentById.set(sa.agentId, sa);
-  }
-  const dodReader = await getCachedDod6Reader();
-  const dodTarget: Dod6LifetimeLookupTarget = {
-    clvBps: null,
-    sharpScore: null,
-    lifetimeNetUsd: null,
-    clvLegs: 0,
-    avgClvPoints: null,
-    sharpCandidateGatePassed: false,
-    source: "lifetime_csv",
-    handleKind: "binary",
-    handleValue: null,
-  };
-
-  const rankedPlayers: PlayerRankingRecord[] = [];
-  for (const c of customerMap.values()) {
-    const scoring = calculateCompositeScore(c);
-    const gini = computeGini(c.stakesSample);
-    const sortedStakes = [...c.stakesSample].sort((a, b) => a - b);
-    const medianStake =
-      sortedStakes.length > 0
-        ? (sortedStakes[Math.floor(sortedStakes.length / 2)] ?? 0)
-        : 0;
-    const maxStake =
-      sortedStakes.length > 0
-        ? (sortedStakes[sortedStakes.length - 1] ?? 0)
-        : 0;
-    const avgStake = c.wagerCount > 0 ? c.handleCents / 100 / c.wagerCount : 0;
-
-    let dominantSport = "OTHER";
-    let maxSportCount = 0;
-    for (const [sp, cnt] of Object.entries(c.sports)) {
-      if (cnt > maxSportCount) {
-        maxSportCount = cnt;
-        dominantSport = sp;
-      }
-    }
-
-    let dominantBetType = "OTHER";
-    let maxTypeCount = 0;
-    for (const [t, cnt] of Object.entries(c.types)) {
-      if (cnt > maxTypeCount) {
-        maxTypeCount = cnt;
-        dominantBetType = t;
-      }
-    }
-
-    const saRollup = subAgentById.get(c.agentId);
-    const isProxyConduit =
-      saRollup?.isProxyConduit && saRollup.topCustomer === c.login
-        ? true
-        : false;
-
-    const normLogin = c.login.trim().toUpperCase();
-    const canonicalLogin = normLogin.replace(/_\d+$/, "");
-    const dodMatched =
-      dodReader !== null &&
-      (dodReader.lookupInto(normLogin, dodTarget) ||
-        (canonicalLogin !== normLogin &&
-          dodReader.lookupInto(canonicalLogin, dodTarget)));
-
-    const keyNumberBuys = c.keyNumberBuysCount ?? 0;
-    const halfPointBuys = c.halfPointBuysCount ?? 0;
-    const halfPointRatePct =
-      c.wagerCount > 0 && halfPointBuys > 0
-        ? Math.round((halfPointBuys / c.wagerCount) * 1000) / 10
-        : 0;
-    const seatCount = c.seatIds ? c.seatIds.size : 1;
-    const isKeyNumberBuyer = keyNumberBuys >= 3;
-    const isHalfPointHookBuyer =
-      halfPointBuys >= 5 &&
-      c.wagerCount > 0 &&
-      halfPointBuys / c.wagerCount >= 0.05;
-    const isMultiSeatCluster = seatCount >= 2;
-
-    rankedPlayers.push({
-      rank: 0,
-      customerId: c.login,
-      agentId: c.agentId,
-      masterAgent: c.masterAgent,
-      totalWagers: c.wagerCount,
-      handleUsd: c.handleCents / 100,
-      avgStakeUsd: Number(avgStake.toFixed(2)),
-      medianStakeUsd: Number(medianStake.toFixed(2)),
-      maxStakeUsd: Number(maxStake.toFixed(2)),
-      toWinUsd: c.toWinCents / 100,
-      stakeGini: Number(gini.toFixed(3)),
-      alertRatePct:
-        c.wagerCount > 0
-          ? Number(((c.alertCount / c.wagerCount) * 100).toFixed(1))
-          : 0,
-      dominantSport,
-      dominantBetType,
-      compositeScore: scoring.score,
-      tier: scoring.tier,
-      tierLabel: scoring.tierLabel,
-      recommendedLimitUsd: scoring.limitUsd,
-      recommendedDelaySeconds: scoring.delaySec,
-      recommendedLineShadeCents: scoring.shadeCents,
-      shadowCopyRatio: scoring.shadowCopy,
-      isProxyConduit,
-      ...(c.maxDate ? { lastWagerAt: c.maxDate } : {}),
-      scoreComponents: scoring.components,
-      ...(keyNumberBuys > 0 ? { keyNumberBuys30d: keyNumberBuys } : {}),
-      ...(halfPointBuys > 0
-        ? {
-            halfPointBuys30d: halfPointBuys,
-            halfPointBuyRatePct: halfPointRatePct,
-          }
-        : {}),
-      ...(seatCount > 1 ? { seatCount } : {}),
-      ...(isKeyNumberBuyer ? { isKeyNumberBuyer: true } : {}),
-      ...(isHalfPointHookBuyer ? { isHalfPointHookBuyer: true } : {}),
-      ...(isMultiSeatCluster ? { isMultiSeatCluster: true } : {}),
-      ...(dodMatched
-        ? {
-            clvBps: dodTarget.clvBps,
-            clvLegs: dodTarget.clvLegs,
-            dodSharpScore: dodTarget.sharpScore,
-            lifetimeNetUsd: dodTarget.lifetimeNetUsd,
-            sharpCandidateGatePassed: dodTarget.sharpCandidateGatePassed,
-          }
-        : {}),
-      autoExecute: false,
-    });
-  }
-
-  // Sort by composite score desc, then volume desc
-  rankedPlayers.sort((a, b) => {
-    if (b.compositeScore !== a.compositeScore)
-      return b.compositeScore - a.compositeScore;
-    return b.handleUsd - a.handleUsd;
-  });
-
-  const playerById = new Map<string, PlayerRankingRecord>();
-  rankedPlayers.forEach((p, idx) => {
-    (p as { rank: number }).rank = idx + 1;
-    const key = p.customerId.trim().toUpperCase();
-    if (key && !playerById.has(key)) playerById.set(key, p);
-  });
-  for (const p of rankedPlayers) {
-    const canonical = p.customerId.trim().toUpperCase().replace(/_\d+$/, "");
-    if (canonical && !playerById.has(canonical)) playerById.set(canonical, p);
-  }
-
-  let clvMeasuredCount = 0;
-  let clvSum = 0;
-  let positiveClvCount = 0;
-  let poweredPositiveClvCount = 0;
-  let eliteClv100BpsCount = 0;
-  let profitablePositiveClvCount = 0;
-  let keyNumberBuyersCount = 0;
-  let halfPointHookBuyersCount = 0;
-  let proxyConduitPlayersCount = 0;
-  let multiSeatClustersCount = 0;
-  let hookOrSyndicateCount = 0;
-
-  for (const p of rankedPlayers) {
-    const hasClv = typeof p.clvBps === "number" && Number.isFinite(p.clvBps);
-    if (hasClv) {
-      clvMeasuredCount++;
-      clvSum += p.clvBps!;
-      if (p.clvBps! > 0) {
-        positiveClvCount++;
-        if (p.sharpCandidateGatePassed === true) {
-          poweredPositiveClvCount++;
-          if (p.clvBps! >= 100) eliteClv100BpsCount++;
-        }
-        if (typeof p.lifetimeNetUsd === "number" && p.lifetimeNetUsd > 0) {
-          profitablePositiveClvCount++;
-        }
-      }
-    }
-    if (p.isKeyNumberBuyer) keyNumberBuyersCount++;
-    if (p.isHalfPointHookBuyer) halfPointHookBuyersCount++;
-    if (p.isProxyConduit) proxyConduitPlayersCount++;
-    if (p.isMultiSeatCluster) multiSeatClustersCount++;
-    if (p.isHalfPointHookBuyer || p.isProxyConduit || p.isMultiSeatCluster) {
-      hookOrSyndicateCount++;
-    }
-  }
-
-  const formulaCohorts: FormulaCohortSummary = {
-    activeAccounts: rankedPlayers.length,
-    clvMeasuredCount,
-    positiveClvCount,
-    poweredPositiveClvCount,
-    eliteClv100BpsCount,
-    profitablePositiveClvCount,
-    keyNumberBuyersCount,
-    halfPointHookBuyersCount,
-    proxyConduitPlayersCount,
-    multiSeatClustersCount,
-    hookOrSyndicateCount,
-    meanClvBps:
-      clvMeasuredCount > 0
-        ? Math.round((clvSum / clvMeasuredCount) * 10) / 10
-        : null,
-  };
-
-  const nowIso =
-    typeof Temporal !== "undefined"
-      ? Temporal.Now.instant().toString()
-      : new Date().toISOString();
-  const windowEnd =
-    typeof Temporal !== "undefined"
-      ? Temporal.Now.zonedDateTimeISO("America/New_York")
-          .toPlainDate()
-          .toString()
-      : "2026-11-09";
-
-  return {
-    baseResult: {
-      generatedAtIso: nowIso,
-      windowStart: windowCutoff,
-      windowEnd,
-      totalWagersScanned: totalLines,
-      inWindowWagers,
-      totalHandleUsd: totalHandleCents / 100,
-      totalToWinUsd: totalToWinCents / 100,
-      activeCustomerCount: customerMap.size,
-      activeSubAgentCount: subAgentMap.size,
-      activeMasterAgentCount: masterAgentMap.size,
-      conduitSubAgentCount,
-      topMasterAgents: topMasters.slice(0, 15),
-      topSubAgents: topSubAgents.slice(0, 25),
-      formulaCohorts,
-    },
-    allRankedPlayers: rankedPlayers,
-    playerById,
-  };
+  inflightRankings.set(cacheKey, task);
+  return task;
 }
 
-if (import.meta.main) {
-  console.log("Starting Batched Player Ranking & Downline Aggregator...");
-  const t0 = performance.now();
-  const result = await runBatchedRanking();
-  const t1 = performance.now();
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
 
+interface CliArgs {
+  batch: number;
+  out: string;
+  input?: string;
+  limit?: number;
+  printTop: number;
+  inspectPlayer?: string;
+  strict: boolean;
+  help: boolean;
+}
+
+function clampBatch(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return DEFAULT_BATCH_SIZE;
+  return Math.max(MIN_BATCH_SIZE, Math.min(MAX_BATCH_SIZE, Math.floor(v)));
+}
+
+function parseCliArgs(argv: readonly string[]): CliArgs {
+  try {
+    const parsed = parseSharedCli(argv, {
+      valueFlags: [
+        "--batch",
+        "--out",
+        "--input",
+        "--limit",
+        "--print-top",
+        "--inspect-player",
+      ],
+      booleanFlags: ["--strict"],
+    });
+    if (parsed.positionals.length > 0) {
+      throw new CliUsageError(`unexpected argument "${parsed.positionals[0]}"`);
+    }
+    const limit = requireLimit(parsed);
+    const printTopRaw = parsed.values.get("print-top");
+    let printTop = 20;
+    if (printTopRaw !== undefined) {
+      if (!/^\d+$/.test(printTopRaw) || Number(printTopRaw) < 1) {
+        throw new CliUsageError(
+          `--print-top must be a positive whole number, got "${printTopRaw}"`,
+        );
+      }
+      printTop = Number(printTopRaw);
+    }
+    const inspectRaw = parsed.values.get("inspect-player")?.trim();
+    return {
+      batch: clampBatch(
+        Number(parsed.values.get("batch") ?? DEFAULT_BATCH_SIZE),
+      ),
+      out: resolve(
+        parsed.values.get("out") ??
+          resolve(SCRIPT_DIR, "../data/player_rankings_30d.json"),
+      ),
+      ...(parsed.values.has("input")
+        ? { input: resolve(parsed.values.get("input")!) }
+        : {}),
+      ...(limit === undefined ? {} : { limit }),
+      printTop,
+      ...(inspectRaw === undefined || inspectRaw === ""
+        ? {}
+        : { inspectPlayer: inspectRaw }),
+      strict: parsed.booleans.get("strict") === true,
+      help: parsed.help,
+    };
+  } catch (error) {
+    if (error instanceof CliUsageError) {
+      process.stderr.write(`[batch_rank] ${error.message}\n`);
+      process.exit(2);
+    }
+    throw error;
+  }
+}
+
+function printHelp(): void {
   console.log(
-    `\nAggregated ${result.inWindowWagers.toLocaleString()} wagers across ${result.activeCustomerCount.toLocaleString()} customers in ${(t1 - t0).toFixed(0)}ms`,
+    `Usage: bun run scripts/batch_rank_all_players.ts [options]
+
+Options:
+  --batch <n>      Rows per stream batch (default ${DEFAULT_BATCH_SIZE}; ${MIN_BATCH_SIZE}-${MAX_BATCH_SIZE})
+  --input <path>   Override the 30-day corpus JSONL path
+  --out <path>     Output ranking JSON path (default data/player_rankings_30d.json)
+  --limit <n>      Process at most N lines (useful for smoke tests)
+  --print-top <n>  Print the top N ranked players to the console (default 20)
+  --inspect-player <id>  Print one ranked record (Bun.inspect) and exit
+  --strict         Fail fast on the first malformed corpus line (STRICT load context)
+  -h, --help       Show this help`,
   );
-  console.log(
-    `Desk Total Handle: $${result.totalHandleUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+}
+
+async function main(): Promise<void> {
+  const args = parseCliArgs(Bun.argv.slice(2));
+  if (args.help) {
+    printHelp();
+    return;
+  }
+
+  const inputPath = await resolveCorpus(
+    args.input,
+    dirname(F402_BETS_JSONL_OPERATOR_DEFAULT),
+    resolveF402BetsJsonlPath,
   );
-  console.log(
-    `Total Active Sub-Agents: ${result.activeSubAgentCount} | Identified Proxy Conduits: ${result.conduitSubAgentCount}`,
+  const stop = startTimer();
+  cliStatus(
+    "batch_rank",
+    `input=${inputPath} batch=${args.batch} limit=${args.limit ?? "all"}`,
   );
 
-  console.log("\n--- TOP 10 RANKED SHARPS / CONDUITS ---");
-  for (const p of result.topRankedPlayers.slice(0, 10)) {
-    const proxyFlag = p.isProxyConduit
-      ? "🚨 PROXY CONDUIT"
-      : "                ";
+  const loadContext = args.strict ? STRICT_LOAD_CONTEXT : PROD_LOAD_CONTEXT;
+  const diagnostics = createDiagnosticHandler();
+  const result = await getOrComputeRanking(inputPath, args.batch, args.limit, {
+    loadContext,
+    onDiagnostic: diagnostics.onDiagnostic,
+  });
+  const elapsedMs = stop();
+
+  const payload: BatchedRankingResult = {
+    ...result.baseResult,
+    rankedPlayers: [...result.allRankedPlayers],
+  };
+
+  const cfgRef = loadAppConfig().sources.betsCorpus;
+  const sourceRef =
+    sourceRefPath(cfgRef) === inputPath
+      ? cfgRef
+      : {
+          kind: "local_exempt" as const,
+          path: inputPath,
+          reason: "resolver-selected corpus",
+        };
+  const enveloped = wrapEnvelope(payload, {
+    runId: payload.runId,
+    generatedAt: payload.generatedAt,
+    dataWindowMaxAt: payload.windowEnd || null,
+    sourceRef,
+    inputStamp: await contentStamp(Bun.file(inputPath)),
+    degradedReasons:
+      payload.totalPlayers === 0
+        ? [
+            `no in-window players ranked (scanned ${payload.totalWagersScanned} rows)`,
+          ]
+        : [],
+  });
+
+  await mkdir(dirname(args.out), { recursive: true });
+  await writeFile(args.out, JSON.stringify(enveloped, null, 2), "utf8");
+
+  cliStatus(
+    "batch_rank",
+    `ranked ${payload.totalPlayers} players ` +
+      `(${payload.totalWagers} wagers, $${payload.totalHandleUsd.toFixed(2)} handle) ` +
+      `in ${elapsedMs.toFixed(1)}ms → ${args.out} (run ${payload.runId})`,
+  );
+
+  if (payload.totalPlayers === 0) {
+    cliStatus(
+      "batch_rank",
+      `warning: no in-window players ranked ` +
+        `(scanned ${payload.totalWagersScanned} rows, window ${payload.windowStart || "—"}..${payload.windowEnd || "—"}); ` +
+        `corpus may be stale or all rows predate the 30d cutoff.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (diagnostics.warningCount() > 0) {
+    process.exitCode = exitCodeForWarnings(diagnostics);
+  }
+
+  if (args.inspectPlayer !== undefined) {
+    const wanted = args.inspectPlayer.trim().toUpperCase();
+    const record =
+      result.playerById.get(wanted) ??
+      result.playerById.get(wanted.replace(/_\d+$/, ""));
+    if (record === undefined) {
+      cliStatus(
+        "batch_rank",
+        `inspect: player not found: ${args.inspectPlayer}`,
+      );
+      process.exitCode = 1;
+    } else {
+      console.log(formatRecord(record));
+    }
+    return;
+  }
+
+  for (const p of payload.rankedPlayers.slice(0, args.printTop)) {
     console.log(
-      `#${String(p.rank).padStart(2)} ${p.customerId.padEnd(10)} [Score: ${String(p.compositeScore).padStart(4)} | ${p.tier.padEnd(6)}] ` +
-        `Handle: $${p.handleUsd.toLocaleString().padStart(12)} | Wagers: ${String(p.totalWagers).padStart(5)} | ` +
-        `Gini: ${p.stakeGini.toFixed(3)} | Alerts: ${String(p.alertRatePct).padStart(4)}% | ${proxyFlag}`,
+      `  #${String(p.rank).padStart(3)} ${padEndWidth(p.customerId, 16)} ` +
+        `handle=$${p.handleUsd.toFixed(2).padStart(10)} ` +
+        `wagers=${String(p.totalWagers).padStart(6)} ` +
+        `score=${p.compositeScore.toFixed(3)}`,
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+if (isMainModule(import.meta.path)) {
+  main().catch((err) => {
+    console.error("[batch_rank] fatal:", err);
+    process.exitCode = 1;
+  });
 }

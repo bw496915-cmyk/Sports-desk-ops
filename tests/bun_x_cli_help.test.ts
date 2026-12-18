@@ -19,6 +19,40 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 
+/** Per-bin cap: one wedged bin must fail by name, not exhaust the test's 60 s. */
+const HELP_TIMEOUT_MS = 5_000;
+
+interface HelpResult {
+  readonly exitCode: number | null;
+  readonly output: string;
+  readonly timedOut: boolean;
+}
+
+/** Run one bin with `--help`, killing it after `timeoutMs`. */
+async function answerHelp(
+  argv: readonly string[],
+  timeoutMs = HELP_TIMEOUT_MS,
+): Promise<HelpResult> {
+  const proc = Bun.spawn([...argv], {
+    cwd: ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill(9);
+  }, timeoutMs);
+  const [out, err, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  clearTimeout(timer);
+  return { exitCode, output: `${out}${err}`.trim(), timedOut };
+}
+
 // @bun-behavior: bun-x-catalog
 
 describe("bun x CLI help surface", () => {
@@ -60,14 +94,14 @@ describe("bun x CLI help surface", () => {
         );
         continue;
       }
-      const proc = Bun.spawnSync(argv, {
-        cwd: ROOT,
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
-      });
-      const output =
-        `${proc.stdout.toString()}${proc.stderr.toString()}`.trim();
+      const proc = await answerHelp(argv);
+      const output = proc.output;
+      if (proc.timedOut) {
+        failures.push(
+          `${bin}: no answer within ${HELP_TIMEOUT_MS} ms (killed)`,
+        );
+        continue;
+      }
       // Bash shims (wrangler) delegate their help to the upstream tool; every Bun
       // bin must print a usage line so the flag is self-describing.
       const head =
@@ -93,4 +127,12 @@ describe("bun x CLI help surface", () => {
     }
     expect(failures).toEqual([]);
   }, 60_000);
+
+  test("a bin that blocks is killed within the cap", async () => {
+    const result = await answerHelp(
+      [process.execPath, "-e", "setTimeout(() => {}, 60_000)"],
+      500,
+    );
+    expect(result.timedOut).toBe(true);
+  });
 });

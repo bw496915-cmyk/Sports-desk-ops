@@ -108,6 +108,7 @@ import {
 } from "../lib/desk_kpis.ts";
 import { buildDeskEnhancedHealth } from "../lib/desk_enhanced_health.ts";
 import { probeR2PipelineKpis } from "../lib/r2_pipeline_kpis.ts";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import { probeCanonicalManifestKpis } from "../lib/r2_canonical_manifests.ts";
 import { ReportingSchedulerService } from "./reporting_scheduler_service.ts";
 import {
@@ -144,6 +145,7 @@ import {
   deriveWatchlistSignals,
   loadWatchlistSignalInputs,
   type WatchlistSignal,
+  type WatchlistSignalInputs,
 } from "../lib/watchlist_signal_engine.ts";
 import { loadGsliveWeblogActivity } from "../lib/gslive_weblog_activity.ts";
 import {
@@ -422,6 +424,10 @@ export interface ServerOptions {
   readonly kalshiNow?: () => number;
   /** Threshold source for the join; defaults to `Bun.env`. */
   readonly kalshiEnv?: Readonly<Record<string, string | undefined>>;
+  /** Watchlist signal inputs for `/api/signals/kalshi`; defaults to the three local artifacts
+   * under `repoRoot`. Tests inject a fixture feed so the poller's live rewrite of
+   * `docs/graph-live-feed.json` cannot flip the fixture provenance mid-suite. */
+  readonly watchlistSignalInputs?: WatchlistSignalInputs;
   /** Polymarket gamma/CLOB fetch, injectable so execution tests stay offline. */
   readonly polymarketFetch?: typeof fetch;
   /** Execution clock, injectable for deterministic plans and the 2s run rate limit. */
@@ -2363,7 +2369,9 @@ export function startServer(options?: ServerOptions) {
           Vary: "Origin, Authorization",
         };
         try {
-          const inputs = await loadWatchlistSignalInputs(repoRoot);
+          const inputs =
+            options?.watchlistSignalInputs ??
+            (await loadWatchlistSignalInputs(repoRoot));
           const signals = deriveWatchlistSignals(inputs, { now });
           const joined = await joinWatchlistSignals(signals, {
             client,
@@ -4858,18 +4866,29 @@ if (import.meta.main)
     });
     const stopBridgeCron = startBridgeSchedules();
     const location = server.url ? server.url.toString() : "unix domain socket";
-    console.log(`[SportsDesk Webview Server] Active on ${location}`);
-    console.log(` • Master Dashboard : ${location}`);
-    console.log(` • Mini App (TMA)   : ${location}miniapp`);
-    console.log(` • Health Probe     : ${location}health`);
-    console.log(` • Watch List API   : ${location}api/watchlist`);
-    const shutdown = (): void => {
+    console.log(
+      formatOpsLogLine(
+        "INFO",
+        "webview",
+        `active url=${location} miniapp=${location}miniapp health=${location}health`,
+      ),
+    );
+    const shutdown = async (): Promise<void> => {
       stopBridgeCron();
       void server.stop(true);
       process.exit(0);
     };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    const onSignal = (): void => {
+      void shutdown().catch((error: unknown) => {
+        console.error(
+          "[SportsDesk Webview Server] shutdown failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+        process.exit(1);
+      });
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
   });
 
 /**

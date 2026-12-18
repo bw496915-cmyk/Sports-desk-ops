@@ -309,6 +309,11 @@ describe("reader throughput and allocation", () => {
 
     const iterations = 200_000;
     for (let i = 0; i < 20_000; i += 1) readNshBinaryFrameInto(bytes, target);
+    // One-shot heap confidence: raise JSC GC aggression for this measurement so the heap-delta
+    // assertion below is less noisy (Bun.unsafe is not in bun-types 1.4.5 → typed locally;
+    // previous level restored at the end of the test).
+    const previousGcAggression = Bun.unsafe.gcAggressionLevel();
+    expect(Bun.unsafe.gcAggressionLevel(2)).toBe(previousGcAggression);
     Bun.gc(true);
     const before = process.memoryUsage().heapUsed;
     const t0 = Bun.nanoseconds();
@@ -327,6 +332,7 @@ describe("reader throughput and allocation", () => {
     console.log(
       `reader: ${nsPerFrame.toFixed(1)} ns/frame, heap delta ${heapDelta} bytes over ${iterations} decodes`,
     );
+    Bun.unsafe.gcAggressionLevel(previousGcAggression);
   });
 });
 
