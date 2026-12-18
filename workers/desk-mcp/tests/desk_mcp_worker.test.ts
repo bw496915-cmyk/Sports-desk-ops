@@ -16,7 +16,8 @@ import {
   test,
 } from "bun:test";
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -42,7 +43,13 @@ const WRANGLER = resolve(REPO_ROOT, "node_modules", ".bin", "wrangler");
 const CONFIG = resolve(WORKER_DIR, "wrangler.jsonc");
 const TOKEN = "desk-mcp-workerd-parity-token";
 
-const wranglerAvailable = existsSync(WRANGLER);
+// The repo-local bin/wrangler wrapper always exists post-install; only a real
+// wrangler package (root node_modules) or a global install can actually boot
+// workerd, so gate on those instead of the wrapper symlink.
+const wranglerAvailable =
+  existsSync(
+    resolve(REPO_ROOT, "node_modules", "wrangler", "bin", "wrangler.js"),
+  ) || existsSync(join(homedir(), ".bun", "bin", "wrangler"));
 
 interface ConnectedClient {
   readonly client: Client;
