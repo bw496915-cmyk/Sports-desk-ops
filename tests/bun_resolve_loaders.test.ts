@@ -210,6 +210,173 @@ describe("JSON5 loader (upstream resolve/json5)", () => {
   });
 });
 
+describe("JSONC loader (upstream resolve/jsonc.test.ts)", () => {
+  function runEntry(dir: string, entry: string): string {
+    const result = Bun.spawnSync([process.execPath, entry], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString();
+  }
+
+  test("empty package.json and tsconfig.json import as {}", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jsonc-empty-"));
+    try {
+      writeFileSync(join(dir, "package.json"), "");
+      writeFileSync(join(dir, "tsconfig.json"), "");
+      writeFileSync(
+        join(dir, "index.ts"),
+        [
+          'import pkg from "./package.json";',
+          'import cfg from "./tsconfig.json";',
+          "console.log(JSON.stringify(pkg), JSON.stringify(cfg));",
+          "",
+        ].join("\n"),
+      );
+      expect(runEntry(dir, "index.ts").trim()).toBe("{} {}");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("import anything.jsonc as jsonc (comments, trailing comma)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jsonc-"));
+    try {
+      const jsoncFile = '{\n    // comment\n    "trailingComma": 0,\n  }';
+      writeFileSync(join(dir, "anything.jsonc"), jsoncFile);
+      const mod = (await import(join(dir, "anything.jsonc"))) as {
+        default: unknown;
+      };
+      expect(mod.default).toEqual({ trailingComma: 0 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("imported JSON strings match JSON.parse exactly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jsonc-weird-"));
+    try {
+      const json =
+        '{"lone":"\\ud800","pair":"\\ud83d\\ude00","mix":"a\\udfffz","e":"caf\\u00e9\\ud800x","lit":"é🚀","esc\\nkey":"a\\n\\"b\\""}';
+      writeFileSync(join(dir, "weird.json"), json);
+      writeFileSync(join(dir, "weird.jsonc"), json);
+      writeFileSync(
+        join(dir, "index.ts"),
+        [
+          'import w from "./weird.json";',
+          'import c from "./weird.jsonc";',
+          'const file = await Bun.file(import.meta.dir + "/weird.json").text();',
+          "const expected = JSON.parse(file);",
+          "const units = (o: any) => JSON.stringify(Object.entries(o).map(([k, v]) => [...(k + v as string)].map((s) => s.codePointAt(0))));",
+          'if (units(w) !== units(expected)) throw new Error("json import != JSON.parse");',
+          'if (units(c) !== units(expected)) throw new Error("jsonc import != JSON.parse");',
+          'if (units(Bun.JSONC.parse(file)) !== units(expected)) throw new Error("Bun.JSONC.parse != JSON.parse");',
+          'console.log("ok");',
+          "",
+        ].join("\n"),
+      );
+      expect(runEntry(dir, "index.ts").trim()).toBe("ok");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("module type by extension (upstream resolve/module-type-by-extension)", () => {
+  const sloppy = "globalThis.seen = (function () { return typeof this; })();\n";
+
+  function runMatrix(
+    type: string | undefined,
+    ext: string,
+  ): { dynamic: string; static: string } {
+    const dir = mkdtempSync(join(tmpdir(), "module-type-"));
+    try {
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify(type === undefined ? {} : { type }),
+      );
+      writeFileSync(join(dir, `file.${ext}`), sloppy);
+      writeFileSync(
+        join(dir, "main.js"),
+        `import("./file.${ext}").then(it => console.log(JSON.stringify(Object.keys(it)), globalThis.seen));\n`,
+      );
+      writeFileSync(
+        join(dir, "static.mjs"),
+        `import * as it from "./file.${ext}";\nconsole.log(JSON.stringify(Object.keys(it)), globalThis.seen);\n`,
+      );
+      const run = (entry: string): string => {
+        const result = Bun.spawnSync([process.execPath, entry], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        return result.stdout.toString();
+      };
+      return { dynamic: run("main.js"), static: run("static.mjs") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("pinned 1.4.5 matrix: explicit commonjs type makes .mjs/.mts CJS-shaped", () => {
+    for (const ext of ["mjs", "mts"]) {
+      // Upstream main expects "[] undefined" for every package type; on
+      // 1.4.5 an explicit "type": "commonjs" still wins over the extension.
+      expect(runMatrix("commonjs", ext)).toEqual({
+        dynamic: '["default"] object\n',
+        static: '["default"] object\n',
+      });
+      expect(runMatrix("module", ext)).toEqual({
+        dynamic: "[] undefined\n",
+        static: "[] undefined\n",
+      });
+      expect(runMatrix(undefined, ext)).toEqual({
+        dynamic: "[] undefined\n",
+        static: "[] undefined\n",
+      });
+    }
+  });
+
+  test("a .mjs file can use require() and __filename", () => {
+    const dir = mkdtempSync(join(tmpdir(), "module-type-require-"));
+    try {
+      writeFileSync(join(dir, "package.json"), '{ "type": "commonjs" }');
+      writeFileSync(join(dir, "main.mjs"), 'import "./file.mjs";\n');
+      writeFileSync(
+        join(dir, "file.mjs"),
+        'console.log(typeof require("node:path").join, typeof __filename);\n',
+      );
+      const result = Bun.spawnSync([process.execPath, "main.mjs"], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(result.stdout.toString()).toBe("function string\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Upstream load-file-loader-a-lot.test.ts is deliberately skipped: the
+// internal Loader.registry object it measured no longer exists, so the
+// 100k-import stress path cannot be exercised from JS on this pin.
+test.skip("a file: loader file can be imported 10,000 times (upstream skipped)", async () => {
+  for (let i = 0; i < 1000; i++) {
+    await import(
+      resolve(
+        import.meta.dir,
+        "fixtures/bun-resolve-upstream/an-empty-file-with-a-strange-extension.weird?j" +
+          i,
+      )
+    );
+  }
+});
+
 describe("PNG loader (upstream resolve/png)", () => {
   test("png import resolves to the fixture path", () => {
     expect(resolve(String(pngPath))).toBe(fixture("png/test-png.png"));
