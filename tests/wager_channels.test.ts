@@ -3,6 +3,7 @@ import {
   GS_SKIN_GROUPS,
   isGsSkinGroup,
   WAGER_CHANNEL_LABELS,
+  WRITER_GROUP_FILTERS,
   wagerChannelOf,
 } from "@sportsdesk-ops/contracts";
 import { writerOf } from "../lib/live_wagers.ts";
@@ -48,5 +49,8 @@ describe("wagerChannelOf", () => {
     expect(isGsSkinGroup("GS Builder")).toBe(false);
     expect(isGsSkinGroup(null)).toBe(false);
     expect(WAGER_CHANNEL_LABELS.gsbuilder).toBe("GS Builder");
+    expect(Object.isFrozen(GS_SKIN_GROUPS)).toBe(true);
+    expect(Object.isFrozen(WAGER_CHANNEL_LABELS)).toBe(true);
+    expect(Object.isFrozen(WRITER_GROUP_FILTERS)).toBe(true);
   });
 });

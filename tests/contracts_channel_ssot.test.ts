@@ -10,15 +10,18 @@ import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   CHANNEL_BRIDGE_ID2_COL,
+  CHANNEL_BY_ID,
   CHANNEL_META_PACKED32_COL,
   CHANNEL_TOKEN_MAP,
   classifyTicketWriter,
   isGsSkinSurface,
   isVolumeCountedChannel,
+  normalizeTicketWriterToken,
   packChannelRowHandle32,
   PLACEMENT_SURFACES,
   SIGNAL_CHANNEL_CODES,
   TICKET_DISPOSITIONS,
+  TICKET_WRITER_MAX_LENGTH,
   WRITER_FAMILIES,
 } from "@sportsdesk-ops/contracts";
 import {
@@ -175,6 +178,46 @@ describe("classifyTicketWriter", () => {
     expect(classifyTicketWriter(42).surface).toBe("unknown");
   });
 
+  test("rejects coercion, spoofed objects, and oversized writer cells", () => {
+    const throwing = {
+      toString(): string {
+        throw new Error("must not stringify");
+      },
+    };
+    for (const raw of [
+      ["GSLIVE"],
+      { toString: () => "GSLIVE" },
+      throwing,
+      Symbol("GSLIVE"),
+      true,
+      42,
+    ]) {
+      expect(normalizeTicketWriterToken(raw)).toBe("");
+      expect(classifyTicketWriter(raw).surface).toBe("unknown");
+      expect(classifyTicketWriter(raw).channel).toBeNull();
+    }
+
+    const maxPadded = `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 6)}`;
+    expect(maxPadded).toHaveLength(TICKET_WRITER_MAX_LENGTH);
+    expect(classifyTicketWriter(maxPadded).channel).toBe("GSLIVE");
+    const oversized = `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 5)}`;
+    expect(oversized.length).toBe(TICKET_WRITER_MAX_LENGTH + 1);
+    expect(normalizeTicketWriterToken(oversized)).toBe("");
+    expect(classifyTicketWriter(oversized).surface).toBe("unknown");
+  });
+
+  test("keeps the exported channel vocabularies immutable at runtime", () => {
+    for (const frozen of [
+      PLACEMENT_SURFACES,
+      TICKET_DISPOSITIONS,
+      WRITER_FAMILIES,
+      SIGNAL_CHANNEL_CODES,
+      CHANNEL_BY_ID,
+    ]) {
+      expect(Object.isFrozen(frozen)).toBe(true);
+    }
+  });
+
   test("only counted dispositions contribute volume", () => {
     for (const token of ["GSLIVE", "GSBUILDER", "Internet", "PHONE"]) {
       expect(isVolumeCountedChannel(classifyTicketWriter(token))).toBe(true);
@@ -193,6 +236,17 @@ describe("classifyTicketWriter", () => {
       isGsSkinSurface(
         "GSLIVE" as unknown as ReturnType<typeof classifyTicketWriter>,
       ),
+    ).toBe(false);
+    expect(
+      isGsSkinSurface({
+        surface: "gslive",
+      } as unknown as ReturnType<typeof classifyTicketWriter>),
+    ).toBe(false);
+    expect(
+      isGsSkinSurface({
+        surface: "gslive",
+        family: "gsbuilder",
+      } as unknown as ReturnType<typeof classifyTicketWriter>),
     ).toBe(false);
   });
 

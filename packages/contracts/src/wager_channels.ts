@@ -78,13 +78,20 @@ const CLASSIFIED_BY_TOKEN: ReadonlyMap<string, ClassifiedTicketWriter> =
 
 const CLERK_PREFIX = "CLERK_";
 
+/** Upper bound on a raw writer cell before normalization; the portal pads, never fills. */
+export const TICKET_WRITER_MAX_LENGTH = 256;
+
 /**
  * Trim + uppercase a raw `TicketWriter` cell (the portal pads with spaces: `"GSBUILDER   "`).
+ * Only string cells are classified: arrays, objects, symbols and numeric coercion must never
+ * manufacture a writer token (`["GSLIVE"]` / `{ toString: () => "GSLIVE" }` → unknown). Inputs
+ * above the bounded cell length are rejected before trimming or uppercasing.
  * HTML is not stripped here — the ingest boundary sanitises text before it reaches contracts.
  */
 export function normalizeTicketWriterToken(raw: unknown): string {
-  if (raw === null || raw === undefined) return "";
-  return String(raw).trim().toUpperCase();
+  if (typeof raw !== "string") return "";
+  if (raw.length > TICKET_WRITER_MAX_LENGTH) return "";
+  return raw.trim().toUpperCase();
 }
 
 /** Classify one raw `TicketWriter` value. Unknown tokens never claim a surface. */
@@ -136,14 +143,14 @@ export const WRITER_GROUP_BY_CHANNEL: Readonly<
 );
 
 /** Display labels; the desk writes GSLIVE in caps and "GS Builder" for the SGP skin. */
-export const WRITER_GROUP_LABELS: Readonly<Record<WriterGroup, string>> = {
+export const WRITER_GROUP_LABELS = Object.freeze({
   gslive: "GSLIVE",
   gsbuilder: "GS Builder",
   internet: "Internet",
   alert: "ALERT",
   blocked: "BLOCKED",
   other: "Other",
-};
+} satisfies Record<WriterGroup, string>);
 
 const WRITER_GROUP_BY_KEY: ReadonlyMap<string, WriterGroup> = new Map(
   WRITER_GROUPS.map((group) => [group, group]),
@@ -164,7 +171,10 @@ export function isWriterGroup(value: unknown): value is WriterGroup {
 }
 
 /** Pill and deep-link vocabulary: every group plus the `"all"` sentinel. */
-export const WRITER_GROUP_FILTERS = [...WRITER_GROUPS, "all"] as const;
+export const WRITER_GROUP_FILTERS = Object.freeze([
+  ...WRITER_GROUPS,
+  "all",
+] as const);
 
 export type WriterGroupFilter = (typeof WRITER_GROUP_FILTERS)[number];
 
@@ -186,10 +196,10 @@ export function isVolumeCountedChannel(
 }
 
 /** GS skin channels: GSLIVE (in-play) and GS Builder (SGP / parlay builder). */
-export const GS_SKIN_GROUPS = [
+export const GS_SKIN_GROUPS = Object.freeze([
   "gslive",
   "gsbuilder",
-] as const satisfies readonly WriterGroup[];
+] as const satisfies readonly WriterGroup[]);
 
 export type GsSkinGroup = (typeof GS_SKIN_GROUPS)[number];
 
@@ -203,12 +213,16 @@ export function isGsSkinGroup(group: unknown): group is GsSkinGroup {
   return typeof group === "string" && GS_SKIN_GROUP_SET.has(group);
 }
 
-/** Surface-level check for callers that already hold a classification (never a raw string). */
+/**
+ * Surface-level check for callers that already hold a classification (never a raw string).
+ * Requires the family/surface pair a real classifier returns, so a hand-built
+ * `{ surface: "gslive" }` object cannot pass as a classified GS skin row.
+ */
 export function isGsSkinSurface(classified: ClassifiedTicketWriter): boolean {
+  if (typeof classified !== "object" || classified === null) return false;
   return (
-    typeof classified === "object" &&
-    classified !== null &&
-    (classified.surface === "gslive" || classified.surface === "gsbuilder")
+    (classified.family === "gslive" || classified.family === "gsbuilder") &&
+    classified.surface === classified.family
   );
 }
 
