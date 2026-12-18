@@ -25,6 +25,7 @@
 
 import type { Brand, Sha256Hex } from "../design/domain-branded-types.ts";
 import { sha256FromDigest } from "./brand.ts";
+import { wagerAgentKeyOf } from "./identity/agent_key.ts";
 import {
   deriveGameIdentifier,
   normalizeCanonicalPeriod,
@@ -164,6 +165,7 @@ export interface F402CustomerReportPendingRow {
   readonly CustomerID?: string | undefined;
   readonly Login?: string | undefined;
   readonly AgentID?: string | undefined;
+  readonly AgentLogin?: string | undefined;
   readonly AmountWagered: number; // Always stored in integer cents
   readonly ToWinAmount: number; // Always stored in integer cents
   readonly Description?: string | undefined;
@@ -741,8 +743,8 @@ export function groupF402PendingRowsByTicket(
       ticketGroupKey: key,
       ticketNumber: String(r.TicketNumber).trim(),
       wagerNumber: String(r.WagerNumber).trim(),
-      customerId: (r.CustomerID ?? r.Login ?? "UNKNOWN").trim().toUpperCase(),
-      agentId: (r.AgentID ?? "UNKNOWN").trim().toUpperCase(),
+      customerId: (r.CustomerID ?? r.Login ?? "").trim().toUpperCase(),
+      agentId: wagerAgentKeyOf(r) ?? "",
       wagerType: (r.WagerType ?? (isMultiLeg ? "P" : "S")).trim().toUpperCase(),
       riskCents: Math.round(Number(r.AmountWagered ?? 0)),
       toWinCents: Math.round(Number(r.ToWinAmount ?? 0)),

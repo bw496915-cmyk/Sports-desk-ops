@@ -84,6 +84,22 @@ describe("buildAgentTree", () => {
     expect(leafMasterKeys(tree).map(String)).toEqual(["LEAFM1", "LEAFM2"]);
   });
 
+  test("summarizeTree forwards diagnostics when rebuilding from a file", () => {
+    const seen: string[] = [];
+    const ambiguousFile: AgentTreeFile = {
+      ...file,
+      nodes: {
+        ...file.nodes,
+        AMBIG: { l: 5, p: "NOLAWOLF", t: "A", a: true },
+      },
+    };
+    const summary = summarizeTree(ambiguousFile, {
+      onDiagnostic: (d) => seen.push(d.code),
+    });
+    expect(seen).toEqual(["agent_tree.ambiguous_nodes"]);
+    expect(summary.agents).toBe(7);
+  });
+
   test("keeps level separate from nesting depth", () => {
     // The portal's Level is a tier; a level-12 agent can sit five edges down.
     const { tree } = buildAgentTree(file);

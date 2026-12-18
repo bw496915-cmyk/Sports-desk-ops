@@ -340,11 +340,12 @@ function findCycles(nodes: ReadonlyMap<AgentKey, AgentNode>): AgentKey[][] {
 
 export function summarizeTree(
   file: AgentTreeFile | AgentTree,
+  options?: { readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"] },
 ): AgentTreeSummary {
   const tree =
     file instanceof Object && "nodes" in file && file.nodes instanceof Map
       ? (file as AgentTree)
-      : buildAgentTree(file as AgentTreeFile).tree;
+      : buildAgentTree(file as AgentTreeFile, options).tree;
 
   let leaves = 0;
   for (const node of tree.nodes.values()) {
