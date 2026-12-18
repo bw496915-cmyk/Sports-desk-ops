@@ -2978,6 +2978,7 @@ export function createLineProsMcpStream(
       }
       body = parsed as JsonRpcRequest;
     } catch {
+      // ignore: invalid JSON is the expected parse-error path; parser detail stays server-side
       return jsonRpcError(400, -32700, "Parse error: invalid JSON");
     }
 
