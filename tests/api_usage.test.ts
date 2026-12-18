@@ -3,6 +3,7 @@ import {
   apiUsageKey,
   beginApiCall,
   classifyRouteSpecificity,
+  decodeBunRouteParam,
   endApiCall,
   extractApiRequestMeta,
   getApiUsageSnapshot,
@@ -306,6 +307,25 @@ describe("api_usage · Bun.serve route specificity & params", () => {
       pattern: null,
       specificity: "fetch",
       params: {},
+    });
+  });
+
+  test("decodeBunRouteParam decodes once without throwing on literal % or invalid UTF-8", () => {
+    expect(decodeBunRouteParam("50%25")).toBe("50%");
+    expect(decodeBunRouteParam("100%")).toBe("100%");
+    expect(decodeBunRouteParam("caf%C3%A9")).toBe("café");
+    expect(decodeBunRouteParam("%FF")).toBe("\uFFFD");
+    expect(decodeBunRouteParam("a%2Fb")).toBe("a/b");
+    expect(decodeBunRouteParam("a%252Fb")).toBe("a%2Fb");
+    expect(matchBunRoute("/api/users/50%25", ["/api/users/:id"])).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "50%" },
+    });
+    expect(matchBunRoute("/api/users/100%", ["/api/users/:id"])).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "100%" },
     });
   });
 });

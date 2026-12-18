@@ -180,6 +180,23 @@ export function sortBunRoutesBySpecificity(
   });
 }
 
+const utf8LossyDecoder = new TextDecoder("utf-8", { fatal: false });
+
+/**
+ * Decodes a single route parameter matching `BunRequest.params`: valid `%XX`
+ * byte runs decode once via lossy UTF-8 (invalid bytes -> `\uFFFD`), and a `%`
+ * not followed by two hex digits stays literal `%`.
+ */
+export function decodeBunRouteParam(raw: string): string {
+  return raw.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    const bytes = new Uint8Array(run.length / 3);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Number.parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16);
+    }
+    return utf8LossyDecoder.decode(bytes);
+  });
+}
+
 /**
  * Matches a pathname against `Bun.serve({ routes })` patterns (most specific first)
  * and extracts `req.params` without altering input routes.
@@ -207,7 +224,7 @@ export function matchBunRoute(
         const params: Record<string, string> = Object.create(null);
         prefixSegs.forEach((s, i) => {
           if (s.startsWith(":")) {
-            params[s.slice(1)] = decodeURIComponent(pathSegs[i] ?? "");
+            params[s.slice(1)] = decodeBunRouteParam(pathSegs[i] ?? "");
           }
         });
         return { pattern, specificity, params };
@@ -221,7 +238,7 @@ export function matchBunRoute(
       const p = patSegs[i] ?? "";
       const actual = pathSegs[i] ?? "";
       if (p.startsWith(":")) {
-        params[p.slice(1)] = decodeURIComponent(actual);
+        params[p.slice(1)] = decodeBunRouteParam(actual);
       } else if (p !== actual) {
         matched = false;
         break;
