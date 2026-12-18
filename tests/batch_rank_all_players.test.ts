@@ -259,17 +259,56 @@ describe("batch-rank JSONL streaming", () => {
     }
   });
 
+  test("peek newest-wins across corpora; re-touching a cache entry restores its recency", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-peek-corpora-"));
+    try {
+      const corpusA = join(dir, "a.jsonl");
+      const corpusB = join(dir, "b.jsonl");
+      writeFileSync(
+        corpusA,
+        `${betRow("MULTICORP1", "2026-11-05 10:00:00")}\n`,
+        "utf8",
+      );
+      writeFileSync(
+        corpusB,
+        [
+          betRow("MULTICORP1", "2026-11-05 10:00:00"),
+          betRow("MULTICORP1", "2026-11-06 10:00:00"),
+          betRow("MULTICORP1", "2026-11-07 10:00:00"),
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      const opts = { windowCutoff: "2026-10-15" };
+      resetBatchedRankingCache();
+      await getOrComputeRanking(corpusA, 1000, undefined, opts);
+      await getOrComputeRanking(corpusB, 1000, undefined, opts);
+      // Newest corpus wins across entries (no corpus filter in peek).
+      expect(peekCachedRankedPlayer("MULTICORP1")?.handleUsd).toBe(150);
+
+      // A cache hit touches A to most-recently-used, so peek flips back.
+      await getOrComputeRanking(corpusA, 1000, undefined, opts);
+      expect(peekCachedRankedPlayer("MULTICORP1")?.handleUsd).toBe(50);
+    } finally {
+      resetBatchedRankingCache();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("proxy conduit flag is set on the record at ranking time", async () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-rank-proxy-"));
     try {
       const corpusPath = join(dir, "f402-bets.jsonl");
-      const bigRow = (login: string, agentLogin: string) =>
+      const bigRow = (
+        login: string,
+        agentLogin: string,
+        amountCents = 30_000_000,
+      ) =>
         JSON.stringify({
           Login: login,
           CustomerID: login,
           AgentID: agentLogin,
           AgentLogin: agentLogin,
-          AmountWagered: 30_000_000, // $300,000 per wager (cents)
+          AmountWagered: amountCents, // cents ($300k default per wager)
           ToWinAmount: 27_000_000,
           InsertDateTime: "2026-11-05 10:00:00",
           WagerType: "S",
@@ -281,6 +320,7 @@ describe("batch-rank JSONL streaming", () => {
         [
           bigRow("WHALE1", "SOLOAGENT"),
           bigRow("WHALE1", "SOLOAGENT"),
+          bigRow("WHALE2", "SOLOAGENT", 5000),
           bigRow("SPLIT_A", "DUOAGENT"),
           bigRow("SPLIT_B", "DUOAGENT"),
         ].join("\n") + "\n",
@@ -292,10 +332,14 @@ describe("batch-rank JSONL streaming", () => {
       });
       const byId = new Map(res.allRankedPlayers.map((p) => [p.customerId, p]));
       expect(byId.get("WHALE1")?.isProxyConduit).toBe(true);
+      // Top-only semantics: other customers of a proxy group stay unflagged,
+      // matching the wrapper rollup (topCustomer === customerId).
+      expect(byId.get("WHALE2")?.isProxyConduit).toBeUndefined();
       expect(byId.get("SPLIT_A")?.isProxyConduit).toBeUndefined();
       expect(peekCachedRankedPlayer("WHALE1")?.isProxyConduit).toBe(true);
       expect(peekEnrichedRankedPlayer("WHALE1")?.isProxyConduit).toBe(true);
       expect(peekEnrichedRankedPlayer("SPLIT_A")?.isProxyConduit).toBe(false);
+      expect(peekEnrichedRankedPlayer("WHALE2")?.isProxyConduit).toBe(false);
     } finally {
       resetBatchedRankingCache();
       rmSync(dir, { recursive: true, force: true });

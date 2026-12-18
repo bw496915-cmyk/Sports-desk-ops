@@ -256,7 +256,9 @@ function cacheSet(key: string, value: CachedBatchedRanking): void {
  * Non-blocking O(cache-size) lookup against already-computed 30d rankings
  * (never scans disk cold). Entries are searched newest-first: the cache is
  * LRU-ordered (hits refresh position), so the most recently computed/touched
- * window wins instead of returning a stale-window record.
+ * window wins instead of returning a stale-window record. There is
+ * deliberately no corpus filter: with several corpora cached, the newest
+ * entry containing the player wins regardless of source file.
  */
 export function peekCachedRankedPlayer(
   customerId: string,
