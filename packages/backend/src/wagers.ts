@@ -29,6 +29,52 @@ export function isSentinelTickerWriter(raw: unknown): boolean {
   return normalized === "ALERT" || normalized === "BLOCKED";
 }
 
+export const WAGER_MISSING_AGENT_EVENT = "wager.missing_agent" as const;
+
+export interface WagerAgentWarningContext {
+  readonly event: typeof WAGER_MISSING_AGENT_EVENT;
+  readonly ticketId?: string;
+  readonly customerId?: string;
+  readonly idx?: number;
+}
+
+function nonEmptyTrimmedText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Canonical wager-row agent key matching `agentKeyOf` / `agentLoginKey` semantics
+ * (`trim + uppercase`, login before ID).
+ *
+ * Kept local because `@sportsdesk-ops/backend` only depends on `@sportsdesk-ops/contracts`
+ * (no root `lib/` import). Never reads `row.Login`, which on wager rows is the customer login.
+ */
+export function resolveWagerAgentKey(
+  row: Readonly<Record<string, unknown>>,
+): string | null {
+  const login =
+    nonEmptyTrimmedText(row.AgentLogin) ?? nonEmptyTrimmedText(row.agentLogin);
+  const id =
+    nonEmptyTrimmedText(row.AgentID) ??
+    nonEmptyTrimmedText(row.agentId) ??
+    nonEmptyTrimmedText(row.agentID);
+  const resolved = login ?? id;
+  return resolved === null ? null : resolved.toUpperCase();
+}
+
+/** Trimmed, uppercased master/login agent field without fabricating a placeholder. */
+export function resolveWagerMasterAgent(
+  row: Readonly<Record<string, unknown>>,
+): string {
+  const resolved =
+    nonEmptyTrimmedText(row.AgentLogin) ??
+    nonEmptyTrimmedText(row.agentLogin) ??
+    nonEmptyTrimmedText(row.masterAgent);
+  return resolved === null ? "" : resolved.toUpperCase();
+}
+
 export interface ProjectedDevWagerRow {
   readonly displayOnlyIdentity?: true;
   readonly ticketId: string;
@@ -36,6 +82,7 @@ export interface ProjectedDevWagerRow {
   readonly customerId: string;
   readonly agentId: string;
   readonly masterAgent: string;
+  readonly warnings?: readonly string[];
   readonly ticketWriter: string;
   readonly sport: string;
   /** Operator label derived from {@link ProjectedDevWagerRow.wagerTypeCode}. */
@@ -103,6 +150,8 @@ export interface ProjectLiveWagerDeps {
   readonly customerBookLookup?: (
     customerId: string,
   ) => CustomerBookWagerMeta | null;
+  readonly onWarning?:
+    ((warning: WagerAgentWarningContext) => void) | undefined;
 }
 
 /** Normalize a raw live-wager record and classify its surveillance directive (`autoExecute: false`). */
@@ -187,9 +236,20 @@ export function projectLiveWagerRow(
     item.vip === true ||
     String(item.VIP ?? "").trim() === "1";
   const wagerTypeProjection = projectWagerType(item);
+  const ticketId = String(rawTicket ?? `W-${109280 + idx}`);
+  const agentKey = resolveWagerAgentKey(item);
+  const masterAgent = resolveWagerMasterAgent(item);
+  if (agentKey === null) {
+    deps.onWarning?.({
+      event: WAGER_MISSING_AGENT_EVENT,
+      ticketId,
+      customerId,
+      idx,
+    });
+  }
 
   return {
-    ticketId: String(rawTicket ?? `W-${109280 + idx}`),
+    ticketId,
     ...(item.displayOnlyIdentity === true ||
     !hasWagerSourceIds(rawTicket, rawCustomer)
       ? { displayOnlyIdentity: true as const }
@@ -200,10 +260,9 @@ export function projectLiveWagerRow(
         ? new Date(item.InsertDateTime).toLocaleTimeString() + " ET"
         : String(item.timestamp ?? "14:30:00 ET"),
     customerId,
-    agentId: String(item.AgentID ?? item.agentId ?? "AG01").trim(),
-    masterAgent: String(
-      item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
-    ).trim(),
+    agentId: agentKey ?? "",
+    masterAgent,
+    ...(agentKey === null ? { warnings: [WAGER_MISSING_AGENT_EVENT] } : {}),
     ticketWriter,
     sport: String(
       firstLeg?.sport?.toUpperCase() ||

@@ -493,6 +493,69 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(filtered.localFeed.tickets[0]?.ticketId).toBe("T2");
   });
 
+  test("createBetTickerService resolves AgentLogin over AgentID and emits wager.missing_agent", async () => {
+    const dir = makeTempDir("sd-ticker-agent-");
+    const wagersPath = join(dir, "live-wagers.json");
+    writeFileSync(
+      wagersPath,
+      JSON.stringify({
+        LIST: [
+          {
+            WagerNumber: "T10",
+            CustomerID: "CUST10",
+            Login: "CUST_LOGIN_NOT_AGENT",
+            AgentID: "ag_old",
+            AgentLogin: " ag_new ",
+            TicketWriter: "Internet",
+            WagerType: "S",
+            AmountWagered: 100,
+            ToWinAmount: 90,
+            ShortDesc: "[NFL] - Bills -3 -110",
+          },
+          {
+            WagerNumber: "T11",
+            CustomerID: "CUST11",
+            Login: "CUST_11",
+            AgentID: "   ",
+            AgentLogin: "",
+            TicketWriter: "Internet",
+            WagerType: "S",
+            AmountWagered: 100,
+            ToWinAmount: 90,
+            ShortDesc: "[NFL] - Bills -3 -110",
+          },
+        ],
+      }),
+    );
+    const warnings: Array<{ event: string; ticketId?: string }> = [];
+    const ticker = createBetTickerService({
+      cwd: dir,
+      candidatePaths: [wagersPath],
+      pendingBetsPath: join(dir, "missing-pending.json"),
+      captureHealthPath: join(dir, "missing-health.json"),
+      parseShortDesc,
+      getSharpCustomerIds: () => new Set<string>(),
+      onWarning: (w) => warnings.push(w),
+    });
+
+    const payload = await ticker.getPayload();
+    const diverged = payload.localFeed.tickets.find((t) => t.ticketId === "T10");
+    expect(diverged?.agentId).toBe("AG_NEW");
+    expect(diverged?.masterAgent).toBe("AG_NEW");
+    expect(diverged?.alertFlags).not.toContain("wager.missing_agent");
+
+    const missing = payload.localFeed.tickets.find((t) => t.ticketId === "T11");
+    expect(missing?.agentId).toBe("");
+    expect(missing?.masterAgent).toBe("");
+    expect(missing?.agentId).not.toBe("AG01");
+    expect(missing?.agentId).not.toBe("UNKNOWN");
+    expect(missing?.alertFlags).toContain("wager.missing_agent");
+    expect(payload.localFeed.byRule["wager.missing_agent"]).toBe(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.event).toBe("wager.missing_agent");
+    expect(warnings[0]?.ticketId).toBe("T11");
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");

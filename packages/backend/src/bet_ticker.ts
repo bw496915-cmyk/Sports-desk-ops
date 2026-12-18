@@ -18,7 +18,11 @@ import { BoundedStampCache, statStamp } from "./cache.ts";
 import {
   classifyWagerCandidateSource,
   isSentinelTickerWriter,
+  resolveWagerAgentKey,
+  resolveWagerMasterAgent,
+  WAGER_MISSING_AGENT_EVENT,
   type ParsedShortDescLike,
+  type WagerAgentWarningContext,
 } from "./wagers.ts";
 
 const WAGER_TYPE_LABELS: Readonly<Record<string, string>> = {
@@ -69,6 +73,8 @@ export interface BetTickerServiceOptions {
     Promise<ReadonlySet<string>> | ReadonlySet<string>;
   readonly getBridge3aSnapshot?:
     (() => Promise<BetTickerBridge3aSnapshot>) | undefined;
+  readonly onWarning?:
+    ((warning: WagerAgentWarningContext) => void) | undefined;
 }
 
 interface CachedCaptureData {
@@ -367,10 +373,9 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
       const customerId = String(
         item.CustomerID ?? item.customerId ?? item.Login ?? `CUST-${idx}`,
       ).trim();
-      const agentId = String(item.AgentID ?? item.agentId ?? "AG01").trim();
-      const masterAgent = String(
-        item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
-      ).trim();
+      const resolvedAgent = resolveWagerAgentKey(item);
+      const agentId = resolvedAgent ?? "";
+      const masterAgent = resolveWagerMasterAgent(item);
       const ticketWriter = normalizeWriterKey(
         String(item.TicketWriter ?? item.ticketWriter ?? "Internet"),
       );
@@ -434,6 +439,15 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
         if (volumeDiffers) {
           alertFlags.push("VOLUME_DIFFERS");
         }
+      }
+      if (resolvedAgent === null) {
+        alertFlags.push(WAGER_MISSING_AGENT_EVENT);
+        options.onWarning?.({
+          event: WAGER_MISSING_AGENT_EVENT,
+          ticketId,
+          customerId,
+          idx,
+        });
       }
       for (const flag of alertFlags) {
         byRule[flag] = (byRule[flag] ?? 0) + 1;
