@@ -577,6 +577,60 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     ]);
   });
 
+  test("agent detail walks to the true root, nulls ambiguous/non-finite levels, and matches AgentLogin-only wagers", async () => {
+    const dir = makeTempDir("sd-agents-root-");
+    const treePath = join(dir, "agent-tree.json");
+    writeFileSync(
+      treePath,
+      JSON.stringify({
+        nodes: {
+          ROOT: { l: 1, p: null, t: "M" },
+          MID: { l: 2, p: "ROOT", t: "M" },
+          LEAF: { l: 3, p: "MID", t: "A" },
+          AMBIG: { l: 9, p: "ROOT", t: "A", a: true },
+          FLAT: { l: "x", p: "ROOT", t: "A" },
+        },
+      }),
+    );
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      getRecentWagers: async () => [
+        {
+          ticketId: "T-AGENTLOGIN",
+          customerId: "CUST9",
+          AgentLogin: "leaf",
+          AgentID: "DIFFERENT_CODE",
+          alertTier: "RECREATIONAL",
+        },
+      ],
+    });
+
+    const leaf = await svc.getAgentDetail("leaf");
+    expect(leaf.masterAgent).toBe("ROOT");
+    expect(leaf.level).toBe(3);
+    expect(leaf.recentWagers.map((w) => w.ticketId)).toEqual(["T-AGENTLOGIN"]);
+
+    const ambig = await svc.getAgentDetail("AMBIG");
+    expect(ambig.level).toBeNull();
+    expect(ambig.masterAgent).toBe("ROOT");
+
+    const flat = await svc.getAgentDetail("FLAT");
+    expect(flat.level).toBeNull();
+
+    const derived = deriveAgentCustomers([
+      {
+        customerId: "CUST9",
+        AgentID: "AGENTID_X",
+        AgentLogin: "agentlogin_y",
+        alertTier: "STEAM",
+      },
+      { customerId: "CUST10", alertTier: "RECREATIONAL" },
+    ]);
+    expect(derived).toHaveLength(1);
+    expect(derived[0]?.agentId).toBe("AGENTLOGIN_Y");
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");

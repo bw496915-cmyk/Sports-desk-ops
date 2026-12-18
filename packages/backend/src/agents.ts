@@ -9,11 +9,35 @@ import type {
   WagerTier,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
+import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
 
 interface AgentTreeNode {
   readonly l?: number | null;
   readonly p?: string | null;
   readonly t?: string | null;
+  readonly a?: boolean | undefined;
+}
+
+/** Walk parent pointers to the root; null on cycle or missing parent. */
+function rootMasterOf(
+  nodes: Readonly<Record<string, AgentTreeNode>>,
+  agentId: string,
+): string | null {
+  const seen = new Set<string>();
+  let currentKey = agentId;
+  let current: AgentTreeNode | undefined = nodes[currentKey];
+  while (current !== undefined) {
+    if (seen.has(currentKey)) return null;
+    seen.add(currentKey);
+    const parent =
+      typeof current.p === "string" ? current.p.trim().toUpperCase() : "";
+    if (parent === "") return currentKey;
+    const next: AgentTreeNode | undefined = nodes[parent];
+    if (next === undefined) return null;
+    currentKey = parent;
+    current = next;
+  }
+  return null;
 }
 
 interface AgentTreeFile {
@@ -35,9 +59,73 @@ export interface AgentCustomerInput {
   readonly id: string;
   readonly agentId: string;
   readonly tier: string;
-  readonly score: number;
-  readonly recommendedLimitUsd: number;
-  readonly holdPct: number;
+  /** Null = unmeasured by every available source; renderers must not show a fabricated 0. */
+  readonly score: number | null;
+  readonly recommendedLimitUsd: number | null;
+  readonly holdPct: number | null;
+}
+
+/** Minimal ranked-player measurement the customer derivation can consume. */
+export interface AgentRankedCustomerHit {
+  readonly tierLabel?: string | undefined;
+  readonly compositeScore?: number | undefined;
+  readonly recommendedLimitUsd?: number | undefined;
+}
+
+const AGENT_WAGER_TIER_RANK: Readonly<Record<string, number>> = {
+  CRITICAL: 4,
+  STEAM: 3,
+  LATENCY: 2,
+  RECREATIONAL: 1,
+};
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Derive per-agent customers from projected live-wager rows: a customer belongs to an
+ * agent when a feed row says so. Tier is the highest alert tier observed for that
+ * pairing (or the rankings label when measured); score/limit come from the rankings
+ * hit when present. `holdPct` stays null — an open-wager feed carries no outcome
+ * measurement, and a fabricated 0 would read as a measured break-even.
+ */
+export function deriveAgentCustomers(
+  wagers: readonly Record<string, unknown>[],
+  rankedLookup?:
+    ((customerId: string) => AgentRankedCustomerHit | null) | undefined,
+): AgentCustomerInput[] {
+  const byKey = new Map<
+    string,
+    { id: string; agentId: string; tier: string; rank: number }
+  >();
+  for (const wager of wagers) {
+    const id = String(wager.customerId ?? wager.CustomerID ?? "").trim();
+    const agentKey = wagerAgentKeyOf(wager);
+    if (id === "" || agentKey === null) continue;
+    const agentId = agentKey;
+    const tier =
+      String(wager.alertTier ?? "RECREATIONAL")
+        .trim()
+        .toUpperCase() || "RECREATIONAL";
+    const rank = AGENT_WAGER_TIER_RANK[tier] ?? 0;
+    const key = `${agentId.toUpperCase()}\u0000${id.toUpperCase()}`;
+    const existing = byKey.get(key);
+    if (existing === undefined || rank > existing.rank)
+      byKey.set(key, { id, agentId, tier, rank });
+  }
+  return [...byKey.values()].map((customer) => {
+    const ranked = rankedLookup?.(customer.id) ?? null;
+    const rankedTier = ranked?.tierLabel?.trim() ?? "";
+    return {
+      id: customer.id,
+      agentId: customer.agentId,
+      tier: rankedTier === "" ? customer.tier : rankedTier,
+      score: finiteOrNull(ranked?.compositeScore),
+      recommendedLimitUsd: finiteOrNull(ranked?.recommendedLimitUsd),
+      holdPct: null,
+    };
+  });
 }
 
 export interface AgentDetailServiceOptions {
@@ -114,7 +202,12 @@ export function createAgentDetailService(
     );
     const matchedCustomers = customers
       .filter((c) => c.agentId.trim().toUpperCase() === agentId)
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => {
+        const diff =
+          (b.score ?? Number.NEGATIVE_INFINITY) -
+          (a.score ?? Number.NEGATIVE_INFINITY);
+        return Number.isNaN(diff) ? 0 : diff;
+      })
       .map((c) => ({
         id: c.id,
         tier: c.tier,
@@ -124,12 +217,7 @@ export function createAgentDetailService(
       }));
 
     const matchedWagers = wagers
-      .filter(
-        (w) =>
-          String(w.agentId ?? w.AgentID ?? "")
-            .trim()
-            .toUpperCase() === agentId,
-      )
+      .filter((w) => wagerAgentKeyOf(w) === agentId)
       .slice(0, 50)
       .map((w) => ({
         ticketId: String(w.ticketId ?? w.WagerNumber ?? "—"),
@@ -145,12 +233,11 @@ export function createAgentDetailService(
       }));
 
     const masterAgent =
-      typeof node?.p === "string" && node.p.trim() !== ""
-        ? node.p.trim().toUpperCase()
-        : typeof matchedConduit?.masterAgent === "string" &&
-            matchedConduit.masterAgent.trim() !== ""
-          ? matchedConduit.masterAgent.trim().toUpperCase()
-          : null;
+      rootMasterOf(nodes, agentId) ??
+      (typeof matchedConduit?.masterAgent === "string" &&
+      matchedConduit.masterAgent.trim() !== ""
+        ? matchedConduit.masterAgent.trim().toUpperCase()
+        : null);
 
     const found =
       node !== undefined ||
@@ -164,7 +251,12 @@ export function createAgentDetailService(
       agentId,
       found,
       masterAgent,
-      level: typeof node?.l === "number" ? node.l : null,
+      level:
+        node?.a === true ||
+        typeof node?.l !== "number" ||
+        !Number.isFinite(node.l)
+          ? null
+          : node.l,
       agentType: typeof node?.t === "string" ? node.t : null,
       childAgents,
       conduit30d: matchedConduit
