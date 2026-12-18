@@ -517,6 +517,55 @@ describe("non-English entry points and imports (upstream resolve/non-english-imp
   });
 });
 
+describe("vendored upstream resolve suites via local harness shim", () => {
+  const upstreamDir = resolve(ROOT, "fixtures/bun-resolve-upstream");
+  const runVendored = (rel: string): { exitCode: number; output: string } => {
+    const result = Bun.spawnSync(
+      [process.execPath, "test", `./resolve/${rel}`],
+      {
+        cwd: upstreamDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    return {
+      exitCode: result.exitCode ?? 1,
+      output: result.stdout.toString() + result.stderr.toString(),
+    };
+  };
+
+  test("bun-lock, concurrent-dynamic-import, and star-export suites pass verbatim", () => {
+    for (const rel of [
+      "bun-lock.test.ts",
+      "concurrent-dynamic-import.test.ts",
+      "star-export-namespace.test.ts",
+    ]) {
+      const result = runVendored(rel);
+      expect(result.exitCode, `${rel}: ${result.output}`).toBe(0);
+      expect(result.output, rel).toContain(" 0 fail");
+    }
+  });
+
+  test("commonjs-by-module-require pins 1.4.5 detection divergences", () => {
+    const result = runVendored("commonjs-by-module-require.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("8 pass");
+    expect(result.output).toContain("6 fail");
+    for (const name of [
+      "module.require() is a CommonJS module",
+      "module.require() in a function is a CommonJS module",
+      "module.require() of a name is a CommonJS module",
+      "module['require']() is a CommonJS module",
+      "module.require?.() is a CommonJS module",
+      "require.main is a CommonJS module",
+    ]) {
+      expect(result.output, name).toContain(
+        `(fail) a file whose only CommonJS syntax is ${name}`,
+      );
+    }
+  });
+});
+
 describe("PNG loader (upstream resolve/png)", () => {
   test("png import resolves to the fixture path", () => {
     expect(resolve(String(pngPath))).toBe(fixture("png/test-png.png"));
