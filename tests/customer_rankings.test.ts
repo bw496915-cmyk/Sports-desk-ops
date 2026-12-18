@@ -95,6 +95,8 @@ describe("compositeScore banding", () => {
       keyNumberBuysCount: 0,
       halfPointBuysCount: 0,
       seatIds: new Set(["AGENT1"]),
+      maxStakeCents: 250000,
+      agentCandidates: new Map(),
     };
 
     const res = scoreAccumulator(acc);
@@ -123,6 +125,8 @@ describe("compositeScore banding", () => {
       keyNumberBuysCount: 0,
       halfPointBuysCount: 0,
       seatIds: new Set(["AGENT2"]),
+      maxStakeCents: 10000,
+      agentCandidates: new Map(),
     };
 
     const res = scoreAccumulator(acc);

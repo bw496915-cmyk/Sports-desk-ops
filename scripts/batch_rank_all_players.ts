@@ -143,6 +143,22 @@ export interface CustomerAccumulator {
   keyNumberBuysCount: number;
   halfPointBuysCount: number;
   seatIds: Set<string>;
+  /** Exact max stake in cents — the reservoir sample max is only an estimate. */
+  maxStakeCents: number;
+  /**
+   * Per-agent attribution candidates keyed by wager agent key ("" =
+   * unattributed). A login seen under several agents attributes to the
+   * candidate with the most handle, not the first row's agent.
+   */
+  agentCandidates: Map<
+    string,
+    {
+      agentId: string;
+      agentKey: string;
+      masterAgent: string;
+      handleCents: number;
+    }
+  >;
 }
 
 export interface PlayerRankingRecord {
@@ -450,6 +466,21 @@ function flushBatch(
     acc.wagerCount += 1;
     acc.handleCents += stakeCents;
     acc.toWinCents += toWinCents;
+    if (stakeCents > acc.maxStakeCents) acc.maxStakeCents = stakeCents;
+
+    const candidateKey = wagerAgentKeyOf(row) ?? "";
+    let candidate = acc.agentCandidates.get(candidateKey);
+    if (candidate === undefined) {
+      const candidateAgentId = (row.AgentLogin || row.AgentID || "").trim();
+      candidate = {
+        agentId: candidateAgentId,
+        agentKey: candidateKey,
+        masterAgent: opts.resolveMaster(candidateAgentId),
+        handleCents: 0,
+      };
+      acc.agentCandidates.set(candidateKey, candidate);
+    }
+    candidate.handleCents += stakeCents;
 
     // Alerts/blocked are TicketWriter states, never WagerType codes (S/M/P/L/…).
     const writer = row.TicketWriter ?? "";
@@ -521,6 +552,18 @@ function createAccumulator(
     keyNumberBuysCount: 0,
     halfPointBuysCount: 0,
     seatIds: new Set(),
+    maxStakeCents: 0,
+    agentCandidates: new Map([
+      [
+        agentKey,
+        {
+          agentId,
+          agentKey,
+          masterAgent: resolveMaster(agentId),
+          handleCents: 0,
+        },
+      ],
+    ]),
   };
 }
 
@@ -628,7 +671,17 @@ function buildRankings(
     const stakesUsd = acc.stakesSample.map((c) => c / 100);
     const handleUsd = acc.handleCents / 100;
     const toWinUsd = acc.toWinCents / 100;
-    const maxStakeUsd = stakesUsd.reduce((m, v) => (v > m ? v : m), 0);
+    // Exact max from every row seen; the reservoir sample max underestimates.
+    const maxStakeUsd = acc.maxStakeCents / 100;
+    // Dominant agent by handle (first candidate wins ties by insertion order).
+    let dominant = acc.agentCandidates.values().next().value;
+    for (const candidate of acc.agentCandidates.values()) {
+      if (
+        dominant === undefined ||
+        candidate.handleCents > dominant.handleCents
+      )
+        dominant = candidate;
+    }
     const avgStakeUsd = handleUsd / acc.wagerCount;
     const alertRatePct = (acc.alertCount / acc.wagerCount) * 100;
 
@@ -643,9 +696,9 @@ function buildRankings(
 
     pre.push({
       customerId,
-      agentId: acc.agentId,
-      agentKey: acc.agentKey,
-      masterAgent: acc.masterAgent,
+      agentId: dominant?.agentId ?? acc.agentId,
+      agentKey: dominant?.agentKey ?? acc.agentKey,
+      masterAgent: dominant?.masterAgent ?? acc.masterAgent,
       totalWagers: acc.wagerCount,
       handleUsd,
       avgStakeUsd,

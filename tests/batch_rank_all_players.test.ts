@@ -345,4 +345,45 @@ describe("batch-rank JSONL streaming", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("dominant agent by handle wins attribution; max stake is exact past the reservoir cap", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-rank-dominant-"));
+    try {
+      const corpusPath = join(dir, "f402-bets.jsonl");
+      const row = (login: string, agentLogin: string, amountCents: number) =>
+        JSON.stringify({
+          Login: login,
+          CustomerID: login,
+          AgentID: agentLogin,
+          AgentLogin: agentLogin,
+          AmountWagered: amountCents,
+          ToWinAmount: 4500,
+          InsertDateTime: "2026-11-05 10:00:00",
+          WagerType: "S",
+          TicketWriter: "Internet",
+          ShortDesc: "NFL Football Spread",
+        });
+      const rows = [
+        // MULTI1: first-seen agent AG_A ($100 total) vs later AG_B ($5,000).
+        row("MULTI1", "AG_A", 5000),
+        row("MULTI1", "AG_A", 5000),
+        row("MULTI1", "AG_B", 500_000),
+        // MAXP: 300 small wagers, then one huge stake past the 256 sample cap.
+        ...Array.from({ length: 300 }, () => row("MAXP", "AG_C", 100)),
+        row("MAXP", "AG_C", 999_999),
+      ];
+      writeFileSync(corpusPath, `${rows.join("\n")}\n`, "utf8");
+      resetBatchedRankingCache();
+      const res = await getOrComputeRanking(corpusPath, 1000, undefined, {
+        windowCutoff: "2026-10-15",
+      });
+      const byId = new Map(res.allRankedPlayers.map((p) => [p.customerId, p]));
+      expect(byId.get("MULTI1")?.agentId).toBe("AG_B");
+      expect(byId.get("MULTI1")?.agentKey).toBe("AG_B");
+      expect(byId.get("MAXP")?.maxStakeUsd).toBe(9999.99);
+    } finally {
+      resetBatchedRankingCache();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

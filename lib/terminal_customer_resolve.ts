@@ -217,6 +217,8 @@ function emptyAccumulator(login: string, row: JsonRow): CustomerAccumulator {
     keyNumberBuysCount: 0,
     halfPointBuysCount: 0,
     seatIds: new Set(),
+    maxStakeCents: 0,
+    agentCandidates: new Map(),
   };
 }
 
