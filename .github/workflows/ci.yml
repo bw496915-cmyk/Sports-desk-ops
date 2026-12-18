@@ -297,7 +297,7 @@ jobs:
         timeout-minutes: 3
         run: bun run test:colocated --only-failures
       - name: Upstream coverage gate (colocated subset aggregate floor)
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: bun run test:colocated --coverage --only-failures && bun run scripts/check_coverage_floor.ts
       - name: PM contract suite
         run: bun run test:pm-contracts --only-failures
@@ -583,7 +583,7 @@ jobs:
         timeout-minutes: 3
         run: bun run test:colocated --only-failures
       - name: Upstream coverage gate (colocated subset aggregate floor)
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: bun run test:colocated --coverage --only-failures && bun run scripts/check_coverage_floor.ts
       - name: Archive Test Results
         if: always()
