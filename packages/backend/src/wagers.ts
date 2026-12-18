@@ -29,7 +29,7 @@ import type {
   TeamIdentity,
   WagerTier,
 } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, statStamp } from "./cache.ts";
+import { BoundedStampCache, contentStamp } from "./cache.ts";
 
 export interface ParsedShortDescLeg {
   readonly sport?: string | undefined;
@@ -530,7 +530,7 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
   const loadDevLiveWagersDetailed =
     async (): Promise<DevLiveWagersLoadResult> => {
       for (const candidatePath of candidatePaths) {
-        const stamp = await statStamp(candidatePath);
+        const stamp = await contentStamp(candidatePath);
         if (stamp === null) continue;
 
         const hit = cache.getIfFresh(candidatePath, stamp);

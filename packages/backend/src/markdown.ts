@@ -4,7 +4,7 @@
  */
 
 import { countNonAsciiChars } from "@sportsdesk-ops/contracts";
-import { statStamp } from "./cache.ts";
+import { contentStamp } from "./cache.ts";
 
 export const DASHBOARD_MARKDOWN_OPTIONS = {
   tables: true,
@@ -38,7 +38,7 @@ export class DashboardMarkdownCache {
   }
 
   async load(): Promise<RenderedDashboardMarkdown | null> {
-    const stamp = await statStamp(this.markdownPath);
+    const stamp = await contentStamp(this.markdownPath);
     if (stamp === null) {
       this.cached = null;
       return null;

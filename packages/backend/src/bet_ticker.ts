@@ -17,7 +17,7 @@ import {
   type BetTickerTypeBucket,
   type DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, statStamp } from "./cache.ts";
+import { BoundedStampCache, contentStamp } from "./cache.ts";
 import {
   classifyWagerCandidateSource,
   isSentinelTickerWriter,
@@ -96,7 +96,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
 
   async function loadCaptureFeed(): Promise<CachedCaptureData | null> {
     for (const candidatePath of candidatePaths) {
-      const stamp = await statStamp(candidatePath);
+      const stamp = await contentStamp(candidatePath);
       if (stamp === null) continue;
       const hit = captureCache.getIfFresh(candidatePath, stamp);
       if (hit !== undefined) return hit;
@@ -146,7 +146,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
   }
 
   async function loadPendingSummary(): Promise<BetTickerPendingGamesSummary> {
-    const stamp = await statStamp(pendingBetsPath);
+    const stamp = await contentStamp(pendingBetsPath);
     if (stamp === null) {
       return {
         available: false,
@@ -208,7 +208,7 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
   async function loadCaptureHealth(
     nowMs: number,
   ): Promise<BetTickerCaptureHealthSummary> {
-    const stamp = await statStamp(captureHealthPath);
+    const stamp = await contentStamp(captureHealthPath);
     if (stamp === null) {
       return {
         available: false,
