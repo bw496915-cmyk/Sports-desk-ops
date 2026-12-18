@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+// Vendored verbatim from oven-sh/bun@9749a87 test/js/bun/resolve/toml
+// (git blob hashes verified against upstream; see fixtures/bun-toml-upstream).
+import fixtureToml from "./fixtures/bun-toml-upstream/toml-fixture.toml";
+import fixtureTomlTxt from "./fixtures/bun-toml-upstream/toml-fixture.toml.txt" with { type: "toml" };
+import emptyToml from "./fixtures/bun-toml-upstream/toml-empty.toml";
 
 type ParseResult<T = unknown> =
   { ok: true; value: T } | { ok: false; error: Error };
@@ -723,13 +729,19 @@ describe("upstream TOML import and crash cases", () => {
   }
 
   test("static, dynamic, and attribute TOML imports agree", async () => {
-    const dynamic = (await import(join(dir, "fixture.toml"))) as {
-      default: Record<string, any>;
-    };
+    checkImported(fixtureToml as Record<string, any>);
+    checkImported(fixtureTomlTxt as unknown as Record<string, any>);
+    const dynamic = (await import(
+      resolve(import.meta.dir, "fixtures/bun-toml-upstream/toml-fixture.toml")
+    )) as { default: Record<string, any> };
     checkImported(dynamic.default);
-    const attributed = (await import(join(dir, "fixture.toml.txt"), {
-      with: { type: "toml" },
-    })) as { default: Record<string, any> };
+    const attributed = (await import(
+      resolve(
+        import.meta.dir,
+        "fixtures/bun-toml-upstream/toml-fixture.toml.txt",
+      ),
+      { with: { type: "toml" } }
+    )) as { default: Record<string, any> };
     checkImported(attributed.default);
   });
 
@@ -810,9 +822,10 @@ describe("upstream TOML import and crash cases", () => {
   });
 
   test("empty TOML import yields {}", async () => {
-    const mod = (await import(join(dir, "empty.toml"))) as {
-      default: unknown;
-    };
+    expect(emptyToml).toEqual({});
+    const mod = (await import(
+      resolve(import.meta.dir, "fixtures/bun-toml-upstream/toml-empty.toml")
+    )) as { default: unknown };
     expect(mod.default).toEqual({});
   });
 
@@ -899,7 +912,9 @@ describe("upstream TOML import and crash cases", () => {
 
   test("bundling non-TOML content reports the offending line text", async () => {
     const result = await Bun.build({
-      entrypoints: [join(dir, "not.toml")],
+      entrypoints: [
+        resolve(import.meta.dir, "fixtures/bun-toml-upstream/crash/not.toml"),
+      ],
       throw: false,
       target: "bun",
     });
