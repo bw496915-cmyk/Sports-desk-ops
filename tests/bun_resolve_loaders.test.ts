@@ -19,6 +19,14 @@ import xmlFromCustomTypeAttribute from "./fixtures/bun-resolve-upstream/xml/xml-
 import emptyJson5 from "./fixtures/bun-resolve-upstream/json5/json5-empty.json5";
 import json5FromCustomTypeAttribute from "./fixtures/bun-resolve-upstream/json5/json5-fixture.json5.txt" with { type: "json5" };
 import pngPath from "./fixtures/bun-resolve-upstream/png/test-png.png";
+import * as withTypeEmpty from "./fixtures/bun-resolve-upstream/with-type-module/export-esModule-annotation-empty.cjs";
+import * as withTypeNoDefault from "./fixtures/bun-resolve-upstream/with-type-module/export-esModule-annotation-no-default.cjs";
+import * as withTypeAnnotation from "./fixtures/bun-resolve-upstream/with-type-module/export-esModule-annotation.cjs";
+import * as withTypeNoAnnotation from "./fixtures/bun-resolve-upstream/with-type-module/export-esModule-no-annotation.cjs";
+import * as withoutTypeEmpty from "./fixtures/bun-resolve-upstream/without-type-module/export-esModule-annotation-empty.cjs";
+import * as withoutTypeNoDefault from "./fixtures/bun-resolve-upstream/without-type-module/export-esModule-annotation-no-default.cjs";
+import * as withoutTypeAnnotation from "./fixtures/bun-resolve-upstream/without-type-module/export-esModule-annotation.cjs";
+import * as withoutTypeNoAnnotation from "./fixtures/bun-resolve-upstream/without-type-module/export-esModule-no-annotation.cjs";
 
 const ROOT = import.meta.dir;
 const fixture = (rel: string): string =>
@@ -380,5 +388,161 @@ test.skip("a file: loader file can be imported 10,000 times (upstream skipped)",
 describe("PNG loader (upstream resolve/png)", () => {
   test("png import resolves to the fixture path", () => {
     expect(resolve(String(pngPath))).toBe(fixture("png/test-png.png"));
+  });
+});
+
+describe("esModule annotation (upstream resolve/esModule-annotation)", () => {
+  const ns = (mod: unknown): Record<string, any> => mod as Record<string, any>;
+
+  test('without type: "module"', () => {
+    expect(ns(withoutTypeEmpty).default).toEqual({});
+    expect(ns(withoutTypeEmpty).__esModule).toBeUndefined();
+    expect(ns(withoutTypeNoDefault).default).toEqual({ __esModule: true });
+    expect(ns(withoutTypeNoDefault).__esModule).toBeUndefined();
+    expect(ns(withoutTypeAnnotation).default).toBe(true);
+    expect(ns(withoutTypeAnnotation).__esModule).toBeUndefined();
+    expect(ns(withoutTypeNoAnnotation).default).toEqual({ default: true });
+    expect(ns(withoutTypeNoAnnotation).__esModule).toBeUndefined();
+  });
+
+  test('with type: "module"', () => {
+    expect(ns(withTypeEmpty).default).toEqual({});
+    expect(ns(withTypeEmpty).__esModule).toBeUndefined();
+    expect(ns(withTypeNoDefault).default).toEqual({ __esModule: true });
+    expect(ns(withTypeNoDefault).__esModule).toBe(true);
+    expect(ns(withTypeAnnotation).default).toEqual({
+      default: true,
+      __esModule: true,
+    });
+    expect(ns(withTypeAnnotation).__esModule).toBe(true);
+    expect(ns(withTypeNoAnnotation).default).toEqual({ default: true });
+    // Upstream asserts the annotation module again here; the no-annotation
+    // namespace has no __esModule on the pinned runtime.
+    expect(ns(withTypeNoAnnotation).__esModule).toBeUndefined();
+  });
+
+  test("ownKeys trap throws instead of yielding an empty namespace", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cjs-ownkeys-"));
+    try {
+      writeFileSync(
+        join(dir, "mod.cjs"),
+        'module.exports = new Proxy({ __esModule: true, a: 1 }, {\n  ownKeys() { throw new Error("ownKeys trap"); },\n});\n',
+      );
+      await expect(import(join(dir, "mod.cjs"))).rejects.toThrow(
+        "ownKeys trap",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("__esModule getter is never called", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cjs-esmodule-getter-"));
+    try {
+      writeFileSync(
+        join(dir, "getter.cjs"),
+        [
+          "globalThis.getterCalls = 0;",
+          'Object.defineProperty(exports, "__esModule", {',
+          "  get() { globalThis.getterCalls++; return true; },",
+          "});",
+          'exports.default = "default";',
+          'exports.named = "named";',
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(dir, "entry.mjs"),
+        [
+          'import def, { named } from "./getter.cjs";',
+          "console.log(JSON.stringify({ defaultImport: typeof def, named, getterCalls: globalThis.getterCalls }));",
+          "",
+        ].join("\n"),
+      );
+      const result = Bun.spawnSync([process.execPath, "entry.mjs"], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          BUN_JSC_crashOnDisallowedVMEntry: "1",
+          BUN_ENABLE_CRASH_REPORTING: "0",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(result.stdout.toString()).toBe(
+        '{"defaultImport":"object","named":"named","getterCalls":0}\n',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("empty file by loader type (upstream resolve/import-empty)", () => {
+  const emptyPath = fixture("empty-file");
+  let counter = 0;
+  const bust = (type: string): string => `${emptyPath}?t=${type}-${counter++}`;
+
+  test("text and file types", async () => {
+    const text = (await import(bust("text"), {
+      with: { type: "text" },
+    })) as { default: unknown };
+    expect(text.default).toBe("");
+    const file = (await import(bust("file"), {
+      with: { type: "file" },
+    })) as { default: unknown };
+    expect(String(file.default)).toStartWith(emptyPath);
+  });
+
+  test("css and html types", async () => {
+    const css = (await import(bust("css"), {
+      with: { type: "css" },
+    })) as { default: unknown };
+    expect(css.default).toEqual({});
+    const html = (await import(bust("html"), {
+      with: { type: "html" },
+    })) as { default: { index: unknown } };
+    expect(String(html.default.index)).toContain("empty-file");
+  });
+
+  test("js-like types yield an empty module", async () => {
+    for (const type of ["jsx", "js", "ts", "tsx"] as const) {
+      const mod = (await import(bust(type), { with: { type } })) as {
+        default?: unknown;
+      };
+      expect(mod.default).toBeUndefined();
+      expect(Object.keys(mod)).toEqual([]);
+    }
+  });
+
+  test("json rejects, jsonc/yaml/toml yield {}", async () => {
+    await expect(
+      import(bust("json"), { with: { type: "json" } }),
+    ).rejects.toThrow(/JSON Parse error/);
+    for (const type of ["jsonc", "yaml", "toml"] as const) {
+      const mod = (await import(bust(type), { with: { type } })) as {
+        default: unknown;
+      };
+      expect(mod.default).toEqual({});
+    }
+  });
+
+  test("wasm/base64/dataurl yield the path; sqlite types yield Database", async () => {
+    const { Database } = await import("bun:sqlite");
+    for (const type of ["wasm", "base64", "dataurl"] as const) {
+      const mod = (await import(bust(type), { with: { type } })) as {
+        default: unknown;
+      };
+      expect(String(mod.default)).toStartWith(emptyPath);
+    }
+    for (const type of ["sqlite", "sqlite_embedded"] as const) {
+      const mod = (await import(bust(type), { with: { type } })) as {
+        default: unknown;
+        db: unknown;
+      };
+      expect(mod.default).toBeInstanceOf(Database);
+      expect(mod.db).toBeInstanceOf(Database);
+    }
   });
 });
