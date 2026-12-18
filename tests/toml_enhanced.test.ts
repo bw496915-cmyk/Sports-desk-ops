@@ -622,6 +622,87 @@ n = 2
   });
 });
 
+describe("upstream parser regressions (oven-sh/bun toml-parse)", () => {
+  test("non-string input throws", () => {
+    expect(() => Bun.TOML.parse(undefined as unknown as string)).toThrow(
+      TypeError,
+    );
+    expect(() => Bun.TOML.parse(null as unknown as string)).toThrow(TypeError);
+    expect(() =>
+      Bun.TOML.parse(SharedArrayBuffer as unknown as string),
+    ).toThrow();
+  });
+
+  test("rejects JS-style \\u{XX} escapes", () => {
+    let error: unknown;
+    try {
+      Bun.TOML.parse('key = "\\u{41}"');
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(SyntaxError);
+    expect((error as SyntaxError).message).toBe(
+      "TOML Parse error: A Unicode escape must be followed by exactly 4 hex digits",
+    );
+    expect(() => Bun.TOML.parse(`a = "\\u{${"f".repeat(64)}}"`)).toThrow(
+      SyntaxError,
+    );
+    expect(() => Bun.TOML.parse('a = "\\u{41"')).toThrow(SyntaxError);
+  });
+
+  test("rejects truncated escapes in quoted keys at file start without panicking", () => {
+    const astral = String.fromCodePoint(0x3945c);
+    expect(() => Bun.TOML.parse(`"\\x${astral}" = 1`)).toThrow(SyntaxError);
+    expect(() => Bun.TOML.parse(`"\\u${astral}" = 1`)).toThrow(SyntaxError);
+  });
+
+  test("rejects trailing backslash-CR in multiline basic string", () => {
+    let error: unknown;
+    try {
+      Bun.TOML.parse('key = """\\\r"""');
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(SyntaxError);
+    expect((error as SyntaxError).message).toBe(
+      "TOML Parse error: Invalid escape sequence: (0x0D)",
+    );
+  });
+
+  test("produces correct codepoints for \\t and \\f escapes", () => {
+    expect((Bun.TOML.parse('k = "a\\tb"') as { k: string }).k).toBe("a\u0009b");
+    expect((Bun.TOML.parse('k = "a\\fb"') as { k: string }).k).toBe("a\u000cb");
+  });
+
+  test("normalizes literal CRLF to LF in multiline basic strings", () => {
+    const out = Bun.TOML.parse('k = """a\r\nb\\tc"""') as { k: string };
+    expect(out.k).toBe("a\nb\tc");
+  });
+
+  test("rejects duplicate non-ASCII keys", () => {
+    expect(() => Bun.TOML.parse('"é" = 1\n"é" = 2')).toThrow(
+      "TOML Parse error: Cannot redefine key 'é'",
+    );
+  });
+
+  test("does not conflate distinct keys whose UTF-16 prefixes collide", () => {
+    expect(Bun.TOML.parse('"\\u0000" = 1\n"\\u0100" = 2')).toEqual({
+      "\u0000": 1,
+      Ā: 2,
+    });
+  });
+
+  test("rejects array values without comma separators", () => {
+    expect(() => Bun.TOML.parse("a = [1 2]")).toThrow();
+    expect(() => Bun.TOML.parse("a = [1 2 3]")).toThrow();
+    expect(() => Bun.TOML.parse("a = [1, 2 3]")).toThrow();
+    expect(() => Bun.TOML.parse('a = ["x" "y"]')).toThrow();
+    expect(Bun.TOML.parse("a = [1, 2]")).toEqual({ a: [1, 2] });
+    expect(Bun.TOML.parse("a = [1, 2, 3]")).toEqual({ a: [1, 2, 3] });
+    expect(Bun.TOML.parse("a = [1, 2,]")).toEqual({ a: [1, 2] });
+  });
+});
+
 test("report TOML 1.1 feature support", () => {
   for (const [feature, ok] of Object.entries(TOML11)) {
     console.log(`  [${ok ? "✓" : "✗"}] ${feature}`);
