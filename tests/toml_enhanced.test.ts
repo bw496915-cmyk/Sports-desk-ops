@@ -629,11 +629,23 @@ describe("upstream TOML import and crash cases", () => {
     'origin = "http://localhost:5000"',
     "inline.array = [1234, 4, 5, 6]",
     "",
+    "[macros]",
+    'react-relay = { "graphql" = "node_modules/bun-macro-relay/bun-macro-relay.tsx" }',
+    "",
+    "[install.scopes]",
+    '"@mybigcompany2" = { "token" = "123456", "url" = "https://registry.mybigcompany.com" }',
+    '"@mybigcompany3" = { "token" = "123456", "url" = "https://registry.mybigcompany.com", "three" = 4 }',
+    "",
+    '[install.scopes."@mybigcompany"]',
+    'token = "123456"',
+    'url = "https://registry.mybigcompany.com"',
+    "",
     "[bundle.packages]",
     '"@emotion/react" = true',
     "",
     "[install.cache]",
     'dir = "C:\\\\Windows\\\\System32"',
+    'dir2 = "C:\\\\Windows\\\\System32\\\\🏳️‍🌈"',
     "",
     "[[array]]",
     'entry_one = "one"',
@@ -648,6 +660,9 @@ describe("upstream TOML import and crash cases", () => {
     "[dev]",
     "foo = 123",
     '"foo.bar" = "baz"',
+    '"abba.baba" = "baba"',
+    "dabba = -123",
+    "doo = 123.456",
     "one.two.three = 4",
     "",
     "[dates]",
@@ -672,6 +687,17 @@ describe("upstream TOML import and crash cases", () => {
 
   function checkImported(toml: Record<string, any>): void {
     expect(toml.framework).toBe("next");
+    expect(toml.origin).toBe("http://localhost:5000");
+    expect(toml.macros["react-relay"].graphql).toBe(
+      "node_modules/bun-macro-relay/bun-macro-relay.tsx",
+    );
+    expect(toml.install.scopes["@mybigcompany"].url).toBe(
+      "https://registry.mybigcompany.com",
+    );
+    expect(toml.install.scopes["@mybigcompany2"].url).toBe(
+      "https://registry.mybigcompany.com",
+    );
+    expect(toml.install.scopes["@mybigcompany3"].three).toBe(4);
     expect(toml.bundle.packages["@emotion/react"]).toBe(true);
     expect(toml.array[0].entry_one).toBe("one");
     expect(toml.array[0].entry_two).toBe("two");
@@ -682,7 +708,11 @@ describe("upstream TOML import and crash cases", () => {
     expect(toml.dev.foo).toBe(123);
     expect(toml.inline.array).toEqual([1234, 4, 5, 6]);
     expect(toml.dev["foo.bar"]).toBe("baz");
+    expect(toml.dev["abba.baba"]).toBe("baba");
+    expect(toml.dev.dabba).toBe(-123);
+    expect(toml.dev.doo).toBe(123.456);
     expect(toml.install.cache.dir).toBe("C:\\Windows\\System32");
+    expect(toml.install.cache.dir2).toBe("C:\\Windows\\System32\\🏳️‍🌈");
     expect(Object.prototype.toString.call(toml.dates.odt)).toBe(
       "[object Temporal.Instant]",
     );
