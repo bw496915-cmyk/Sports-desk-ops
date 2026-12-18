@@ -11,12 +11,18 @@
  * lib/ scripts/ workers/): lcov totals 49.39% lines (37613/76153), 53.05%
  * functions (1946/3668), 294 files. Default floors sit ~3pts under measured.
  *
+ * Profiles: `colocated` (default, PR gate via test:colocated --coverage) and
+ * `tests` (main-push gate via the verify job's tests/ run, measured
+ * 2026-12-18 locally: lcov 76.70% lines (219939/286769), 82.37% functions
+ * (12923/15689), 982 files; floors ~3.5pts under). Explicit --lines/--functions
+ * override the selected profile regardless of argument order.
+ *
  * Floors are measured values, not aspirations. Raise them only with a
  * re-measured aggregate in the same commit; if coverage falls below a floor,
  * fix the coverage or re-baseline explicitly in the commit body with the new
  * measurement — never lower a floor silently to make the gate pass.
  *
- * Usage: bun scripts/check_coverage_floor.ts [--lcov <path>] [--lines <0..1>] [--functions <0..1>]
+ * Usage: bun scripts/check_coverage_floor.ts [--profile colocated|tests] [--lcov <path>] [--lines <0..1>] [--functions <0..1>]
  * Exit codes: 0 passed, 1 floor missed or unreadable lcov, 2 usage error.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -26,6 +32,15 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const DEFAULT_LCOV_PATH = path.join(REPO_ROOT, "coverage", "lcov.info");
 export const DEFAULT_LINE_FLOOR = 0.46;
 export const DEFAULT_FUNCTION_FLOOR = 0.5;
+export const TESTS_LINE_FLOOR = 0.73;
+export const TESTS_FUNCTION_FLOOR = 0.79;
+
+export const COVERAGE_PROFILES = {
+  colocated: { lines: DEFAULT_LINE_FLOOR, functions: DEFAULT_FUNCTION_FLOOR },
+  tests: { lines: TESTS_LINE_FLOOR, functions: TESTS_FUNCTION_FLOOR },
+} as const;
+
+export type CoverageProfileName = keyof typeof COVERAGE_PROFILES;
 
 interface CoverageTotals {
   readonly files: number;
@@ -44,7 +59,7 @@ interface CoverageFloorOptions {
 function usageError(message: string): never {
   console.error(`ERR_COVERAGE_FLOOR_USAGE: ${message}`);
   console.error(
-    "Usage: bun scripts/check_coverage_floor.ts [--lcov <path>] [--lines <0..1>] [--functions <0..1>]",
+    "Usage: bun scripts/check_coverage_floor.ts [--profile colocated|tests] [--lcov <path>] [--lines <0..1>] [--functions <0..1>]",
   );
   process.exit(2);
 }
@@ -61,26 +76,40 @@ function parseFloor(flag: string, raw: string | undefined): number {
 
 export function parseArgs(argv: readonly string[]): CoverageFloorOptions {
   let lcovPath = DEFAULT_LCOV_PATH;
-  let lineFloor = DEFAULT_LINE_FLOOR;
-  let functionFloor = DEFAULT_FUNCTION_FLOOR;
+  let profile: CoverageProfileName = "colocated";
+  let explicitLines: number | undefined;
+  let explicitFunctions: number | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = argv[i + 1];
-    if (flag === "--lcov") {
+    if (flag === "--profile") {
+      if (value !== "colocated" && value !== "tests") {
+        usageError(
+          `unknown profile ${JSON.stringify(value)} (expected colocated|tests)`,
+        );
+      }
+      profile = value;
+      i += 1;
+    } else if (flag === "--lcov") {
       if (value === undefined) usageError("--lcov expects a path");
       lcovPath = path.resolve(REPO_ROOT, value);
       i += 1;
     } else if (flag === "--lines") {
-      lineFloor = parseFloor(flag, value);
+      explicitLines = parseFloor(flag, value);
       i += 1;
     } else if (flag === "--functions") {
-      functionFloor = parseFloor(flag, value);
+      explicitFunctions = parseFloor(flag, value);
       i += 1;
     } else {
       usageError(`unknown argument ${JSON.stringify(flag)}`);
     }
   }
-  return { lcovPath, lineFloor, functionFloor };
+  const profileFloors = COVERAGE_PROFILES[profile];
+  return {
+    lcovPath,
+    lineFloor: explicitLines ?? profileFloors.lines,
+    functionFloor: explicitFunctions ?? profileFloors.functions,
+  };
 }
 
 function countField(prefix: string, line: string): number {

@@ -571,7 +571,10 @@ jobs:
         run: bun run schema:gate
       - name: Execute Full Verification Test Suite
         timeout-minutes: 5
-        run: bun test tests/ --parallel --only-failures --reporter=junit --reporter-outfile=junit-report.xml --timings=config/test-timings.json
+        run: bun test tests/ --parallel --coverage --only-failures --reporter=junit --reporter-outfile=junit-report.xml --timings=config/test-timings.json
+      - name: Upstream coverage gate (tests/ subset aggregate floor)
+        timeout-minutes: 2
+        run: bun run scripts/check_coverage_floor.ts --profile tests
       - name: "PostgreSQL Integration Test Suite (test:db)"
         timeout-minutes: 3
         env:
