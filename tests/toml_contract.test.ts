@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
-import { stripNullishForToml, toTomlDocument } from "../lib/toml_safe.ts";
+import {
+  normalizeForYaml,
+  stripNullishForToml,
+  toTomlDocument,
+  toYamlFromToml,
+} from "../lib/toml_safe.ts";
 import { parseTokensToml } from "../lib/gen_tokens/tokens_ssot.ts";
 import { findTemporal } from "../scripts/validate_dashboard_config.ts";
 
@@ -195,7 +200,15 @@ describe("Bun.TOML contract", () => {
       .toString()
       .split("\n")
       .map((line) => line.trim())
-      .filter((file) => file !== "" && !file.startsWith("node_modules/"));
+      .filter(
+        (file) =>
+          file !== "" &&
+          !file.startsWith("node_modules/") &&
+          // Vendored upstream fixtures are byte-identical imports, not repo
+          // config: crash/not.toml is intentionally invalid TOML and
+          // toml-fixture.toml intentionally carries unquoted Temporal dates.
+          !file.startsWith("tests/fixtures/bun-toml-upstream/"),
+      );
     expect(files.length).toBeGreaterThan(0);
 
     const failures: string[] = [];
@@ -495,20 +508,30 @@ describe("Bun.TOML contract", () => {
   });
 
   test("TOML-safe projection rejects non-plain objects instead of coercing", () => {
-    const unsupported = [
+    const unsupportedObjects: unknown[] = [
       new Uint8Array([1, 2]),
       new Map([["a", 1]]),
       new Set([1]),
-      Temporal.PlainYearMonth.from("2026-12"),
-      Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
-      Temporal.Duration.from({ seconds: 1 }),
     ];
-    for (const value of unsupported) {
+    for (const value of unsupportedObjects) {
       expect(() => stripNullishForToml({ value })).toThrow(
         /ERR_TOML_UNSUPPORTED_OBJECT/,
       );
       expect(() => toTomlDocument({ value })).toThrow(
         /ERR_TOML_UNSUPPORTED_OBJECT/,
+      );
+    }
+    const unsupportedTemporal: unknown[] = [
+      Temporal.PlainYearMonth.from("2026-12"),
+      Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
+      Temporal.Duration.from({ seconds: 1 }),
+    ];
+    for (const value of unsupportedTemporal) {
+      expect(() => stripNullishForToml({ value })).toThrow(
+        /ERR_TOML_TEMPORAL_UNSUPPORTED/,
+      );
+      expect(() => toTomlDocument({ value })).toThrow(
+        /ERR_TOML_TEMPORAL_UNSUPPORTED/,
       );
     }
     const plain = Object.assign(Object.create(null), { a: 1 });
@@ -567,6 +590,88 @@ describe("Bun.TOML contract", () => {
         /ERR_TOML_UNSUPPORTED_OBJECT/,
       );
     }
+  });
+
+  test("YAML normalization rewrites Date/Temporal to ISO strings", () => {
+    const parsed = Bun.TOML.parse(
+      [
+        "d = 2026-01-01T00:00:00Z",
+        "p = 2026-01-01",
+        "t = 07:32:00",
+        "ldt = 2026-01-01T07:32:00",
+      ].join("\n"),
+    ) as Record<string, unknown>;
+    const normalized = normalizeForYaml({
+      ...parsed,
+      zdt: Temporal.ZonedDateTime.from("2026-01-01T00:00:00+00:00[UTC]"),
+      stamp: new Date("2026-01-01T00:00:00Z"),
+      items: [Temporal.PlainDate.from("2026-01-01"), null, 2],
+      drop: null,
+    }) as Record<string, unknown>;
+    expect(normalized.d).toBe("2026-01-01T00:00:00Z");
+    expect(normalized.p).toBe("2026-01-01");
+    expect(normalized.t).toBe("07:32:00");
+    expect(normalized.ldt).toBe("2026-01-01T07:32:00");
+    expect(normalized.zdt).toContain("+00:00[UTC]");
+    expect(normalized.stamp).toBe("2026-01-01T00:00:00.000Z");
+    expect(normalized.items).toEqual(["2026-01-01", 2]);
+    expect(normalized).not.toHaveProperty("drop");
+
+    const yaml = toYamlFromToml({
+      d: parsed.d,
+      nested: { stamp: new Date("2026-01-01T00:00:00Z") },
+    });
+    expect(yaml).toContain("2026-01-01T00:00:00Z");
+    expect(yaml).not.toContain("{}");
+  });
+
+  test("YAML normalization stringifies remaining Temporal types, TOML mode still rejects", () => {
+    const doc = {
+      pym: Temporal.PlainYearMonth.from("2026-12"),
+      pmd: Temporal.PlainMonthDay.from({ month: 12, day: 15 }),
+      dur: Temporal.Duration.from({ seconds: 1 }),
+    };
+    expect(normalizeForYaml(doc)).toEqual({
+      pym: "2026-12",
+      pmd: "12-15",
+      dur: "PT1S",
+    });
+    const yaml = toYamlFromToml(doc);
+    expect(Bun.YAML.parse(yaml)).toEqual({
+      pym: "2026-12",
+      pmd: "12-15",
+      dur: "PT1S",
+    });
+    // TOML mode remains fail-closed for the same values.
+    expect(() => stripNullishForToml(doc)).toThrow(
+      /ERR_TOML_TEMPORAL_UNSUPPORTED/,
+    );
+  });
+
+  test("YAML normalization rejects unsupported scalars, cycles, and non-tables", () => {
+    expect(() => normalizeForYaml({ value: 1n })).toThrow(
+      /ERR_TOML_UNSUPPORTED_SCALAR/,
+    );
+    expect(() => normalizeForYaml({ value: () => 1 })).toThrow(
+      /ERR_TOML_UNSUPPORTED_SCALAR/,
+    );
+    expect(() => normalizeForYaml({ value: new Date("invalid") })).toThrow(
+      /ERR_TOML_INVALID_DATE/,
+    );
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => normalizeForYaml(cyclic)).toThrow(
+      /ERR_TOML_CIRCULAR_STRUCTURE/,
+    );
+    expect(() => normalizeForYaml({ map: new Map([["a", 1]]) })).toThrow(
+      /ERR_TOML_UNSUPPORTED_OBJECT/,
+    );
+    expect(() => toYamlFromToml(new Date())).toThrow(
+      /toYamlFromToml expects an object at the top level/,
+    );
+    expect(() => toYamlFromToml(Temporal.PlainDate.from("2026-01-01"))).toThrow(
+      /toYamlFromToml expects an object at the top level/,
+    );
   });
 
   test("stringify refuses values TOML cannot represent", () => {
