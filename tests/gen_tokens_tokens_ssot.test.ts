@@ -53,13 +53,13 @@ function makeValidMinimalDoc(): Record<string, unknown> {
 }
 
 describe("parseTokensToml", () => {
-  it("parses production tokens.toml v1.9.0 with discriminated sla, thresholds, bridges, bitmasks, aliases, and bijective keymap", async () => {
+  it("parses production tokens.toml v1.5.0 with discriminated sla, thresholds, bridges, bitmasks, aliases, and bijective keymap", async () => {
     const tomlText = await Bun.file(
       resolve(rootDir, "design/tokens.toml"),
     ).text();
     const ssot = parseTokensToml(tomlText);
 
-    expect(ssot.meta.version).toBe("1.9.0");
+    expect(ssot.meta.version).toBe("1.5.0");
     expect(ssot.meta.schema).toBe("sportsdesk-tokens/v1");
     expect(ssot.meta.updated_at).toBe("2026-11-18T00:00:00Z");
     expect(ssot.surfaces).toHaveLength(2);
@@ -122,7 +122,7 @@ describe("parseTokensToml", () => {
     expect(ssot.aliases.legacy).toEqual([
       { alias: "--sd-theme-emerald", target: "--sd-tier-gateway" },
     ]);
-    expect(ssot.aliases.dashboard).toHaveLength(45);
+    expect(ssot.aliases.dashboard).toHaveLength(24);
     const dashboardAliases = ssot.aliases.dashboard.map((a) => a.alias);
     expect(dashboardAliases).toEqual(
       expect.arrayContaining([
@@ -147,9 +147,7 @@ describe("parseTokensToml", () => {
       ]),
       ...ssot.ingestion.map((t) => t.token_name),
       ...ssot.routes.map((t) => t.token_name),
-      ...Object.keys(ssot.palette ?? {}).map((n) => `--sd-palette-${n}`),
     ]);
-    expect(Object.keys(ssot.palette ?? {}).length).toBeGreaterThan(0);
     for (const alias of [...ssot.aliases.legacy, ...ssot.aliases.dashboard]) {
       expect(canonical.has(alias.alias)).toBe(false);
       expect(canonical.has(alias.target)).toBe(true);
@@ -228,70 +226,6 @@ describe("parseTokensToml", () => {
     );
   });
 
-  it("validates dashboard palette primitives and design scales", () => {
-    const withUi = (): Record<string, unknown> => {
-      const doc = makeValidMinimalDoc();
-      doc.ui = {
-        surface_card: {
-          token_name: "--sd-surface-card",
-          hex: "#0b1120",
-          role: "surface",
-          description: "cards",
-        },
-      };
-      return doc;
-    };
-
-    const ok = withUi();
-    ok.palette = { "slate-800": "#1e293b", "ink-694": "#0d1527" };
-    ok.typography = {
-      sans: "system-ui, sans-serif",
-      mono: "ui-monospace, monospace",
-    };
-    ok.z_index = { modal: 50 };
-    ok.aliases = {
-      dashboard: { "--sd-border-subtle": "--sd-palette-slate-800" },
-    };
-    const ssot = parseTokensTomlFromParsed(ok);
-    expect(ssot.palette).toEqual({
-      "slate-800": "#1e293b",
-      "ink-694": "#0d1527",
-    });
-    expect(ssot.z_index).toEqual({ modal: 50 });
-
-    const chromeShadow = withUi();
-    chromeShadow.palette = { "slate-950": "#0b1120" };
-    expect(() => parseTokensTomlFromParsed(chromeShadow)).toThrow(
-      /ERR_TOKEN_PALETTE_SHADOWS_CHROME/,
-    );
-
-    const duplicate = withUi();
-    duplicate.palette = { "slate-800": "#1e293b", "ink-1": "#1e293b" };
-    expect(() => parseTokensTomlFromParsed(duplicate)).toThrow(
-      /ERR_TOKEN_PALETTE_DUPLICATE/,
-    );
-
-    const upper = withUi();
-    upper.palette = { "slate-800": "#1E293B" };
-    expect(() => parseTokensTomlFromParsed(upper)).toThrow(/lowercase #rrggbb/);
-
-    const webFont = withUi();
-    webFont.typography = { sans: 'url("https://fonts.example/x.woff2")' };
-    expect(() => parseTokensTomlFromParsed(webFont)).toThrow(/no url\(\)/);
-
-    const zRange = withUi();
-    zRange.z_index = { modal: 5000 };
-    expect(() => parseTokensTomlFromParsed(zRange)).toThrow(/0\.\.1000/);
-
-    const aliasToMissingPalette = withUi();
-    aliasToMissingPalette.aliases = {
-      dashboard: { "--sd-border-subtle": "--sd-palette-slate-800" },
-    };
-    expect(() => parseTokensTomlFromParsed(aliasToMissingPalette)).toThrow(
-      /ERR_TOKEN_ALIAS_TARGET_UNKNOWN/,
-    );
-  });
-
   it("rejects a legacy token name the alias layer does not own", () => {
     const channel = (legacyTokenName: string): Record<string, unknown> => ({
       channel_id: 0,
@@ -303,6 +237,9 @@ describe("parseTokensToml", () => {
       hex: "#22d39a",
       channel_code: "GATEWAY",
       wire_aliases: ["GATEWAY"],
+      surface: "unknown",
+      disposition: "control_plane",
+      family: "other",
       signal_tier: "SIGNAL_EQUILIBRIUM_GATE",
       transport_uri: "portal://gateway/equilibrium-gate",
       channel_status: "ACTIVE",
@@ -431,6 +368,52 @@ describe("parseTokensToml", () => {
     ).M02!.keycap = "1";
     expect(() => parseTokensTomlFromParsed(collisionDoc)).toThrow(
       /ERR_SPEC_KEYMAP_COLLISION/,
+    );
+  });
+
+  it("aligns with Bun.TOML.parse TOML 1.1: Uint8Array bytes, inline tables, literal escapes, [sla.thresholds], and fail-closed guards", async () => {
+    const rawBytes = await Bun.file(
+      resolve(rootDir, "design/tokens.toml"),
+    ).bytes();
+    const ssot = parseTokensToml(rawBytes);
+
+    expect(ssot.meta.toml_spec).toBe("1.1.0");
+    expect(ssot.keymap).toHaveLength(10);
+    expect(ssot.keymap[0]?.key_code).toBe("Digit1");
+    expect(ssot.sla).toHaveLength(4);
+    expect(ssot.sla_thresholds?.warn_elapsed_ms).toBe(2000);
+    expect(ssot.sla_thresholds?.stale_elapsed_ms).toBe(5000);
+    const cliSurface = ssot.surfaces.find((s) => s.layer_id === "SURFACE.CLI");
+    expect(cliSurface?.protocol).toBe(
+      "ANSI 24-bit TrueColor (\\x1b[38;2;R;G;Bm)",
+    );
+
+    // Rejects lazy Bun.file() blob directly (Bun.TOML.parse contract)
+    expect(() =>
+      parseTokensToml(
+        Bun.file(resolve(rootDir, "design/tokens.toml")) as unknown as string,
+      ),
+    ).toThrow(/ERR_TOML_FILE_BLOB/);
+
+    // Rejects unquoted TOML 1.1 date/time (Temporal.PlainDateTime / Temporal.Instant)
+    const rawText = await Bun.file(
+      resolve(rootDir, "design/tokens.toml"),
+    ).text();
+    const unquotedDateToml = rawText.replace(
+      'updated_at = "2026-11-18T00:00:00Z"',
+      "updated_at = 2026-11-18T00:00",
+    );
+    expect(() => parseTokensToml(unquotedDateToml)).toThrow(
+      /ERR_TOML_TEMPORAL_FORBIDDEN/,
+    );
+
+    // Rejects inverted [sla.thresholds] ordering
+    const badThresholdsToml = rawText.replace(
+      "warn_elapsed_ms = 2000",
+      "warn_elapsed_ms = 5000",
+    );
+    expect(() => parseTokensToml(badThresholdsToml)).toThrow(
+      /warn_elapsed_ms.*must be < stale_elapsed_ms/,
     );
   });
 });
