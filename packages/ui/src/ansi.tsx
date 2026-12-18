@@ -263,10 +263,3 @@ export function renderAnsiReact(raw: string): React.ReactNode[] {
     );
   });
 }
-
-/** Return plain text with ANSI SGR / CSI / OSC sequences removed (reuses `parseAnsiTokens`). */
-export function stripAnsi(raw: string): string {
-  return parseAnsiTokens(raw)
-    .map((seg) => seg.text)
-    .join("");
-}

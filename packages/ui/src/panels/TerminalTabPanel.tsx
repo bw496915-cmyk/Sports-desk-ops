@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { renderAnsiReact, stripAnsi } from "../ansi.tsx";
+import { renderAnsiReact } from "../ansi.tsx";
 import { styles } from "../dashboard_styles.ts";
 import { formatBytes } from "../format_bytes.ts";
 import { countLines } from "../text_count.ts";
@@ -8,6 +8,7 @@ import { suggestTerminalCommands } from "../terminal_catalog.ts";
 import {
   formatTerminalTranscript,
   matchTerminalHistory,
+  stripAnsi,
   summarizeTerminalHistory,
   terminalTranscriptFilename,
 } from "../terminal_transcript.ts";
