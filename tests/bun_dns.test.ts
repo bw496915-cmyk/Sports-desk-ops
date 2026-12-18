@@ -11,6 +11,7 @@ import {
   ContinuousDnsWarmingManager,
   DnsContractError,
   extractDnsAddresses,
+  formatDnsDiagnosticsMarkdown,
   formatDnsTelemetryMarkdown,
   getDnsLookupHints,
   getDnsServers,
@@ -20,6 +21,7 @@ import {
   preconnectSportsDeskEndpoints,
   prefetchSportsDeskEndpoints,
   probeBunDnsCapabilities,
+  resolveDnsFullReport,
   resolveDnsRecordSet,
   resolveDnsTlsa,
   resolveDnsTtlSeconds,
@@ -379,5 +381,37 @@ describe("Bun Native DNS & Networking Engine", () => {
     await expect(resolveDnsTlsa("example.com", {})).rejects.toMatchObject({
       code: "ERR_DNS_METHOD_UNAVAILABLE",
     });
+  });
+
+  it("builds a full DNS diagnostic report preserving per-rrtype error codes", async () => {
+    const report = await resolveDnsFullReport("bookdeskops.com");
+    expect(report.hostname).toBe("bookdeskops.com");
+    expect(report.nsRecords.length).toBeGreaterThanOrEqual(0);
+    expect(Array.isArray(report.aRecords)).toBe(true);
+    expect(Array.isArray(report.aaaaRecords)).toBe(true);
+    expect(report.capabilities.availableMethods.length).toBeGreaterThan(0);
+
+    const md = formatDnsDiagnosticsMarkdown(report);
+    expect(md).toContain("Bun.dns Diagnostics — `bookdeskops.com`");
+    expect(md).toContain("Runtime Surface:");
+
+    const missingTarget = {
+      getServers: () => ["1.1.1.1"],
+      resolve: async () => [{ address: "192.0.2.1", ttl: 60 }],
+      resolveNs: async () => {
+        const err = new Error("queryNs ENOTFOUND");
+        (err as { code?: string }).code = "ENOTFOUND";
+        throw err;
+      },
+    };
+    const fakeReport = await resolveDnsFullReport("example.invalid", missingTarget);
+    expect(fakeReport.servers).toEqual(["1.1.1.1"]);
+    expect(fakeReport.aRecords).toEqual(["192.0.2.1"]);
+    expect(fakeReport.errors.NS).toBe("ENOTFOUND");
+    expect(fakeReport.errors.MX).toBe("ERR_DNS_METHOD_UNAVAILABLE");
+    expect(formatDnsDiagnosticsMarkdown(fakeReport)).toContain("`ENOTFOUND`");
+    expect(formatDnsDiagnosticsMarkdown(fakeReport)).toContain(
+      "`ERR_DNS_METHOD_UNAVAILABLE`",
+    );
   });
 });

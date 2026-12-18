@@ -1050,6 +1050,9 @@ export function R2PipelineTabPanel({
                       border: "none",
                       padding: 0,
                       cursor: "pointer",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                      fontFamily: "inherit",
                     }}
                   >
                     Sink / Key{sortMode === "key" ? " ↑" : ""}
@@ -1072,6 +1075,9 @@ export function R2PipelineTabPanel({
                       border: "none",
                       padding: 0,
                       cursor: "pointer",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                      fontFamily: "inherit",
                     }}
                   >
                     Size{sortMode === "largest" ? " ↓" : ""}
@@ -1095,6 +1101,9 @@ export function R2PipelineTabPanel({
                       border: "none",
                       padding: 0,
                       cursor: "pointer",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                      fontFamily: "inherit",
                     }}
                   >
                     Age / SLA

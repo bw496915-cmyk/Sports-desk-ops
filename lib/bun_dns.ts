@@ -943,6 +943,117 @@ export async function resolveDnsRecordSet(
   };
 }
 
+export interface DnsFullReport extends DnsRecordSet {
+  readonly capabilities: BunDnsCapabilities;
+  readonly hints: DnsLookupHints;
+  readonly servers: readonly string[];
+  readonly nsRecords: readonly string[];
+  readonly soaRecord: DnsSoaRecord | null;
+  readonly caaRecords: readonly DnsCaaRecord[];
+  readonly errors: Readonly<Record<string, string>>;
+}
+
+function dnsErrorCode(err: unknown): string {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string" && code.length > 0) return code;
+  }
+  return err instanceof Error ? err.message : "DNS_ERROR";
+}
+
+/**
+ * Runs a full read-only `Bun.dns` diagnostic snapshot for a hostname, capturing
+ * per-record-type error codes (e.g. `ENODATA`, `ENOTFOUND`, `ERR_DNS_METHOD_UNAVAILABLE`)
+ * instead of silently dropping failures.
+ */
+export async function resolveDnsFullReport(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsFullReport> {
+  const capabilities = probeBunDnsCapabilities(target);
+  const hints = getDnsLookupHints(target);
+  const errors: Record<string, string> = Object.create(null);
+
+  let servers: string[] = [];
+  try {
+    servers = getDnsServers(target);
+  } catch (err) {
+    errors.servers = dnsErrorCode(err);
+  }
+
+  const run = async <T>(
+    key: string,
+    fn: () => Promise<T>,
+    fallback: T,
+  ): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      errors[key] = dnsErrorCode(err);
+      return fallback;
+    }
+  };
+
+  const [
+    aRecords,
+    aaaaRecords,
+    cnameRecords,
+    nsRecords,
+    mxRecords,
+    txtRecords,
+    soaRecord,
+    caaRecords,
+  ] = await Promise.all([
+    run("A", async () => extractDnsAddresses(await resolveDns(hostname, "A", target)), []),
+    run("AAAA", async () => extractDnsAddresses(await resolveDns(hostname, "AAAA", target)), []),
+    run("CNAME", () => resolveDnsCname(hostname, target), []),
+    run("NS", () => resolveDnsNs(hostname, target), []),
+    run("MX", () => resolveDnsMx(hostname, target), []),
+    run("TXT", () => resolveDnsTxt(hostname, target), []),
+    run<DnsSoaRecord | null>("SOA", () => resolveDnsSoa(hostname, target), null),
+    run("CAA", () => resolveDnsCaa(hostname, target), []),
+  ]);
+
+  return {
+    hostname,
+    capabilities,
+    hints,
+    servers,
+    aRecords,
+    aaaaRecords,
+    cnameRecords,
+    nsRecords,
+    mxRecords,
+    txtRecords,
+    soaRecord,
+    caaRecords,
+    errors,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+/** Formats a `DnsFullReport` as Markdown with honest error codes for absent records. */
+export function formatDnsDiagnosticsMarkdown(report: DnsFullReport): string {
+  const fmt = (key: string, values: string): string => {
+    if (values.length > 0) return values;
+    return report.errors[key] ? `\`${report.errors[key]}\`` : "—";
+  };
+  return [
+    `### Bun.dns Diagnostics — \`${report.hostname}\``,
+    `- **Runtime Surface:** ${report.capabilities.availableConstants.length}/${BUN_DNS_CONSTANTS.length} constants · ${report.capabilities.availableMethods.length}/${BUN_DNS_METHODS.length} methods${report.capabilities.missingMethods.length > 0 ? ` (missing: \`${report.capabilities.missingMethods.join("`, `")}\`)` : ""}`,
+    `- **Resolvers:** ${report.servers.length > 0 ? report.servers.map((s) => `\`${s}\``).join(", ") : (report.errors.servers ?? "—")}`,
+    `- **A:** ${fmt("A", report.aRecords.map((x) => `\`${x}\``).join(", "))}`,
+    `- **AAAA:** ${fmt("AAAA", report.aaaaRecords.map((x) => `\`${x}\``).join(", "))}`,
+    `- **CNAME:** ${fmt("CNAME", report.cnameRecords.map((x) => `\`${x}\``).join(", "))}`,
+    `- **NS:** ${fmt("NS", report.nsRecords.map((x) => `\`${x}\``).join(", "))}`,
+    `- **MX:** ${fmt("MX", report.mxRecords.map((m) => `\`${m.priority} ${m.exchange}\``).join(", "))}`,
+    `- **SOA:** ${report.soaRecord ? `\`${report.soaRecord.nsname} serial=${report.soaRecord.serial}\`` : fmt("SOA", "")}`,
+    `- **CAA:** ${fmt("CAA", report.caaRecords.map((c) => `\`${c.issue ?? c.issuewild ?? c.iodef ?? "caa"}\``).join(", "))}`,
+    `- **TXT:** ${fmt("TXT", report.txtRecords.map((chunks) => `\`${chunks.join("")}\``).join(", "))}`,
+    `- **Captured:** \`${report.timestamp}\``,
+  ].join("\n");
+}
+
 /**
  * Continuous background DNS cache warmer for mission-critical trading and betting desk operations.
  */
