@@ -7,6 +7,8 @@ import {
   DEFAULT_LINE_FLOOR,
   parseArgs,
   sumLcovTotals,
+  TESTS_FUNCTION_FLOOR,
+  TESTS_LINE_FLOOR,
 } from "../scripts/check_coverage_floor.ts";
 
 const SCRIPT_PATH = join(
@@ -109,8 +111,31 @@ describe("check_coverage_floor", () => {
 
   test("parseArgs defaults to the ratchet floors", () => {
     const options = parseArgs([]);
+    expect(options.profile).toBe("colocated");
     expect(options.lineFloor).toBe(DEFAULT_LINE_FLOOR);
     expect(options.functionFloor).toBe(DEFAULT_FUNCTION_FLOOR);
+  });
+
+  test("parseArgs resolves profiles with explicit overrides winning in any order", () => {
+    const testsProfile = parseArgs(["--profile", "tests"]);
+    expect(testsProfile.profile).toBe("tests");
+    expect(testsProfile.lineFloor).toBe(TESTS_LINE_FLOOR);
+    expect(testsProfile.functionFloor).toBe(TESTS_FUNCTION_FLOOR);
+
+    const overrideAfter = parseArgs(["--profile", "tests", "--lines", "0.5"]);
+    expect(overrideAfter.lineFloor).toBe(0.5);
+    expect(overrideAfter.functionFloor).toBe(TESTS_FUNCTION_FLOOR);
+
+    const overrideBefore = parseArgs(["--lines", "0.5", "--profile", "tests"]);
+    expect(overrideBefore.lineFloor).toBe(0.5);
+    expect(overrideBefore.functionFloor).toBe(TESTS_FUNCTION_FLOOR);
+  });
+
+  test("CLI exits 2 for an unknown profile", () => {
+    const result = runChecker(["--profile", "bogus"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr).toContain("ERR_COVERAGE_FLOOR_USAGE");
+    expect(result.stderr).toContain("unknown profile");
   });
 
   test("CLI passes at the default floors and fails closed otherwise", () => {
@@ -122,10 +147,12 @@ describe("check_coverage_floor", () => {
       const passing = runChecker(["--lcov", lcovPath]);
       expect(passing.exitCode).toBe(0);
       expect(passing.stdout).toContain("check:coverage-floor: OK");
+      expect(passing.stdout).toContain("[profile colocated]");
 
       const missingFloor = runChecker(["--lcov", lcovPath, "--lines", "0.99"]);
       expect(missingFloor.exitCode).toBe(1);
       expect(missingFloor.stderr).toContain("ERR_COVERAGE_FLOOR_MISS");
+      expect(missingFloor.stderr).toContain("[profile colocated]");
 
       const missingReport = runChecker(["--lcov", join(dir, "absent.info")]);
       expect(missingReport.exitCode).toBe(1);
