@@ -87,7 +87,7 @@ function usageError(message: string): never {
 }
 
 export function parsePatternFileText(text: string): StalePattern[] {
-  const patterns: StalePattern[] = [];
+  const byPattern = new Map<string, StalePattern>();
   for (const rawLine of text.split("\n")) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const trimmed = line.trim();
@@ -95,18 +95,27 @@ export function parsePatternFileText(text: string): StalePattern[] {
     const [rawPattern = "", reason = "", allow = ""] = line.split("\t");
     const pattern = rawPattern.trim();
     if (pattern === "") continue;
-    patterns.push({
-      pattern,
-      reason: reason.trim(),
-      allowFiles: new Set(
-        allow
-          .split(",")
-          .map((entry) => entry.trim())
-          .filter(Boolean),
-      ),
-    });
+    const allowFiles = new Set(
+      allow
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    );
+    const existing = byPattern.get(pattern);
+    if (existing) {
+      // Duplicate entries merge: first reason wins, allowlists union. Scan
+      // results are keyed by pattern string, so duplicates must not survive
+      // as separate entries (they would double-count the same hits).
+      byPattern.set(pattern, {
+        pattern,
+        reason: existing.reason || reason.trim(),
+        allowFiles: new Set([...existing.allowFiles, ...allowFiles]),
+      });
+    } else {
+      byPattern.set(pattern, { pattern, reason: reason.trim(), allowFiles });
+    }
   }
-  return patterns;
+  return [...byPattern.values()];
 }
 
 async function loadPatternFile(

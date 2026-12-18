@@ -82,6 +82,21 @@ describe("check_stale_pointers", () => {
     });
   });
 
+  test("parsePatternFileText merges duplicate pattern entries", () => {
+    const parsed = parsePatternFileText(
+      "dup_name\tfirst reason\tlib/a.ts\ndup_name\tsecond reason\ttests/b.ts\n",
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]!.reason).toBe("first reason");
+    expect([...parsed[0]!.allowFiles]).toEqual(["lib/a.ts", "tests/b.ts"]);
+  });
+
+  test("findPatternInText word mode escapes regex metacharacters", () => {
+    expect(findPatternInText("a.b", "axb\na.b\n", "f.ts", true)).toEqual([
+      { file: "f.ts", line: 2, text: "a.b" },
+    ]);
+  });
+
   test("CLI exits 0 for an absent pattern (and citations pass)", () => {
     // Assembled at runtime: the literal must not appear in this tracked
     // file or the checker would (correctly) find it in the test itself.
