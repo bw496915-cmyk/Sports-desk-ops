@@ -18,6 +18,8 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 
+import { TELEGRAM_KEYCHAIN_SERVICES } from "../lib/telegram_secrets.ts";
+
 export interface WatchListAccount {
   readonly customerId: string;
   readonly agentId: string;
@@ -293,13 +295,8 @@ export class SportsDeskTelegramService {
    * without credential copies in env files.
    */
   public async initializeCredentialsFromKeychain(): Promise<void> {
-    const services = [
-      "com.bookdeskops.desk",
-      "sportsdesk-ops",
-      "4c-odds-integration",
-    ] as const;
     const lookup = async (name: string): Promise<string> => {
-      for (const service of services) {
+      for (const service of TELEGRAM_KEYCHAIN_SERVICES) {
         try {
           const value = await Bun.secrets.get({ service, name });
           if (value && value.trim() !== "") return value.trim();

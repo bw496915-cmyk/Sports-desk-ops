@@ -5,8 +5,8 @@
  * Contract: `Scratch/bet-flags/BUILD-CONTRACT.md` (section "lib/telegram_alert_sender.ts").
  *
  * - Credentials: `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` from the environment first, then
- *   `Bun.secrets` services `bookdeskops.desk`, `sportsdesk-ops`, `4c-odds-integration` (the same
- *   order `scripts/live_positions_cron.ts` uses). No new env names.
+ *   `Bun.secrets` services in `TELEGRAM_KEYCHAIN_SERVICES` order (shared with
+ *   `scripts/live_positions_cron.ts`). No new env names.
  * - Dedupe: `Scratch/watchlist-autobet/alert-state.json` (gitignored), schemaVersion 1, atomic
  *   tmp+rename write, 7-day TTL. A corrupt state file fails open (reset to empty) rather than
  *   dropping every alert; the reset itself is not a delivery outcome, so it never appears as a
@@ -28,6 +28,7 @@ import { dirname } from "node:path";
 import { SportsDeskTelegramService } from "../services/sportsdesk_telegram_bot.ts";
 import { FLAG_SEVERITIES } from "./bet_flags.ts";
 import type { BetFlagFinding, FlagSeverity } from "./bet_flags.ts";
+import { TELEGRAM_KEYCHAIN_SERVICES } from "./telegram_secrets.ts";
 import { getSecretBounded, KeychainTimeoutError } from "./secrets.ts";
 import {
   appendAlertAuditRows,
@@ -113,11 +114,7 @@ const UNCONFIGURED_VALUES: ReadonlySet<string> = new Set([
   "CHANGEME",
   "TODO",
 ]);
-const TELEGRAM_SECRET_SERVICES: readonly string[] = [
-  "bookdeskops.desk",
-  "sportsdesk-ops",
-  "4c-odds-integration",
-];
+const TELEGRAM_SECRET_SERVICES: readonly string[] = TELEGRAM_KEYCHAIN_SERVICES;
 const SEND_TIMEOUT_MS = 10_000;
 
 /* -------------------------------------------------------------------------- */
