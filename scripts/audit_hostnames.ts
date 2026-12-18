@@ -145,7 +145,7 @@ export function classifyHostname(host: string): HostClassification {
       role: "source",
       originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
       venueId: "gslive_partner118",
-      category: "GSLive Partner 118",
+      category: "GSLIVE",
     };
   }
 

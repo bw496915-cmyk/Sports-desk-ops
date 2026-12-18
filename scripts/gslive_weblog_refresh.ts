@@ -1,6 +1,6 @@
 /** One explicit live pass: watchlist getBetReport → recent betIds → getBetLog/getEventLog → audit.
  *
- *  Read-only against GSLive Manager (Partner 118). The session comes from the existing
+ *  Read-only against GSLive Manager. The session comes from the existing
  *  read-only resolver (`GSID_COOKIE` / session file / Bun.secrets keychain / `GSID` env); it is
  *  never printed, never written to the artifact, and never accepted from an argument. No session
  *  means no artifact: the command exits 2 after printing the honest provisioning reason.

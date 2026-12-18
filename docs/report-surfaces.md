@@ -1,6 +1,6 @@
 # GSLive Manager report surfaces — what operators can open
 
-Operator-facing map of the two GSLive Manager (Partner 118) browser surfaces this desk links to.
+Operator-facing map of the two GSLive Manager browser surfaces this desk links to.
 Both are **SPA hash routes in a third-party console**. Neither is an endpoint of this repo, and
 neither has a verified wire contract.
 

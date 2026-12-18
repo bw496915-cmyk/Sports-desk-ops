@@ -1,6 +1,6 @@
 /**
  * @file lib/gslive_api_docs.ts
- * @description Single source for the GSLive Manager (Partner 118) documentation that ships in
+ * @description Single source for the GSLive Manager documentation that ships in
  * `docs/openapi.json` (rendered by the Scalar portal) and `docs/api-reference.md`.
  *
  * These are operator deep links into a third-party console, not wire operations of our API.
@@ -16,7 +16,7 @@ import {
 } from "./gslive_manager_deeplink_sidecar.ts";
 
 /**
- * The partner id these published docs describe ("Partner 118" throughout the text). It is a
+ * The partner id these published docs describe ("GSLIVE" throughout the text). It is a
  * documentation value only: request paths resolve the partner id from an explicit option or
  * `GSLIVE_PARTNER_ID` (`lib/manager_tools_config.ts`), never from this constant (issue #304).
  */
@@ -51,7 +51,7 @@ const EXAMPLE_CALC_PLAYER = buildGsLiveBetHistorySidecarUrl({
 
 export const GSLIVE_OPENAPI_EXTENSION = {
   "x-sportsdesk-gslive": {
-    provider: "GSLive Manager (Partner 118)",
+    provider: "GSLive Manager",
     kind: "operator-deep-links-not-wire-operations",
     origin: GSLIVE_MANAGER_ORIGIN,
     managerPath: "/manager-tools/",
@@ -125,7 +125,7 @@ export const GSLIVE_OPENAPI_EXTENSION = {
  */
 export function renderGSLiveDocsMarkdown(): string {
   return [
-    "## GSLive Manager (Partner 118): operator deep links",
+    "## GSLive Manager: operator deep links",
     "",
     "GSLive is a third-party operator console, **not** a server of this API. The links below are",
     "deep links an operator opens in a browser; they carry no request contract of ours. Every",

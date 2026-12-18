@@ -100,7 +100,7 @@ const straight = {
   ticketNumber: "42",
 };
 
-describe("Partner 118 lifecycle through the report builder", () => {
+describe("GSLIVE lifecycle through the report builder", () => {
   test("reads each lifecycle even when the most common field is a display label", () => {
     const input = [
       { ...straight, state: 1, State: "win", betGroupResult: null },
@@ -181,7 +181,7 @@ describe("Partner 118 lifecycle through the report builder", () => {
     });
     expect(formatWagerQuality(report)).not.toContain("1->win");
   });
-  test("retains the ordinary outcome enumeration outside Partner 118", () => {
+  test("retains the ordinary outcome enumeration outside GSLIVE", () => {
     const rows = toLiveWagers([
       { partnerID: "119", state: 1 },
       { state: "2" },

@@ -156,7 +156,7 @@ describe("buildGsliveEventLog", () => {
     expect(events[0]?.gameKey).toBe(key);
   });
 
-  test("classifies an unknown writer as neither GSLIVE nor a Partner 118 row", () => {
+  test("classifies an unknown writer as neither GSLIVE nor a GSLIVE row", () => {
     const unknown = wager({
       ticketId: "W-5",
       ticketWriter: "WHATEVER",

@@ -14,7 +14,7 @@ const bet = surfaces.find((surface) => surface.id === "bet-history-bettime")!;
 
 describe("GSLIVE_OPENAPI_EXTENSION", () => {
   test("identifies the console and its provenance", () => {
-    expect(extension.provider).toBe("GSLive Manager (Partner 118)");
+    expect(extension.provider).toBe("GSLive Manager");
     expect(extension.kind).toBe("operator-deep-links-not-wire-operations");
     expect(extension.origin).toBe(GSLIVE_MANAGER_ORIGIN);
     expect(extension.origin).toBe("https://plive.sportswidgets.pro");
@@ -89,9 +89,7 @@ describe("renderGSLiveDocsMarkdown", () => {
 
   test("starts with the operator heading and disclaims server status", () => {
     expect(
-      markdown.startsWith(
-        "## GSLive Manager (Partner 118): operator deep links\n",
-      ),
+      markdown.startsWith("## GSLive Manager: operator deep links\n"),
     ).toBe(true);
     expect(markdown).toContain("**not** a server of this API");
     expect(markdown.endsWith("\n")).toBe(true);

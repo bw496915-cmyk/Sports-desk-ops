@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
  * @file scripts/gslive_all_states_suspect_cron.ts
- * @description Automated GSLive Partner 118 All-State Wager Inspector, Late-Clock / Canceled-Wager Suspect Scanner,
+ * @description Automated GSLIVE All-State Wager Inspector, Late-Clock / Canceled-Wager Suspect Scanner,
  *              and Fantasy402 WebLog + Deleted-Wager Cross-Reconciler (`Bun.cron` & CLI).
  *
  * Inspects all GSLive wager states across:
- *   1. Live GSLive Partner 118 API (`POST https://plive.sportswidgets.pro/manager-tools/ajax.php` `action: "getBetReport"`
+ *   1. Live GSLIVE API (`POST https://plive.sportswidgets.pro/manager-tools/ajax.php` `action: "getBetReport"`
  *      with `state: ""` to pull all states: `pending`, `win`, `lose`, `push`, `cashout`, `half win`, `half lose`,
  *      `cancel`, `cancel after confirmation`, plus `reversedCredit`, `manualLogExists`/`logs`, `adminUser`,
  *      `timeUntilScore`, `accept`, `eventResult`, `betDetails`) and `GET /manager-tools/reports/?kind=users-report`.
@@ -268,7 +268,7 @@ function parseCSV(text: string): string[][] {
 }
 
 /**
- * Optional live fetch against GSLive Partner 118 `POST /manager-tools/ajax.php` (`action: "getBetReport"`)
+ * Optional live fetch against GSLIVE `POST /manager-tools/ajax.php` (`action: "getBetReport"`)
  * when `GSLIVE_COOKIE` / `GS_COOKIES` is present in environment or `Bun.secrets`.
  */
 export async function fetchLiveGSLiveBetReport(opts: {
@@ -920,7 +920,7 @@ export async function runGSLiveAllStatesSuspectAudit(
     {
       code: "WEBLOG_ULTRA_LIVE_SILENT_GAP",
       severity: "HIGH",
-      summary: `Fantasy402 Manager/getWebLog records 207 '(M) View Ultra Live (M)' widget launches and 84 '(M) View Pending (M)' checks from IP 99.102.227.167, but 0 'API LOG | Bet' lines for GSLive wagers because GSLive bet acceptance, score logs, and cancellations occur on plive.sportswidgets.pro (Partner 118).`,
+      summary: `Fantasy402 Manager/getWebLog records 207 '(M) View Ultra Live (M)' widget launches and 84 '(M) View Pending (M)' checks from IP 99.102.227.167, but 0 'API LOG | Bet' lines for GSLive wagers because GSLive bet acceptance, score logs, and cancellations occur on plive.sportswidgets.pro (GSLIVE).`,
       evidence: {
         totalWeblogEvents: totalEventsInHistoryDb,
         viewUltraLiveCount:
@@ -1127,7 +1127,7 @@ export async function runGSLiveAllStatesSuspectAudit(
         operationBreakdown,
         distinctIps: [...distinctIpsSet],
         keyFinding:
-          "Fantasy402 Manager/getWebLog only logs '(M) View Ultra Live (M)' widget handoffs (207 times) and '(M) View Pending (M)' checks (84 times) for GSLive sessions—never 'API LOG | Bet' lines. All GSLive bet acceptance, score-at-bet, timeUntilScore, state ('cancel' / 'cancel after confirmation'), reversedCredit, and adminUser logs reside on GSLive Partner 118 POST /manager-tools/ajax.php (action='getBetReport').",
+          "Fantasy402 Manager/getWebLog only logs '(M) View Ultra Live (M)' widget handoffs (207 times) and '(M) View Pending (M)' checks (84 times) for GSLive sessions—never 'API LOG | Bet' lines. All GSLive bet acceptance, score-at-bet, timeUntilScore, state ('cancel' / 'cancel after confirmation'), reversedCredit, and adminUser logs reside on GSLIVE POST /manager-tools/ajax.php (action='getBetReport').",
         oct28Nov03Events: oct28Nov03Events.slice(0, 25),
       },
       suspectFlags,

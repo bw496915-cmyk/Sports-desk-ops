@@ -146,7 +146,7 @@ describe.skipIf(!hasPty)("Bun PTY terminal automation", () => {
       partnerId?: number;
       surfaces?: unknown[];
     };
-    expect(extension.provider).toBe("GSLive Manager (Partner 118)");
+    expect(extension.provider).toBe("GSLive Manager");
     expect(extension.partnerId).toBe(118);
     expect(extension.surfaces).toHaveLength(3);
   });

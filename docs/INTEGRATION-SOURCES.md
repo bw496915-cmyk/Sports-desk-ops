@@ -16,7 +16,7 @@ Last R2 HEAD probe (2026-11-09 UTC): see [§ Public R2 bucket](#public-r2-bucket
 | `data/customer-profiles.json`    | `enriched_customers_full.json` rollup                | None (local fixture)                                 | `customers:profiles`                                           | Fixture book; always `basis: fixture`                          |
 | `docs/graph-live-feed.json`      | Polymarket gamma, Kalshi, GS liveboard, local merges | Venue-specific keys for _live_ reads                 | `graph_feed_poller_daemon`, `graph:watch`                      | Market feed stale; `wssIngestion: not_ingested` until real WSS |
 | R2 `f402-bet-ticker/latest.json` | Same as ticker artifact                              | Publish: R2 S3 credentials                           | `bridge3a` rollup                                              | Public mirror stale; CI alerter (`r2_staleness`)               |
-| R2 `gslive-tally/latest.json`    | GSLive Partner 118 bet report                        | `GSID` in keychain                                   | `bridge3c:rollup`                                              | tally mirror stale                                             |
+| R2 `gslive-tally/latest.json`    | GSLIVE bet report                                    | `GSID` in keychain                                   | `bridge3c:rollup`                                              | tally mirror stale                                             |
 | R2 `f402-weblog/latest.json`     | F402 weblog rollup                                   | F402 token + local jsonl corpus                      | hourly weblog rollup (`:07`)                                   | Weblog pointer stale                                           |
 | R2 `wagers-by-state/latest.json` | Wager histogram rollup                               | bridge pipeline                                      | **`bun run wagers:by-state --live`** (not in 15m bridge cycle) | Liability histogram stale                                      |
 
@@ -31,7 +31,7 @@ Base: `https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev` (`R2_PUBLIC_BASE` in
 | Key prefix         | Contents                          | Typical SLA (alerter v1) |
 | ------------------ | --------------------------------- | ------------------------ |
 | `f402-bet-ticker/` | Streamed bet ticker rollup        | 60m                      |
-| `gslive-tally/`    | Partner 118 in-play tick tallies  | 60m                      |
+| `gslive-tally/`    | GSLIVE in-play tick tallies       | 60m                      |
 | `f402-weblog/`     | Ingested IP session audit rollups | 90m                      |
 | `wagers-by-state/` | Geographic liability aggregation  | 60m                      |
 

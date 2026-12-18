@@ -9,14 +9,14 @@ object and an R2 object never updates per event.
 | 1   | **Bridge 1: GSLive Wagers by State**       | `wagers:capture` / `wagers:watch`                      | `POST /api/v1/live-bets`, channel `gslive-wagers`; aggregate per capture | `wagers-by-state/latest.json`                                                | `M.G<betGroupId>`; one risk per ticket/group                      |
 | 2   | **Bridge 3a: Fantasy402 BetTicker**        | read-only `Manager/getBetTicker` poller (XML ticker)   | channel `f402-bet-ticker`; per-poll delta                                | `f402-bet-ticker/latest.json`                                                | `${TicketNumber}-${WagerNumber}`                                  |
 | 3   | **Bridge 3b: Fantasy402 Pending Bets**     | `Manager/getPending` / `Report/Pending` open liability | channel `f402-pending`; per-poll delta                                   | `f402-pending/latest.json`                                                   | ticket identity; open liability snapshot                          |
-| 4   | **Bridge 3c: GSLive Bet Report / Tally**   | Partner 118 `getBetReport` / markets-report            | none (batch)                                                             | `gslive-tally/<YYYY-MM-DD>/rollup.json` + `gslive-tally/latest.json` pointer | `M.G<betGroupId>`; exactly-once stake/net                         |
+| 4   | **Bridge 3c: GSLive Bet Report / Tally**   | GSLIVE `getBetReport` / markets-report                 | none (batch)                                                             | `gslive-tally/<YYYY-MM-DD>/rollup.json` + `gslive-tally/latest.json` pointer | `M.G<betGroupId>`; exactly-once stake/net                         |
 | 5   | **Bridge 3d: Fantasy402 Graded / Settled** | `Report/getGrading` via `lib/f402_graded_wager_row.ts` | none (batch)                                                             | `f402-graded/<YYYY-MM-DD>/rollup.json` + `f402-graded/latest.json` pointer   | `${Login}\|${WagerNumber}\|${TicketNumber}`                       |
 | 6   | **Bridge 2: Evidence blobs**               | `dx shot --upload-blob` → blob gateway                 | none                                                                     | `blobs/<key>.webp`                                                           | key = screenshot identity; immutable object                       |
 | 7   | **Graph live feed**                        | `graph_feed_poller_daemon`                             | none                                                                     | `graph-live-feed.json`                                                       | poll sequence; `gsliveWagers` block sourced from stream 1 sidecar |
 
 ## Boundary rules the table encodes
 
-- **GSLive vs Fantasy402:** streams 1/4 are GSLive Partner 118 (`plive.sportswidgets.pro`); streams
+- **GSLive vs Fantasy402:** streams 1/4 are GSLIVE (`plive.sportswidgets.pro`); streams
   2/3/5 are Fantasy402 (`fantasy402.com`). A producer may read both, but an event/object belongs to
   exactly one source family.
 - **WS = delta/event, R2 = snapshot.** Only streams 1, 2, 3 have WS channels. Streams 4, 5, 6, 7 are

@@ -175,7 +175,7 @@ describe("openapi.json honesty invariants", () => {
     if (!isRecord(info)) throw new Error("spec.info must be an object");
     const description = info.description;
     expect(typeof description).toBe("string");
-    expect(description).toContain("GSLive Manager (Partner 118)");
+    expect(description).toContain("GSLive Manager");
     expect(description).toContain("#/reports/users");
     expect(description).toContain("#/events/bet-history");
     expect(description).toContain("bot=true");
@@ -351,9 +351,7 @@ describe("generated markdown + portal artifacts", () => {
       throw new Error("docs/api-reference.md missing");
     }
     const markdown = readText(MARKDOWN_PATH);
-    expect(markdown).toContain(
-      "## GSLive Manager (Partner 118): operator deep links",
-    );
+    expect(markdown).toContain("## GSLive Manager: operator deep links");
     expect(markdown).toContain("#/reports/users");
     expect(markdown).toContain("dateFilterBy=calcTime");
     expect(markdown).toContain("dateFilterBy=betTime");

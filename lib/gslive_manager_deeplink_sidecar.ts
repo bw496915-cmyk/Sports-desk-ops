@@ -3,7 +3,7 @@
  * @description Canonical GSLive Manager (`https://plive.sportswidgets.pro/manager-tools/`)
  *              7-Parameter `#/reports/users` Deep-Link Builder & `#/events/bet-history` Live Event Sidecar.
  *
- * Solves two distinct operator visibility gaps in GSLive Manager (Partner 118):
+ * Solves two distinct operator visibility gaps in GSLive Manager:
  *
  * 1. Why naive `#/reports/users` links fail to show rows (and how the 7-parameter deep link fixes it):
  *    - Naive link: `#/reports/users?partnerId=118&searchBy=player&text=player_CHURN_003`
@@ -42,7 +42,7 @@
 export const GSLIVE_MANAGER_BASE_URL =
   "https://plive.sportswidgets.pro/manager-tools/";
 
-/** Chicago (Partner 118 desk) timezone — day windows are operator-local, not UTC. */
+/** Chicago (GSLIVE desk) timezone — day windows are operator-local, not UTC. */
 export const GSLIVE_DESK_TIME_ZONE = "America/Chicago";
 
 /**

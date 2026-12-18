@@ -17,7 +17,7 @@
  *
  *  Canonical order is the observed GSLive vocabulary (`pending` -> `cancel after confirmation`);
  *  states outside that set follow alphabetically so a new/renamed state is visible, not lost.
- *  Partner 118 lifecycle codes are separate from generic outcome codes. Every
+ *  GSLIVE lifecycle codes are separate from generic outcome codes. Every
  *  observed code is reported; unmapped codes stay visible as `(code N)` and count as unknown.
  *
  *  The contract this file produces is `scratch/wagers-by-state.schema.v2.json` (input to

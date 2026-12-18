@@ -287,7 +287,7 @@ read-only unless the task is explicitly a deploy.
 
 ## GS live acquisition is blocked
 
-The GS Buckeye 2 Partner 118 deliverable does not have a wire contract, by design. No endpoint, method,
+The GS Buckeye 2 deliverable does not have a wire contract, by design. No endpoint, method,
 content type, authentication mechanism, pagination or response schema for any GS report has been verified.
 The CLI is real (orchestration, job store, cron template, 6 passing Node tests); the live adapter is not.
 Any docs text that presents a GS HTTP contract — including `POST /manager-tools/ajax.php` — must be removed
@@ -381,7 +381,7 @@ Full inventory with evidence: [evidence/surfaces.md](./evidence/surfaces.md).
 > live run, whose three remaining requests (`getPending`, `getInfoManager`, `getCustomerNotes`) returned
 > HTTP 500 with the current request template. Sub-sport lanes and period menus are desk-navigation catalog
 > data, not yet captured live; live pregame sports parity is verified separately (19/19 sports,
-> `getSportsType`). GS Buckeye 2 Partner 118 live acquisition is blocked by design — no endpoint, method,
+> `getSportsType`). GS Buckeye 2 live acquisition is blocked by design — no endpoint, method,
 > authentication mechanism or response contract for any GS report has been verified, and the observed
 > `getBetReport` payload does not establish a transport. The 11 "Tracked Operational Domains" entries are
 > UI/DOM declarations with candidate URLs and methods, not wire contracts, and the `/api/desk/*` routes are

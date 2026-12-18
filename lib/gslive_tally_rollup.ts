@@ -476,7 +476,7 @@ function packKey(
   );
 }
 
-/** Partner 118 lifecycle, independent of the outcome labels in the tally CLI.
+/** GSLIVE lifecycle, independent of the outcome labels in the tally CLI.
  * A zero payout is a result. Empty grade fields and a zero calculation time
  * are the wire sentinels for a wager still awaiting a result. */
 export function isOpenGsliveBet(row: Record<string, unknown>): boolean {
@@ -750,7 +750,7 @@ export async function buildGsliveTallyRollup(
     if (existing >= 0) {
       if (groupTicket[existing] !== ticket) {
         throw new Error(
-          "Conflicting Partner 118 ticket numbers within one bet group",
+          "Conflicting GSLIVE ticket numbers within one bet group",
         );
       }
       if (state !== groupState[existing]) groupState[existing] = 255;

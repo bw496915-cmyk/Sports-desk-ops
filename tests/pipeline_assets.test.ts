@@ -444,7 +444,7 @@ function pngTextChunks(png: Buffer): Map<string, PngTextEntry> {
     const value =
       chunk.type === "tEXt"
         ? chunk.data.toString("latin1", separator + 1)
-        : chunk.data.toString("utf8", separator + 4);
+        : chunk.data.toString("utf8", separator + 5);
     entries.set(keyword, { chunkType: chunk.type, value });
   }
   return entries;
@@ -595,7 +595,7 @@ describe("pipeline PNGs contain real rasters, not the blank banner", () => {
       ]) {
         expect(text.has(keyword)).toBe(true);
       }
-      // iTXt header is keyword\0 + 4 bytes, so the value must start at the XMP/JSON-LD payload.
+      // iTXt header is keyword\0 then 4 bytes (flags, method, empty language/tag NULs), so the value starts after both.
       expect(text.get("XML:com.adobe.xmp")?.value.startsWith("<")).toBe(true);
       expect(
         text.get("SportsDesk:PipelineSpecJson")?.value.startsWith("{"),

@@ -1,5 +1,5 @@
 /**
- * GSLive Partner 118 packed market words (Word0 steam mask + signed time-until-score byte).
+ * GSLIVE packed market words (Word0 steam mask + signed time-until-score byte).
  */
 import {
   steamFlagsFromTimeUntilScoreSec,
