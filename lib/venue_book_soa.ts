@@ -50,6 +50,7 @@ import {
   contractPriceCentsFromDollars,
   type ContractPriceCents,
 } from "./brand.ts";
+import { Int32 } from "./int32.ts";
 import type { KalshiOrderbook } from "./kalshi_client.ts";
 import type {
   ParsedPolymarketBook,
@@ -411,6 +412,16 @@ export class ExposurePositionsSoA {
         `t_marketType must be a uint8 0..255 (got ${String(marketType)})`,
       );
     }
+    // Truncate first (tolerating float dust like 1.1 * 100), then validate
+    // the integer against int32 range before the Int32Array store, which
+    // would otherwise wrap silently via ToInt32: 4294967298 must fail here,
+    // not land as 2.
+    const lineHundredthsInt32 = Math.trunc(lineHundredths);
+    if (!Int32.is(lineHundredthsInt32)) {
+      throw new RangeError(
+        `t_lineHundredths must be an int32 (got ${String(lineHundredths)})`,
+      );
+    }
 
     const idx = this.length;
     this.ensureCapacity(idx + 1);
@@ -425,7 +436,7 @@ export class ExposurePositionsSoA {
     this.t_winCents[idx] = winCents;
     this.t_targetContracts[idx] = computeTargetContracts(riskCents, winCents);
     this.t_breakevenBps[idx] = computeBreakevenBps(riskCents, winCents);
-    this.t_lineHundredths[idx] = lineHundredths | 0;
+    this.t_lineHundredths[idx] = lineHundredthsInt32;
     this.t_flags[idx] = flags >>> 0;
     this.t_updatedMs[idx] = updatedMs;
     this.length = idx + 1;
@@ -443,7 +454,9 @@ export class ExposurePositionsSoA {
       row.venueType,
       row.riskCents,
       row.winCents,
-      row.lineHundredths,
+      // Tolerate JS callers omitting the field (the tally path defaults it
+      // the same way); out-of-range integers still fail in appendRaw.
+      row.lineHundredths ?? 0,
       row.flags,
       row.updatedMs,
     );
@@ -455,29 +468,37 @@ export class ExposurePositionsSoA {
     defaults: GsliveTallyJoinContext,
   ): number {
     let added = 0;
-    for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i]!;
-      const winCents =
-        cell.winCents ??
-        (cell.openExposureCents !== undefined &&
-        cell.openExposureCents >= cell.riskCents
-          ? cell.openExposureCents - cell.riskCents
-          : cell.riskCents);
-      this.appendRaw(
-        cell.marketHiKey ?? defaults.marketHiKey,
-        cell.marketLoKey ?? defaults.marketLoKey,
-        cell.marketType ?? defaults.marketType,
-        EXPOSURE_VENDOR_ID.PARTNER_118,
-        EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
-        SOA_VENUE_ID.PARTNER_118,
-        SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
-        cell.riskCents,
-        winCents,
-        cell.lineHundredths ?? defaults.lineHundredths ?? 0,
-        cell.flags ?? defaults.flags ?? 0,
-        cell.updatedMs ?? defaults.updatedMs,
-      );
-      added++;
+    const startLength = this.length;
+    try {
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i]!;
+        const winCents =
+          cell.winCents ??
+          (cell.openExposureCents !== undefined &&
+          cell.openExposureCents >= cell.riskCents
+            ? cell.openExposureCents - cell.riskCents
+            : cell.riskCents);
+        this.appendRaw(
+          cell.marketHiKey ?? defaults.marketHiKey,
+          cell.marketLoKey ?? defaults.marketLoKey,
+          cell.marketType ?? defaults.marketType,
+          EXPOSURE_VENDOR_ID.PARTNER_118,
+          EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+          SOA_VENUE_ID.PARTNER_118,
+          SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+          cell.riskCents,
+          winCents,
+          cell.lineHundredths ?? defaults.lineHundredths ?? 0,
+          cell.flags ?? defaults.flags ?? 0,
+          cell.updatedMs ?? defaults.updatedMs,
+        );
+        added++;
+      }
+    } catch (error) {
+      // All-or-nothing: a rejected cell must not leave a partial batch
+      // behind for a caller retry to duplicate.
+      this.length = startLength;
+      throw error;
     }
     return added;
   }
