@@ -440,6 +440,83 @@ test.skip("a file: loader file can be imported 10,000 times (upstream skipped)",
   }
 });
 
+describe("vendored upstream test files (resolve/esModule + import-meta-resolve)", () => {
+  test("esModule.test.ts passes verbatim on this pin", () => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "test",
+        resolve(ROOT, "fixtures/bun-resolve-upstream/esModule.test.ts"),
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const output = result.stdout.toString() + result.stderr.toString();
+    expect(result.exitCode, output).toBe(0);
+    expect(output).toContain("3 pass");
+  });
+
+  test("import-meta-resolve.test.mjs passes verbatim on this pin", () => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "test",
+        resolve(
+          ROOT,
+          "fixtures/bun-resolve-upstream/import-meta-resolve.test.mjs",
+        ),
+      ],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const output = result.stdout.toString() + result.stderr.toString();
+    expect(result.exitCode, output).toBe(0);
+    expect(output).toContain("15 pass");
+  });
+});
+
+describe("non-English entry points and imports (upstream resolve/non-english-import)", () => {
+  test("latin1 and utf16 filenames run and import", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-test-non-english-"));
+    try {
+      const latin1 = String.fromCodePoint(0xc7).repeat(4);
+      const utf16 = "\u{1F600}".repeat(4);
+      const names = [
+        `${latin1}-latin1-prefix.js`,
+        `latin1-suffix-${latin1}.js`,
+        `${utf16}-utf16-prefix.js`,
+        `utf16-suffix-${utf16}.js`,
+      ];
+      for (const name of names) {
+        const inputPath = join(dir, name);
+        writeFileSync(inputPath, "console.log(42);");
+        const result = Bun.spawnSync([process.execPath, inputPath], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(result.stdout.toString()).toBe("42\n");
+      }
+
+      const entryPath = join(dir, "entry.js");
+      writeFileSync(
+        entryPath,
+        names
+          .map((name) => `import ${JSON.stringify(join(dir, name))};`)
+          .join("\n"),
+      );
+      const entry = Bun.spawnSync([process.execPath, entryPath], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(entry.exitCode, entry.stderr.toString()).toBe(0);
+      expect(entry.stdout.toString()).toBe("42\n".repeat(names.length));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("PNG loader (upstream resolve/png)", () => {
   test("png import resolves to the fixture path", () => {
     expect(resolve(String(pngPath))).toBe(fixture("png/test-png.png"));
