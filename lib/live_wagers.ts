@@ -127,6 +127,19 @@ function text(value: unknown): string {
 }
 
 /**
+ * Mirror of `packages/contracts/src/wager_channels.ts` `TICKET_WRITER_MAX_LENGTH` and its
+ * string-only boundary: this module classifies before the contract package loads on the VPS, so it
+ * carries the same bounded normalization and must stay parity-tested against the contracts.
+ */
+const TICKET_WRITER_MAX_LENGTH = 256;
+
+function boundedTicketWriter(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  if (raw.length > TICKET_WRITER_MAX_LENGTH) return "";
+  return raw.trim();
+}
+
+/**
  * The compact XML shape collapses a one-item list to the item (`LIST: {...}`), while JSON
  * captures keep `LIST: [{...}]`. Normalize both before iterating.
  */
@@ -150,9 +163,9 @@ const WRITERS: Readonly<Record<string, WagerChannel>> = {
   blocked: "blocked",
 };
 
-/** `GSLIVE   ` → `gslive`; anything unknown → `other` (must match `@sportsdesk-ops/contracts` without runtime `packages/` import on VPS). */
+/** `GSLIVE   ` → `gslive`; anything unknown/non-string/oversized → `other` (must match `@sportsdesk-ops/contracts` without runtime `packages/` import on VPS). */
 export function writerOf(ticketWriter: unknown): WagerChannel {
-  const normalized = text(ticketWriter).toLowerCase();
+  const normalized = boundedTicketWriter(ticketWriter).toLowerCase();
   return Object.hasOwn(WRITERS, normalized)
     ? (WRITERS[normalized] ?? "other")
     : "other";
@@ -430,7 +443,7 @@ export function toLiveWager(row: Record<string, unknown>): LiveWager {
   const { legs, descCode, isLive } = parseShortDesc(row.ShortDesc);
   const amountWagered = number(row.AmountWagered);
   const volumeAmount = number(row.VolumeAmount);
-  const ticketWriter = text(row.TicketWriter);
+  const ticketWriter = boundedTicketWriter(row.TicketWriter);
 
   return {
     wagerNumber: number(row.WagerNumber),

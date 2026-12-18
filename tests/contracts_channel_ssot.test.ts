@@ -218,6 +218,24 @@ describe("classifyTicketWriter", () => {
     }
   });
 
+  test("exposes CHANNEL_TOKEN_MAP as a runtime read-only facade", () => {
+    const keys = [...CHANNEL_TOKEN_MAP.keys()].sort();
+    const snapshot = new Map(CHANNEL_TOKEN_MAP);
+    expect(Object.isFrozen(CHANNEL_TOKEN_MAP)).toBe(true);
+    expect("set" in CHANNEL_TOKEN_MAP).toBe(false);
+    expect("delete" in CHANNEL_TOKEN_MAP).toBe(false);
+    expect("clear" in CHANNEL_TOKEN_MAP).toBe(false);
+    expect(Reflect.set(CHANNEL_TOKEN_MAP, "injected", {})).toBe(false);
+    let visited = 0;
+    CHANNEL_TOKEN_MAP.forEach((value, key) => {
+      visited += 1;
+      expect(snapshot.get(key)).toBe(value);
+    });
+    expect(visited).toBe(snapshot.size);
+    expect([...CHANNEL_TOKEN_MAP.keys()].sort()).toEqual(keys);
+    expect([...CHANNEL_TOKEN_MAP].length).toBe(snapshot.size);
+  });
+
   test("only counted dispositions contribute volume", () => {
     for (const token of ["GSLIVE", "GSBUILDER", "Internet", "PHONE"]) {
       expect(isVolumeCountedChannel(classifyTicketWriter(token))).toBe(true);
@@ -246,6 +264,19 @@ describe("classifyTicketWriter", () => {
       isGsSkinSurface({
         surface: "gslive",
         family: "gsbuilder",
+      } as unknown as ReturnType<typeof classifyTicketWriter>),
+    ).toBe(false);
+    expect(
+      isGsSkinSurface({
+        surface: "gslive",
+        family: "gslive",
+      } as unknown as ReturnType<typeof classifyTicketWriter>),
+    ).toBe(false);
+    expect(
+      isGsSkinSurface({
+        surface: "gslive",
+        family: "gslive",
+        channel: "GSLIVE",
       } as unknown as ReturnType<typeof classifyTicketWriter>),
     ).toBe(false);
   });

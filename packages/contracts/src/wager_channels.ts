@@ -215,14 +215,22 @@ export function isGsSkinGroup(group: unknown): group is GsSkinGroup {
 
 /**
  * Surface-level check for callers that already hold a classification (never a raw string).
- * Requires the family/surface pair a real classifier returns, so a hand-built
- * `{ surface: "gslive" }` object cannot pass as a classified GS skin row.
+ * Validates the full classification against the SSOT channel spec so a hand-built
+ * `{ surface: "gslive" }` object cannot pass; surface semantics stay independent of family
+ * (a future channel with a GS skin surface is recognized by its SSOT spec, not by name equality).
  */
 export function isGsSkinSurface(classified: ClassifiedTicketWriter): boolean {
   if (typeof classified !== "object" || classified === null) return false;
+  if (typeof classified.channel !== "string") return false;
+  const spec = CHANNEL_TOKEN_MAP.get(classified.channel.toUpperCase());
+  if (spec === undefined) return false;
+  if (spec.surface !== "gslive" && spec.surface !== "gsbuilder") return false;
   return (
-    (classified.family === "gslive" || classified.family === "gsbuilder") &&
-    classified.surface === classified.family
+    classified.channel === spec.channel_code &&
+    classified.surface === spec.surface &&
+    classified.disposition === spec.disposition &&
+    classified.family === spec.family &&
+    classified.clerkLogin === null
   );
 }
 

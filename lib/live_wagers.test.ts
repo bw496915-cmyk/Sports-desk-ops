@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  classifyTicketWriter,
+  TICKET_WRITER_MAX_LENGTH,
+} from "@sportsdesk-ops/contracts";
+import {
   betTickerFile,
   isTickerNoise,
   liveTickerFile,
@@ -137,6 +141,46 @@ describe("writerOf", () => {
   test("anything else is other, not a guess", () => {
     expect(writerOf("")).toBe("other");
     expect(writerOf("KIOSK")).toBe("other");
+  });
+
+  test("matches the contracts classifier on spoofed and oversized cells", () => {
+    const throwing = {
+      toString(): string {
+        throw new Error("must not stringify");
+      },
+    };
+    const cases: unknown[] = [
+      ["GSLIVE"],
+      { toString: () => "GSLIVE" },
+      throwing,
+      Symbol("GSLIVE"),
+      true,
+      42,
+      `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 6)}`,
+      `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH - 5)}`,
+    ];
+    for (const raw of cases) {
+      expect(writerOf(raw)).toBe(classifyTicketWriter(raw).family);
+    }
+    expect(writerOf(["GSLIVE"])).toBe("other");
+    expect(writerOf(throwing)).toBe("other");
+  });
+
+  test("toLiveWager does not coerce malformed TicketWriter cells", () => {
+    for (const raw of [
+      ["GSLIVE"],
+      { toString: () => "GSLIVE" },
+      `GSLIVE${" ".repeat(TICKET_WRITER_MAX_LENGTH)}`,
+    ]) {
+      const wager = toLiveWager({ TicketWriter: raw });
+      expect(wager.ticketWriter).toBe("");
+      expect(wager.writer).toBe("other");
+    }
+    const valid = toLiveWager({
+      TicketWriter: `GSBUILDER${" ".repeat(TICKET_WRITER_MAX_LENGTH - 9)}`,
+    });
+    expect(valid.ticketWriter).toBe("GSBUILDER");
+    expect(valid.writer).toBe("gsbuilder");
   });
 });
 

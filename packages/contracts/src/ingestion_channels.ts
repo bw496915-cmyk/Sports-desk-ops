@@ -236,11 +236,69 @@ for (const spec of CHANNEL_BY_ID) {
 }
 
 /**
+ * Runtime read-only facade over the token map. Typing a raw `Map` as `ReadonlyMap` does not stop
+ * JS callers from calling `.set()`; this facade exposes the read surface only and is frozen.
+ */
+class ReadonlyChannelTokenMap implements ReadonlyMap<
+  string,
+  IngestionChannelSpec
+> {
+  readonly #entries: Map<string, IngestionChannelSpec>;
+
+  constructor(entries: Map<string, IngestionChannelSpec>) {
+    this.#entries = entries;
+    Object.freeze(this);
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get(key: string): IngestionChannelSpec | undefined {
+    return this.#entries.get(key);
+  }
+
+  has(key: string): boolean {
+    return this.#entries.has(key);
+  }
+
+  entries(): MapIterator<[string, IngestionChannelSpec]> {
+    return this.#entries.entries();
+  }
+
+  keys(): MapIterator<string> {
+    return this.#entries.keys();
+  }
+
+  values(): MapIterator<IngestionChannelSpec> {
+    return this.#entries.values();
+  }
+
+  forEach(
+    callbackfn: (
+      value: IngestionChannelSpec,
+      key: string,
+      map: ReadonlyMap<string, IngestionChannelSpec>,
+    ) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const [key, value] of this.#entries) {
+      callbackfn.call(thisArg, value, key, this);
+    }
+  }
+
+  [Symbol.iterator](): MapIterator<[string, IngestionChannelSpec]> {
+    return this.#entries.entries();
+  }
+}
+
+/**
  * Prototype-safe lookup by uppercase `channel_code` and every `wire_aliases` entry. A `Map` is
- * used deliberately: an object literal would resolve `constructor` / `__proto__`.
+ * used deliberately: an object literal would resolve `constructor` / `__proto__`. The internal
+ * map is never mutated after init and is exposed only through the frozen read-only facade.
  */
 export const CHANNEL_TOKEN_MAP: ReadonlyMap<string, IngestionChannelSpec> =
-  tokenMap;
+  new ReadonlyChannelTokenMap(tokenMap);
 
 const CHANNEL_ID_MASK = 0x0f;
 const CHANNEL_ID_SHIFT = 28;
