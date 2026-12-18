@@ -13,7 +13,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { agentKeyOf, type AgentKey } from "../lib/live_bets.ts";
+import { agentKeyOf, tryAgentKeyOf, type AgentKey } from "../lib/live_bets.ts";
 import {
   type AgentTree,
   buildAgentTree,
@@ -70,9 +70,19 @@ export function parseCliArgs(args: string[]): CliOptions {
       options.file = arg.slice("--file=".length);
     } else if (arg === "--under") {
       const next = args[++i];
-      if (next) options.underRoot = agentKeyOf({ AgentID: next });
+      const key = next === undefined ? null : tryAgentKeyOf({ AgentID: next });
+      if (key === null) {
+        console.error("[agent-tree] --under needs a non-blank agent");
+        process.exit(2);
+      }
+      options.underRoot = key;
     } else if (arg.startsWith("--under=")) {
-      options.underRoot = agentKeyOf({ AgentID: arg.slice("--under=".length) });
+      const key = tryAgentKeyOf({ AgentID: arg.slice("--under=".length) });
+      if (key === null) {
+        console.error("[agent-tree] --under needs a non-blank agent");
+        process.exit(2);
+      }
+      options.underRoot = key;
     } else if (arg === "--level") {
       const next = args[++i];
       if (next) options.matchLevel = parseInt(next, 10);

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,8 +7,10 @@ import {
   createBetTickerService,
   createDevLiveWagersLoader,
   createR2PipelineService,
+  deriveAgentCustomers,
   isSentinelTickerWriter,
   probeDaemon4020Status,
+  R2_PIPELINE_TARGETS,
 } from "@sportsdesk-ops/backend";
 import { resolveDaemon4020State } from "@sportsdesk-ops/contracts";
 import { parseShortDesc } from "../lib/live_wagers.ts";
@@ -493,6 +495,88 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(filtered.localFeed.tickets[0]?.ticketId).toBe("T2");
   });
 
+  test("wager rows resolve agents canonically; missing agents emit one diagnostic, never AG01", async () => {
+    const dir = makeTempDir("sd-agent-resolution-");
+    const wagersPath = join(dir, "live-wagers.json");
+    const baseRow = {
+      WagerType: "S",
+      TicketWriter: "Internet",
+      AmountWagered: 5000,
+      VolumeAmount: 5000,
+      ToWinAmount: 4500,
+      VIP: "0",
+      LiveFlag: "N",
+      ShortDesc: "[NFL] - Bills -3 -110",
+      InsertDateTime: "2026-11-12T17:50:00Z",
+    };
+    writeFileSync(
+      wagersPath,
+      JSON.stringify({
+        LIST: [
+          {
+            ...baseRow,
+            WagerNumber: "T1",
+            CustomerID: "CUSTX",
+            Login: "CUSTX",
+            AgentID: "AGENTID_X",
+            AgentLogin: "AGENTLOGIN_Y",
+          },
+          {
+            ...baseRow,
+            WagerNumber: "T2",
+            CustomerID: "CUSTY",
+            Login: "CUSTY",
+            InsertDateTime: "2026-11-12T17:51:00Z",
+          },
+        ],
+      }),
+    );
+
+    const tickerDiags: Array<{ code: string; message: string }> = [];
+    const ticker = createBetTickerService({
+      cwd: dir,
+      candidatePaths: [wagersPath],
+      pendingBetsPath: join(dir, "absent-pending.json"),
+      captureHealthPath: join(dir, "absent-health.json"),
+      parseShortDesc,
+      getSharpCustomerIds: () => new Set(),
+      onDiagnostic: (d) => tickerDiags.push(d),
+    });
+    const full = await ticker.getPayload();
+    const t1 = full.localFeed.tickets.find((t) => t.ticketId === "T1");
+    const t2 = full.localFeed.tickets.find((t) => t.ticketId === "T2");
+    expect(t1?.agentId).toBe("AGENTLOGIN_Y");
+    expect(t1?.masterAgent).toBe("");
+    expect(t2?.agentId).toBe("");
+    expect(tickerDiags).toEqual([
+      {
+        code: "wager.missing_agent",
+        message: "1 wager row(s) missing agent; agent left unattributed",
+      },
+    ]);
+
+    const loaderDiags: Array<{ code: string; message: string }> = [];
+    const loader = createDevLiveWagersLoader({
+      cwd: dir,
+      candidatePaths: [wagersPath],
+      loadSharpDeps: async () => ({
+        parseShortDesc,
+        sharpCustomerIds: new Set(),
+      }),
+      onDiagnostic: (d) => loaderDiags.push(d),
+    });
+    const payload = await loader.buildLiveWagersPayload();
+    const rows = payload.wagers as Array<Record<string, unknown>>;
+    expect(rows.find((r) => r.ticketId === "T1")?.agentId).toBe("AGENTLOGIN_Y");
+    expect(rows.find((r) => r.ticketId === "T2")?.agentId).toBe("");
+    expect(loaderDiags).toEqual([
+      {
+        code: "wager.missing_agent",
+        message: "1 wager row(s) missing agent; agent left unattributed",
+      },
+    ]);
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");
@@ -562,6 +646,90 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(missing.childAgents).toEqual([]);
   });
 
+  test("deriveAgentCustomers keys by agent+customer, keeps the highest tier, and leaves unmeasured metrics null", () => {
+    const derived = deriveAgentCustomers(
+      [
+        {
+          customerId: "NA108_0",
+          agentId: "NATE318",
+          alertTier: "RECREATIONAL",
+        },
+        { customerId: "NA108_0", agentId: "NATE318", alertTier: "STEAM" },
+        { customerId: "NA108_0", agentId: "OTHER9", alertTier: "CRITICAL" },
+        { customerId: "  ", agentId: "NATE318", alertTier: "CRITICAL" },
+        { customerId: "VIP1", agentId: "NATE318", alertTier: "LATENCY" },
+      ],
+      (id) =>
+        id === "VIP1"
+          ? {
+              tierLabel: "TIER_1",
+              compositeScore: 8.5,
+              recommendedLimitUsd: 2500,
+            }
+          : null,
+    );
+
+    expect(derived).toHaveLength(3);
+    const nate = derived.find(
+      (c) => c.agentId === "NATE318" && c.id === "NA108_0",
+    );
+    // Feed-only customer: identity + tier are measured, metrics stay null (never 0).
+    expect(nate).toEqual({
+      id: "NA108_0",
+      agentId: "NATE318",
+      tier: "STEAM",
+      score: null,
+      recommendedLimitUsd: null,
+      holdPct: null,
+    });
+    expect(derived.find((c) => c.id === "VIP1")).toEqual({
+      id: "VIP1",
+      agentId: "NATE318",
+      tier: "TIER_1",
+      score: 8.5,
+      recommendedLimitUsd: 2500,
+      holdPct: null,
+    });
+  });
+
+  test("agent detail passes unmeasured customer metrics through as null and sorts measured scores first", async () => {
+    const dir = makeTempDir("sd-agents-null-");
+    const agentSvc = createAgentDetailService({
+      cwd: dir,
+      getCustomers: () => [
+        {
+          id: "UNMEASURED1",
+          agentId: "NATE318",
+          tier: "RECREATIONAL",
+          score: null,
+          recommendedLimitUsd: null,
+          holdPct: null,
+        },
+        {
+          id: "MEASURED1",
+          agentId: "NATE318",
+          tier: "TIER_2",
+          score: 7.25,
+          recommendedLimitUsd: 1000,
+          holdPct: 3.5,
+        },
+      ],
+    });
+
+    const detail = await agentSvc.getAgentDetail("NATE318");
+    expect(detail.customers.map((c) => c.id)).toEqual([
+      "MEASURED1",
+      "UNMEASURED1",
+    ]);
+    expect(detail.customers[1]).toEqual({
+      id: "UNMEASURED1",
+      tier: "RECREATIONAL",
+      score: null,
+      recommendedLimitUsd: null,
+      holdPct: null,
+    });
+  });
+
   test("probeDaemon4020Status treats HTTP 503 /health JSON as reachable degraded instead of offline", async () => {
     const fixedNow = new Date("2026-11-14T03:45:00.000Z");
 
@@ -628,5 +796,16 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(status404.online).toBe(false);
     expect(status404.state).toBe("offline");
     expect(resolveDaemon4020State(status404)).toBe("offline");
+  });
+
+  test("every R2 remediation command names a real package script", () => {
+    const pkg = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { scripts?: Record<string, string> };
+    for (const target of R2_PIPELINE_TARGETS) {
+      const match = /^bun run (\S+)/.exec(target.remediationCommand);
+      expect(match).not.toBeNull();
+      expect(pkg.scripts?.[match?.[1] ?? ""]).toBeDefined();
+    }
   });
 });

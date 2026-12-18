@@ -4,7 +4,25 @@
  */
 
 import { basename, relative, resolve } from "node:path";
-import { gameIdentity } from "@sportsdesk-ops/contracts";
+import {
+  gameIdentity,
+  isPartner118Skin,
+  writerGroupOf,
+} from "@sportsdesk-ops/contracts";
+import {
+  capPolicyFromSurveillance,
+  evaluateWagerCaps,
+  type WagerCapEvaluation,
+  type WagerCapOutcome,
+} from "../../../lib/wager_cap_enforcement.ts";
+import { loadTomlConfig } from "../../../lib/wager_config.ts";
+import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
+
+/** Load diagnostic emitted by wager loaders (structural mirror of lib/errors/policy). */
+export interface WagerLoadDiagnostic {
+  readonly code: string;
+  readonly message: string;
+}
 import type {
   DashboardSourceProvenance,
   LiveWagersClvSummary,
@@ -79,6 +97,9 @@ export interface ProjectedDevWagerRow {
   readonly alertBadge: string;
   readonly operatorDirective: string;
   readonly maxRecommendedStake: number;
+  readonly occurredAtEpochMs?: number | null;
+  readonly isFreePlay?: boolean;
+  readonly outcome?: string;
   readonly autoExecute: false;
 }
 
@@ -96,6 +117,8 @@ export interface LiveWagersPayload {
   readonly slab_policy?: unknown;
   /** Aggregate ticket & book-level CLV summary across the projected wagers. */
   readonly clvSummary?: LiveWagersClvSummary;
+  /** Integer-cent runtime cap audit (ALERT_AND_AUDIT_ONLY: never blocks). */
+  readonly capAudit?: WagerCapEvaluation;
 }
 
 export interface CustomerBookWagerMeta {
@@ -174,7 +197,7 @@ export function projectLiveWagerRow(
   // The cap is a floor, not decoration: a ticket above it never keeps "Accept Normal".
   const oversize = Number.isFinite(riskUsd) && riskUsd > maxRecommendedStake;
   if (oversize) {
-    operatorDirective = `Oversize: $${riskUsd.toLocaleString("en-US")} > cap $${maxRecommendedStake.toLocaleString("en-US")} — manual review (autoExecute: false)`;
+    operatorDirective = `Oversize: $${riskUsd.toLocaleString("en-US")} > tier review threshold $${maxRecommendedStake.toLocaleString("en-US")} — manual review (autoExecute: false)`;
     alertBadge = `${alertBadge} · OVERSIZE`;
   }
 
@@ -195,6 +218,19 @@ export function projectLiveWagerRow(
     item.VIP === true ||
     item.vip === true ||
     String(item.VIP ?? "").trim() === "1";
+  const insertedRaw = item.InsertDateTime ?? item.insertedAt;
+  const insertedParsed =
+    typeof insertedRaw === "number"
+      ? insertedRaw > 1_000_000_000_000
+        ? insertedRaw
+        : insertedRaw * 1000
+      : Date.parse(String(insertedRaw ?? ""));
+  const occurredAtEpochMs = Number.isFinite(insertedParsed)
+    ? insertedParsed
+    : null;
+  const isFreePlay =
+    String(item.FreePlayFlag ?? item.freePlayFlag ?? "").toUpperCase() === "Y";
+  const outcome = String(item.outcome ?? item.Outcome ?? "").toLowerCase();
   const wagerTypeProjection = projectWagerType(item);
 
   const sport = String(
@@ -238,10 +274,11 @@ export function projectLiveWagerRow(
         ? new Date(item.InsertDateTime).toLocaleTimeString() + " ET"
         : String(item.timestamp ?? "14:30:00 ET"),
     customerId,
-    agentId: String(item.AgentID ?? item.agentId ?? "AG01").trim(),
-    masterAgent: String(
-      item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
-    ).trim(),
+    // Canonical wager-agent resolution (AgentLogin > AgentID); "" when the
+    // row carries no agent — never a fabricated AG01 attribution. The loader
+    // emits one wager.missing_agent diagnostic per load for such rows.
+    agentId: wagerAgentKeyOf(item) ?? "",
+    masterAgent: String(item.masterAgent ?? "").trim(),
     ticketWriter,
     sport,
     subSport,
@@ -292,6 +329,9 @@ export function projectLiveWagerRow(
     alertBadge,
     operatorDirective,
     maxRecommendedStake,
+    occurredAtEpochMs,
+    isFreePlay,
+    outcome,
     autoExecute: false as const,
   };
 }
@@ -418,6 +458,9 @@ export interface DevLiveWagersLoaderOptions {
   readonly cwd?: string | undefined;
   readonly candidatePaths?: readonly string[] | undefined;
   readonly loadSharpDeps: () => Promise<ProjectLiveWagerDeps>;
+  /** Receives per-load diagnostics (e.g. wager.missing_agent) when wired. */
+  readonly onDiagnostic?:
+    ((diagnostic: WagerLoadDiagnostic) => void) | undefined;
   /**
    * Optional raw-row inspector, called with the pre-projection rows. The host
    * injects the vendor contract check here so this package stays vendor-agnostic.
@@ -518,6 +561,15 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
             const projected = list.map((item, idx) =>
               projectLiveWagerRow(item, idx, sharpDeps),
             );
+            const missingAgentCount = projected.filter(
+              (row) => row.agentId === "",
+            ).length;
+            if (missingAgentCount > 0) {
+              options.onDiagnostic?.({
+                code: "wager.missing_agent",
+                message: `${missingAgentCount} wager row(s) missing agent; agent left unattributed`,
+              });
+            }
             const actionableRows = projected.filter(
               (row) => !row.isSentinelNoise,
             );
@@ -590,8 +642,48 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
 
     const slab_policy = options.describeSlab?.();
 
+    let capAudit: WagerCapEvaluation | undefined;
+    try {
+      const config = await loadTomlConfig();
+      const policy = capPolicyFromSurveillance(config.surveillance);
+      const outcomes: readonly WagerCapOutcome[] = [
+        "won",
+        "lost",
+        "pending",
+        "void",
+        "push",
+      ];
+      capAudit = evaluateWagerCaps(
+        wagers.map((w) => {
+          const writer = String(w.ticketWriter ?? "");
+          const venue = isPartner118Skin(writerGroupOf(writer))
+            ? ("PARTNER_118" as const)
+            : ("FANTASY_402" as const);
+          const rawOutcome = String(w.outcome ?? "unknown").toLowerCase();
+          const outcome = (outcomes as readonly string[]).includes(rawOutcome)
+            ? (rawOutcome as WagerCapOutcome)
+            : "unknown";
+          return {
+            ticketId: String(w.ticketId ?? ""),
+            customerId: String(w.customerId ?? ""),
+            eventKey: String(w.event ?? ""),
+            venue,
+            riskCents: Math.round((Number(w.riskUsd) || 0) * 100),
+            occurredAtEpochMs: Number(w.occurredAtEpochMs ?? 0),
+            isSentinel: Boolean(w.isSentinelNoise),
+            isFreePlay: Boolean(w.isFreePlay),
+            outcome,
+          };
+        }),
+        policy,
+      );
+    } catch {
+      capAudit = undefined;
+    }
+
     return {
       wagers,
+      ...(capAudit === undefined ? {} : { capAudit }),
       ...(wire_contract === undefined ? {} : { wire_contract }),
       ...(slab_policy === undefined ? {} : { slab_policy }),
       clvSummary: summarizeWagersClv(wagers),

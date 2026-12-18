@@ -9,6 +9,7 @@ import type {
   DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
+import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
 
 export interface GenericCustomerRow {
   readonly customer_id?: string | undefined;
@@ -557,10 +558,10 @@ function liveWagersCustomerRow(
   let agent: string | null = null;
   const tickets: Record<string, unknown>[] = [];
   for (const row of mine) {
-    agent ??=
-      nonEmptyText(row.AgentID) ??
-      nonEmptyText(row.agentId) ??
-      nonEmptyText(row.AgentLogin);
+    // Same precedence as ranking/projection (AgentLogin > AgentID): profile
+    // synthesis must not attribute the wager to a different agent than the
+    // ranking surfaces do when AgentID and AgentLogin differ.
+    agent ??= wagerAgentKeyOf(row);
     if (tickets.length < 10) tickets.push(liveTicket(row));
   }
   return {

@@ -6,6 +6,7 @@ import {
   leafAgentKeyOf,
   rawAgentIdOf,
   tryAgentKeyOf,
+  wagerAgentKeyOf,
 } from "./agent_key.ts";
 
 describe("agentKeyOf", () => {
@@ -54,6 +55,27 @@ describe("leafAgentKeyOf", () => {
     ).toThrow(LeafAgentKeyError);
     const leaf = leafAgentKeyOf(agentKeyOf({ AgentLogin: "TEXAS50" }));
     expect(String(leaf)).toBe("TEXAS50");
+  });
+});
+
+describe("wagerAgentKeyOf", () => {
+  test("precedence AgentLogin > AgentID > agentID; Login (customer) never used", () => {
+    expect(
+      String(
+        wagerAgentKeyOf({
+          AgentID: "AGENTID_X",
+          AgentLogin: "agentlogin_y ",
+          Login: "CUST1",
+        }),
+      ),
+    ).toBe("AGENTLOGIN_Y");
+    expect(
+      String(wagerAgentKeyOf({ AgentID: "agentid_x", Login: "CUST1" })),
+    ).toBe("AGENTID_X");
+    expect(String(wagerAgentKeyOf({ agentId: "legacy9" }))).toBe("LEGACY9");
+    expect(wagerAgentKeyOf({ Login: "CUST1" })).toBeNull();
+    expect(wagerAgentKeyOf({})).toBeNull();
+    expect(wagerAgentKeyOf({ AgentID: 42, AgentLogin: null })).toBeNull();
   });
 });
 

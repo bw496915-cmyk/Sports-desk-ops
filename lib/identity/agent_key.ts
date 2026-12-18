@@ -69,6 +69,25 @@ export function tryAgentKeyOf(row: AgentKeyFields): AgentKey | null {
   }
 }
 
+/**
+ * Agent key for a *wager* row. Deliberately excludes `Login`: on wager and
+ * pending rows Login is the customer, not the agent. Precedence is
+ * AgentLogin > AgentID > agentID, matching the ranking accumulator.
+ */
+export function wagerAgentKeyOf(row: {
+  readonly AgentID?: unknown;
+  readonly AgentLogin?: unknown;
+  readonly agentId?: unknown;
+  /** Accepted so whole wager rows pass structurally; deliberately ignored. */
+  readonly Login?: unknown;
+}): AgentKey | null {
+  return tryAgentKeyOf({
+    AgentLogin: typeof row.AgentLogin === "string" ? row.AgentLogin : undefined,
+    AgentID: typeof row.AgentID === "string" ? row.AgentID : undefined,
+    agentID: typeof row.agentId === "string" ? row.agentId : undefined,
+  });
+}
+
 export function rawAgentIdOf(value: unknown): RawAgentId | null {
   if (value === null || value === undefined) return null;
   const raw = String(value).trim();

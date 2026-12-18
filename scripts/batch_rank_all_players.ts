@@ -61,7 +61,7 @@ import {
   type Dod6V54LifetimeReader,
 } from "../lib/dod6_v54_lifetime_reader.ts";
 import { parseBuyPointsFromDesc } from "../lib/f402_figure_date_enricher.ts";
-import { tryAgentKeyOf } from "../lib/live_bets.ts";
+import { wagerAgentKeyOf } from "../lib/identity/agent_key.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -502,10 +502,7 @@ function createAccumulator(
 ): CustomerAccumulator {
   const agentId = (row.AgentLogin || row.AgentID || "").trim();
   const agentKey =
-    tryAgentKeyOf({
-      AgentID: row.AgentID,
-      AgentLogin: row.AgentLogin,
-    }) ?? ("" as CustomerAccumulator["agentKey"]);
+    wagerAgentKeyOf(row) ?? ("" as CustomerAccumulator["agentKey"]);
   return {
     login: key,
     agentId,
