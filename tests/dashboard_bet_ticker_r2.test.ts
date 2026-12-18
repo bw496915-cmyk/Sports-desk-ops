@@ -825,6 +825,69 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(after.masterAgent).toBe("ROKT");
   });
 
+  test("agent detail reports a missing tree file instead of degrading silently", async () => {
+    const dir = makeTempDir("sd-agents-missing-");
+    const diags: Array<{ readonly code: string; readonly message: string }> =
+      [];
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: join(dir, "does-not-exist.json"),
+      onDiagnostic: (d) => diags.push(d),
+    });
+    const detail = await svc.getAgentDetail("LEAF");
+    expect(detail.found).toBe(false);
+    expect(diags.map((d) => d.code)).toContain("agent_tree.missing");
+  });
+
+  test("agent detail refuses an oversized tree file without reading it", async () => {
+    const dir = makeTempDir("sd-agents-oversized-");
+    const treePath = join(dir, "agent-tree.json");
+    // Valid schema header, then padding past any sane tree size: the loader
+    // must gate on size before hashing/parsing the whole file.
+    const payload = `{"schemaVersion":1,"nodes":{}}${" ".repeat(9 * 1024 * 1024)}`;
+    writeFileSync(treePath, payload);
+    const diags: Array<{ readonly code: string; readonly message: string }> =
+      [];
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      onDiagnostic: (d) => diags.push(d),
+    });
+    const detail = await svc.getAgentDetail("LEAF");
+    expect(detail.found).toBe(false);
+    expect(diags.map((d) => d.code)).toContain("agent_tree.too_large");
+  });
+
+  test("a throwing diagnostic sink cannot break the detail response", async () => {
+    const dir = makeTempDir("sd-agents-sink-");
+    const treePath = join(dir, "agent-tree.json");
+    writeFileSync(
+      treePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        source: "test",
+        agentCount: 2,
+        roots: [],
+        nodes: {
+          CYCA: { l: 2, p: "CYCB", t: "A" },
+          CYCB: { l: 2, p: "CYCA", t: "M" },
+        },
+      }),
+    );
+    const svc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+      onDiagnostic: () => {
+        throw new Error("sink exploded");
+      },
+    });
+    // The cyclic tree makes the loader emit a diagnostic on every load;
+    // the throw must be contained, not propagated into the request.
+    const detail = await svc.getAgentDetail("CYCA");
+    expect(detail.found).toBe(true);
+    expect(detail.masterAgent).toBeNull();
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");

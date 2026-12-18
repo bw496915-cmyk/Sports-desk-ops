@@ -8,7 +8,7 @@ import type {
   AgentDetailApiResponse,
   WagerTier,
 } from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, contentStamp } from "./cache.ts";
+import { BoundedStampCache } from "./cache.ts";
 import {
   tryAgentKeyOf,
   wagerAgentKeyOf,
@@ -139,6 +139,9 @@ export interface AgentDetailServiceOptions {
   readonly onDiagnostic?: ((diagnostic: LoadDiagnostic) => void) | undefined;
 }
 
+/** Hard bound on the tree file the detail loader will read (~85× the committed 94 KB tree). */
+const MAX_AGENT_TREE_BYTES = 8 * 1024 * 1024;
+
 export function createAgentDetailService(
   options: AgentDetailServiceOptions = {},
 ) {
@@ -147,38 +150,67 @@ export function createAgentDetailService(
     options.agentTreePath ?? resolve(cwd, "data/agent-tree.json");
   const treeCache = new BoundedStampCache<AgentTree>(4);
 
+  // A diagnostic sink failure must never break a detail response: the
+  // handler is observability, not part of the request path.
+  const emitDiagnostic = (diagnostic: LoadDiagnostic): void => {
+    try {
+      options.onDiagnostic?.(diagnostic);
+    } catch {
+      // sink failure contained; the tree fallback below still applies
+    }
+  };
+
   async function loadAgentTree(): Promise<AgentTree | null> {
-    // Content-hash stamp: a same-size, mtime-preserved rewrite must not
-    // serve the stale hierarchy the way an mtime+size stamp would.
-    const stamp = await contentStamp(agentTreePath);
-    if (stamp === null) return null;
-    const hit = treeCache.getIfFresh(agentTreePath, stamp);
-    if (hit !== undefined) return hit;
+    const file = Bun.file(agentTreePath);
+    const st = await file.stat().catch(() => null);
+    if (st === null) {
+      emitDiagnostic({
+        code: "agent_tree.missing",
+        message: `agent tree not found (${agentTreePath}); treating tree as unavailable`,
+      });
+      return null;
+    }
+    if (st.size > MAX_AGENT_TREE_BYTES) {
+      emitDiagnostic({
+        code: "agent_tree.too_large",
+        message: `agent tree exceeds ${MAX_AGENT_TREE_BYTES} bytes (${st.size} bytes, ${agentTreePath}); treating tree as unavailable`,
+      });
+      return null;
+    }
 
     try {
-      const raw: unknown = await Bun.file(agentTreePath).json();
-      const file = readAgentTreeFile(raw);
-      if (file === null) {
-        options.onDiagnostic?.({
+      // Single read: the bytes hashed for the cache stamp are the bytes
+      // parsed, so a rewrite mid-load cannot cache one tree under the
+      // other's stamp. Content-hash (not mtime+size) so a same-size,
+      // mtime-preserved rewrite still invalidates.
+      const bytes = await file.bytes();
+      const stamp = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+      const hit = treeCache.getIfFresh(agentTreePath, stamp);
+      if (hit !== undefined) return hit;
+
+      const raw: unknown = JSON.parse(new TextDecoder().decode(bytes));
+      const treeFile = readAgentTreeFile(raw);
+      if (treeFile === null) {
+        emitDiagnostic({
           code: "agent_tree.schema_unsupported",
           message: `agent tree schemaVersion is not 1 (${agentTreePath}); treating tree as unavailable`,
         });
         return null;
       }
       const { tree: built, problems } = buildAgentTree(
-        file,
+        treeFile,
         options.onDiagnostic === undefined
           ? undefined
-          : { onDiagnostic: options.onDiagnostic },
+          : { onDiagnostic: emitDiagnostic },
       );
       if (problems.cycles.length > 0) {
-        options.onDiagnostic?.({
+        emitDiagnostic({
           code: "agent_tree.cycles",
           message: `${problems.cycles.length} parent cycle(s) in agent tree: ${problems.cycles.map((cycle) => cycle.join("->")).join("; ")}`,
         });
       }
       if (problems.missingParents.length > 0) {
-        options.onDiagnostic?.({
+        emitDiagnostic({
           code: "agent_tree.missing_parents",
           message: `${problems.missingParents.length} missing parent(s) in agent tree: ${problems.missingParents.join(", ")}`,
         });
@@ -186,7 +218,7 @@ export function createAgentDetailService(
       treeCache.set(agentTreePath, stamp, built);
       return built;
     } catch (error) {
-      options.onDiagnostic?.({
+      emitDiagnostic({
         code: "agent_tree.unreadable",
         message: `agent tree unreadable (${agentTreePath}): ${error instanceof Error ? error.message : String(error)}`,
       });

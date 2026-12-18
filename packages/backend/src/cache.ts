@@ -11,20 +11,6 @@ export async function statStamp(filePath: string): Promise<string | null> {
   return st === null ? null : `${st.mtimeMs}:${st.size}`;
 }
 
-/**
- * Return a sha256 content stamp for a file, or `null` if unavailable.
- * Unlike the mtime+size stamp, an mtime-preserved rewrite (same size, old
- * timestamp) still invalidates — the stamp changes whenever the bytes do.
- */
-export async function contentStamp(filePath: string): Promise<string | null> {
-  const bytes = await Bun.file(filePath)
-    .bytes()
-    .catch(() => null);
-  return bytes === null
-    ? null
-    : new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-}
-
 /** Bounded key-value cache keyed by file stamp (`mtimeMs:size`). */
 export class BoundedStampCache<T> {
   private readonly store = new Map<
