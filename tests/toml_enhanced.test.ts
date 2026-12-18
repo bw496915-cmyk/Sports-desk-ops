@@ -622,6 +622,186 @@ n = 2
   });
 });
 
+describe("upstream TOML import and crash cases", () => {
+  let dir: string;
+  const fixture = [
+    'framework = "next"',
+    'origin = "http://localhost:5000"',
+    "inline.array = [1234, 4, 5, 6]",
+    "",
+    "[bundle.packages]",
+    '"@emotion/react" = true',
+    "",
+    "[install.cache]",
+    'dir = "C:\\\\Windows\\\\System32"',
+    "",
+    "[[array]]",
+    'entry_one = "one"',
+    'entry_two = "two"',
+    "",
+    "[[array]]",
+    'entry_one = "three"',
+    "",
+    "[[array.nested]]",
+    'entry_one = "four"',
+    "",
+    "[dev]",
+    "foo = 123",
+    '"foo.bar" = "baz"',
+    "one.two.three = 4",
+    "",
+    "[dates]",
+    "odt = 1979-05-27T00:32:00-07:00",
+    "ldt = 1979-05-27T07:32:00",
+    "ld = 1979-05-27",
+    "lt = 07:32:00",
+    "",
+  ].join("\n");
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "toml-upstream-"));
+    writeFileSync(join(dir, "fixture.toml"), fixture);
+    writeFileSync(join(dir, "fixture.toml.txt"), fixture);
+    writeFileSync(join(dir, "empty.toml"), "");
+    writeFileSync(join(dir, "not.toml"), 'export const a = "demo";\n');
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function checkImported(toml: Record<string, any>): void {
+    expect(toml.framework).toBe("next");
+    expect(toml.bundle.packages["@emotion/react"]).toBe(true);
+    expect(toml.array[0].entry_one).toBe("one");
+    expect(toml.array[0].entry_two).toBe("two");
+    expect(toml.array[1].entry_one).toBe("three");
+    expect(toml.array[1].entry_two).toBeUndefined();
+    expect(toml.array[1].nested[0].entry_one).toBe("four");
+    expect(toml.dev.one.two.three).toBe(4);
+    expect(toml.dev.foo).toBe(123);
+    expect(toml.inline.array).toEqual([1234, 4, 5, 6]);
+    expect(toml.dev["foo.bar"]).toBe("baz");
+    expect(toml.install.cache.dir).toBe("C:\\Windows\\System32");
+    expect(Object.prototype.toString.call(toml.dates.odt)).toBe(
+      "[object Temporal.Instant]",
+    );
+    expect(String(toml.dates.odt)).toBe("1979-05-27T07:32:00Z");
+    expect(String(toml.dates.ldt)).toBe("1979-05-27T07:32:00");
+    expect(String(toml.dates.ld)).toBe("1979-05-27");
+    expect(String(toml.dates.lt)).toBe("07:32:00");
+  }
+
+  test("static, dynamic, and attribute TOML imports agree", async () => {
+    const dynamic = (await import(join(dir, "fixture.toml"))) as {
+      default: Record<string, any>;
+    };
+    checkImported(dynamic.default);
+    const attributed = (await import(join(dir, "fixture.toml.txt"), {
+      with: { type: "toml" },
+    })) as { default: Record<string, any> };
+    checkImported(attributed.default);
+  });
+
+  test("empty TOML import yields {}", async () => {
+    const mod = (await import(join(dir, "empty.toml"))) as {
+      default: unknown;
+    };
+    expect(mod.default).toEqual({});
+  });
+
+  test("inline table and array values may precede array-of-tables", () => {
+    expect(
+      Bun.TOML.parse(
+        "[global]\ninline_table = { q1 = 1 }\n\n[[items]]\nq1 = 1\nq2 = 2\n\n[[items]]\nq1 = 3\nq2 = 4\n",
+      ),
+    ).toEqual({
+      global: { inline_table: { q1: 1 } },
+      items: [
+        { q1: 1, q2: 2 },
+        { q1: 3, q2: 4 },
+      ],
+    });
+    expect(
+      Bun.TOML.parse("[global]\narray = [1, 2, 3]\n\n[[items]]\nq1 = 1\n"),
+    ).toEqual({ global: { array: [1, 2, 3] }, items: [{ q1: 1 }] });
+    expect(
+      Bun.TOML.parse(
+        "[global]\nnested = { outer = { inner = 1 } }\n\n[[items]]\nq1 = 1\n",
+      ),
+    ).toEqual({
+      global: { nested: { outer: { inner: 1 } } },
+      items: [{ q1: 1 }],
+    });
+  });
+
+  test("deeply nested inline tables throw RangeError instead of crashing", () => {
+    const depth = 200_000;
+    const deepToml =
+      "a = " +
+      Buffer.alloc(depth * 6, "{ b = ").toString() +
+      "1" +
+      Buffer.alloc(depth * 2, " }").toString();
+    expect(() => Bun.TOML.parse(deepToml)).toThrow(RangeError);
+  });
+
+  test("deeply nested table header import throws and is catchable dynamically", async () => {
+    const deepDottedToml = "[" + "a.".repeat(250_000) + "a]\nd = 1\n";
+    const deepPath = join(dir, "deep.toml");
+    writeFileSync(deepPath, deepDottedToml);
+    await expect(import(deepPath)).rejects.toThrow(RangeError);
+
+    const crashDir = mkdtempSync(join(tmpdir(), "toml-deep-crash-"));
+    try {
+      writeFileSync(join(crashDir, "deep.toml"), deepDottedToml);
+      writeFileSync(
+        join(crashDir, "main.js"),
+        'import d from "./deep.toml";\nconsole.log("unreachable");\n',
+      );
+      const proc = Bun.spawn([process.execPath, "main.js"], {
+        cwd: crashDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        proc.stdout.text(),
+        proc.stderr.text(),
+        proc.exited,
+      ]);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("RangeError: Maximum call stack size exceeded");
+      expect(exitCode).toBe(1);
+    } finally {
+      rmSync(crashDir, { recursive: true, force: true });
+    }
+  });
+
+  test("moderately nested table header imports correctly", async () => {
+    const depth = 1000;
+    const path = join(dir, "deep-ok.toml");
+    writeFileSync(path, "[" + "a.".repeat(depth - 1) + "a]\nd = 1\n");
+    const mod = (await import(path)) as { default: Record<string, any> };
+    let current: Record<string, any> = mod.default;
+    let hops = 0;
+    while (current.a !== undefined) {
+      current = current.a;
+      hops += 1;
+    }
+    expect(hops).toBe(depth);
+    expect(current.d).toBe(1);
+  });
+
+  test("bundling non-TOML content reports the offending line text", async () => {
+    const result = await Bun.build({
+      entrypoints: [join(dir, "not.toml")],
+      throw: false,
+      target: "bun",
+    });
+    expect(result.success).toBe(false);
+    expect(result.logs[0]?.position?.lineText).toBe('export const a = "demo";');
+  });
+});
+
 describe("upstream parser regressions (oven-sh/bun toml-parse)", () => {
   test("non-string input throws", () => {
     expect(() => Bun.TOML.parse(undefined as unknown as string)).toThrow(
