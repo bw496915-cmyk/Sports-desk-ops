@@ -1278,10 +1278,9 @@ Upstream source: `oven-sh/bun@9749a871ac9f4fec0bc51eea60116890314e5e37`,
 `test/js/bun/resolve` (92 top-level entries), executed on the pinned
 `Bun 1.4.5+a7733435c`. Fixtures are vendored byte-identically (git blob
 hashes verified against upstream) under
-`tests/fixtures/bun-resolve-upstream/` (`resolve/` suites,
-`yaml|xml|json5|png` loader fixtures, `.cjs` interop fixtures) and
-`tests/fixtures/bun-toml-upstream/` (the `toml/` directory, flattened),
-plus the `test/aot/hardened.ts` chain under `tests/aot/` that
+`tests/fixtures/bun-resolve-upstream/` (`resolve/` suites including
+`resolve/toml/`, `yaml|xml|json5|png` loader fixtures, `.cjs` interop
+fixtures), plus the `test/aot/hardened.ts` chain under `tests/aot/` that
 `import-of-a-file-url-with-a-query.test.ts` imports relatively.
 Vendored suites run only via the wrapper in
 `tests/bun_resolve_loaders.test.ts` against the local harness shim at
@@ -1344,11 +1343,15 @@ Disposition of every upstream entry:
 
 Repo-wide gates exclude the vendored trees explicitly, never silently:
 `lib/unresolved_imports.ts` `DEFAULT_SKIP_PREFIXES` skips
-`tests/fixtures/bun-resolve-upstream/`, `tests/fixtures/bun-toml-upstream/`
-and `tests/aot/` (they intentionally reference nonexistent modules), and
+`tests/fixtures/bun-resolve-upstream/` and `tests/aot/`
+(they intentionally reference nonexistent modules), and
 the TOML sweep in `tests/toml_contract.test.ts` excludes
-`tests/fixtures/bun-toml-upstream/` (intentionally invalid
-`crash/not.toml`, Temporal-bearing fixture). Loader/TOML feature gates
+`tests/fixtures/bun-resolve-upstream/resolve/toml/` (intentionally invalid
+`crash/not.toml`, Temporal-bearing fixture). The upstream `toml/`
+suites (`toml-parse.test.ts`, `toml.test.js`, `crash/toml-crash.test.ts`)
+are vendored verbatim there and pinned by the wrapper;
+`tests/toml_enhanced.test.ts` remains as supplementary characterization
+(TOML 1.1 matrix and named-import/deep-key probes beyond upstream). Loader/TOML feature gates
 that only hid regressions on the pinned runtime were removed: the
 remaining `skipIf` in this area is the upstream-skipped file-loader
 stress case; `tests/toml_contract.test.ts` no longer skips the tracked

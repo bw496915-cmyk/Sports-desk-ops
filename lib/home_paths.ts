@@ -8,8 +8,10 @@
  * (`/Users/someone`, `/Users/me`, `/home/ci`) are not anyone's real home and stay allowed by
  * construction — the rule is "do not hardcode the operator's home", not "never write `/Users/`".
  *
- * The allowlist is empty by design: portable `~/` paths are expanded at runtime via
- * `expandHomePath()`, so zero tracked files hardcode any operator's home directory.
+ * Repo-owned code uses portable `~/` paths expanded at runtime via
+ * `expandHomePath()`, so zero repo-owned tracked files hardcode any operator's home
+ * directory. The only allowlist entries are byte-identical vendored upstream
+ * fixtures whose foreign-home strings are the test inputs themselves.
  *
  * A second rule covers the other half: a *foreign* home — `/Users/<name>` for a name that is neither
  * this operator nor a documented synthetic placeholder. A real person's name in a fixture is a
@@ -31,10 +33,22 @@ export interface HomePathAllowance {
 }
 
 /**
- * Files that may keep a literal home path, with the reason the leak is not fixable.
- * Empty by design: use portable `~/` paths expanded via `expandHomePath()` instead.
+ * Files that may keep a literal foreign-home path, with the reason it cannot be
+ * changed (byte-identical vendored upstream fixtures). Repo-owned files must use
+ * portable `~/` paths expanded via `expandHomePath()` instead.
  */
-export const HOME_PATH_ALLOWLIST: readonly HomePathAllowance[] = [];
+export const HOME_PATH_ALLOWLIST: readonly HomePathAllowance[] = [
+  {
+    path: "tests/fixtures/bun-resolve-upstream/resolve/resolve-bad-parent.test.mjs",
+    reason:
+      "Byte-identical vendored upstream fixture: the upstream bug-case referrer path is the test input, not an operator home.",
+  },
+  {
+    path: "tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
+    reason:
+      "Byte-identical vendored upstream suite containing foreign-home test vectors for resolver path handling.",
+  },
+];
 
 export function isHomePathAllowlisted(
   file: string,

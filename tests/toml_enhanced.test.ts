@@ -5,9 +5,15 @@ import { join, resolve } from "node:path";
 
 // Vendored verbatim from oven-sh/bun@9749a87 test/js/bun/resolve/toml
 // (git blob hashes verified against upstream; see fixtures/bun-toml-upstream).
-import fixtureToml from "./fixtures/bun-toml-upstream/toml-fixture.toml";
-import fixtureTomlTxt from "./fixtures/bun-toml-upstream/toml-fixture.toml.txt" with { type: "toml" };
-import emptyToml from "./fixtures/bun-toml-upstream/toml-empty.toml";
+import fixtureToml from "./fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml";
+import fixtureTomlTxt from "./fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml.txt" with { type: "toml" };
+import emptyToml from "./fixtures/bun-resolve-upstream/resolve/toml/toml-empty.toml";
+
+// FORCE_COLOR (set by verify:fast) colorizes spawned console.log output;
+// spawn subprocesses clean so exact-stdout assertions hold.
+const cleanEnv: Record<string, string | undefined> = { ...process.env };
+delete cleanEnv.FORCE_COLOR;
+delete cleanEnv.CLICOLOR_FORCE;
 
 type ParseResult<T = unknown> =
   { ok: true; value: T } | { ok: false; error: Error };
@@ -460,9 +466,11 @@ describe("robustness", () => {
           `[${path.slice(0, index + 1).join(".")}]\nx${index} = ${index}`,
       )
       .join("\n");
-    const out = Bun.TOML.parse(headers) as Record<string, any>;
-    let current = out;
-    for (let index = 0; index < 20; index++) current = current.a;
+    const out = Bun.TOML.parse(headers) as Record<string, unknown>;
+    let current: Record<string, unknown> = out;
+    for (let index = 0; index < 20; index++) {
+      current = current.a as Record<string, unknown>;
+    }
     expect(current.x19).toBe(19);
   });
 
@@ -652,25 +660,47 @@ describe("upstream TOML import and crash cases", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function checkImported(toml: Record<string, any>): void {
+  function checkImported(input: Record<string, unknown>): void {
+    const toml = input as {
+      framework: unknown;
+      origin: unknown;
+      macros: Record<string, { graphql: unknown }>;
+      install: {
+        scopes: Record<string, { url: unknown; three: unknown }>;
+        cache: { dir: unknown; dir2: unknown };
+      };
+      bundle: { packages: Record<string, unknown> };
+      array: Array<{
+        entry_one: unknown;
+        entry_two?: unknown;
+        nested?: Array<{ entry_one: unknown }>;
+      }>;
+      dev: Record<string, unknown> & {
+        one: { two: { three: unknown } };
+        dabba: unknown;
+        doo: unknown;
+      };
+      inline: { array: unknown };
+      dates: Record<string, unknown>;
+    };
     expect(toml.framework).toBe("next");
     expect(toml.origin).toBe("http://localhost:5000");
-    expect(toml.macros["react-relay"].graphql).toBe(
+    expect(toml.macros["react-relay"]!.graphql).toBe(
       "node_modules/bun-macro-relay/bun-macro-relay.tsx",
     );
-    expect(toml.install.scopes["@mybigcompany"].url).toBe(
+    expect(toml.install.scopes["@mybigcompany"]!.url).toBe(
       "https://registry.mybigcompany.com",
     );
-    expect(toml.install.scopes["@mybigcompany2"].url).toBe(
+    expect(toml.install.scopes["@mybigcompany2"]!.url).toBe(
       "https://registry.mybigcompany.com",
     );
-    expect(toml.install.scopes["@mybigcompany3"].three).toBe(4);
+    expect(toml.install.scopes["@mybigcompany3"]!.three).toBe(4);
     expect(toml.bundle.packages["@emotion/react"]).toBe(true);
-    expect(toml.array[0].entry_one).toBe("one");
-    expect(toml.array[0].entry_two).toBe("two");
-    expect(toml.array[1].entry_one).toBe("three");
-    expect(toml.array[1].entry_two).toBeUndefined();
-    expect(toml.array[1].nested[0].entry_one).toBe("four");
+    expect(toml.array[0]!.entry_one).toBe("one");
+    expect(toml.array[0]!.entry_two).toBe("two");
+    expect(toml.array[1]!.entry_one).toBe("three");
+    expect(toml.array[1]!.entry_two).toBeUndefined();
+    expect(toml.array[1]!.nested![0]!.entry_one).toBe("four");
     expect(toml.dev.one.two.three).toBe(4);
     expect(toml.dev.foo).toBe(123);
     expect(toml.inline.array).toEqual([1234, 4, 5, 6]);
@@ -690,19 +720,22 @@ describe("upstream TOML import and crash cases", () => {
   }
 
   test("static, dynamic, and attribute TOML imports agree", async () => {
-    checkImported(fixtureToml as Record<string, any>);
-    checkImported(fixtureTomlTxt as unknown as Record<string, any>);
+    checkImported(fixtureToml as unknown as Record<string, unknown>);
+    checkImported(fixtureTomlTxt as unknown as Record<string, unknown>);
     const dynamic = (await import(
-      resolve(import.meta.dir, "fixtures/bun-toml-upstream/toml-fixture.toml")
-    )) as { default: Record<string, any> };
+      resolve(
+        import.meta.dir,
+        "fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml",
+      )
+    )) as { default: Record<string, unknown> };
     checkImported(dynamic.default);
     const attributed = (await import(
       resolve(
         import.meta.dir,
-        "fixtures/bun-toml-upstream/toml-fixture.toml.txt",
+        "fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml.txt",
       ),
       { with: { type: "toml" } }
-    )) as { default: Record<string, any> };
+    )) as { default: Record<string, unknown> };
     checkImported(attributed.default);
   });
 
@@ -713,26 +746,25 @@ describe("upstream TOML import and crash cases", () => {
     );
     const namespace = (await import(join(dir, "cfg.toml"))) as Record<
       string,
-      any
+      unknown
     >;
+    const database = namespace.database as { host: unknown; port: unknown };
+    const redis = namespace.redis as { port: unknown };
+    const features = namespace.features as { auth: unknown };
     expect(Object.keys(namespace).sort()).toEqual([
       "database",
       "default",
       "features",
       "redis",
     ]);
-    expect(namespace.database.host).toBe("localhost");
-    expect(namespace.redis.port).toBe(6379);
-    expect(namespace.features.auth).toBe(true);
-    expect(namespace.default).toEqual(
-      namespace.database === undefined
-        ? null
-        : {
-            database: { host: "localhost", port: 5432 },
-            redis: { port: 6379 },
-            features: { auth: true },
-          },
-    );
+    expect(database.host).toBe("localhost");
+    expect(redis.port).toBe(6379);
+    expect(features.auth).toBe(true);
+    expect(namespace.default).toEqual({
+      database: { host: "localhost", port: 5432 },
+      redis: { port: 6379 },
+      features: { auth: true },
+    });
 
     writeFileSync(
       join(dir, "named.ts"),
@@ -744,6 +776,7 @@ describe("upstream TOML import and crash cases", () => {
     );
     const named = Bun.spawnSync([process.execPath, "named.ts"], {
       cwd: dir,
+      env: cleanEnv,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -761,6 +794,7 @@ describe("upstream TOML import and crash cases", () => {
     );
     const required = Bun.spawnSync([process.execPath, "req.cjs"], {
       cwd: dir,
+      env: cleanEnv,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -785,7 +819,10 @@ describe("upstream TOML import and crash cases", () => {
   test("empty TOML import yields {}", async () => {
     expect(emptyToml).toEqual({});
     const mod = (await import(
-      resolve(import.meta.dir, "fixtures/bun-toml-upstream/toml-empty.toml")
+      resolve(
+        import.meta.dir,
+        "fixtures/bun-resolve-upstream/resolve/toml/toml-empty.toml",
+      )
     )) as { default: unknown };
     expect(mod.default).toEqual({});
   });
@@ -840,6 +877,7 @@ describe("upstream TOML import and crash cases", () => {
       );
       const proc = Bun.spawn([process.execPath, "main.js"], {
         cwd: crashDir,
+        env: cleanEnv,
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -859,12 +897,12 @@ describe("upstream TOML import and crash cases", () => {
   test("moderately nested table header imports correctly", async () => {
     const depth = 1000;
     const path = join(dir, "deep-ok.toml");
-    writeFileSync(path, "[" + "a.".repeat(depth - 1) + "a]\nd = 1\n");
-    const mod = (await import(path)) as { default: Record<string, any> };
-    let current: Record<string, any> = mod.default;
+    writeFileSync(path, "[" + "a.".repeat(999) + "a]\nd = 1\n");
+    const mod = (await import(path)) as { default: Record<string, unknown> };
+    let current: Record<string, unknown> = mod.default;
     let hops = 0;
     while (current.a !== undefined) {
-      current = current.a;
+      current = current.a as Record<string, unknown>;
       hops += 1;
     }
     expect(hops).toBe(depth);
@@ -874,7 +912,10 @@ describe("upstream TOML import and crash cases", () => {
   test("bundling non-TOML content reports the offending line text", async () => {
     const result = await Bun.build({
       entrypoints: [
-        resolve(import.meta.dir, "fixtures/bun-toml-upstream/crash/not.toml"),
+        resolve(
+          import.meta.dir,
+          "fixtures/bun-resolve-upstream/resolve/toml/crash/not.toml",
+        ),
       ],
       throw: false,
       target: "bun",

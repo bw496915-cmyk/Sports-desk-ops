@@ -439,10 +439,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.Subprocess (type)",
     evidence: [
+      "test:tests/bun_resolve_loaders.test.ts",
       "test:tests/bun_shapes_manifest.test.ts",
       "test:tests/bundle_runtime.test.ts",
       "test:tests/dev_dashboard_endpoints.test.ts",
-      "test:tests/pty_feature_flags.test.ts",
     ],
   },
   {

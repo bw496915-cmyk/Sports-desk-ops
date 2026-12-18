@@ -21,9 +21,8 @@ ignorePatterns = [
   # Pinned portal bundles: manifest.json pins their exact bytes.
   "verification/manager-boot-oracle/pinned/*.js",
   # Intentionally invalid TOML (vendored crash fixture, byte-identical to upstream).
-  "tests/fixtures/bun-toml-upstream/crash/not.toml",
+  "tests/fixtures/bun-resolve-upstream/resolve/toml/crash/not.toml",
   # Vendored upstream loader fixtures (byte-identical blobs; never reformat).
-  "tests/fixtures/bun-toml-upstream/**",
   "tests/fixtures/bun-resolve-upstream/**",
   "tests/fixtures/**/*.golden.ast.json5",
   "tests/fixtures/**/*.golden.json",
@@ -105,6 +104,9 @@ scanner = "./scripts/bun_security_scanner.ts"
 config = "./config/oxlintrc.json"
 ignorePatterns = [
   "**/node_modules/**",
+  # Byte-identical vendored upstream suites: never lint upstream blobs.
+  "tests/fixtures/bun-resolve-upstream/**",
+  "tests/aot/**",
   "verification/manager-boot-oracle/pinned/**",
   "workers/ppm-live-ticks/worker-configuration.d.ts",
   "scratch/**",

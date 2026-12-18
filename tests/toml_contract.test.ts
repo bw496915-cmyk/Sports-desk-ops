@@ -207,7 +207,7 @@ describe("Bun.TOML contract", () => {
           // Vendored upstream fixtures are byte-identical imports, not repo
           // config: crash/not.toml is intentionally invalid TOML and
           // toml-fixture.toml intentionally carries unquoted Temporal dates.
-          !file.startsWith("tests/fixtures/bun-toml-upstream/"),
+          !file.startsWith("tests/fixtures/bun-resolve-upstream/resolve/toml/"),
       );
     expect(files.length).toBeGreaterThan(0);
 

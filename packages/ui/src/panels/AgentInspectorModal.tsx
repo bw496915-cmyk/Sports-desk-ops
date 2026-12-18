@@ -276,11 +276,19 @@ export function AgentInspectorModal({
                           </button>
                         </td>
                         <td style={styles.td}>{c.tier}</td>
-                        <td style={styles.td}>{c.score.toFixed(1)}/10</td>
                         <td style={styles.td}>
-                          ${c.recommendedLimitUsd.toLocaleString()}
+                          {c.score === null ? "—" : `${c.score.toFixed(1)}/10`}
                         </td>
-                        <td style={styles.td}>{c.holdPct.toFixed(1)}%</td>
+                        <td style={styles.td}>
+                          {c.recommendedLimitUsd === null
+                            ? "—"
+                            : `$${c.recommendedLimitUsd.toLocaleString()}`}
+                        </td>
+                        <td style={styles.td}>
+                          {c.holdPct === null
+                            ? "—"
+                            : `${c.holdPct.toFixed(1)}%`}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

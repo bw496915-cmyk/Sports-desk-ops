@@ -48,7 +48,6 @@ const DEFAULT_SKIP_PREFIXES: readonly string[] = [
   // reference nonexistent modules, bun:internal-for-testing, and data: URLs
   // as test inputs. Executed only via tests/bun_resolve_loaders.test.ts.
   "tests/fixtures/bun-resolve-upstream/",
-  "tests/fixtures/bun-toml-upstream/",
   // Vendored test/aot/hardened.ts chain backing those suites.
   "tests/aot/",
 ];

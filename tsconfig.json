@@ -33,6 +33,8 @@
     "packages/nsh-desk/ui",
     "packages/ui",
     "src/dashboard",
+    "tests/fixtures/bun-resolve-upstream",
+    "tests/aot",
     "tests/quick_search_wire.test.ts",
     "tests/search_index_hydrator.test.ts",
     "tests/search_index_hash.test.ts",

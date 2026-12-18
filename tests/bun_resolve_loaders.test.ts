@@ -6,12 +6,23 @@
  * hashes verified against upstream).
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 
 const ROOT = import.meta.dir;
+
+// Subprocess `bun test` output carries ANSI color when the parent env
+// forces color (e.g. under verify:fast); strip it so substring pins on
+// pass/fail tallies and test names hold in both modes.
+// oxlint-disable-next-line no-control-regex -- stripping ANSI escapes is the point
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+const stripAnsi = (value: string): string => value.replace(ANSI_RE, "");
+
+// FORCE_COLOR (set by verify:fast) colorizes grandchild console.log output
+// and breaks vendored exact-stdout assertions; spawn vendored suites clean.
+const cleanEnv: Record<string, string | undefined> = { ...process.env };
+delete cleanEnv.FORCE_COLOR;
+delete cleanEnv.CLICOLOR_FORCE;
 
 describe("vendored upstream test files (resolve/esModule + import-meta-resolve)", () => {
   test("esModule.test.ts passes verbatim on this pin", () => {
@@ -21,9 +32,11 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
         "test",
         resolve(ROOT, "fixtures/bun-resolve-upstream/esModule.test.ts"),
       ],
-      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
     );
-    const output = result.stdout.toString() + result.stderr.toString();
+    const output = stripAnsi(
+      result.stdout.toString() + result.stderr.toString(),
+    );
     expect(result.exitCode, output).toBe(0);
     expect(output).toContain("3 pass");
   });
@@ -38,9 +51,11 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
           "fixtures/bun-resolve-upstream/import-meta-resolve.test.mjs",
         ),
       ],
-      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
     );
-    const output = result.stdout.toString() + result.stderr.toString();
+    const output = stripAnsi(
+      result.stdout.toString() + result.stderr.toString(),
+    );
     expect(result.exitCode, output).toBe(0);
     expect(output).toContain("15 pass");
   });
@@ -53,13 +68,14 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       [process.execPath, "test", `./resolve/${rel}`],
       {
         cwd: upstreamDir,
+        env: cleanEnv,
         stdout: "pipe",
         stderr: "pipe",
       },
     );
     return {
       exitCode: result.exitCode ?? 1,
-      output: result.stdout.toString() + result.stderr.toString(),
+      output: stripAnsi(result.stdout.toString() + result.stderr.toString()),
     };
   };
 
@@ -330,10 +346,31 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     ]) {
       const result = Bun.spawnSync([process.execPath, "test", `./${rel}`], {
         cwd: upstreamDir,
+        env: cleanEnv,
         stdout: "pipe",
         stderr: "pipe",
       });
-      const output = result.stdout.toString() + result.stderr.toString();
+      const output = stripAnsi(
+        result.stdout.toString() + result.stderr.toString(),
+      );
+      expect(result.exitCode, `${rel}: ${output}`).toBe(0);
+      expect(output, rel).toContain(" 0 fail");
+    }
+  });
+
+  test("toml suites pass verbatim (parse, imports, crash)", () => {
+    for (const rel of [
+      "toml/toml-parse.test.ts",
+      "toml/toml.test.js",
+      "toml/crash/toml-crash.test.ts",
+    ]) {
+      const result = Bun.spawnSync(
+        [process.execPath, "test", `./resolve/${rel}`],
+        { cwd: upstreamDir, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+      );
+      const output = stripAnsi(
+        result.stdout.toString() + result.stderr.toString(),
+      );
       expect(result.exitCode, `${rel}: ${output}`).toBe(0);
       expect(output, rel).toContain(" 0 fail");
     }

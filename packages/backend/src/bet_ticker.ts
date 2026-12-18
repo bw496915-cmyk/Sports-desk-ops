@@ -14,6 +14,7 @@ import type {
   BetTickerTypeBucket,
   DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
+import { writerChannelOf, writerGroupOf } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
 import {
   classifyWagerCandidateSource,
@@ -374,7 +375,6 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
       const ticketWriter = normalizeWriterKey(
         String(item.TicketWriter ?? item.ticketWriter ?? "Internet"),
       );
-      const writerLower = ticketWriter.toLowerCase();
       const isSentinel = isSentinelTickerWriter(ticketWriter);
       const wagerType = String(item.WagerType ?? item.wagerType ?? "S")
         .trim()
@@ -487,7 +487,8 @@ export function createBetTickerService(options: BetTickerServiceOptions) {
         agentId,
         masterAgent,
         ticketWriter,
-        writer: writerLower,
+        writer: writerGroupOf(ticketWriter),
+        channel: writerChannelOf(ticketWriter),
         wagerType,
         wagerTypeLabel,
         amountWageredCents,
