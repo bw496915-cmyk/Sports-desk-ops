@@ -5,6 +5,7 @@
  * @file Scripts/fetch_manual_agent_pdf.ts
  */
 
+import { isRecord, sha256Hex } from "../lib/shared_primitives.ts";
 import { createF402ReplayTransport } from "../lib/f402_replay_transport";
 import { R2S3Client, R2PreconditionFailedError } from "../lib/r2_s3_client";
 
@@ -294,22 +295,10 @@ export const CLI_HELP = [
   "Credentials resolve from R2_* env vars first, then Bun.secrets Keychain.",
 ].join("\n");
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function sha256Hex(bytes: Uint8Array): string {
-  return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-}
-
 function randomWriteId(): string {
   const buf = new Uint8Array(16);
   crypto.getRandomValues(buf);
-  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
+  return Buffer.from(buf).toString("hex");
 }
 
 function formatError(err: unknown): string {
@@ -698,7 +687,7 @@ export async function fetchVerifiedManualPdf(
   const directFetch = options.directFetch ?? defaultDirectFetch;
   const createTransport =
     options.createReplayTransport ?? (() => createF402ReplayTransport());
-  const sleep = options.sleep ?? defaultSleep;
+  const sleep = options.sleep ?? Bun.sleep;
 
   let directError: unknown = null;
   try {
@@ -1040,7 +1029,7 @@ export async function publishManualArtifactToR2(
   const manifestKey = options.manifestKey ?? MANIFEST_KEY;
   const now = options.now ?? (() => new Date());
   const writeId = options.writeId ?? randomWriteId();
-  const sleep = options.sleep ?? defaultSleep;
+  const sleep = options.sleep ?? Bun.sleep;
   const signer = options.signer;
   if (signer !== undefined) {
     assertSignerVerifiable(
@@ -1745,7 +1734,7 @@ export async function runManualPdfCli(
             r2,
             manifest,
             signer,
-            deps.publishOptions?.sleep ?? defaultSleep,
+            deps.publishOptions?.sleep ?? Bun.sleep,
           )
         : false;
 

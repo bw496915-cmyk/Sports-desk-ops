@@ -2371,9 +2371,7 @@ export interface LineProsMcpStreamServer extends Disposable, AsyncDisposable {
 function lazySessionId(): McpSessionId {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
-    "",
-  ) as McpSessionId;
+  return Buffer.from(bytes).toString("hex") as McpSessionId;
 }
 
 function jsonRpcError(

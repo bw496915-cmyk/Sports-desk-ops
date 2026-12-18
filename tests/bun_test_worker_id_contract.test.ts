@@ -5,6 +5,8 @@
  *
  * The child test files write their IDs to files; parallel worker stdout is not a reliable
  * ordering channel from the parent test process.
+ *
+ * // @bun-behavior: bun-test-worker-id
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";

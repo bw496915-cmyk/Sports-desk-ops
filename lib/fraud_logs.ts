@@ -764,7 +764,7 @@ export const DEFAULT_FRAUD_CONFIG: FraudPluginConfig = {
   ],
 };
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -881,7 +881,7 @@ function parseGroupIntegrityPolicy(raw: unknown): GroupIntegrityPolicy {
   if (raw === undefined || raw === null) {
     return { ...DEFAULT_GROUP_INTEGRITY_POLICY };
   }
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     throw new FraudConfigError(
       "config groupIntegrity must be a JSON object when present",
@@ -953,7 +953,7 @@ function mergeSourceConfig(
   defaults: FraudSourceConfig,
   raw: unknown,
 ): FraudSourceConfig {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) return defaults;
   const stale = finiteNumber(record["staleAfterSeconds"]);
   return {
@@ -999,7 +999,7 @@ export async function loadFraudConfig(
           }); built-in defaults used`,
     };
   }
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return {
       config: DEFAULT_FRAUD_CONFIG,
@@ -1008,10 +1008,10 @@ export async function loadFraudConfig(
       note: `config at ${configRelPath} is not a JSON object; built-in defaults used`,
     };
   }
-  const corpus = asRecord(record["corpus"]);
-  const detectors = asRecord(record["detectors"]);
-  const model = asRecord(record["model"]);
-  const sources = asRecord(record["sources"]);
+  const corpus = asPlainRecord(record["corpus"]);
+  const detectors = asPlainRecord(record["detectors"]);
+  const model = asPlainRecord(record["model"]);
+  const sources = asPlainRecord(record["sources"]);
   const groupIntegrity = parseGroupIntegrityPolicy(record["groupIntegrity"]);
   const featuresRaw = record["features"];
   const sourceEntries = Object.entries(DEFAULT_FRAUD_CONFIG.sources) as Array<
@@ -1024,11 +1024,11 @@ export async function loadFraudConfig(
     ]),
   ) as Record<FraudSourceId, FraudSourceConfig>;
   const fallbacks = stringList(corpus?.["fallbackRelPaths"]);
-  const bands = asRecord(model?.["scoreBands"]);
+  const bands = asPlainRecord(model?.["scoreBands"]);
   const features: FraudFeatureConfig[] = [];
   if (Array.isArray(featuresRaw)) {
     for (const featureRaw of featuresRaw) {
-      const feature = asRecord(featureRaw);
+      const feature = asPlainRecord(featureRaw);
       if (feature === null) continue;
       const id = nonEmptyText(feature["id"]);
       const label = nonEmptyText(feature["label"]);
@@ -1645,9 +1645,9 @@ async function parseCorpusDocument(
   path: string,
 ): Promise<Record<string, unknown>> {
   const parsed: unknown = await Bun.file(path).json();
-  const document = asRecord(parsed);
+  const document = asPlainRecord(parsed);
   if (document === null) throw new Error("corpus root is not a JSON object");
-  const payload = asRecord(document["r"]);
+  const payload = asPlainRecord(document["r"]);
   if (payload === null || !Array.isArray(payload["bets"])) {
     throw new Error('corpus does not carry an "r.bets" array');
   }
@@ -1850,7 +1850,7 @@ export async function parseFraudCorpus(
 }> {
   const startedAt = performance.now();
   const document = await parseCorpusDocument(path);
-  const bets = (asRecord(document["r"])?.["bets"] ?? []) as unknown[];
+  const bets = (asPlainRecord(document["r"])?.["bets"] ?? []) as unknown[];
   // Validate every component row BEFORE any ticket dedupe: ownership/conflict detection needs the
   // rows a financial dedupe would remove. This pass is independent of the normalization loop.
   const integrity = buildGroupIntegrity(bets, {
@@ -1867,7 +1867,7 @@ export async function parseFraudCorpus(
     malformed: 0,
   };
   for (const raw of bets) {
-    const row = asRecord(raw);
+    const row = asPlainRecord(raw);
     if (row === null) {
       accumulator.malformed += 1;
       continue;
@@ -1932,19 +1932,19 @@ function normalizeLiveBets(raw: unknown): {
   capturedAt: string | null;
   pendingCount: number | null;
 } {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return { tickets: [], capturedAt: null, pendingCount: null };
   }
   const games = Array.isArray(record["games"]) ? record["games"] : [];
   const tickets: TicketEvent[] = [];
   for (const gameRaw of games) {
-    const game = asRecord(gameRaw);
+    const game = asPlainRecord(gameRaw);
     if (game === null) continue;
     const accountId =
       nonEmptyText(game["customerID"]) ?? nonEmptyText(game["login"]);
     if (accountId === null) continue;
-    const agent = asRecord(game["agent"]);
+    const agent = asPlainRecord(game["agent"]);
     tickets.push({
       source: "f402_live_bets",
       ticketId: nonEmptyText(game["ticketNumber"]),
@@ -1980,14 +1980,14 @@ function normalizeLiveWagers(raw: unknown): {
   observedAt: string | null;
   partial: boolean | null;
 } {
-  const record = asRecord(raw);
+  const record = asPlainRecord(raw);
   if (record === null) {
     return { tickets: [], observedAt: null, partial: null };
   }
   const rows = Array.isArray(record["LIST"]) ? record["LIST"] : [];
   const tickets: TicketEvent[] = [];
   for (const rowRaw of rows) {
-    const row = asRecord(rowRaw);
+    const row = asPlainRecord(rowRaw);
     if (row === null) continue;
     const accountId =
       nonEmptyText(row["Login"]) ??
@@ -2084,7 +2084,7 @@ async function loadWeblogPosture(
     let raw: Record<string, unknown> | null = null;
     let error: string | null = null;
     try {
-      raw = asRecord(await Bun.file(absolute).json());
+      raw = asPlainRecord(await Bun.file(absolute).json());
       if (raw === null) error = "not a JSON object";
     } catch {
       error = "not valid JSON";
@@ -2098,7 +2098,7 @@ async function loadWeblogPosture(
       error =
         "unsupported schemaVersion/kind (expected schemaVersion 1, kind f402-weblog)";
     }
-    const rowsRecord = asRecord(raw?.["rows"]);
+    const rowsRecord = asPlainRecord(raw?.["rows"]);
     files.push({
       path: `${relDir}/${name}`,
       ageSeconds: info === null ? null : ageSecondsOf(now, info.mtime),
@@ -2170,15 +2170,15 @@ function buildWeblogPosture(
   mtime: Date | null,
   earlierFiles: readonly WeblogPostureFile[],
 ): WeblogPosture {
-  const rowsRecord = asRecord(raw["rows"]) ?? {};
-  const sessions = asRecord(raw["sessions"]) ?? {};
-  const joinRecord = asRecord(raw["join"]) ?? {};
-  const flags = asRecord(raw["flags"]) ?? {};
-  const windowRecord = asRecord(raw["window"]) ?? {};
+  const rowsRecord = asPlainRecord(raw["rows"]) ?? {};
+  const sessions = asPlainRecord(raw["sessions"]) ?? {};
+  const joinRecord = asPlainRecord(raw["join"]) ?? {};
+  const flags = asPlainRecord(raw["flags"]) ?? {};
+  const windowRecord = asPlainRecord(raw["window"]) ?? {};
   const gates: WeblogGate[] = [];
   if (Array.isArray(raw["gates"])) {
     for (const gateRaw of raw["gates"]) {
-      const gate = asRecord(gateRaw);
+      const gate = asPlainRecord(gateRaw);
       const name = nonEmptyText(gate?.["gate"]);
       const status = gate?.["status"];
       const detail = typeof gate?.["detail"] === "string" ? gate["detail"] : "";
@@ -2187,7 +2187,7 @@ function buildWeblogPosture(
     }
   }
   const ipClasses: Record<string, number> = {};
-  const ipClassesRaw = asRecord(raw["ipClasses"]) ?? {};
+  const ipClassesRaw = asPlainRecord(raw["ipClasses"]) ?? {};
   for (const [key, value] of Object.entries(ipClassesRaw)) {
     const parsed = finiteNumber(value);
     if (parsed !== null) ipClasses[key] = parsed;
@@ -2279,10 +2279,10 @@ async function loadWagersByState(
   let note =
     "derived summary of the GSLive getBetReport capture (no IP column)";
   try {
-    const raw = asRecord(await Bun.file(absolute).json());
-    const totals = asRecord(raw?.["totals"]);
+    const raw = asPlainRecord(await Bun.file(absolute).json());
+    const totals = asPlainRecord(raw?.["totals"]);
     records = finiteNumber(totals?.["legs"]);
-    const identity = asRecord(raw?.["identity"]);
+    const identity = asPlainRecord(raw?.["identity"]);
     const distinctWagers = finiteNumber(identity?.["distinctWagers"]);
     if (records !== null && distinctWagers !== null) {
       note = `derived: ${records} legs / ${distinctWagers} wagers (no IP)`;
@@ -2627,7 +2627,7 @@ async function loadSuspectAudit(
   let raw: Record<string, unknown> | null = null;
   let error: string | null = null;
   try {
-    raw = asRecord(await Bun.file(absolute).json());
+    raw = asPlainRecord(await Bun.file(absolute).json());
     if (raw === null) error = "not a JSON object";
   } catch {
     error = "not valid JSON";
@@ -2705,21 +2705,21 @@ async function loadCapture(
   }
   let raw: Record<string, unknown> | null = null;
   try {
-    raw = asRecord(await Bun.file(absolute).json());
+    raw = asPlainRecord(await Bun.file(absolute).json());
   } catch {
     raw = null;
   }
-  const response = asRecord(raw?.["response"]);
-  const skeleton = asRecord(response?.["bodySkeleton"]);
-  const listField = asRecord(skeleton?.["fields"])?.["LIST"];
+  const response = asPlainRecord(raw?.["response"]);
+  const skeleton = asPlainRecord(response?.["bodySkeleton"]);
+  const listField = asPlainRecord(skeleton?.["fields"])?.["LIST"];
   const responseBytes = finiteNumber(response?.["bytes"]);
   const status = finiteNumber(response?.["status"]);
-  const redaction = asRecord(raw?.["redaction"]);
+  const redaction = asPlainRecord(raw?.["redaction"]);
   const redactionClean =
     typeof redaction?.["clean"] === "boolean"
       ? (redaction["clean"] as boolean)
       : null;
-  const listDeclared = asRecord(listField)?.["type"] === "array";
+  const listDeclared = asPlainRecord(listField)?.["type"] === "array";
   const rowsMissing =
     listDeclared && responseBytes !== null && responseBytes <= 64;
   const note = rowsMissing
@@ -2789,12 +2789,12 @@ async function loadAgentIndex(
   let agentCount = 0;
   let error: string | null = null;
   try {
-    const raw = asRecord(await Bun.file(absolute).json());
-    const agentsRaw = asRecord(raw?.["agents"]);
+    const raw = asPlainRecord(await Bun.file(absolute).json());
+    const agentsRaw = asPlainRecord(raw?.["agents"]);
     agentCount = finiteNumber(raw?.["agentCount"]) ?? 0;
     if (agentsRaw !== null) {
       for (const [id, entryRaw] of Object.entries(agentsRaw)) {
-        const entry = asRecord(entryRaw);
+        const entry = asPlainRecord(entryRaw);
         agents.set(id, {
           id,
           level: finiteNumber(entry?.["l"]),
@@ -2958,7 +2958,7 @@ function compactIntegrityRow(
   raw: unknown,
   policy: GroupIntegrityPolicy,
 ): unknown {
-  const row = asRecord(raw);
+  const row = asPlainRecord(raw);
   if (row === null) return raw;
   const compact: Record<string, unknown> = {
     betGroupId: row["betGroupId"],
@@ -3011,7 +3011,7 @@ export async function loadGroupIntegrityCohort(
       if (sha256 !== null && seenHashes.has(sha256)) continue;
       if (sha256 !== null) seenHashes.add(sha256);
       const document: unknown = await Bun.file(absolute).json();
-      const bets = asRecord(asRecord(document)?.["r"])?.["bets"];
+      const bets = asPlainRecord(asPlainRecord(document)?.["r"])?.["bets"];
       if (!Array.isArray(bets)) continue;
       captures.push({
         captureId: relative,

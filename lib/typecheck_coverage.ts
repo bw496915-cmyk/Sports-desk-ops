@@ -9,6 +9,7 @@
  */
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { isRecord } from "./shared_primitives.ts";
 import { readJsoncStrictSync } from "./jsonc_strict.ts";
 
 export interface TypecheckCoverageReport {
@@ -29,10 +30,6 @@ const SKIP_SEGMENTS: ReadonlySet<string> = new Set([
 
 function toPosix(path: string): string {
   return path.split(sep).join("/");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringArray(value: unknown): string[] {

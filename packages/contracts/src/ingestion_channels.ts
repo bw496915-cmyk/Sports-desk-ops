@@ -89,7 +89,7 @@ function fail(message: string): never {
   throw new Error(`[contracts] tokens.toml: ${message}`);
 }
 
-function asRecord(value: unknown, field: string): Record<string, unknown> {
+function asTableRecord(value: unknown, field: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     fail(`${field} must be a table`);
   }
@@ -143,7 +143,7 @@ function bridgeId(value: unknown, field: string): SourceBridgeId2 {
 }
 
 function parseSpec(key: string, value: unknown): IngestionChannelSpec {
-  const raw = asRecord(value, `ingestion.${key}`);
+  const raw = asTableRecord(value, `ingestion.${key}`);
   const layer_id =
     typeof raw.layer_id === "string" && raw.layer_id.length > 0
       ? raw.layer_id
@@ -179,8 +179,8 @@ function parseSpec(key: string, value: unknown): IngestionChannelSpec {
   });
 }
 
-const root = asRecord(rawTokens, "root");
-const ingestion = asRecord(root.ingestion, "ingestion");
+const root = asTableRecord(rawTokens, "root");
+const ingestion = asTableRecord(root.ingestion, "ingestion");
 const parsed = Object.entries(ingestion).map(([key, value]) =>
   parseSpec(key, value),
 );

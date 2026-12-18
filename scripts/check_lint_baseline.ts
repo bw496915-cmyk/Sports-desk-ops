@@ -116,7 +116,7 @@ export interface CliOptions {
 
 const LINT_TIMEOUT_MS = 180_000;
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -148,7 +148,7 @@ export function parseLintBaselineConfig(
       message: `${BUNFIG_FILE} is not valid TOML: ${describeError(error)}`,
     };
   }
-  const overrides = asRecord(asRecord(parsed)?.lint)?.overrides;
+  const overrides = asPlainRecord(asPlainRecord(parsed)?.lint)?.overrides;
   if (!Array.isArray(overrides)) {
     return {
       ok: false,
@@ -156,9 +156,9 @@ export function parseLintBaselineConfig(
     };
   }
   for (const entry of overrides) {
-    const record = asRecord(entry);
+    const record = asPlainRecord(entry);
     if (record === null) continue;
-    if (!ruleIsOff(asRecord(record.rules)?.[RULE_NAME])) continue;
+    if (!ruleIsOff(asPlainRecord(record.rules)?.[RULE_NAME])) continue;
     const files = record.files;
     if (!Array.isArray(files) || files.length === 0) {
       return {
@@ -211,13 +211,13 @@ interface RawDiagnostic {
  * object and the ESLint `[{filePath,messages:[{ruleId}]}]` array. Null means malformed output.
  */
 function collectDiagnostics(parsed: unknown): RawDiagnostic[] | null {
-  const record = asRecord(parsed);
+  const record = asPlainRecord(parsed);
   if (record !== null) {
     const diagnostics = record.diagnostics;
     if (!Array.isArray(diagnostics)) return null;
     const collected: RawDiagnostic[] = [];
     for (const entry of diagnostics) {
-      const diagnostic = asRecord(entry);
+      const diagnostic = asPlainRecord(entry);
       if (diagnostic === null || typeof diagnostic.filename !== "string") {
         return null;
       }
@@ -237,12 +237,12 @@ function collectDiagnostics(parsed: unknown): RawDiagnostic[] | null {
   if (!Array.isArray(parsed)) return null;
   const collected: RawDiagnostic[] = [];
   for (const entry of parsed) {
-    const file = asRecord(entry);
+    const file = asPlainRecord(entry);
     if (file === null || typeof file.filePath !== "string") return null;
     const messages = file.messages;
     if (!Array.isArray(messages)) return null;
     for (const message of messages) {
-      const diagnostic = asRecord(message);
+      const diagnostic = asPlainRecord(message);
       if (diagnostic === null) return null;
       collected.push({
         filename: file.filePath,
