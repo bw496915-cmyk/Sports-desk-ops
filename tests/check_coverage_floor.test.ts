@@ -111,12 +111,14 @@ describe("check_coverage_floor", () => {
 
   test("parseArgs defaults to the ratchet floors", () => {
     const options = parseArgs([]);
+    expect(options.profile).toBe("colocated");
     expect(options.lineFloor).toBe(DEFAULT_LINE_FLOOR);
     expect(options.functionFloor).toBe(DEFAULT_FUNCTION_FLOOR);
   });
 
   test("parseArgs resolves profiles with explicit overrides winning in any order", () => {
     const testsProfile = parseArgs(["--profile", "tests"]);
+    expect(testsProfile.profile).toBe("tests");
     expect(testsProfile.lineFloor).toBe(TESTS_LINE_FLOOR);
     expect(testsProfile.functionFloor).toBe(TESTS_FUNCTION_FLOOR);
 
@@ -145,10 +147,12 @@ describe("check_coverage_floor", () => {
       const passing = runChecker(["--lcov", lcovPath]);
       expect(passing.exitCode).toBe(0);
       expect(passing.stdout).toContain("check:coverage-floor: OK");
+      expect(passing.stdout).toContain("[profile colocated]");
 
       const missingFloor = runChecker(["--lcov", lcovPath, "--lines", "0.99"]);
       expect(missingFloor.exitCode).toBe(1);
       expect(missingFloor.stderr).toContain("ERR_COVERAGE_FLOOR_MISS");
+      expect(missingFloor.stderr).toContain("[profile colocated]");
 
       const missingReport = runChecker(["--lcov", join(dir, "absent.info")]);
       expect(missingReport.exitCode).toBe(1);

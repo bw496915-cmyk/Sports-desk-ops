@@ -52,6 +52,7 @@ interface CoverageTotals {
 
 interface CoverageFloorOptions {
   readonly lcovPath: string;
+  readonly profile: CoverageProfileName;
   readonly lineFloor: number;
   readonly functionFloor: number;
 }
@@ -107,6 +108,7 @@ export function parseArgs(argv: readonly string[]): CoverageFloorOptions {
   const profileFloors = COVERAGE_PROFILES[profile];
   return {
     lcovPath,
+    profile,
     lineFloor: explicitLines ?? profileFloors.lines,
     functionFloor: explicitFunctions ?? profileFloors.functions,
   };
@@ -255,12 +257,12 @@ function main(): number {
   }
   if (misses.length > 0) {
     console.error(
-      `ERR_COVERAGE_FLOOR_MISS: aggregate coverage below floor over ${totals.files} file(s): ${misses.join("; ")}`,
+      `ERR_COVERAGE_FLOOR_MISS [profile ${options.profile}]: aggregate coverage below floor over ${totals.files} file(s): ${misses.join("; ")}`,
     );
     return 1;
   }
   console.log(
-    `check:coverage-floor: OK — lines ${formatPct(linesRatio)} (${totals.linesHit}/${totals.linesFound}) >= ${formatPct(options.lineFloor)}, functions ${formatPct(functionsRatio)} (${totals.functionsHit}/${totals.functionsFound}) >= ${formatPct(options.functionFloor)} (${totals.files} files)`,
+    `check:coverage-floor: OK [profile ${options.profile}] — lines ${formatPct(linesRatio)} (${totals.linesHit}/${totals.linesFound}) >= ${formatPct(options.lineFloor)}, functions ${formatPct(functionsRatio)} (${totals.functionsHit}/${totals.functionsFound}) >= ${formatPct(options.functionFloor)} (${totals.files} files)`,
   );
   return 0;
 }
