@@ -16,8 +16,8 @@ import {
 } from "./gslive_manager_deeplink_sidecar.ts";
 
 /**
- * The partner id these published docs describe ("GSLIVE" throughout the text). It is a
- * documentation value only: request paths resolve the partner id from an explicit option or
+ * The wire tenant id these published docs describe (`partnerId=118`). It is a documentation
+ * value only: request paths resolve the partner id from an explicit option or
  * `GSLIVE_PARTNER_ID` (`lib/manager_tools_config.ts`), never from this constant (issue #304).
  */
 export const GSLIVE_DOCUMENTED_PARTNER_ID = 118 as const;

@@ -227,8 +227,8 @@ tenant. Unauthenticated `GET` returns **401**.
 | `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                   |
 | `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed |
 
-What this establishes: the path answers with a JSON **array** of partner records and GSLIVE's
-label. What it does **not**: the record set for any other session (one row is not "always one row"),
+What this establishes: the path answers with a JSON **array** of partner records and the
+`"Buckeye 2"` tenant label (wire tenant id `118`). What it does **not**: the record set for any other session (one row is not "always one row"),
 auth/CSRF behaviour, pagination, or whether `allow` gates the report surfaces in §1. A partner list is
 not a report transport, so §1 stays `blocked_contract` unchanged.
 
@@ -283,7 +283,7 @@ unattributed `{"FLAVOR":"live","partner":118}`: it is this endpoint's **response
 | `FLAVOR`  | string             | `"live"`       | Uppercase config key; only `live` observed — a `mock`/`demo` value is inferred, not verified                   |
 | `partner` | number             | `118`          | **number** here but `partnerConfig.id` is the **string** `"118"` (§2.3) — do not compare them without coercion |
 
-What this establishes: the console's bootstrap config is readable without a session and pins GSLIVE. What it does **not**: whether the value is tenant-pinned by host/origin or is simply a public
+What this establishes: the console's bootstrap config is readable without a session and pins the wire tenant id `118`. What it does **not**: whether the value is tenant-pinned by host/origin or is simply a public
 default for anonymous callers (both fit the same body), the accepted `FLAVOR` values, or any endpoint
 behind it. The `partner`/`partnerConfig.id` type split is the kind of mismatch that breaks a join if it
 is assumed away.
