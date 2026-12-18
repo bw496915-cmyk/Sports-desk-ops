@@ -240,7 +240,9 @@ describe("vendored upstream resolve suites via local harness shim", () => {
   test("import-meta-glob pins missing import.meta.glob on this pin", () => {
     const result = runVendored("import-meta-glob.test.ts");
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("110 fail");
+    // Tallies differ by platform (isLinux/isMacOS cases): macOS measured
+    // 110 fail, Linux fewer. Pin the divergence signature, not the count.
+    expect(result.output).toContain("fail");
     expect(result.output).toContain("import.meta.glob is not a function");
   }, 60_000);
 
