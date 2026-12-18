@@ -1,0 +1,159 @@
+#!/usr/bin/env bun
+/**
+ * @file scripts/check_coverage_floor.ts
+ * @description Aggregate coverage ratchet over `coverage/lcov.info` produced by
+ *   `bun run test:colocated:coverage` (upstream Bun reporters are configured in
+ *   bunfig.toml). Bun 1.4.5 enforces `coverageThreshold` per file, not on the
+ *   aggregate, so the aggregate floor is enforced here from lcov totals.
+ *
+ * Measured 2026-12-18 (Bun 1.4.5, clean origin/main worktree, colocated subset
+ * lib/ scripts/ workers/): lcov totals 49.39% lines (37613/76153), 53.05%
+ * functions (1946/3668), 294 files. Default floors sit ~3pts under measured.
+ *
+ * Usage: bun scripts/check_coverage_floor.ts [--lcov <path>] [--lines <0..1>] [--functions <0..1>]
+ * Exit codes: 0 passed, 1 floor missed or unreadable lcov, 2 usage error.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const DEFAULT_LCOV_PATH = path.join(REPO_ROOT, "coverage", "lcov.info");
+const DEFAULT_LINE_FLOOR = 0.46;
+const DEFAULT_FUNCTION_FLOOR = 0.5;
+
+interface CoverageTotals {
+  readonly files: number;
+  readonly linesFound: number;
+  readonly linesHit: number;
+  readonly functionsFound: number;
+  readonly functionsHit: number;
+}
+
+interface CoverageFloorOptions {
+  readonly lcovPath: string;
+  readonly lineFloor: number;
+  readonly functionFloor: number;
+}
+
+function usageError(message: string): never {
+  console.error(`ERR_COVERAGE_FLOOR_USAGE: ${message}`);
+  console.error(
+    "Usage: bun scripts/check_coverage_floor.ts [--lcov <path>] [--lines <0..1>] [--functions <0..1>]",
+  );
+  process.exit(2);
+}
+
+function parseFloor(flag: string, raw: string | undefined): number {
+  const value = raw === undefined ? Number.NaN : Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    usageError(
+      `${flag} expects a number in [0, 1], got ${JSON.stringify(raw)}`,
+    );
+  }
+  return value;
+}
+
+function parseArgs(argv: readonly string[]): CoverageFloorOptions {
+  let lcovPath = DEFAULT_LCOV_PATH;
+  let lineFloor = DEFAULT_LINE_FLOOR;
+  let functionFloor = DEFAULT_FUNCTION_FLOOR;
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i];
+    const value = argv[i + 1];
+    if (flag === "--lcov") {
+      if (value === undefined) usageError("--lcov expects a path");
+      lcovPath = path.resolve(REPO_ROOT, value);
+      i += 1;
+    } else if (flag === "--lines") {
+      lineFloor = parseFloor(flag, value);
+      i += 1;
+    } else if (flag === "--functions") {
+      functionFloor = parseFloor(flag, value);
+      i += 1;
+    } else {
+      usageError(`unknown argument ${JSON.stringify(flag)}`);
+    }
+  }
+  return { lcovPath, lineFloor, functionFloor };
+}
+
+function countField(prefix: string, line: string): number {
+  const value = Number(line.slice(prefix.length));
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(
+      `ERR_COVERAGE_LCOV_PARSE: malformed ${prefix} record ${JSON.stringify(line)}`,
+    );
+  }
+  return value;
+}
+
+function sumLcovTotals(text: string): CoverageTotals {
+  let files = 0;
+  let linesFound = 0;
+  let linesHit = 0;
+  let functionsFound = 0;
+  let functionsHit = 0;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("SF:")) files += 1;
+    else if (line.startsWith("LF:")) linesFound += countField("LF:", line);
+    else if (line.startsWith("LH:")) linesHit += countField("LH:", line);
+    else if (line.startsWith("FNF:"))
+      functionsFound += countField("FNF:", line);
+    else if (line.startsWith("FNH:")) functionsHit += countField("FNH:", line);
+  }
+  return { files, linesFound, linesHit, functionsFound, functionsHit };
+}
+
+function formatPct(ratio: number): string {
+  return `${(ratio * 100).toFixed(2)}%`;
+}
+
+function main(): number {
+  const options = parseArgs(process.argv.slice(2));
+  if (!existsSync(options.lcovPath)) {
+    console.error(
+      `ERR_COVERAGE_LCOV_MISSING: no lcov report at ${options.lcovPath}; run bun run test:colocated:coverage first`,
+    );
+    return 1;
+  }
+  let totals: CoverageTotals;
+  try {
+    totals = sumLcovTotals(readFileSync(options.lcovPath, "utf8"));
+  } catch (error) {
+    console.error(
+      `ERR_COVERAGE_LCOV_PARSE: cannot read lcov totals from ${options.lcovPath}: ${String(error)}`,
+    );
+    return 1;
+  }
+  if (totals.linesFound === 0 || totals.functionsFound === 0) {
+    console.error(
+      `ERR_COVERAGE_LCOV_EMPTY: lcov report at ${options.lcovPath} has no line/function totals (${totals.files} file record(s))`,
+    );
+    return 1;
+  }
+  const linesRatio = totals.linesHit / totals.linesFound;
+  const functionsRatio = totals.functionsHit / totals.functionsFound;
+  const misses: string[] = [];
+  if (linesRatio < options.lineFloor) {
+    misses.push(
+      `lines ${formatPct(linesRatio)} (${totals.linesHit}/${totals.linesFound}) < floor ${formatPct(options.lineFloor)}`,
+    );
+  }
+  if (functionsRatio < options.functionFloor) {
+    misses.push(
+      `functions ${formatPct(functionsRatio)} (${totals.functionsHit}/${totals.functionsFound}) < floor ${formatPct(options.functionFloor)}`,
+    );
+  }
+  if (misses.length > 0) {
+    console.error(
+      `ERR_COVERAGE_FLOOR_MISS: aggregate coverage below floor over ${totals.files} file(s): ${misses.join("; ")}`,
+    );
+    return 1;
+  }
+  console.log(
+    `check:coverage-floor: OK — lines ${formatPct(linesRatio)} (${totals.linesHit}/${totals.linesFound}) >= ${formatPct(options.lineFloor)}, functions ${formatPct(functionsRatio)} (${totals.functionsHit}/${totals.functionsFound}) >= ${formatPct(options.functionFloor)} (${totals.files} files)`,
+  );
+  return 0;
+}
+
+process.exit(main());
