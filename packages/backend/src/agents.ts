@@ -17,10 +17,17 @@ interface AgentTreeNode {
   readonly l?: number | null;
   readonly p?: string | null;
   readonly t?: string | null;
+  readonly a?: boolean | undefined;
+}
+
+interface AgentTreeCollision {
+  readonly key?: string;
+  readonly agentIds?: readonly string[];
 }
 
 interface AgentTreeFile {
   readonly nodes?: Readonly<Record<string, AgentTreeNode>>;
+  readonly collisions?: readonly AgentTreeCollision[];
 }
 
 export interface AgentConduitSummaryInput {
@@ -74,12 +81,15 @@ export interface AgentDetailServiceOptions {
     (() => Promise<ReadonlyArray<Record<string, unknown>>>) | undefined;
 }
 
-function labelForAgentType(rawType: string | null): string | null {
-  if (rawType === null) return null;
+function labelForAgentType(
+  rawType: string | null,
+  isAlias: boolean,
+): string | null {
+  if (rawType === null) return isAlias ? "Alias (untyped)" : null;
   const trimmed = rawType.trim().toUpperCase();
   if (trimmed === "A") return "Agent";
   if (trimmed === "M") return "Master";
-  return rawType.trim() === "" ? null : rawType.trim();
+  return rawType.trim() === "" ? (isAlias ? "Alias (untyped)" : null) : rawType.trim();
 }
 
 export function createAgentDetailService(
@@ -134,6 +144,17 @@ export function createAgentDetailService(
 
     const nodes = tree?.nodes ?? {};
     const node = nodes[agentId];
+    const isAlias = node?.a === true;
+    const collisionMatch = (tree?.collisions ?? []).find(
+      (c) =>
+        typeof c?.key === "string" && c.key.trim().toUpperCase() === agentId,
+    );
+    const collisionAgentIds =
+      collisionMatch && Array.isArray(collisionMatch.agentIds)
+        ? collisionMatch.agentIds.filter(
+            (id): id is string => typeof id === "string" && id.trim() !== "",
+          )
+        : [];
     const childAgents: string[] = [];
     for (const [childId, entry] of Object.entries(nodes)) {
       if (
@@ -193,7 +214,7 @@ export function createAgentDetailService(
       typeof meta?.agentTypeLabel === "string" &&
       meta.agentTypeLabel.trim() !== ""
         ? meta.agentTypeLabel.trim()
-        : labelForAgentType(agentType);
+        : labelForAgentType(agentType, isAlias);
     const level =
       typeof node?.l === "number"
         ? node.l
@@ -220,6 +241,8 @@ export function createAgentDetailService(
       level,
       agentType,
       ...(agentTypeLabel !== null ? { agentTypeLabel } : {}),
+      ...(isAlias ? { isAlias: true } : {}),
+      ...(collisionAgentIds.length > 0 ? { collisionAgentIds } : {}),
       ...(seqNumber !== null ? { seqNumber } : {}),
       ...(rates !== null ? { rates } : {}),
       ...(options.provenance ? { provenance: options.provenance } : {}),

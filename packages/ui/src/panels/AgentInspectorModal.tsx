@@ -1,6 +1,6 @@
 import { AGENT_HIERARCHY_RATE_SPECS } from "@sportsdesk-ops/contracts";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { styles } from "../dashboard_styles.ts";
 import { getLocalAgentHref } from "../links.ts";
 import type { AgentDetailApiResponse } from "../types.ts";
@@ -237,6 +237,56 @@ export function AgentInspectorModal({
           </div>
         ) : (
           <>
+            {detail &&
+              (detail.isAlias ||
+                (detail.collisionAgentIds &&
+                  detail.collisionAgentIds.length > 0)) && (
+                <div
+                  role="status"
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    backgroundColor: tint("--sd-palette-amber-500", 14),
+                    border: `1px solid ${tint("--sd-palette-amber-500", 40)}`,
+                    color: "var(--sd-palette-amber-400)",
+                    fontSize: "12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "4px",
+                  }}
+                >
+                  <div>
+                    <b>Ambiguous Alias Node</b> — normalization merged multiple
+                    raw IDs, so type/level remain intentionally untyped (
+                    <code>null</code>).
+                  </div>
+                  {detail.collisionAgentIds &&
+                  detail.collisionAgentIds.length > 0 ? (
+                    <div>
+                      Raw colliding IDs:{" "}
+                      {detail.collisionAgentIds.map((rawId, idx) => (
+                        <Fragment key={rawId}>
+                          {idx > 0 ? ", " : ""}
+                          <code
+                            style={{
+                              padding: "1px 5px",
+                              borderRadius: "4px",
+                              backgroundColor: tint(
+                                "--sd-palette-slate-900",
+                                70,
+                              ),
+                              color: "var(--sd-text-primary)",
+                            }}
+                          >
+                            {rawId}
+                          </code>
+                        </Fragment>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
             {detail?.conduit30d && (
               <div
                 style={{

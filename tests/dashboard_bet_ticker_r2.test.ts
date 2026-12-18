@@ -664,6 +664,31 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(missing.childAgents).toEqual([]);
   });
 
+  test("createAgentDetailService flags untyped alias nodes with collisionAgentIds", async () => {
+    const dir = makeTempDir("sd-agents-alias-");
+    const treePath = join(dir, "agent-tree.json");
+    writeFileSync(
+      treePath,
+      JSON.stringify({
+        collisions: [{ key: "ALIAS1", agentIds: ["ALIAS1.", "ALIAS1.."] }],
+        nodes: {
+          ALIAS1: { l: null, p: "PARENTM", t: null, a: true },
+        },
+      }),
+    );
+    const agentSvc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+    });
+    const detail = await agentSvc.getAgentDetail("alias1");
+    expect(detail.found).toBe(true);
+    expect(detail.isAlias).toBe(true);
+    expect(detail.agentType).toBeNull();
+    expect(detail.agentTypeLabel).toBe("Alias (untyped)");
+    expect(detail.collisionAgentIds).toEqual(["ALIAS1.", "ALIAS1.."]);
+    expect(detail.masterAgent).toBe("PARENTM");
+  });
+
   test("probeDaemon4020Status treats HTTP 503 /health JSON as reachable degraded instead of offline", async () => {
     const fixedNow = new Date("2026-11-14T03:45:00.000Z");
 

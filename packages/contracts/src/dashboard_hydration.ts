@@ -813,6 +813,8 @@ export interface AgentDetailApiResponse {
   readonly level: number | null;
   readonly agentType: string | null;
   readonly agentTypeLabel?: string | null | undefined;
+  readonly isAlias?: boolean | undefined;
+  readonly collisionAgentIds?: readonly string[] | undefined;
   readonly seqNumber?: number | null | undefined;
   readonly rates?: AgentHierarchyRates | null | undefined;
   readonly provenance?: DashboardSourceProvenance | null | undefined;

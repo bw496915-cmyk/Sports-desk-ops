@@ -6,6 +6,7 @@ import {
 } from "../hydration.ts";
 import { getLocalAgentHref, getLocalCustomerHref } from "../links.ts";
 import type { RankingsFilter } from "../types.ts";
+import { AgentHierarchySection } from "./AgentHierarchySection.tsx";
 import { PopulationStrip } from "./PopulationStrip.tsx";
 import {
   flexColumn,
@@ -224,6 +225,7 @@ export function RankingsTabPanel({
         rejectedRows={rankings?.rejectedRows ?? 0}
         provenance={rankings?.provenance}
       />
+      <AgentHierarchySection onSelectAgent={onSelectAgent} />
       <PopulationStrip />
       {/* 30-Day Sharps & Agency Downlines View */}
       <div style={styles.kpiGrid}>
