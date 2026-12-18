@@ -558,6 +558,18 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
+  test("require-esm and dynamic-import-GC suites pass verbatim", () => {
+    for (const rel of [
+      "require-esm-microtask-order.test.ts",
+      "require-esm-evaluating-cycle.test.ts",
+      "dynamic-import-evaluation-error-gc.test.ts",
+    ]) {
+      const result = runVendored(rel);
+      expect(result.exitCode, `${rel}: ${result.output}`).toBe(0);
+      expect(result.output, rel).toContain(" 0 fail");
+    }
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
