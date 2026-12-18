@@ -61,10 +61,8 @@ const stringify = (value: unknown): string => Bun.TOML.stringify(value) ?? "";
 const rt = (value: unknown) => Bun.TOML.parse(stringify(value));
 
 describe("TOML 1.1 — multi-line inline table nuances", () => {
-  test.skipIf(!TOML11.multilineNested)(
-    "nested multi-line inline tables",
-    () => {
-      const src = `
+  test("nested multi-line inline tables", () => {
+    const src = `
 a = {
   b = {
     c = 1,
@@ -72,37 +70,25 @@ a = {
   },
 }
 `;
-      expect(Bun.TOML.parse(src)).toEqual({ a: { b: { c: 1, d: 2 } } });
-    },
-  );
+    expect(Bun.TOML.parse(src)).toEqual({ a: { b: { c: 1, d: 2 } } });
+  });
 
-  test.skipIf(!TOML11.multilineBlankLines)(
-    "blank lines allowed inside braces",
-    () => {
-      expect(Bun.TOML.parse("x = {\n\n a = 1, \n\n b = 2\n}")).toEqual({
-        x: { a: 1, b: 2 },
-      });
-    },
-  );
+  test("blank lines allowed inside braces", () => {
+    expect(Bun.TOML.parse("x = {\n\n a = 1, \n\n b = 2\n}")).toEqual({
+      x: { a: 1, b: 2 },
+    });
+  });
 
-  test.skipIf(!TOML11.multilineLeadingNl)(
-    "newline immediately after `{`",
-    () => {
-      expect(Bun.TOML.parse("x = {\n a = 1 }")).toEqual({ x: { a: 1 } });
-    },
-  );
+  test("newline immediately after `{`", () => {
+    expect(Bun.TOML.parse("x = {\n a = 1 }")).toEqual({ x: { a: 1 } });
+  });
 
-  test.skipIf(!TOML11.multilineTrailingNl)(
-    "newline immediately before `}`",
-    () => {
-      expect(Bun.TOML.parse("x = { a = 1 \n}")).toEqual({ x: { a: 1 } });
-    },
-  );
+  test("newline immediately before `}`", () => {
+    expect(Bun.TOML.parse("x = { a = 1 \n}")).toEqual({ x: { a: 1 } });
+  });
 
-  test.skipIf(!TOML11.multilineInline)(
-    "inline table can hold a multi-line array value",
-    () => {
-      const src = `
+  test("inline table can hold a multi-line array value", () => {
+    const src = `
 x = {
   arr = [
     1,
@@ -111,16 +97,12 @@ x = {
   ],
 }
 `;
-      expect(Bun.TOML.parse(src)).toEqual({ x: { arr: [1, 2, 3] } });
-    },
-  );
+    expect(Bun.TOML.parse(src)).toEqual({ x: { arr: [1, 2, 3] } });
+  });
 
-  test.skipIf(!TOML11.multilineInline)(
-    "inline table cannot be reopened after definition",
-    () => {
-      expect(() => Bun.TOML.parse("t = { a = 1 }\nt.b = 2")).toThrow();
-    },
-  );
+  test("inline table cannot be reopened after definition", () => {
+    expect(() => Bun.TOML.parse("t = { a = 1 }\nt.b = 2")).toThrow();
+  });
 
   // Pinned 1.4.5 divergence: comments inside multi-line inline tables are
   // accepted (flag inlineTableCommentsRejected stays false in the reporter).
@@ -130,42 +112,36 @@ x = {
     });
   });
 
-  test.skipIf(!TOML11.multilineInline)(
-    "duplicate keys inside inline table rejected",
-    () => {
-      expect(() => Bun.TOML.parse("x = {\n a = 1,\n a = 2\n}")).toThrow();
-    },
-  );
+  test("duplicate keys inside inline table rejected", () => {
+    expect(() => Bun.TOML.parse("x = {\n a = 1,\n a = 2\n}")).toThrow();
+  });
 
-  test.skipIf(!TOML11.multilineInline)(
-    "array-of-tables headers still not allowed in inline table",
-    () => {
-      expect(() => Bun.TOML.parse("x = {\n [[y]]\n}")).toThrow();
-    },
-  );
+  test("array-of-tables headers still not allowed in inline table", () => {
+    expect(() => Bun.TOML.parse("x = {\n [[y]]\n}")).toThrow();
+  });
 });
 
 describe("TOML 1.1 — escape sequence nuances", () => {
-  test.skipIf(!TOML11.escapeEsc)("\\e adjacent to other escapes", () => {
+  test("\\e adjacent to other escapes", () => {
     const out = Bun.TOML.parse('s = "\\e\\t\\e"') as { s: string };
     expect(out.s).toBe("\x1b\t\x1b");
   });
 
-  test.skipIf(!TOML11.escapeEsc)("\\e in multi-line basic string", () => {
+  test("\\e in multi-line basic string", () => {
     const out = Bun.TOML.parse('s = """\\e[1mhi"""') as { s: string };
     expect(out.s).toBe("\x1b[1mhi");
   });
 
-  test.skipIf(!TOML11.escapeEsc)("\\E (uppercase) is invalid", () => {
+  test("\\E (uppercase) is invalid", () => {
     expect(() => Bun.TOML.parse('s = "\\E"')).toThrow();
   });
 
-  test.skipIf(!TOML11.escapeHex)("\\xHH boundary values", () => {
+  test("\\xHH boundary values", () => {
     const out = Bun.TOML.parse('s = "\\x00\\x7f"') as { s: string };
     expect(out.s).toBe("\x00\x7f");
   });
 
-  test.skipIf(!TOML11.escapeHex)("\\xHH case-insensitive digits", () => {
+  test("\\xHH case-insensitive digits", () => {
     const out = Bun.TOML.parse('s = "\\xAB\\xcd"') as { s: string };
     expect(out.s).toBe("\u00ab\u00cd");
   });
@@ -176,13 +152,10 @@ describe("TOML 1.1 — escape sequence nuances", () => {
     expect(out.s).toBe("\u0080\u00ff");
   });
 
-  test.skipIf(!TOML11.escapeHexRejectShort)(
-    "\\x requires exactly two hex digits",
-    () => {
-      expect(() => Bun.TOML.parse('s = "\\x4"')).toThrow();
-      expect(() => Bun.TOML.parse('s = "\\x"')).toThrow();
-    },
-  );
+  test("\\x requires exactly two hex digits", () => {
+    expect(() => Bun.TOML.parse('s = "\\x4"')).toThrow();
+    expect(() => Bun.TOML.parse('s = "\\x"')).toThrow();
+  });
 
   test("1.0 escapes preserved alongside 1.1", () => {
     const out = Bun.TOML.parse('s = "a\\tb\\u00e9\\U0001F600"') as {
@@ -198,7 +171,7 @@ describe("TOML 1.1 — escape sequence nuances", () => {
 });
 
 describe("TOML 1.1 — optional seconds across datetime forms", () => {
-  test.skipIf(!TOML11.timeNoSeconds)("local time 07:32 equals 07:32:00", () => {
+  test("local time 07:32 equals 07:32:00", () => {
     const a = Bun.TOML.parse("t = 07:32") as { t: unknown };
     const b = Bun.TOML.parse("t = 07:32:00") as { t: unknown };
     expect(Object.prototype.toString.call(a.t)).toBe(
@@ -207,36 +180,27 @@ describe("TOML 1.1 — optional seconds across datetime forms", () => {
     expect(a.t).toEqual(b.t);
   });
 
-  test.skipIf(!TOML11.offsetNoSeconds)(
-    "offset datetime without seconds normalizes to Instant",
-    () => {
-      const out = Bun.TOML.parse("d = 1979-05-27T07:32Z") as { d: unknown };
-      expect(Object.prototype.toString.call(out.d)).toBe(
-        "[object Temporal.Instant]",
-      );
-      expect(String(out.d)).toBe("1979-05-27T07:32:00Z");
-    },
-  );
+  test("offset datetime without seconds normalizes to Instant", () => {
+    const out = Bun.TOML.parse("d = 1979-05-27T07:32Z") as { d: unknown };
+    expect(Object.prototype.toString.call(out.d)).toBe(
+      "[object Temporal.Instant]",
+    );
+    expect(String(out.d)).toBe("1979-05-27T07:32:00Z");
+  });
 
-  test.skipIf(!TOML11.offsetNoSeconds)(
-    "positive offset without seconds",
-    () => {
-      const out = Bun.TOML.parse("d = 1979-05-27T07:32+02:00") as {
-        d: unknown;
-      };
-      expect(String(out.d)).toBe("1979-05-27T05:32:00Z");
-    },
-  );
+  test("positive offset without seconds", () => {
+    const out = Bun.TOML.parse("d = 1979-05-27T07:32+02:00") as {
+      d: unknown;
+    };
+    expect(String(out.d)).toBe("1979-05-27T05:32:00Z");
+  });
 
-  test.skipIf(!TOML11.localDtNoSeconds)(
-    "local datetime without seconds parses",
-    () => {
-      const out = Bun.TOML.parse("d = 1979-05-27T07:32") as { d: unknown };
-      expect(Object.prototype.toString.call(out.d)).toBe(
-        "[object Temporal.PlainDateTime]",
-      );
-    },
-  );
+  test("local datetime without seconds parses", () => {
+    const out = Bun.TOML.parse("d = 1979-05-27T07:32") as { d: unknown };
+    expect(Object.prototype.toString.call(out.d)).toBe(
+      "[object Temporal.PlainDateTime]",
+    );
+  });
 
   test("fractional seconds still work", () => {
     const out = Bun.TOML.parse("d = 1979-05-27T07:32:00.999Z") as {
@@ -614,15 +578,12 @@ n = 2
     expect(rt(value)).toEqual(value);
   });
 
-  test.skipIf(!TOML11.multilineInline)(
-    "1.1 multi-line inline table normalizes via stringify",
-    () => {
-      const value = Bun.TOML.parse("x = {\n a = 1,\n b = 2,\n}");
-      expect(rt(value)).toEqual(value);
-    },
-  );
+  test("1.1 multi-line inline table normalizes via stringify", () => {
+    const value = Bun.TOML.parse("x = {\n a = 1,\n b = 2,\n}");
+    expect(rt(value)).toEqual(value);
+  });
 
-  test.skipIf(!TOML11.escapeHex)("1.1 hex escape survives round-trip", () => {
+  test("1.1 hex escape survives round-trip", () => {
     const value = Bun.TOML.parse('s = "\\x41\\x42"');
     expect(rt(value)).toEqual(value);
   });

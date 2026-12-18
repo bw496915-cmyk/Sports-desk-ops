@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import {
@@ -246,35 +246,32 @@ describe("Bun.TOML contract", () => {
     expect(failures).toEqual([]);
   });
 
-  test.skipIf(!existsSync(resolve(process.cwd(), TEST_TIMINGS_TOML)))(
-    "config/test-timings.toml stores durations as epoch-relative Temporal.Instant literals",
-    async () => {
-      const parsed = Bun.TOML.parse(
-        await Bun.file(resolve(process.cwd(), TEST_TIMINGS_TOML)).text(),
-      ) as { version: number; files: Record<string, unknown> };
-      const json = (await Bun.file(
-        resolve(process.cwd(), "config/test-timings.json"),
-      ).json()) as { version: number; files: Record<string, number> };
-      expect(parsed.version).toBe(1);
-      const entries = Object.entries(parsed.files);
-      expect(entries.length).toBeGreaterThan(0);
-      for (const [file, value] of entries) {
-        if (!(value instanceof Temporal.Instant)) {
-          throw new Error(`${file} should parse to Temporal.Instant`);
-        }
-        const ms = (value as Temporal.Instant).epochMilliseconds;
-        expect(ms).toBeGreaterThanOrEqual(0);
-        expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
-        const expectedMs = json.files[file];
-        if (expectedMs === undefined)
-          throw new Error(`${file} missing from test-timings.json`);
-        expect(ms).toBe(expectedMs);
+  test("config/test-timings.toml stores durations as epoch-relative Temporal.Instant literals", async () => {
+    const parsed = Bun.TOML.parse(
+      await Bun.file(resolve(process.cwd(), TEST_TIMINGS_TOML)).text(),
+    ) as { version: number; files: Record<string, unknown> };
+    const json = (await Bun.file(
+      resolve(process.cwd(), "config/test-timings.json"),
+    ).json()) as { version: number; files: Record<string, number> };
+    expect(parsed.version).toBe(1);
+    const entries = Object.entries(parsed.files);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [file, value] of entries) {
+      if (!(value instanceof Temporal.Instant)) {
+        throw new Error(`${file} should parse to Temporal.Instant`);
       }
-      expect(Object.keys(json.files).sort()).toEqual(
-        entries.map(([file]) => file).sort(),
-      );
-    },
-  );
+      const ms = (value as Temporal.Instant).epochMilliseconds;
+      expect(ms).toBeGreaterThanOrEqual(0);
+      expect(ms).toBeLessThan(24 * 60 * 60 * 1000);
+      const expectedMs = json.files[file];
+      if (expectedMs === undefined)
+        throw new Error(`${file} missing from test-timings.json`);
+      expect(ms).toBe(expectedMs);
+    }
+    expect(Object.keys(json.files).sort()).toEqual(
+      entries.map(([file]) => file).sort(),
+    );
+  });
 
   test("Bun.TOML.stringify: scalar keys first, then [table] and [[array-of-tables]] (docs example)", () => {
     expect(

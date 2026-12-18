@@ -44,6 +44,13 @@ const TEST_FILE_RE =
 const DEFAULT_SKIP_PREFIXES: readonly string[] = [
   "verification/manager-boot-oracle/pinned/",
   "verification/manager-boot-oracle/extracted/",
+  // Byte-identical vendored oven-sh/bun resolve suites: they intentionally
+  // reference nonexistent modules, bun:internal-for-testing, and data: URLs
+  // as test inputs. Executed only via tests/bun_resolve_loaders.test.ts.
+  "tests/fixtures/bun-resolve-upstream/",
+  "tests/fixtures/bun-toml-upstream/",
+  // Vendored test/aot/hardened.ts chain backing those suites.
+  "tests/aot/",
 ];
 
 /**

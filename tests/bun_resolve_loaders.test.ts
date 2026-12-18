@@ -706,6 +706,52 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain("18 fail");
   });
 
+  test("resolve-error pins 1.4.5 divergences (35 pass / 8 fail)", () => {
+    const result = runVendored("resolve-error.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("35 pass");
+    expect(result.output).toContain("8 fail");
+    expect(result.output).toContain(
+      "(fail) ResolveMessage > carries what the resolver logged while failing as notes",
+    );
+    expect(result.output).toContain(
+      "(fail) a file of an installed package is found after it was moved away and back",
+    );
+  }, 60_000);
+
+  test("resolve pins 1.4.5 divergences (167 pass / 7 skip / 89 fail)", () => {
+    const result = runVendored("resolve.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("167 pass");
+    expect(result.output).toContain("7 skip");
+    expect(result.output).toContain("89 fail");
+    expect(result.output).toContain(
+      "(fail) Bun.resolveSync takes undefined for its third argument",
+    );
+    expect(result.output).toContain("(fail) import override to bun");
+  }, 60_000);
+
+  test("import-defer pins missing phase imports on this pin (30 pass / 104 fail)", () => {
+    const result = runVendored("import-defer.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("30 pass");
+    expect(result.output).toContain("104 fail");
+    expect(result.output).toContain(
+      '(fail) import defer > transpiler preserves "import source x from \\"x\\";"',
+    );
+    expect(result.output).toContain("(fail) import defer > import.defer()");
+  }, 120_000);
+
+  test("lower-using-bun-target pins 1.4.5 divergence (10 pass / 1 fail)", () => {
+    const result = runVendored("lower-using-bun-target.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("10 pass");
+    expect(result.output).toContain("1 fail");
+    expect(result.output).toContain(
+      "(fail) using / await using is not lowered when targeting bun > top-level using in a lazily-wrapped ESM module still disposes when bundled",
+    );
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);

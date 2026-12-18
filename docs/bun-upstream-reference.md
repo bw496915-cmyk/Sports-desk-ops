@@ -1271,3 +1271,82 @@ Contract tests: `tests/bun_pm_v144_gaps_contract.test.ts`, `tests/bun_fmt_semant
   `prettier-plugin-jsdoc` skips all matched files (`exit 2`); `.oxfmtrc.json` nested configs
   are honored (overridden by `--disable-nested-config`); pragma flags, `--range-start`/
   `--range-end`, and `--migrate=prettier` refusal (`exit 2`) match documented behavior.
+
+## Vendored upstream `resolve/` conformance (measured 2026-12-18)
+
+Upstream source: `oven-sh/bun@9749a871ac9f4fec0bc51eea60116890314e5e37`,
+`test/js/bun/resolve` (92 top-level entries), executed on the pinned
+`Bun 1.4.5+a7733435c`. Fixtures are vendored byte-identically (git blob
+hashes verified against upstream) under
+`tests/fixtures/bun-resolve-upstream/` (`resolve/` suites,
+`yaml|xml|json5|png` loader fixtures, `.cjs` interop fixtures) and
+`tests/fixtures/bun-toml-upstream/` (the `toml/` directory, flattened),
+plus the `test/aot/hardened.ts` chain under `tests/aot/` that
+`import-of-a-file-url-with-a-query.test.ts` imports relatively.
+Vendored suites run only via the wrapper in
+`tests/bun_resolve_loaders.test.ts` against the local harness shim at
+`tests/fixtures/bun-resolve-upstream/node_modules/harness/` (not upstream
+code); `bunfig.toml` `[test] pathIgnorePatterns` excludes
+`tests/fixtures/**` from discovery and `[fmt] ignorePatterns` keeps the
+blobs byte-identical.
+
+Disposition of every upstream entry:
+
+- **Verbatim vendored suites**, executed by the wrapper with each
+  1.4.5 divergence pinned by name and tally where stable, or by
+  divergence signature where timing-sensitive: `resolve.test.ts`,
+  `resolve-error.test.ts`, `import-defer.test.ts`,
+  `import-of-a-file-url-with-a-query.test.ts`, `import-meta-glob.test.ts`
+  (+`import-meta-glob-cases.ts`), `builtin-esm-lazy-exports.test.ts`,
+  `commonjs-import-order.test.ts`, `commonjs-file-runs-once.test.ts`,
+  `build-error.test.ts`, `require.test.ts`, `resolve-ts.test.ts`,
+  `bun-main-entry-point.test.ts`, `bun-lock.test.ts`,
+  `concurrent-dynamic-import.test.ts`, `star-export-namespace.test.ts`,
+  `commonjs-by-module-require.test.ts` (+`-cases.ts`),
+  `require-esm-while-loading.test.ts`, `require-esm-microtask-order.test.ts`,
+  `require-esm-evaluating-cycle.test.ts`, `require-esm-transitive-tla.test.ts`,
+  `require-esm-gc-roots.test.ts`, `import-of-a-module-being-evaluated.test.ts`,
+  `dynamic-import-evaluation-error-gc.test.ts`,
+  `dynamic-import-tla-cycle.test.ts`, `import-below-a-refused-require.test.ts`
+  (+`-cases.ts`), `import-after-typed-require.test.ts`,
+  `resolve-bad-parent.test.mjs`, `resolve-from-many-threads.test.ts`,
+  `resolver-permission-denied-ancestor.test.ts`,
+  `import-custom-condition.test.ts`, `import-query.test.ts`,
+  `query-with-a-slash.test.ts`, `resolve-autoinstall-log-dangling.test.ts`,
+  `resolve-autoinstall-invalid-name.test.ts`, `tsconfig-extends.test.ts`,
+  `tsconfig-extends-leak.test.ts`, `lower-using-bun-target.test.ts`,
+  `import-meta.test.js` (blocked at import: `bun:internal-for-testing`
+  does not exist on this pin; wrapper pins the blocker), and the
+  `toml/yaml/xml/json5/png` loader suites.
+- **Verbatim vendored test files**, executed directly by the wrapper:
+  `esModule.test.ts`, `import-meta-resolve.test.mjs`.
+- **Adapted suites** (upstream test rewritten for the pin; fixtures
+  vendored verbatim): `esModule-annotation.test.js` (upstream `b4`
+  assertion repeats the annotation module; corrected to the
+  no-annotation namespace), `import-empty.test.js`, `jsonc.test.ts`,
+  `load-same-js-file-a-lot.test.ts` (`import.meta.file` is the basename
+  here), `module-type-by-extension.test.ts` (+`-cases.ts`; explicit
+  `"type": "commonjs"` wins over `.mjs`/`.mts` on this pin),
+  `non-english-import.test.js`, and `load-file-loader-a-lot.test.ts`
+  (kept as upstream `test.skip` with its rationale).
+- **Fixture-only blobs** vendored for the suites above: `chooses-ts.*`,
+  `fixtures/require/*`, `empty-file`, `with-type-module/*`,
+  `without-type-module/*`, `load-same-*.js`, `import-query-fixture.ts`,
+  `import.live.*`, `other*.js`, `require-json.json`,
+  `import-require-tla.js`, `require-js-top-level-await.js`,
+  `resolve-test.js`, `baz.js`, `first/second/third/startEnd.mjs`,
+  `bar/larger-index.js`, `bar/src/index.js`, `with space/hello.js`,
+  `main-test-*.js`, `resolve-typescript-file.tsx`,
+  `require-referenceerror.snapshot.js`.
+
+Repo-wide gates exclude the vendored trees explicitly, never silently:
+`lib/unresolved_imports.ts` `DEFAULT_SKIP_PREFIXES` skips
+`tests/fixtures/bun-resolve-upstream/`, `tests/fixtures/bun-toml-upstream/`
+and `tests/aot/` (they intentionally reference nonexistent modules), and
+the TOML sweep in `tests/toml_contract.test.ts` excludes
+`tests/fixtures/bun-toml-upstream/` (intentionally invalid
+`crash/not.toml`, Temporal-bearing fixture). Loader/TOML feature gates
+that only hid regressions on the pinned runtime were removed: the
+remaining `skipIf` in this area is the upstream-skipped file-loader
+stress case; `tests/toml_contract.test.ts` no longer skips the tracked
+`config/test-timings.toml` parity check.

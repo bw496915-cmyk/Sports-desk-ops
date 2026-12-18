@@ -155,10 +155,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.gc",
     evidence: [
+      "test:tests/bun_resolve_loaders.test.ts",
       "test:tests/bun_test_config.test.ts",
       "test:tests/bun_test_patterns.test.ts",
       "test:tests/f402_bet_ticker_delta.test.ts",
-      "test:tests/nsh_frame_evidence.test.ts",
     ],
   },
   {
@@ -195,7 +195,11 @@ export const BUN_SHAPES: readonly BunShape[] = [
     kind: "value",
     subsystem: "process",
     heading: "Bun.main",
-    evidence: ["test:tests/bun_capabilities.test.ts", "probe:proc.shell"],
+    evidence: [
+      "test:tests/bun_capabilities.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
+      "probe:proc.shell",
+    ],
   },
   {
     name: "mmap",
@@ -216,7 +220,12 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.ModuleGraph",
     status: "declared-only",
-    evidence: ["test:tests/bun_modules_surface.test.ts"],
+    evidence: [
+      "test:tests/bun_modules_surface.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/commonjs-import-order.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-of-a-file-url-with-a-query.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/require.test.ts",
+    ],
   },
   {
     name: "nanoseconds",
@@ -246,7 +255,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_file_response.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
       "test:tests/config_file.test.ts",
-      "test:tests/sqlite_schema_snapshot.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-query.test.ts",
     ],
   },
   {
@@ -270,6 +279,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_modules_surface.test.ts",
       "test:tests/bun_strict_codegen_and_jsc.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/build-error.test.ts",
     ],
   },
   {
@@ -300,7 +310,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.resolve",
     status: "declared-only",
-    evidence: ["test:tests/bun_modules_surface.test.ts"],
+    evidence: [
+      "test:tests/bun_modules_surface.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve-error.test.ts",
+    ],
   },
   {
     name: "resolveSync",
@@ -308,10 +321,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.resolveSync",
     evidence: [
+      "test:tests/bun_resolve_loaders.test.ts",
       "test:tests/bun_shapes_coverage.test.ts",
-      "test:tests/peer_satisfaction.test.ts",
-      "test:tests/react_element_version.test.ts",
-      "probe:proc.paths",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-query.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve-autoinstall-invalid-name.test.ts",
     ],
   },
   {
@@ -341,7 +354,11 @@ export const BUN_SHAPES: readonly BunShape[] = [
     kind: "value",
     subsystem: "process",
     heading: "Bun.sleepSync",
-    evidence: ["test:tests/f402_profile_lock.test.ts", "probe:proc.timing"],
+    evidence: [
+      "test:tests/f402_profile_lock.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve-error.test.ts",
+      "probe:proc.timing",
+    ],
   },
   {
     name: "spawn",
@@ -458,7 +475,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.unsafe",
     status: "declared-only",
-    evidence: ["test:tests/bun_modules_surface.test.ts"],
+    evidence: [
+      "test:tests/bun_modules_surface.test.ts",
+      "test:tests/bun_resolve_loaders.test.ts",
+    ],
   },
   {
     name: "which",
@@ -685,6 +705,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_loaders_and_import_attributes.test.ts",
       "test:tests/bun_shapes_manifest.test.ts",
       "test:tests/bun_shapes_types.test-d.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-defer.test.ts",
     ],
   },
   {
@@ -730,7 +751,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:tests/bun_builtin_replacements.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
       "test:tests/bun_radix_literal_rounding.test.ts",
-      "test:tests/bun_runtime_contracts.test.ts",
+      "test:tests/bun_resolve_loaders.test.ts",
     ],
   },
   {
@@ -777,8 +798,8 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "surface:Transpiler",
       "test:packages/contracts/src/weblog_detectors.test.ts",
-      "test:tests/nsh_desk_contract.test.ts",
-      "test:tests/status_page.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-defer.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-meta-glob.test.ts",
     ],
   },
   {
@@ -850,6 +871,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_modules_surface.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/builtin-esm-lazy-exports.test.ts",
     ],
   },
   {
@@ -1464,6 +1486,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
     evidence: [
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_modules_surface.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
       "test:tests/inspect_ansi_diagnostics.test.ts",
     ],
   },
@@ -1686,7 +1709,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     kind: "value",
     subsystem: "meta",
     heading: "Bun.version_with_sha",
-    evidence: ["test:tests/bun_capabilities.test.ts"],
+    evidence: [
+      "test:tests/bun_capabilities.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/import-custom-condition.test.ts",
+    ],
   },
 ];
 
@@ -1717,6 +1743,7 @@ export const BUN_SUBMODULE_SHAPES: readonly BunSubmoduleSymbol[] = [
       "surface:bun:jsc.heapStats",
       "test:tests/bun_test_config.test.ts",
       "test:tests/f402_bet_ticker_delta.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/require-esm-gc-roots.test.ts",
     ],
   },
   {
