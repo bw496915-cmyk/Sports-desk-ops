@@ -558,6 +558,38 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
+  test("resolve-bad-parent passes verbatim", () => {
+    const result = runVendored("resolve-bad-parent.test.mjs");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
+  });
+
+  test("import-after-typed-require pins 1.4.5 typed-require cache divergence", () => {
+    const result = runVendored("import-after-typed-require.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("1 fail");
+    expect(result.output).toContain(
+      "(fail) import() runs a CommonJS file with exports that was require()d as a path",
+    );
+  });
+
+  test("tsconfig-extends pins 1.4.5 decorator/jsxImportSource divergences", () => {
+    const result = runVendored("tsconfig-extends.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("64 pass");
+    expect(result.output).toContain("12 fail");
+    for (const name of [
+      "experimentalDecorators: true > of its own, where that has none",
+      "experimentalDecorators: false > of its own, over another",
+      "emitDecoratorMetadata: false > of a file between",
+      "jsxImportSource: preact > of its own, over another",
+      "jsxImportSource: react > of a file between",
+    ]) {
+      expect(result.output, name).toContain(`(fail) ${name}`);
+    }
+  });
+
   test("commonjs-by-module-require pins 1.4.5 detection divergences", () => {
     const result = runVendored("commonjs-by-module-require.test.ts");
     expect(result.exitCode).toBe(1);
