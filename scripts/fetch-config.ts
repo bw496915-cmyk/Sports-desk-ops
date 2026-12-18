@@ -147,7 +147,7 @@ export function parsePartnerConfigJson(raw: string): {
   return parsePartnerConfig(cfg);
 }
 
-/** Only validated, recognised partnerConfig shapes may be persisted. */
+/** Only validated, recognised partnerConfig shapes may be persisted (empty partner arrays fail closed). */
 export function shouldWritePartnerConfig(parsed: {
   readonly shape: PartnerConfigShape;
 }): boolean {

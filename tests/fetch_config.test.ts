@@ -164,6 +164,23 @@ describe("parsePartnerConfigJson", () => {
     ]);
     expect(parsePartnerConfigJson(huge).shape).toBe("unknown");
   });
+
+  test("64KB cap counts UTF-8 bytes, not JS string length", () => {
+    const base = (pad: string) =>
+      JSON.stringify([{ id: "118", name: "Buckeye 2", allow: "1", pad }]);
+    const multibyte = base("é".repeat(33_000));
+    expect(multibyte.length).toBeLessThan(65536);
+    expect(new TextEncoder().encode(multibyte).byteLength).toBeGreaterThan(
+      65536,
+    );
+    expect(parsePartnerConfigJson(multibyte).shape).toBe("unknown");
+
+    const fitting = base("x".repeat(65536 - base("").length));
+    expect(new TextEncoder().encode(fitting).byteLength).toBeLessThanOrEqual(
+      65536,
+    );
+    expect(parsePartnerConfigJson(fitting).shape).toBe("partner-array");
+  });
 });
 
 describe("shouldWritePartnerConfig", () => {
@@ -184,6 +201,8 @@ describe("shouldWritePartnerConfig", () => {
     expect(shouldWritePartnerConfig(parsePartnerConfigJson("not json"))).toBe(
       false,
     );
+    // Decision: an empty partner array is refused so a truncated response cannot clobber the file.
+    expect(shouldWritePartnerConfig(parsePartnerConfig([]))).toBe(false);
   });
 });
 
