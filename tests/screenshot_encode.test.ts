@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   buildConfiguredImage,
+  buildPngOptions,
   computeImagePlaceholder,
   encodeScreenshot,
   encodeScreenshotBlob,
@@ -33,6 +34,32 @@ describe("screenshot encoding", () => {
     expect(parseResize("320x200")).toEqual({ width: 320, height: 200 });
     expect(() => parseResize("320px")).toThrow("WxH");
     expect(() => parseResize("x200")).toThrow("WxH");
+  });
+
+  test("normalizes and validates Bun.Image.png() options", () => {
+    expect(buildPngOptions({ format: "png" })).toEqual({});
+    expect(buildPngOptions({ format: "png", palette: true })).toEqual({
+      palette: true,
+      dither: true,
+    });
+    expect(
+      buildPngOptions({
+        format: "png",
+        palette: true,
+        dither: false,
+        compressionLevel: 9,
+      }),
+    ).toEqual({
+      palette: true,
+      dither: false,
+      compressionLevel: 9,
+    });
+    expect(() =>
+      buildPngOptions({ format: "png", compressionLevel: 10 }),
+    ).toThrow("0..9");
+    expect(() =>
+      buildPngOptions({ format: "png", compressionLevel: 3.5 }),
+    ).toThrow("0..9");
   });
 
   test("parses rotate specs", () => {

@@ -48,6 +48,10 @@ export interface EncodeOptions {
   readonly lossless?: boolean;
   /** Quantize PNG to a <=256-color indexed palette (3-5x smaller for UI screenshots). */
   readonly palette?: boolean;
+  /** Floyd-Steinberg dithering for palette PNGs (defaults to true when `palette` is true). */
+  readonly dither?: boolean;
+  /** PNG zlib compression level (0-9). */
+  readonly compressionLevel?: number;
   readonly resize?: ResizeSpec;
   /** Clockwise rotation in degrees, a multiple of 90 (applied after resize, before encode). */
   readonly rotate?: number;
@@ -152,6 +156,38 @@ export async function computeImagePlaceholder(
   return await new Bun.Image(source, { maxPixels }).placeholder();
 }
 
+export interface PngEncodeOptions {
+  readonly palette?: boolean;
+  readonly dither?: boolean;
+  readonly compressionLevel?: number;
+}
+
+/** Validate and normalize `Bun.Image.png()` options from `EncodeOptions`. */
+export function buildPngOptions(options: EncodeOptions): PngEncodeOptions {
+  const out: {
+    palette?: boolean;
+    dither?: boolean;
+    compressionLevel?: number;
+  } = {};
+  if (options.compressionLevel !== undefined) {
+    if (
+      !Number.isInteger(options.compressionLevel) ||
+      options.compressionLevel < 0 ||
+      options.compressionLevel > 9
+    ) {
+      throw new Error(
+        `PNG compressionLevel must be an integer 0..9 (got ${options.compressionLevel})`,
+      );
+    }
+    out.compressionLevel = options.compressionLevel;
+  }
+  if (options.palette === true) {
+    out.palette = true;
+    out.dither = options.dither ?? true;
+  }
+  return out;
+}
+
 /**
  * Configure a mutable `Bun.Image` pipeline (resize + format codec).
  * Can be passed directly to `new Response(buildConfiguredImage(input, options))` for automatic
@@ -196,8 +232,9 @@ export function buildConfiguredImage(
 
   const quality = options.quality ?? 80;
   if (options.format === "png") {
-    return options.palette === true
-      ? image.png({ palette: true, dither: true })
+    const pngOptions = buildPngOptions(options);
+    return Object.keys(pngOptions).length > 0
+      ? image.png(pngOptions)
       : image.png();
   }
   if (options.format === "jpeg") {
