@@ -733,6 +733,82 @@ describe("upstream TOML import and crash cases", () => {
     checkImported(attributed.default);
   });
 
+  test("named TOML exports and CommonJS require agree with the default", async () => {
+    writeFileSync(
+      join(dir, "cfg.toml"),
+      '[database]\nhost = "localhost"\nport = 5432\n\n[redis]\nport = 6379\n\n[features]\nauth = true\n',
+    );
+    const namespace = (await import(join(dir, "cfg.toml"))) as Record<
+      string,
+      any
+    >;
+    expect(Object.keys(namespace).sort()).toEqual([
+      "database",
+      "default",
+      "features",
+      "redis",
+    ]);
+    expect(namespace.database.host).toBe("localhost");
+    expect(namespace.redis.port).toBe(6379);
+    expect(namespace.features.auth).toBe(true);
+    expect(namespace.default).toEqual(
+      namespace.database === undefined
+        ? null
+        : {
+            database: { host: "localhost", port: 5432 },
+            redis: { port: 6379 },
+            features: { auth: true },
+          },
+    );
+
+    writeFileSync(
+      join(dir, "named.ts"),
+      [
+        'import config, { database, redis, features } from "./cfg.toml";',
+        "console.log(config.database.host, database.port, redis.port, features.auth);",
+        "",
+      ].join("\n"),
+    );
+    const named = Bun.spawnSync([process.execPath, "named.ts"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(named.exitCode, named.stderr.toString()).toBe(0);
+    expect(named.stdout.toString().trim()).toBe("localhost 5432 6379 true");
+
+    writeFileSync(
+      join(dir, "req.cjs"),
+      [
+        'const { database, redis } = require("./cfg.toml");',
+        'const config = require("./cfg.toml");',
+        "console.log(config.database.host, database.port, redis.port);",
+        "",
+      ].join("\n"),
+    );
+    const required = Bun.spawnSync([process.execPath, "req.cjs"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(required.exitCode, required.stderr.toString()).toBe(0);
+    expect(required.stdout.toString().trim()).toBe("localhost 5432 6379");
+  });
+
+  test("imported fixture survives TOML stringify round-trip", async () => {
+    const mod = (await import(join(dir, "fixture.toml"))) as {
+      default: Record<string, unknown>;
+    };
+    const round = Bun.TOML.parse(Bun.TOML.stringify(mod.default));
+    expect(Bun.deepEquals(round, mod.default)).toBe(true);
+  });
+
+  test("deeply nested dotted key import throws RangeError and is catchable", async () => {
+    const path = join(dir, "deepkey.toml");
+    writeFileSync(path, "a.".repeat(250_000) + "a = 1\n");
+    await expect(import(path)).rejects.toThrow(RangeError);
+  });
+
   test("empty TOML import yields {}", async () => {
     const mod = (await import(join(dir, "empty.toml"))) as {
       default: unknown;
