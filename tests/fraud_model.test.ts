@@ -4,7 +4,12 @@ import { join } from "node:path";
 
 import { Bits } from "../lib/bits.ts";
 import { stableJson } from "../lib/f402_bet_ticker_delta.ts";
-import { loadFraudConfig } from "../lib/fraud_logs.ts";
+import {
+  agentHierarchy,
+  loadFraudConfig,
+  loadFraudPerception,
+  resolveDossierSubject,
+} from "../lib/fraud_logs.ts";
 import {
   FRAUD_FEATURE_IDS,
   FRAUD_MODEL_FIT_COMMAND,
@@ -1181,5 +1186,62 @@ describe("Bits", () => {
 
     expect(() => bits.set(100)).toThrow(RangeError);
     expect(() => new Bits(-1)).toThrow();
+  });
+});
+
+describe("agent index alias resolution", () => {
+  test("resolves AgentID aliases and lowercase logins to the hierarchy root", async () => {
+    const root = track(makeRoot());
+    writeAt(root, "data/agent-index.json", {
+      schemaVersion: 1,
+      agentCount: 4,
+      agents: {
+        NOLAWOLF: { i: "NOLAWOLF", l: 1, t: "M", s: 1 },
+        NOLAPPH: { i: "NOLAPPH", l: 2, t: "M", s: 2 },
+        BLUEMASTER: { i: "JAKEMASTER", l: 3, t: "A", s: 3 },
+        AMBIG: { i: ["AMBIG1", "AMBIG2"], l: null, t: null, s: 4 },
+      },
+    });
+    writeAt(root, "data/agent-tree.json", {
+      schemaVersion: 1,
+      source: "test",
+      agentCount: 3,
+      roots: ["NOLAWOLF"],
+      nodes: {
+        NOLAWOLF: { l: 1, p: null, t: "M" },
+        NOLAPPH: { l: 2, p: "NOLAWOLF", t: "M" },
+        BLUEMASTER: { l: 3, p: "NOLAPPH", t: "A" },
+      },
+    });
+
+    const perception = await loadFraudPerception({ root, now: fixedNow() });
+    const index = perception.agentIndex;
+    expect(index).not.toBeNull();
+    if (index === null) return;
+
+    // Corpus-form AgentID (JAKEMASTER) aliases to the BLUEMASTER login key.
+    const viaAlias = agentHierarchy(index, "JAKEMASTER");
+    expect(viaAlias.parentAgent).toBe("NOLAPPH");
+    expect(viaAlias.level).toBe(3);
+    expect(viaAlias.rootAgent).toBe("NOLAWOLF");
+    expect(viaAlias.chain.map((step) => step.id)).toEqual([
+      "BLUEMASTER",
+      "NOLAPPH",
+      "NOLAWOLF",
+    ]);
+
+    // Lowercase login input resolves through canonicalization.
+    const viaLower = agentHierarchy(index, "bluemaster");
+    expect(viaLower.rootAgent).toBe("NOLAWOLF");
+    expect(viaLower.level).toBe(3);
+
+    expect(resolveDossierSubject(perception, "JAKEMASTER")?.kind).toBe("agent");
+    expect(resolveDossierSubject(perception, "bluemaster")?.kind).toBe("agent");
+
+    // Negative: a collision AgentID must not alias-resolve to the shared key.
+    expect(resolveDossierSubject(perception, "AMBIG1")).toBeNull();
+    const ambig = agentHierarchy(index, "AMBIG1");
+    expect(ambig.chain).toEqual([{ id: "AMBIG1", level: null }]);
+    expect(ambig.parentAgent).toBeNull();
   });
 });

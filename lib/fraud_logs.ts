@@ -23,6 +23,7 @@ import { readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import { readAgentTreeFile } from "./agent_tree.ts";
+import { tryAgentKeyOf } from "./identity/agent_key.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 import { classifyIp, parseAccessMs } from "./f402_weblog.ts";
 import { parseGsliveTimestampMs } from "./gslive_bet_event_log.ts";
@@ -332,6 +333,13 @@ export interface FraudAgentIndex {
   readonly treePath: string | null;
   readonly agentCount: number;
   readonly agents: ReadonlyMap<string, AgentIndexEntry>;
+  /**
+   * Canonical AgentID → index key, from the producer's `i` bridge field.
+   * Corpus records carry AgentID-first ids while index/tree keys are Login
+   * keys; without this map alias agents (JAKEMASTER → BLUEMASTER) miss every
+   * hierarchy lookup. Collision keys (array `i`) are never aliased.
+   */
+  readonly aliases: ReadonlyMap<string, string>;
   readonly roots: readonly string[];
   readonly collisions: readonly {
     readonly key: string;
@@ -2766,6 +2774,7 @@ async function loadAgentIndex(
   const treeAbsolute = treeRelative === null ? null : join(root, treeRelative);
   const treeInfo = treeAbsolute === null ? null : await statFile(treeAbsolute);
   let agents = new Map<string, AgentIndexEntry>();
+  const aliases = new Map<string, string>();
   let roots: string[] = [];
   let collisions: { key: string; ids: readonly string[] }[] = [];
   let treeSchemaUnsupported = false;
@@ -2785,6 +2794,18 @@ async function loadAgentIndex(
           parent: null,
           sequence: finiteNumber(entry?.["s"]),
         });
+        const rawAgentId = entry?.["i"];
+        if (typeof rawAgentId === "string") {
+          const aliasKey = tryAgentKeyOf({ AgentID: rawAgentId });
+          const canonicalKey = tryAgentKeyOf({ AgentID: id });
+          if (
+            aliasKey !== null &&
+            canonicalKey !== null &&
+            String(aliasKey) !== String(canonicalKey)
+          ) {
+            aliases.set(String(aliasKey), id);
+          }
+        }
       }
     }
     if (treeInfo !== null && treeAbsolute !== null) {
@@ -2830,6 +2851,7 @@ async function loadAgentIndex(
       treePath: treeInfo === null ? null : (treeRelative ?? null),
       agentCount,
       agents,
+      aliases,
       roots,
       collisions,
     },
@@ -3442,6 +3464,24 @@ export interface DossierHierarchy {
   }[];
 }
 
+/**
+ * Resolve any agent id form (exact key, canonical Login key, or raw AgentID
+ * alias via the index `i` bridge) to the actual `agents` map key, or null.
+ */
+function resolveAgentIndexKey(
+  agentIndex: FraudAgentIndex,
+  rawId: string,
+): string | null {
+  const trimmed = rawId.trim();
+  if (agentIndex.agents.has(trimmed)) return trimmed;
+  const key = tryAgentKeyOf({ AgentID: rawId });
+  if (key === null) return null;
+  const canonical = String(key);
+  if (agentIndex.agents.has(canonical)) return canonical;
+  const alias = agentIndex.aliases.get(canonical);
+  return alias !== undefined && agentIndex.agents.has(alias) ? alias : null;
+}
+
 /** Walk the agent-tree parent chain to a root; cycles are cut, not followed forever. */
 export function agentHierarchy(
   agentIndex: FraudAgentIndex | null,
@@ -3467,21 +3507,29 @@ export function agentHierarchy(
       chain: [],
     };
   }
-  const entry = agentIndex.agents.get(agentId) ?? null;
+  const startKey = resolveAgentIndexKey(agentIndex, agentId) ?? agentId;
+  const entry = agentIndex.agents.get(startKey) ?? null;
   const chain: { id: string; level: number | null }[] = [];
   const seen = new Set<string>();
-  let cursor: string | null = agentId;
+  let cursor: string | null = startKey;
   let rootAgent: string | null = null;
   while (cursor !== null && !seen.has(cursor)) {
     seen.add(cursor);
     const node = agentIndex.agents.get(cursor);
     chain.push({ id: cursor, level: node?.level ?? null });
     rootAgent = cursor;
-    cursor = node?.parent ?? null;
+    const parent = node?.parent ?? null;
+    cursor =
+      parent === null
+        ? null
+        : (resolveAgentIndexKey(agentIndex, parent) ?? parent);
   }
   return {
     agentId,
-    parentAgent: entry?.parent ?? null,
+    parentAgent:
+      entry?.parent == null
+        ? null
+        : (resolveAgentIndexKey(agentIndex, entry.parent) ?? entry.parent),
     level: entry?.level ?? null,
     agentType: entry?.type ?? null,
     rootAgent,
@@ -3565,7 +3613,10 @@ export function resolveDossierSubject(
       return { kind: "agent", id };
     }
   }
-  if (perception.agentIndex?.agents.has(id.trim()) === true) {
+  if (
+    perception.agentIndex !== null &&
+    resolveAgentIndexKey(perception.agentIndex, id) !== null
+  ) {
     return { kind: "agent", id };
   }
   return null;
