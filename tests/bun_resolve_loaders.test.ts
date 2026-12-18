@@ -620,6 +620,38 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain("10 fail");
   });
 
+  test("resolve-autoinstall suites pass verbatim", () => {
+    for (const rel of [
+      "resolve-autoinstall-log-dangling.test.ts",
+      "resolve-autoinstall-invalid-name.test.ts",
+    ]) {
+      const result = runVendored(rel);
+      expect(result.exitCode, `${rel}: ${result.output}`).toBe(0);
+      expect(result.output, rel).toContain(" 0 fail");
+    }
+  });
+
+  test("import-custom-condition pins 1.4.5 divergences (9 pass / 3 fail)", () => {
+    const result = runVendored("import-custom-condition.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("9 pass");
+    expect(result.output).toContain("3 fail");
+  });
+
+  test("import-query pins 1.4.5 divergences (15 pass / 7 fail)", () => {
+    const result = runVendored("import-query.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("15 pass");
+    expect(result.output).toContain("7 fail");
+  });
+
+  test("query-with-a-slash pins 1.4.5 divergences (2 pass / 19 fail)", () => {
+    const result = runVendored("query-with-a-slash.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("2 pass");
+    expect(result.output).toContain("19 fail");
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
