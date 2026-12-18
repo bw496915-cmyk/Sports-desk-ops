@@ -850,3 +850,36 @@ M10 = {
 "sd-tier-baseline-fg" = "#4ade80"
 "sd-tier-baseline-bg" = "#0d2922"
 "sd-tier-baseline-border" = "#22c55e"
+
+# ==============================================================================
+# Kernel Wire, Capacity & Color LUT Tokens
+# ------------------------------------------------------------------------------
+# Integer-only and consumed by `design/tokens.macro.ts`, which validates every
+# invariant at bundle time and inlines the results into
+# `packages/contracts/src/tokens.gen.ts`. Nothing in the emitted package reads
+# or parses this file at runtime.
+#
+#   wager_velocity_capacity, queue_capacity  positive powers of two
+#   source_bridge_words                      wager_velocity_capacity >>> 5
+#   colors.*                                 #RRGGBBAA, packed to AABBGGRR
+# ==============================================================================
+[wire]
+magic = 0x53444B31 # "SDK1" little-endian
+schema_version = 1
+supported_versions = [1]
+
+[limits]
+wager_velocity_capacity = 65536 # 1 << 16
+queue_capacity = 4096 # 1 << 12
+cas_max_retries = 3
+poll_circuit_breaker_max = 5
+
+[bitsets]
+source_bridge_words = 2048 # wager_velocity_capacity >>> 5 (32 bits per word)
+live_delay_min_sec = 10
+live_delay_max_sec = 12
+
+[colors]
+bg_base = "#0B0F14FF"
+accent_live = "#22C55EFF"
+alert_critical = "#EF4444FF"

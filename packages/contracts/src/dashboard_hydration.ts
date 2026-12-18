@@ -4,7 +4,9 @@
  * hydration payloads, and WebSocket topic frame parsing.
  */
 
+import type { TeamIdentity } from "./team_identity.ts";
 import type { WagerTier } from "./wager_tokens.ts";
+import type { WriterChannelCode, WriterGroup } from "./wager_channels.ts";
 
 export const DASHBOARD_WS_TOPICS = [
   "dashboard",
@@ -13,7 +15,6 @@ export const DASHBOARD_WS_TOPICS = [
   "tiers-updated",
   "proxy-conduits",
   "terminal-logs",
-  "board-deltas",
 ] as const;
 
 export type DashboardWsTopic = (typeof DASHBOARD_WS_TOPICS)[number];
@@ -27,17 +28,6 @@ export type DashboardFeedProvenanceKind =
   | "pending"
   | "unavailable";
 
-/** Per-poll counts, alongside the current unresolved review backlog. */
-export interface TickerShadowStatus {
-  readonly observedAt: string;
-  readonly baseline: boolean;
-  readonly waiting: number;
-  readonly held: number;
-  readonly excluded: number;
-  readonly skipped: number;
-  readonly recorded: number;
-}
-
 export interface DashboardSourceProvenance {
   readonly kind: DashboardFeedProvenanceKind;
   readonly label: string;
@@ -45,24 +35,18 @@ export interface DashboardSourceProvenance {
   readonly observedAt: string;
 }
 
-/** Only provider-supplied scalar identifiers can link a ticket to a delivery. */
-export function hasWagerSourceIds(ticket: unknown, customer: unknown): boolean {
-  const usable = (id: unknown) =>
-    (typeof id === "string" &&
-      id.trim() !== "" &&
-      id.trim().toUpperCase() !== "UNKNOWN") ||
-    (typeof id === "number" && Number.isSafeInteger(id) && id >= 0);
-  return usable(ticket) && usable(customer);
-}
-
 export interface HydratedWagerRow {
-  readonly displayOnlyIdentity?: true;
   readonly ticketId: string;
   readonly timestamp: string;
   readonly customerId: string;
   readonly agentId: string;
   readonly masterAgent: string;
   readonly sport: string;
+  readonly subSport?: string | null;
+  /** Away participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly awayTeam?: TeamIdentity | null;
+  /** Home participant identity (full name, shirt name, slug/logo) when the feed carries it. */
+  readonly homeTeam?: TeamIdentity | null;
   readonly betType: string;
   readonly event: string;
   readonly selection: string;
@@ -385,7 +369,7 @@ export function parseDashboardWsSignal(raw: string): ParsedDashboardWsAction {
     }
     return { kind: "ignore" };
   } catch {
-    // ignore: malformed WebSocket hydration frame (signal-honesty: intentional-ignore-malformed-ws-frame)
+    // signal-honesty: intentional-ignore-malformed-ws-frame
     return { kind: "ignore" };
   }
 }
@@ -417,7 +401,10 @@ export interface BetTickerTicketRow {
   readonly agentId: string;
   readonly masterAgent: string;
   readonly ticketWriter: string;
-  readonly writer: string;
+  /** Writer family (six-bucket desk pill) derived from TicketWriter by the SSOT classifier. */
+  readonly writer: WriterGroup;
+  /** Exact SSOT channel code derived from TicketWriter; null when the token is unknown. */
+  readonly channel: WriterChannelCode | null;
   readonly wagerType: string;
   readonly wagerTypeLabel: string;
   readonly amountWageredCents: number;
@@ -796,9 +783,10 @@ export interface AgentDetailApiResponse {
   readonly customers: ReadonlyArray<{
     readonly id: string;
     readonly tier: string;
-    readonly score: number;
-    readonly recommendedLimitUsd: number;
-    readonly holdPct: number;
+    /** Measured score when a rankings/book source has one; null = unmeasured, never a fabricated 0. */
+    readonly score: number | null;
+    readonly recommendedLimitUsd: number | null;
+    readonly holdPct: number | null;
   }>;
   readonly recentWagers: ReadonlyArray<{
     readonly ticketId: string;

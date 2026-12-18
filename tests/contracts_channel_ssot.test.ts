@@ -1,0 +1,198 @@
+/**
+ * @file tests/contracts_channel_ssot.test.ts
+ * @description Pins the contracts copy of `tokens.toml` to the root SSOT and the derived channel
+ * columns to the generated ones. The package cannot import `design/`, so these parity checks are
+ * what keep the copy honest.
+ */
+
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { describe, expect, test } from "bun:test";
+import {
+  CHANNEL_BRIDGE_ID2_COL,
+  CHANNEL_META_PACKED32_COL,
+  CHANNEL_TOKEN_MAP,
+  classifyTicketWriter,
+  isPartner118Surface,
+  isVolumeCountedChannel,
+  packChannelRowHandle32,
+  PLACEMENT_SURFACES,
+  SIGNAL_CHANNEL_CODES,
+  TICKET_DISPOSITIONS,
+  WRITER_FAMILIES,
+} from "@sportsdesk-ops/contracts";
+import {
+  CHANNEL_META_PACKED32_COL as GENERATED_META_COL,
+  INGESTION_CHANNELS,
+} from "../design/domain-branded-types.ts";
+import {
+  INGESTION_DISPOSITIONS,
+  INGESTION_FAMILIES,
+  INGESTION_SURFACES,
+  parseTokensToml,
+} from "../lib/gen_tokens/tokens_ssot.ts";
+import { unpackChannelHandle32 } from "../lib/nsh_frame_schema.ts";
+
+const ROOT_TOML = resolve(import.meta.dir, "../design/tokens.toml");
+const PACKAGE_TOML = resolve(
+  import.meta.dir,
+  "../packages/contracts/src/tokens.toml",
+);
+
+async function sha256(path: string): Promise<string> {
+  return createHash("sha256")
+    .update(await Bun.file(path).bytes())
+    .digest("hex");
+}
+
+describe("contracts tokens.toml copy", () => {
+  test("is byte-identical to design/tokens.toml", async () => {
+    expect(await sha256(PACKAGE_TOML)).toBe(await sha256(ROOT_TOML));
+  });
+
+  test("matches the parsed SSOT channel-by-channel", async () => {
+    const ssot = parseTokensToml(await Bun.file(ROOT_TOML).text());
+    for (const channel of ssot.ingestion) {
+      const spec = CHANNEL_TOKEN_MAP.get(channel.channel_code.toUpperCase());
+      expect(spec).toBeDefined();
+      expect(spec?.surface).toBe(channel.surface);
+      expect(spec?.disposition).toBe(channel.disposition);
+      expect(spec?.family).toBe(channel.family);
+      expect(spec?.sla_tens_of_ms).toBe(channel.sla_tens_of_ms);
+      expect(Number(spec?.source_bridge_id)).toBe(channel.source_bridge_id);
+
+      const generated = INGESTION_CHANNELS.find(
+        (candidate) => candidate.channelId === channel.channel_id,
+      );
+      expect(generated).toBeDefined();
+      expect(generated?.surface).toBe(channel.surface);
+      expect(generated?.disposition).toBe(channel.disposition);
+      expect(generated?.family).toBe(channel.family);
+    }
+  });
+
+  test("mirrors the parser's surface/disposition/family vocabularies", () => {
+    expect([...PLACEMENT_SURFACES].sort()).toEqual(
+      [...INGESTION_SURFACES].sort(),
+    );
+    expect([...TICKET_DISPOSITIONS].sort()).toEqual(
+      [...INGESTION_DISPOSITIONS].sort(),
+    );
+    expect([...WRITER_FAMILIES]).toEqual([...INGESTION_FAMILIES]);
+  });
+});
+
+describe("packed channel columns", () => {
+  test("match the generated column and keep row bits 0..19 clear", () => {
+    for (const channel of INGESTION_CHANNELS) {
+      const generatedIndex = INGESTION_CHANNELS.findIndex(
+        (candidate) => candidate.channelId === channel.channelId,
+      );
+      expect(generatedIndex).toBeGreaterThanOrEqual(0);
+      const word = CHANNEL_META_PACKED32_COL[channel.channelId]!;
+      expect(word).toBe(GENERATED_META_COL[generatedIndex]!);
+      expect(word & 0x000f_ffff).toBe(0);
+      expect(CHANNEL_BRIDGE_ID2_COL[channel.channelId]).toBe(
+        channel.sourceBridgeId,
+      );
+    }
+  });
+
+  test("packChannelRowHandle32 round-trips through the frame codec", () => {
+    for (const channel of INGESTION_CHANNELS) {
+      const unpacked = unpackChannelHandle32(
+        packChannelRowHandle32(channel.channelId, 0xabcde),
+      );
+      expect(unpacked.channelId4).toBe(channel.channelId);
+      expect(unpacked.slaDivide10Ms8).toBe(channel.slaTensOfMs);
+      expect(unpacked.rowIndex20).toBe(0xabcde);
+    }
+  });
+
+  test("rejects out-of-range channel ids and row indices", () => {
+    expect(() =>
+      packChannelRowHandle32(CHANNEL_META_PACKED32_COL.length, 0),
+    ).toThrow(RangeError);
+    expect(() => packChannelRowHandle32(0, 0x100000)).toThrow(RangeError);
+  });
+});
+
+describe("classifyTicketWriter", () => {
+  test("splits surface, disposition and family from the SSOT", () => {
+    expect(classifyTicketWriter("GSLIVE")).toMatchObject({
+      surface: "gslive",
+      disposition: "counted",
+      family: "gslive",
+      channel: "GSLIVE",
+    });
+    expect(classifyTicketWriter("  gsbuilder  ")).toMatchObject({
+      surface: "gsbuilder",
+      disposition: "counted",
+      family: "gsbuilder",
+    });
+    expect(classifyTicketWriter("ALERT")).toMatchObject({
+      surface: "unknown",
+      disposition: "alert_mirror",
+      family: "alert",
+    });
+    expect(classifyTicketWriter("BLOCKED")).toMatchObject({
+      disposition: "blocked",
+      family: "blocked",
+    });
+    expect(classifyTicketWriter("CASINO")).toMatchObject({
+      surface: "unknown",
+      disposition: "non_sports_drop",
+      family: "other",
+    });
+    expect(classifyTicketWriter("GATEWAY")).toMatchObject({
+      disposition: "control_plane",
+      family: "other",
+    });
+    expect(classifyTicketWriter("PHONE")).toMatchObject({
+      surface: "phone",
+      family: "other",
+    });
+  });
+
+  test("preserves a CLERK_<login> writer as phone metadata", () => {
+    expect(classifyTicketWriter("CLERK_JDOE")).toMatchObject({
+      surface: "phone",
+      disposition: "counted",
+      clerkLogin: "JDOE",
+      family: "other",
+      channel: "PHONE",
+    });
+  });
+
+  test("never guesses a surface for unknown or prototype-shaped tokens", () => {
+    for (const token of ["KIOSK", "constructor", "__proto__", ""]) {
+      const classified = classifyTicketWriter(token);
+      expect(classified.surface).toBe("unknown");
+      expect(classified.family).toBe("other");
+      expect(classified.channel).toBeNull();
+    }
+    expect(classifyTicketWriter(null).family).toBe("other");
+    expect(classifyTicketWriter(42).surface).toBe("unknown");
+  });
+
+  test("only counted dispositions contribute volume", () => {
+    for (const token of ["GSLIVE", "GSBUILDER", "Internet", "PHONE"]) {
+      expect(isVolumeCountedChannel(classifyTicketWriter(token))).toBe(true);
+    }
+    for (const token of ["ALERT", "BLOCKED", "CASINO", "GATEWAY"]) {
+      expect(isVolumeCountedChannel(classifyTicketWriter(token))).toBe(false);
+    }
+  });
+
+  test("Partner 118 is exactly the gslive and gsbuilder surfaces", () => {
+    expect(isPartner118Surface(classifyTicketWriter("GSLIVE"))).toBe(true);
+    expect(isPartner118Surface(classifyTicketWriter("GSBUILDER"))).toBe(true);
+    expect(isPartner118Surface(classifyTicketWriter("Internet"))).toBe(false);
+  });
+
+  test("SIGNAL_CHANNEL_CODES covers every SSOT channel", () => {
+    expect([...SIGNAL_CHANNEL_CODES].sort()).toEqual(
+      INGESTION_CHANNELS.map((channel) => channel.channelCode).sort(),
+    );
+  });
+});

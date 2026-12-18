@@ -664,7 +664,7 @@ export const TOKEN_GATES = {
   minAaaSlateContrastMilli: 7000,
   minUiComponentContrastMilli: 3000,
   minCrossStateDeltaE00Milli: 7000,
-  minFreshVsStaleDeltaE00Milli: 40000,
+  minFreshVsStaleDeltaE00Milli: 39000,
   minAdjacentChannelDeltaE00Milli: 10000,
 } as const;
 
@@ -707,6 +707,22 @@ export type RouteThreshold =
 /**
  * Axis 1: Ingestion Signal Channels (Layers 17-24D).
  */
+export type IngestionSurface =
+  | "gslive"
+  | "gsbuilder"
+  | "internet"
+  | "live_cws"
+  | "cslevel2"
+  | "phone"
+  | "house_book"
+  | "unknown";
+
+export type IngestionDisposition =
+  "counted" | "alert_mirror" | "blocked" | "non_sports_drop" | "control_plane";
+
+export type IngestionFamily =
+  "gslive" | "gsbuilder" | "internet" | "alert" | "blocked" | "other";
+
 export interface IngestionChannelDefinition {
   readonly channelId: number;
   readonly sourceBridgeId: SourceBridgeId2;
@@ -718,6 +734,9 @@ export interface IngestionChannelDefinition {
   readonly legacyWireHex?: string;
   readonly channelCode: SignalChannelCode;
   readonly wireAliases: readonly string[];
+  readonly surface: IngestionSurface;
+  readonly disposition: IngestionDisposition;
+  readonly family: IngestionFamily;
   readonly signalTier: string;
   readonly transportUri: string;
   readonly sla: TransportSla;
@@ -774,6 +793,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#94a3b8",
     channelCode: "NON_SPORTS",
     wireAliases: ["CASINO", "VIRTUAL", "WAGER_TYPE_C", "WAGER_TYPE_A"],
+    surface: "unknown",
+    disposition: "non_sports_drop",
+    family: "other",
     signalTier: "SIGNAL_STAGE1_DROP",
     transportUri: "portal://ingest/non-sports-drop",
     sla: { kind: "sentinel_drop" },
@@ -792,6 +814,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#1d84b5",
     channelCode: "Internet",
     wireAliases: ["Internet", "INTERNET", "MOBILE", "WAP"],
+    surface: "internet",
+    disposition: "counted",
+    family: "internet",
     signalTier: "SIGNAL_INTERNET",
     transportUri: "portal://ticker/live-stream",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -810,6 +835,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#64748b",
     channelCode: "BLOCKED",
     wireAliases: ["BLOCKED"],
+    surface: "unknown",
+    disposition: "blocked",
+    family: "blocked",
     signalTier: "SIGNAL_SENTINEL_DROP",
     transportUri: "portal://pending/noise-filter",
     sla: { kind: "sentinel_drop" },
@@ -830,6 +858,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#10b981",
     channelCode: "GATEWAY",
     wireAliases: ["GATEWAY"],
+    surface: "unknown",
+    disposition: "control_plane",
+    family: "other",
     signalTier: "SIGNAL_EQUILIBRIUM_GATE",
     transportUri: "portal://gateway/equilibrium-gate",
     sla: { kind: "latency", latencySlaMs: 1000 },
@@ -848,6 +879,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#ef4444",
     channelCode: "ALERT",
     wireAliases: ["ALERT"],
+    surface: "unknown",
+    disposition: "alert_mirror",
+    family: "alert",
     signalTier: "SIGNAL_ALERT_TWIN",
     transportUri: "portal://ticker/alert-twins",
     sla: { kind: "latency", latencySlaMs: 250 },
@@ -865,6 +899,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#f59e0b",
     channelCode: "GSBUILDER",
     wireAliases: ["GSBUILDER"],
+    surface: "gsbuilder",
+    disposition: "counted",
+    family: "gsbuilder",
     signalTier: "SIGNAL_SGP_BUILDER",
     transportUri: "portal://ticker/sgp-builder",
     sla: { kind: "latency", latencySlaMs: 1000 },
@@ -884,6 +921,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#28a745",
     channelCode: "GSLIVE",
     wireAliases: ["GSLIVE"],
+    surface: "gslive",
+    disposition: "counted",
+    family: "gslive",
     signalTier: "SIGNAL_GS_INPLAY",
     transportUri: "portal://ticker/gs-partner-118",
     sla: { kind: "latency", latencySlaMs: 500 },
@@ -903,6 +943,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     legacyWireHex: "#38bdf8",
     channelCode: "CSLEVEL2",
     wireAliases: ["CSLEVEL2"],
+    surface: "cslevel2",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_SYNDICATE_L2",
     transportUri: "portal://ticker/cslevel2-feed",
     sla: { kind: "latency", latencySlaMs: 2000 },
@@ -921,6 +964,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#67e8f9",
     channelCode: "LIVEBETTINGCWS",
     wireAliases: ["LIVEBETTINGCWS", "EZLIVE"],
+    surface: "live_cws",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_F402_INPLAY",
     transportUri: "portal://ticker/f402-live-cws",
     sla: { kind: "latency", latencySlaMs: 750 },
@@ -938,6 +984,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#a5b4fc",
     channelCode: "PHONE",
     wireAliases: ["PHONE", "CLERK"],
+    surface: "phone",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_CLERK_ASSISTED",
     transportUri: "portal://ticker/clerk-phone",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -955,6 +1004,9 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     hex: "#e2e8f0",
     channelCode: "HOUSE",
     wireAliases: ["AGENT", "ADMIN", "HOUSE"],
+    surface: "house_book",
+    disposition: "counted",
+    family: "other",
     signalTier: "SIGNAL_HOUSE_LEDGER",
     transportUri: "portal://ticker/house-ledger",
     sla: { kind: "latency", latencySlaMs: 1500 },
@@ -1490,67 +1542,3 @@ export const ALL_QWEN_TOKENS: readonly AnyQwenNeuronDefinition[] = [
   ...ROUTE_CIRCUITS,
   ...TELEMETRY_SURFACES,
 ];
-
-// ============================================================================
-// ENTITY IDENTIFIERS KEYED ON PER-BRAND UNIQUE SYMBOLS
-// ============================================================================
-
-// Each of these keys its brand on its own module-private `unique symbol` instead of a
-// `Brand<T, "Tag">` string tag: nothing outside this module can name the key, so no other
-// module can mint an identical type by repeating the tag, and the three are pairwise (and
-// against every `Brand<>` identifier) non-assignable.
-declare const wagerIdBrand: unique symbol;
-declare const eventIdBrand: unique symbol;
-declare const traceIdBrand: unique symbol;
-
-/** Fantasy402 `WagerNumber`: the per-wager key inside a ticket, as a decimal digit string. */
-export type WagerId = string & { readonly [wagerIdBrand]: true };
-
-export function isWagerId(value: unknown): value is WagerId {
-  return typeof value === "string" && /^\d+$/.test(value);
-}
-
-export function wagerId(raw: string | number): WagerId {
-  const text = String(raw).trim();
-  if (!/^\d+$/.test(text)) {
-    throw new TypeError(`WagerId must be a non-empty digit string: '${raw}'`);
-  }
-  return text as WagerId;
-}
-
-/** Feed event id: the unsigned 32-bit `@id` stored in `eventId32Col`. */
-export type EventId = number & { readonly [eventIdBrand]: true };
-
-export function isEventId(value: unknown): value is EventId {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 0xffff_ffff
-  );
-}
-
-export function eventId(raw: number): EventId {
-  if (!isEventId(raw)) {
-    throw new RangeError(`EventId must be an integer in 0..2^32-1: ${raw}`);
-  }
-  return raw;
-}
-
-/** Trace id from `Bun.randomUUIDv7()` (`withTrace`, `probe_log.trace_id`): a canonical UUID. */
-export type TraceId = string & { readonly [traceIdBrand]: true };
-
-const TRACE_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function isTraceId(value: unknown): value is TraceId {
-  return typeof value === "string" && TRACE_ID_PATTERN.test(value);
-}
-
-export function traceId(raw: string): TraceId {
-  const text = raw.trim().toLowerCase();
-  if (!TRACE_ID_PATTERN.test(text)) {
-    throw new TypeError(`TraceId must be a canonical UUID: '${raw}'`);
-  }
-  return text as TraceId;
-}

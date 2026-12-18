@@ -1,5 +1,3 @@
-import { isRecord } from "../shared_primitives.ts";
-
 export type UiRole =
   | "surface"
   | "border"
@@ -30,9 +28,23 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export type TokensMeta = {
   schema?: string;
+  toml_spec?: string;
   version: string;
   author?: string;
   updated_at?: string;
+};
+
+export type SlaThresholdsToml = {
+  readonly warn_elapsed_ms: number;
+  readonly stale_elapsed_ms: number;
+  readonly r2_publish_warn_ms: number;
+  readonly r2_publish_stale_ms: number;
+  readonly r2_window_lag_warn_ms: number;
+  readonly r2_window_lag_stale_ms: number;
+  readonly dns_error_delta_warn: number;
+  readonly dns_error_delta_stale: number;
+  readonly dns_inflight_warn: number;
+  readonly dns_inflight_stale: number;
 };
 
 export type TokensGatesToml = {
@@ -119,6 +131,43 @@ export type SlaStateToml = {
 export type IngestionSlaToml =
   { sla_kind: "latency"; sla_ms: number } | { sla_kind: "sentinel_drop" };
 
+/** Writer surfaces declared per ingestion channel; mirrored by `PlacementSurface` in contracts. */
+export const INGESTION_SURFACES = [
+  "gslive",
+  "gsbuilder",
+  "internet",
+  "live_cws",
+  "cslevel2",
+  "phone",
+  "house_book",
+  "unknown",
+] as const;
+
+export type IngestionSurface = (typeof INGESTION_SURFACES)[number];
+
+/** Whether a channel's volume participates in the book. */
+export const INGESTION_DISPOSITIONS = [
+  "counted",
+  "alert_mirror",
+  "blocked",
+  "non_sports_drop",
+  "control_plane",
+] as const;
+
+export type IngestionDisposition = (typeof INGESTION_DISPOSITIONS)[number];
+
+/** Desk grouping, mirrored by `WriterGroup` in contracts. */
+export const INGESTION_FAMILIES = [
+  "gslive",
+  "gsbuilder",
+  "internet",
+  "alert",
+  "blocked",
+  "other",
+] as const;
+
+export type IngestionFamily = (typeof INGESTION_FAMILIES)[number];
+
 export type IngestionChannelToml = {
   channel_id: number;
   source_bridge_id: number;
@@ -131,6 +180,9 @@ export type IngestionChannelToml = {
   glyph?: string;
   channel_code: string;
   wire_aliases: readonly string[];
+  surface: IngestionSurface;
+  disposition: IngestionDisposition;
+  family: IngestionFamily;
   signal_tier: string;
   transport_uri: string;
   channel_status: string;
@@ -212,41 +264,15 @@ export type TokenAliasesToml = {
   readonly accessibility?: readonly AliasToml[];
 };
 
-/**
- * `[palette]`: primitive colours (`--sd-palette-<name>`) that UI aliases and
- * components resolve to when no canonical chrome token carries the value.
- * A palette value may never repeat a `[surfaces.*]` or `[ui.*]` hex: those
- * semantic tokens are the only name for their colour.
- */
-export type PaletteToml = Readonly<Record<string, string>>;
-
-/** `[typography]`: font stacks emitted as `--sd-font-<name>` (system fonts only). */
-export type TypographyToml = Readonly<Record<string, string>>;
-
-/** `[z_index]`: integer stacking scale emitted as `--sd-z-<name>`. */
-export type ZIndexToml = Readonly<Record<string, number>>;
-
-/**
- * `[themes.<name>]`: opt-in theme overrides, `<token> = "--sd-palette-<name>"`.
- * Only `light` exists; it renders as `:root[data-theme="light"]` in the dashboard
- * CSS and never changes the dark `:root` default.
- */
-export type ThemesToml = {
-  readonly light?: Readonly<Record<string, string>>;
-};
-
 export type TokensSsot = {
   meta: TokensMeta;
-  palette?: PaletteToml;
-  typography?: TypographyToml;
-  z_index?: ZIndexToml;
-  themes?: ThemesToml;
   gates: TokensGatesToml;
   layout?: TokensLayoutToml;
   motion?: TokensMotionToml;
   surfaces: SurfaceToml[];
   ui: UiTokenToml[];
   sla: SlaStateToml[];
+  sla_thresholds?: SlaThresholdsToml;
   cas_states?: CasStateToml[];
   cli_ansi_profiles?: Readonly<Record<string, TomlAnsiProfile>>;
   ansi_contract?: TomlAnsiContract;
@@ -258,6 +284,10 @@ export type TokensSsot = {
   keymap: KeymapSlotToml[];
   tokens: Readonly<Record<string, string>>;
 };
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 
 function scanNoFloats(node: unknown, path: string): void {
   if (typeof node === "number" && !Number.isInteger(node)) {
@@ -390,6 +420,21 @@ function reqStringArray(
   return out;
 }
 
+function reqEnum<const T extends string>(
+  obj: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  ctx: string,
+): T {
+  const value = reqString(obj, key, ctx);
+  for (const candidate of allowed) {
+    if (candidate === value) return candidate;
+  }
+  throw new Error(
+    `[tokens_ssot] ${ctx}: ${key} must be one of ${allowed.join("|")} (got ${JSON.stringify(value)})`,
+  );
+}
+
 function parseMeta(raw: unknown): TokensMeta {
   if (!isRecord(raw)) {
     throw new Error("[tokens_ssot] meta must be a table");
@@ -398,6 +443,9 @@ function parseMeta(raw: unknown): TokensMeta {
   const out: TokensMeta = { version };
   if (typeof raw.schema === "string" && raw.schema.length > 0) {
     out.schema = raw.schema;
+  }
+  if (typeof raw.toml_spec === "string" && raw.toml_spec.length > 0) {
+    out.toml_spec = raw.toml_spec;
   }
   if (typeof raw.author === "string" && raw.author.length > 0) {
     out.author = raw.author;
@@ -695,6 +743,14 @@ function parseIngestion(
     ...(glyph !== undefined ? { glyph } : {}),
     channel_code: reqString(raw, "channel_code", `ingestion.${key}`),
     wire_aliases: reqStringArray(raw, "wire_aliases", `ingestion.${key}`),
+    surface: reqEnum(raw, "surface", INGESTION_SURFACES, `ingestion.${key}`),
+    disposition: reqEnum(
+      raw,
+      "disposition",
+      INGESTION_DISPOSITIONS,
+      `ingestion.${key}`,
+    ),
+    family: reqEnum(raw, "family", INGESTION_FAMILIES, `ingestion.${key}`),
     signal_tier: reqString(raw, "signal_tier", `ingestion.${key}`),
     transport_uri: reqString(raw, "transport_uri", `ingestion.${key}`),
     channel_status: reqString(raw, "channel_status", `ingestion.${key}`),
@@ -915,116 +971,6 @@ function parseKeymap(raw: unknown): KeymapSlotToml[] {
   return slots;
 }
 
-const SCALE_NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-
-function parsePalette(raw: unknown): PaletteToml | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw)) throw new Error("[tokens_ssot] palette must be a table");
-  const out: Record<string, string> = {};
-  const seen = new Map<string, string>();
-  for (const [name, v] of Object.entries(raw)) {
-    if (!SCALE_NAME_RE.test(name)) {
-      throw new Error(`[tokens_ssot] palette.${name}: name must be kebab-case`);
-    }
-    if (
-      typeof v !== "string" ||
-      !HEX_COLOR_RE.test(v) ||
-      v !== v.toLowerCase()
-    ) {
-      throw new Error(
-        `[tokens_ssot] palette.${name}: invalid lowercase #rrggbb hex (${String(v)})`,
-      );
-    }
-    const dup = seen.get(v);
-    if (dup !== undefined) {
-      throw new Error(
-        `ERR_TOKEN_PALETTE_DUPLICATE: palette.${name} repeats palette.${dup} (${v})`,
-      );
-    }
-    seen.set(v, name);
-    out[name] = v;
-  }
-  return out;
-}
-
-function parseTypography(raw: unknown): TypographyToml | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw))
-    throw new Error("[tokens_ssot] typography must be a table");
-  const out: Record<string, string> = {};
-  for (const [name, v] of Object.entries(raw)) {
-    if (!SCALE_NAME_RE.test(name)) {
-      throw new Error(
-        `[tokens_ssot] typography.${name}: name must be kebab-case`,
-      );
-    }
-    if (
-      typeof v !== "string" ||
-      v.trim().length === 0 ||
-      /[;{}]|url\(/u.test(v)
-    ) {
-      throw new Error(
-        `[tokens_ssot] typography.${name}: font stack must be a plain family list (no url(), ;, {, })`,
-      );
-    }
-    out[name] = v;
-  }
-  return out;
-}
-
-function parseZIndex(raw: unknown): ZIndexToml | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw)) throw new Error("[tokens_ssot] z_index must be a table");
-  const out: Record<string, number> = {};
-  for (const [name, v] of Object.entries(raw)) {
-    if (!SCALE_NAME_RE.test(name)) {
-      throw new Error(`[tokens_ssot] z_index.${name}: name must be kebab-case`);
-    }
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 1000) {
-      throw new Error(
-        `[tokens_ssot] z_index.${name}: integer 0..1000 required (${String(v)})`,
-      );
-    }
-    out[name] = v;
-  }
-  return out;
-}
-
-const THEME_NAMES = new Set(["light"]);
-const CSS_CUSTOM_PROPERTY_RE = /^--sd-[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-function parseThemes(raw: unknown): ThemesToml | undefined {
-  if (raw === undefined) return undefined;
-  if (!isRecord(raw)) throw new Error("[tokens_ssot] themes must be a table");
-  let light: Record<string, string> | undefined;
-  for (const [theme, table] of Object.entries(raw)) {
-    if (!THEME_NAMES.has(theme)) {
-      throw new Error(
-        `ERR_TOKEN_THEME_UNKNOWN: themes.${theme} (supported: ${[...THEME_NAMES].join(", ")})`,
-      );
-    }
-    if (!isRecord(table)) {
-      throw new Error(`[tokens_ssot] themes.${theme} must be a table`);
-    }
-    const out: Record<string, string> = {};
-    for (const [token, target] of Object.entries(table)) {
-      if (!CSS_CUSTOM_PROPERTY_RE.test(token)) {
-        throw new Error(
-          `[tokens_ssot] themes.${theme}: key ${token} must be an --sd-* custom property`,
-        );
-      }
-      if (typeof target !== "string" || !CSS_CUSTOM_PROPERTY_RE.test(target)) {
-        throw new Error(
-          `[tokens_ssot] themes.${theme}.${token}: value must be an --sd-* token name`,
-        );
-      }
-      out[token] = target;
-    }
-    light = out;
-  }
-  return light !== undefined ? { light } : {};
-}
-
 function parseTokensMap(raw: unknown): Readonly<Record<string, string>> {
   if (!isRecord(raw)) {
     throw new Error("[tokens_ssot] tokens must be a table");
@@ -1077,84 +1023,7 @@ function canonicalTokenNames(ssot: TokensSsot): ReadonlySet<string> {
   }
   for (const channel of ssot.ingestion) names.add(channel.token_name);
   for (const route of ssot.routes) names.add(route.token_name);
-  for (const name of Object.keys(ssot.palette ?? {})) {
-    names.add(`--sd-palette-${name}`);
-  }
   return names;
-}
-
-/** A palette primitive must never shadow the value of a semantic chrome token. */
-function validatePalette(ssot: TokensSsot): void {
-  const chrome = new Map<string, string>();
-  for (const t of [...ssot.surfaces, ...ssot.ui]) {
-    chrome.set(t.hex.toLowerCase(), t.token_name);
-  }
-  for (const [name, hex] of Object.entries(ssot.palette ?? {})) {
-    const owner = chrome.get(hex);
-    if (owner !== undefined) {
-      throw new Error(
-        `ERR_TOKEN_PALETTE_SHADOWS_CHROME: palette.${name} (${hex}) duplicates ${owner}; reference ${owner} instead`,
-      );
-    }
-  }
-}
-
-/** `[cas_states]` colour custom properties (`-glyph` is a string, so not themable). */
-function casColourTokenNames(ssot: TokensSsot): string[] {
-  return (ssot.cas_states ?? []).flatMap((c) => [
-    c.token_name,
-    `${c.token_name}-bg`,
-    `${c.token_name}-border`,
-  ]);
-}
-
-/**
- * A theme must cover every themable colour (otherwise dark values leak into it), may
- * only point at palette primitives, and must not override aliases that already follow
- * a canonical token (they inherit the theme through their target).
- */
-function validateThemes(ssot: TokensSsot): void {
-  const light = ssot.themes?.light;
-  if (light === undefined) return;
-  const canonical = canonicalTokenNames(ssot);
-  const palette = new Set(
-    Object.keys(ssot.palette ?? {}).map((n) => `--sd-palette-${n}`),
-  );
-  const themableTokens = new Set(
-    [...canonical, ...casColourTokenNames(ssot)].filter((n) => !palette.has(n)),
-  );
-  const aliasTargets = new Map<string, string>();
-  for (const a of [...ssot.aliases.legacy, ...ssot.aliases.dashboard]) {
-    aliasTargets.set(a.alias, a.target);
-  }
-  for (const [token, target] of Object.entries(light)) {
-    const aliasTarget = aliasTargets.get(token);
-    if (aliasTarget !== undefined && !palette.has(aliasTarget)) {
-      throw new Error(
-        `ERR_TOKEN_THEME_ALIAS_FOLLOWS_TARGET: themes.light.${token} aliases ${aliasTarget}; theme ${aliasTarget} instead`,
-      );
-    }
-    if (!themableTokens.has(token) && aliasTarget === undefined) {
-      throw new Error(
-        `ERR_TOKEN_THEME_UNKNOWN_TOKEN: themes.light.${token} is not a themable token`,
-      );
-    }
-    if (!palette.has(target)) {
-      throw new Error(
-        `ERR_TOKEN_THEME_TARGET_NOT_PALETTE: themes.light.${token} -> ${target} (values must be --sd-palette-* primitives)`,
-      );
-    }
-  }
-  const required = [
-    ...themableTokens,
-    ...[...aliasTargets].filter(([, t]) => palette.has(t)).map(([a]) => a),
-  ];
-  const missing = required.filter((n) => !(n in light));
-  if (missing.length > 0) {
-    throw new Error(
-      `ERR_TOKEN_THEME_INCOMPLETE: themes.light leaves ${missing.length} token(s) on dark values: ${missing.join(", ")}`,
-    );
-  }
 }
 
 function validateAliases(ssot: TokensSsot): void {
@@ -1404,13 +1273,148 @@ function parseAnsiContract(
   };
 }
 
-export function parseTokensToml(tomlText: string): TokensSsot {
-  assertCleanTomlBytes(new TextEncoder().encode(tomlText));
-  const parsed: unknown = Bun.TOML.parse(tomlText);
+const POISON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isLazyBunFileBlob(input: unknown): boolean {
+  if (typeof Blob === "undefined" || !(input instanceof Blob)) return false;
+  const rec = input as unknown as {
+    readonly name?: unknown;
+    readonly bucket?: unknown;
+    readonly exists?: unknown;
+  };
+  if (typeof rec.bucket === "string") return true;
+  if (typeof File !== "undefined" && input instanceof File) return false;
+  return (
+    typeof rec.name === "string" &&
+    rec.name.length > 0 &&
+    typeof rec.exists === "function"
+  );
+}
+
+function assertNoTemporalValues(value: unknown, path: string): void {
+  if (value === null || typeof value !== "object") return;
+  const tag = Object.prototype.toString.call(value);
+  if (value instanceof Date || tag.startsWith("[object Temporal.")) {
+    const kind = tag.slice("[object ".length, -1) || "Date";
+    throw new TypeError(
+      `ERR_TOML_TEMPORAL_FORBIDDEN: unquoted TOML 1.1 date/time at "${path}" (${kind}) — quote ISO-8601 strings to prevent browser Temporal.* divergence`,
+    );
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoTemporalValues(value[i], `${path}[${i}]`);
+    }
+    return;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    assertNoTemporalValues(v, path ? `${path}.${k}` : k);
+  }
+}
+
+function stripPoisonKeysDeep<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripPoisonKeysDeep(item)) as unknown as T;
+  }
+  if (!isRecord(value)) return value;
+  const clean: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of Object.entries(value)) {
+    if (POISON_KEYS.has(k)) continue;
+    clean[k] = stripPoisonKeysDeep(v);
+  }
+  return clean as T;
+}
+
+function parseSlaThresholds(raw: unknown): SlaThresholdsToml | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) {
+    throw new Error("[tokens_ssot] sla.thresholds must be a table");
+  }
+  const out: SlaThresholdsToml = {
+    warn_elapsed_ms: reqPositiveInt(raw, "warn_elapsed_ms", "sla.thresholds"),
+    stale_elapsed_ms: reqPositiveInt(raw, "stale_elapsed_ms", "sla.thresholds"),
+    r2_publish_warn_ms: reqPositiveInt(
+      raw,
+      "r2_publish_warn_ms",
+      "sla.thresholds",
+    ),
+    r2_publish_stale_ms: reqPositiveInt(
+      raw,
+      "r2_publish_stale_ms",
+      "sla.thresholds",
+    ),
+    r2_window_lag_warn_ms: reqPositiveInt(
+      raw,
+      "r2_window_lag_warn_ms",
+      "sla.thresholds",
+    ),
+    r2_window_lag_stale_ms: reqPositiveInt(
+      raw,
+      "r2_window_lag_stale_ms",
+      "sla.thresholds",
+    ),
+    dns_error_delta_warn: reqPositiveInt(
+      raw,
+      "dns_error_delta_warn",
+      "sla.thresholds",
+    ),
+    dns_error_delta_stale: reqPositiveInt(
+      raw,
+      "dns_error_delta_stale",
+      "sla.thresholds",
+    ),
+    dns_inflight_warn: reqPositiveInt(
+      raw,
+      "dns_inflight_warn",
+      "sla.thresholds",
+    ),
+    dns_inflight_stale: reqPositiveInt(
+      raw,
+      "dns_inflight_stale",
+      "sla.thresholds",
+    ),
+  };
+  const pairs: readonly [keyof SlaThresholdsToml, keyof SlaThresholdsToml][] = [
+    ["warn_elapsed_ms", "stale_elapsed_ms"],
+    ["r2_publish_warn_ms", "r2_publish_stale_ms"],
+    ["r2_window_lag_warn_ms", "r2_window_lag_stale_ms"],
+    ["dns_error_delta_warn", "dns_error_delta_stale"],
+    ["dns_inflight_warn", "dns_inflight_stale"],
+  ];
+  for (const [warnKey, staleKey] of pairs) {
+    if (out[warnKey] >= out[staleKey]) {
+      throw new Error(
+        `[tokens_ssot] sla.thresholds: ${warnKey} (${out[warnKey]}) must be < ${staleKey} (${out[staleKey]})`,
+      );
+    }
+  }
+  return out;
+}
+
+export function parseTokensToml(
+  tomlInput: string | Uint8Array | ArrayBuffer,
+): TokensSsot {
+  if (isLazyBunFileBlob(tomlInput)) {
+    throw new TypeError(
+      "ERR_TOML_FILE_BLOB: pass await file.text() or await file.bytes() to parseTokensToml() instead of a lazy Bun.file() blob",
+    );
+  }
+  const bytes =
+    typeof tomlInput === "string"
+      ? new TextEncoder().encode(tomlInput)
+      : tomlInput instanceof Uint8Array
+        ? tomlInput
+        : new Uint8Array(tomlInput);
+  assertCleanTomlBytes(bytes);
+  const parsed: unknown = Bun.TOML.parse(
+    typeof tomlInput === "string" ? tomlInput : bytes,
+  );
   return parseTokensTomlFromParsed(parsed);
 }
 
-export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
+export function parseTokensTomlFromParsed(rawParsed: unknown): TokensSsot {
+  assertNoTemporalValues(rawParsed, "");
+  const parsed = stripPoisonKeysDeep(rawParsed);
   if (!isRecord(parsed)) {
     throw new Error("[tokens_ssot] root must be a TOML table");
   }
@@ -1420,7 +1424,6 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
   if (parsed.cli !== undefined) scanNoFloats(parsed.cli, "cli");
   if (parsed.contracts !== undefined)
     scanNoFloats(parsed.contracts, "contracts");
-  if (parsed.z_index !== undefined) scanNoFloats(parsed.z_index, "z_index");
   if (parsed.bridges !== undefined) scanNoFloats(parsed.bridges, "bridges");
   if (parsed.ingestion !== undefined)
     scanNoFloats(parsed.ingestion, "ingestion");
@@ -1445,9 +1448,20 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
   const gates = parseGates(parsed.gates);
   const layout = parseLayout(parsed.layout);
   const motion = parseMotion(parsed.motion);
-  const sla = tableValues("sla", parsed.sla).map(([k, v]) =>
-    parseSlaEntry(k, v),
-  );
+  const rawSlaEntries = tableValues("sla", parsed.sla);
+  let rawSlaThresholds: unknown;
+  const sla: SlaStateToml[] = [];
+  for (const [k, v] of rawSlaEntries) {
+    if (k === "thresholds") {
+      rawSlaThresholds = v;
+    } else {
+      sla.push(parseSlaEntry(k, v));
+    }
+  }
+  if (rawSlaThresholds !== undefined) {
+    scanNoFloats(rawSlaThresholds, "sla.thresholds");
+  }
+  const sla_thresholds = parseSlaThresholds(rawSlaThresholds);
   const cas_states =
     parsed.cas_states === undefined
       ? undefined
@@ -1471,10 +1485,6 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
   const bitmasks = parseBitmasks(parsed.bitmasks);
   const keymap = parseKeymap(parsed.keymap);
   const tokens = parseTokensMap(parsed.tokens);
-  const palette = parsePalette(parsed.palette);
-  const typography = parseTypography(parsed.typography);
-  const z_index = parseZIndex(parsed.z_index);
-  const themes = parseThemes(parsed.themes);
   const rawAliases = parsed.aliases;
   if (rawAliases !== undefined && !isRecord(rawAliases)) {
     throw new Error("[tokens_ssot] aliases must be a table");
@@ -1499,16 +1509,13 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
 
   const ssot: TokensSsot = {
     meta,
-    ...(palette !== undefined ? { palette } : {}),
-    ...(typography !== undefined ? { typography } : {}),
-    ...(z_index !== undefined ? { z_index } : {}),
-    ...(themes !== undefined ? { themes } : {}),
     gates,
     ...(layout !== undefined ? { layout } : {}),
     ...(motion !== undefined ? { motion } : {}),
     surfaces,
     ui,
     sla,
+    ...(sla_thresholds !== undefined ? { sla_thresholds } : {}),
     ...(cas_states !== undefined ? { cas_states } : {}),
     ...(cli_ansi_profiles !== undefined ? { cli_ansi_profiles } : {}),
     ...(ansi_contract !== undefined ? { ansi_contract } : {}),
@@ -1520,9 +1527,7 @@ export function parseTokensTomlFromParsed(parsed: unknown): TokensSsot {
     keymap,
     tokens,
   };
-  validatePalette(ssot);
   validateAliases(ssot);
-  validateThemes(ssot);
   return ssot;
 }
 
