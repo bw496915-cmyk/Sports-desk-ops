@@ -15,7 +15,7 @@
 
 import type { Database } from "bun:sqlite";
 import { buildHierarchy, type RawHierarchyTree } from "./hierarchy_view.ts";
-import { sqlInt } from "./sportsdesk_sqlite.ts";
+import { preparePersistent, sqlInt } from "./sportsdesk_sqlite.ts";
 
 export const HIERARCHY_TABLE_DDL = `
   CREATE TABLE IF NOT EXISTS hierarchy_nodes (
@@ -99,7 +99,8 @@ export function loadHierarchy(
   };
   for (const root of view.roots) walk(root, 0);
 
-  const upsert = db.prepare(
+  const upsert = preparePersistent(
+    db,
     `INSERT INTO hierarchy_nodes
        (login, parent_login, kind, portal_level, capture_depth, level_delta, collision, loaded_at)
      VALUES ($login, $parent, $kind, $level, $depth, $delta, $collision, $now)
@@ -114,22 +115,26 @@ export function loadHierarchy(
   );
 
   const levelDeltas: Record<string, number> = {};
-  db.transaction(() => {
-    for (const row of rows) {
-      upsert.run({
-        $login: row.login,
-        $parent: row.parent,
-        $kind: row.kind,
-        $level: row.level,
-        $depth: row.depth,
-        $delta: row.delta,
-        $collision: row.collision,
-        $now: now,
-      });
-      const key = row.delta === null ? "null" : String(row.delta);
-      levelDeltas[key] = (levelDeltas[key] ?? 0) + 1;
-    }
-  })();
+  try {
+    db.transaction(() => {
+      for (const row of rows) {
+        upsert.run({
+          $login: row.login,
+          $parent: row.parent,
+          $kind: row.kind,
+          $level: row.level,
+          $depth: row.depth,
+          $delta: row.delta,
+          $collision: row.collision,
+          $now: now,
+        });
+        const key = row.delta === null ? "null" : String(row.delta);
+        levelDeltas[key] = (levelDeltas[key] ?? 0) + 1;
+      }
+    })();
+  } finally {
+    upsert.finalize();
+  }
 
   return {
     rowCount: rows.length,
@@ -209,23 +214,28 @@ export function applyAccountInfo(
   }[],
 ): EnrichmentResult {
   ensureEnrichmentColumns(db);
-  const update = db.prepare(
+  const update = preparePersistent(
+    db,
     "UPDATE hierarchy_nodes SET office = $office, store = $store, skin = $skin WHERE login = $login",
   );
   const unmatched: string[] = [];
   let matched = 0;
-  db.transaction(() => {
-    for (const account of accounts) {
-      const changed = update.run({
-        $office: account.office,
-        $store: account.store,
-        $skin: account.skin,
-        $login: account.key,
-      });
-      if (Number(changed.changes) > 0) matched += 1;
-      else unmatched.push(account.key);
-    }
-  })();
+  try {
+    db.transaction(() => {
+      for (const account of accounts) {
+        const changed = update.run({
+          $office: account.office,
+          $store: account.store,
+          $skin: account.skin,
+          $login: account.key,
+        });
+        if (Number(changed.changes) > 0) matched += 1;
+        else unmatched.push(account.key);
+      }
+    })();
+  } finally {
+    update.finalize();
+  }
   return { matched, unmatched };
 }
 

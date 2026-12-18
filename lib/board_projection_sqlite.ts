@@ -23,7 +23,11 @@ import {
   WAGER_TYPE_MASK,
   WAGER_TYPE_SHIFT,
 } from "../src/lib/portal_taxonomy_normalizer.ts";
-import { openSportsdeskSqlite, sqlInt } from "./sportsdesk_sqlite.ts";
+import {
+  openSportsdeskSqlite,
+  preparePersistent,
+  sqlInt,
+} from "./sportsdesk_sqlite.ts";
 import type { TraceId } from "./trace_id.ts";
 
 /** ~24h of a 60s ingest cadence. */
@@ -253,25 +257,30 @@ export class BoardProjection {
           row.projectedAtEpochMs,
         ],
       );
-      const odds = db.prepare(
+      const odds = preparePersistent(
+        db,
         `INSERT INTO board_odds (
           generation_u32, row_index, event_id32, market_key15, line_hundredths, line_unknown
         ) VALUES (?1,?2,?3,?4,?5,?6)`,
       );
-      for (const odd of row.odds) {
-        if (odd.eventId32 === 0) {
-          throw new Error(
-            "ERR_DOD_CSR_CONSERVATION_BREACH: event id 0 cannot be inserted into board_odds",
+      try {
+        for (const odd of row.odds) {
+          if (odd.eventId32 === 0) {
+            throw new Error(
+              "ERR_DOD_CSR_CONSERVATION_BREACH: event id 0 cannot be inserted into board_odds",
+            );
+          }
+          odds.run(
+            row.generationU32,
+            odd.rowIndex,
+            odd.eventId32,
+            odd.marketKey15,
+            odd.lineHundredths,
+            odd.lineUnknown,
           );
         }
-        odds.run(
-          row.generationU32,
-          odd.rowIndex,
-          odd.eventId32,
-          odd.marketKey15,
-          odd.lineHundredths,
-          odd.lineUnknown,
-        );
+      } finally {
+        odds.finalize();
       }
       return "inserted" as const;
     });
