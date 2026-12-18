@@ -534,7 +534,7 @@ function parseBridgeFilter(raw: string | undefined): SourceBridgeId2 | "ALL" {
   if (raw === undefined || raw.toLowerCase() === "all") return "ALL";
   const normalized = raw.toLowerCase();
   if (normalized === "f402") return SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB;
-  if (normalized === "gslive") return SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C;
+  if (normalized === "gslive") return SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C;
   throw new PairwiseCrossRefError(
     "usage_error",
     `cross-ref: invalid --bridge value "${raw}" (expected all|f402|gslive)`,

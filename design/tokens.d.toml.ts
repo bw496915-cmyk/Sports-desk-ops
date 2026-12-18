@@ -77,7 +77,7 @@ export declare const bitmasks: {
     readonly IS_ALT_SPREAD_PLUS_5000: number;
     readonly IS_SPLIT_MARKET_EXEMPT: number;
     readonly IS_SIGNAL_DONOR_EXEMPT: number;
-    readonly IS_PARTNER_118_SKIN: number;
+    readonly IS_GS_SKIN: number;
     readonly IS_SAME_GAME_CORRELATED: number;
     readonly IS_CROSS_REF_ATTRIBUTED: number;
   };

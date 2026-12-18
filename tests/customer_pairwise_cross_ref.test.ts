@@ -314,7 +314,7 @@ describe("src/lib/customer_pairwise_cross_ref primitives & contiguous SoA layout
         -115,
         125_075n,
         tsMs,
-        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
         1,
         0,
         9,
@@ -354,7 +354,7 @@ describe("src/lib/customer_pairwise_cross_ref primitives & contiguous SoA layout
     const dst = new PairwiseWagerColumnStore(8);
     const hydrated = hydratePairwiseColumnStoreFromSoAChunk(
       chunk,
-      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
       dst,
     );
     expect(hydrated).toBe(1);
@@ -587,7 +587,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
         -110,
         50_000n,
         t,
-        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
         1,
         0,
         2,
@@ -601,7 +601,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
         -110,
         50_000n,
         t + 850,
-        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
         1,
         0,
         2,
@@ -618,7 +618,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       50_000n,
       baseMs + 50_000,
-      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
       1,
       0,
       11,
@@ -632,7 +632,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       50_000n,
       baseMs + 50_600,
-      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
       1,
       0,
       11,
@@ -820,7 +820,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       10_000n,
       baseMs + 5_000,
-      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
       0,
     );
     store.appendLeg(
@@ -832,7 +832,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       10_000n,
       baseMs + 5_500,
-      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
       0,
     );
 
@@ -849,7 +849,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
     expect(onlyF402.pregameApiBotFollowsAtoB).toBe(1);
 
     const onlyGsLive = evaluateColumnarPairwiseCrossRef(store, "A1", "B1", {
-      bridgeFilter: SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
+      bridgeFilter: SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
     });
     expect(onlyGsLive.sharedEventsCount).toBe(1);
     expect(onlyGsLive.liveBotFollowsAtoB).toBe(1);

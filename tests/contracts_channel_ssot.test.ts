@@ -13,7 +13,7 @@ import {
   CHANNEL_META_PACKED32_COL,
   CHANNEL_TOKEN_MAP,
   classifyTicketWriter,
-  isPartner118Surface,
+  isGsSkinSurface,
   isVolumeCountedChannel,
   packChannelRowHandle32,
   PLACEMENT_SURFACES,
@@ -184,10 +184,16 @@ describe("classifyTicketWriter", () => {
     }
   });
 
-  test("Partner 118 is exactly the gslive and gsbuilder surfaces", () => {
-    expect(isPartner118Surface(classifyTicketWriter("GSLIVE"))).toBe(true);
-    expect(isPartner118Surface(classifyTicketWriter("GSBUILDER"))).toBe(true);
-    expect(isPartner118Surface(classifyTicketWriter("Internet"))).toBe(false);
+  test("GS skin channels are exactly the gslive and gsbuilder surfaces", () => {
+    expect(isGsSkinSurface(classifyTicketWriter("GSLIVE"))).toBe(true);
+    expect(isGsSkinSurface(classifyTicketWriter("GSBUILDER"))).toBe(true);
+    expect(isGsSkinSurface(classifyTicketWriter("Internet"))).toBe(false);
+    // Surface check takes a classification; a raw writer token is not a surface match.
+    expect(
+      isGsSkinSurface(
+        "GSLIVE" as unknown as ReturnType<typeof classifyTicketWriter>,
+      ),
+    ).toBe(false);
   });
 
   test("SIGNAL_CHANNEL_CODES covers every SSOT channel", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  isPartner118Channel,
-  PARTNER_118_CHANNELS,
+  GS_SKIN_GROUPS,
+  isGsSkinGroup,
   WAGER_CHANNEL_LABELS,
   wagerChannelOf,
 } from "@sportsdesk-ops/contracts";
@@ -37,11 +37,16 @@ describe("wagerChannelOf", () => {
     expect(writerOf("not-a-writer")).toBe(wagerChannelOf("not-a-writer"));
   });
 
-  test("Partner 118 is exactly gslive + gsbuilder", () => {
-    expect([...PARTNER_118_CHANNELS]).toEqual(["gslive", "gsbuilder"]);
-    expect(isPartner118Channel("gslive")).toBe(true);
-    expect(isPartner118Channel("gsbuilder")).toBe(true);
-    expect(isPartner118Channel("internet")).toBe(false);
+  test("GS skin channels are exactly gslive + gsbuilder", () => {
+    expect([...GS_SKIN_GROUPS]).toEqual(["gslive", "gsbuilder"]);
+    expect(isGsSkinGroup("gslive")).toBe(true);
+    expect(isGsSkinGroup("gsbuilder")).toBe(true);
+    expect(isGsSkinGroup("internet")).toBe(false);
+    // Canonical group-id check: display labels / unknown values are rejected.
+    expect(isGsSkinGroup("GSLIVE")).toBe(false);
+    expect(isGsSkinGroup("GSBUILDER")).toBe(false);
+    expect(isGsSkinGroup("GS Builder")).toBe(false);
+    expect(isGsSkinGroup(null)).toBe(false);
     expect(WAGER_CHANNEL_LABELS.gsbuilder).toBe("GS Builder");
   });
 });

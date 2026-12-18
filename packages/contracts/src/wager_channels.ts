@@ -185,27 +185,31 @@ export function isVolumeCountedChannel(
   return classified.disposition === "counted";
 }
 
-/** Partner 118 skins: GSLIVE (in-play) and GSBUILDER (SGP / parlay builder). */
-export const PARTNER_118_SKINS = [
+/** GS skin channels: GSLIVE (in-play) and GS Builder (SGP / parlay builder). */
+export const GS_SKIN_GROUPS = [
   "gslive",
   "gsbuilder",
 ] as const satisfies readonly WriterGroup[];
 
-export type Partner118Skin = (typeof PARTNER_118_SKINS)[number];
+export type GsSkinGroup = (typeof GS_SKIN_GROUPS)[number];
 
-const PARTNER_118_SKIN_SET: ReadonlySet<WriterGroup> = new Set(
-  PARTNER_118_SKINS,
-);
+const GS_SKIN_GROUP_SET: ReadonlySet<string> = new Set(GS_SKIN_GROUPS);
 
-export function isPartner118Skin(group: WriterGroup): group is Partner118Skin {
-  return PARTNER_118_SKIN_SET.has(group);
+/**
+ * Group-id check for the two GS skin channels. Accepts the canonical lowercase writer group
+ * ids only: `"GSLIVE"` is a display label, not a group id.
+ */
+export function isGsSkinGroup(group: unknown): group is GsSkinGroup {
+  return typeof group === "string" && GS_SKIN_GROUP_SET.has(group);
 }
 
-/** Surface-level check, for callers that already hold a classification. */
-export function isPartner118Surface(
-  classified: ClassifiedTicketWriter,
-): boolean {
-  return classified.surface === "gslive" || classified.surface === "gsbuilder";
+/** Surface-level check for callers that already hold a classification (never a raw string). */
+export function isGsSkinSurface(classified: ClassifiedTicketWriter): boolean {
+  return (
+    typeof classified === "object" &&
+    classified !== null &&
+    (classified.surface === "gslive" || classified.surface === "gsbuilder")
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -225,11 +229,23 @@ export const wagerChannelOf = writerGroupOf;
 /** @deprecated Use `WRITER_GROUP_LABELS`. */
 export const WAGER_CHANNEL_LABELS = WRITER_GROUP_LABELS;
 
-/** @deprecated Use `PARTNER_118_SKINS`. */
-export const PARTNER_118_CHANNELS = PARTNER_118_SKINS;
+/** @deprecated Use `GS_SKIN_GROUPS`. */
+export const PARTNER_118_SKINS = GS_SKIN_GROUPS;
 
-/** @deprecated Use `Partner118Skin`. */
-export type Partner118Channel = Partner118Skin;
+/** @deprecated Use `GsSkinGroup`. */
+export type Partner118Skin = GsSkinGroup;
 
-/** @deprecated Use `isPartner118Skin`. */
-export const isPartner118Channel = isPartner118Skin;
+/** @deprecated Use `isGsSkinGroup`. */
+export const isPartner118Skin = isGsSkinGroup;
+
+/** @deprecated Use `GS_SKIN_GROUPS`. */
+export const PARTNER_118_CHANNELS = GS_SKIN_GROUPS;
+
+/** @deprecated Use `GsSkinGroup`. */
+export type Partner118Channel = GsSkinGroup;
+
+/** @deprecated Use `isGsSkinGroup`. */
+export const isPartner118Channel = isGsSkinGroup;
+
+/** @deprecated Use `isGsSkinSurface`. */
+export const isPartner118Surface = isGsSkinSurface;

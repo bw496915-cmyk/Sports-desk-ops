@@ -189,7 +189,7 @@ export function normalizeCanonicalRotation20(rawRotation: number): {
 }
 
 /**
- * Parses Partner 118 `G<digits>` or Fantasy402 `M.G<digits>` betGroupId tokens into `bigint`.
+ * Parses GS skin `G<digits>` or Fantasy402 `M.G<digits>` betGroupId tokens into `bigint`.
  */
 export function parseDualSurfaceBetGroupToken(rawToken: string): bigint {
   const cleaned = rawToken.trim().toUpperCase();
@@ -992,8 +992,8 @@ export function evaluateColumnarPairwiseCrossRef(
     const flagsA = store.flagsBitSet32Col[rowA]!;
     const flagsB = store.flagsBitSet32Col[rowB]!;
     const isGsLiveBridge =
-      bridgeA === SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C ||
-      bridgeB === SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C ||
+      bridgeA === SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C ||
+      bridgeB === SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C ||
       ((flagsA | flagsB) & LEG_FLAG_IS_LIVE_INPLAY) !== 0;
     const regimeA = classifyWagerRegime(key15A, isGsLiveBridge);
     const regimeB = classifyWagerRegime(key15B, isGsLiveBridge);
