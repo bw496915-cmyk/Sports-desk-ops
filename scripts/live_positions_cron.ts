@@ -13,7 +13,7 @@
  *   3. Summarizes open positions by Sport, Market/WagerType, Channel (`GSLIVE`, `GSBUILDER`, `Internet`), Top Sub-Agents,
  *      and Top Active Accounts cross-referenced against the DOD6 v5.4 binary spine (`customerCount` read from header).
  *   4. Sends a formatted HTML summary message every 10 minutes via `SportsDeskTelegramService` (checking both `Bun.env`
- *      and `Bun.secrets` keychain `bookdeskops.desk`) and logs every run to `scratch/live-positions-cron.jsonl`
+ *      and `Bun.secrets` keychain `com.bookdeskops.desk`) and logs every run to `scratch/live-positions-cron.jsonl`
  *      and `reports/live-positions-summary.json`.
  */
 
@@ -535,7 +535,7 @@ async function resolveTelegramCredentials(): Promise<{
 
   if (!botToken || botToken === "SET_BEFORE_PRODUCTION") {
     for (const service of [
-      "bookdeskops.desk",
+      "com.bookdeskops.desk",
       "sportsdesk-ops",
       "4c-odds-integration",
     ]) {
@@ -550,7 +550,7 @@ async function resolveTelegramCredentials(): Promise<{
   }
   if (!chatId || chatId === "SET_BEFORE_PRODUCTION") {
     for (const service of [
-      "bookdeskops.desk",
+      "com.bookdeskops.desk",
       "sportsdesk-ops",
       "4c-odds-integration",
     ]) {
