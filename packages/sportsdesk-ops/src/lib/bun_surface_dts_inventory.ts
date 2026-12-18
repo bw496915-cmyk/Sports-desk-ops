@@ -6,7 +6,7 @@
 
 import { readdirSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 export type BunSymbolKind =
   "Function" | "Class" | "Interface" | "Type" | "Variable" | "Namespace";

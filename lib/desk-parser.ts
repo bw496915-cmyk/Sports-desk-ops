@@ -1163,7 +1163,11 @@ export async function compressDeskPayload(
     typeof input === "string" ? new TextEncoder().encode(input) : input;
   const compressedStream = new Blob([toArrayBufferBackedUint8Array(encoded)])
     .stream()
-    .pipeThrough(new CompressionStream(compression));
+    .pipeThrough(
+      new CompressionStream(
+        compression as ConstructorParameters<typeof CompressionStream>[0],
+      ),
+    );
   return new Response(compressedStream).bytes();
 }
 
@@ -1218,7 +1222,11 @@ async function* iterateByteChunks(
   const stream =
     compression === undefined
       ? byteStream
-      : byteStream.pipeThrough(new DecompressionStream(compression));
+      : byteStream.pipeThrough(
+          new DecompressionStream(
+            compression as ConstructorParameters<typeof DecompressionStream>[0],
+          ),
+        );
 
   for await (const chunk of stream) yield chunk;
 }
@@ -1233,7 +1241,9 @@ async function* iterateDecodedTextChunks(
         ? (source as ReadableStream<Uint8Array<ArrayBuffer>>)
         : toByteStream(source);
     const decompressed = byteStream.pipeThrough(
-      new DecompressionStream(compression),
+      new DecompressionStream(
+        compression as ConstructorParameters<typeof DecompressionStream>[0],
+      ),
     );
     for await (const textChunk of new Response(decompressed).textStream()) {
       yield textChunk;

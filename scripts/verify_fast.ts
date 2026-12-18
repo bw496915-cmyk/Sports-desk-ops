@@ -36,6 +36,10 @@ export const ROOT_BLAST_FILES = new Set([
   "package.json",
   "tsconfig.json",
   "tsconfig.workspaces.json",
+  "tsconfig.ui-importers.json",
+  "tsconfig.ui-tests.json",
+  "tsconfig.workers-root.json",
+  "types/bun-dom-compat.d.ts",
   "bun.lock",
   "bunfig.toml",
 ]);
@@ -380,6 +384,52 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
       cmd: ["bun", "check", "--no-script", "-p", `${ws}/tsconfig.json`],
     })),
     {
+      name: "typecheck:ui-importers",
+      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-importers.json"],
+    },
+    {
+      name: "typecheck:ui-tests",
+      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
+    },
+    {
+      name: "typecheck:nsh-desk",
+      cmd: [
+        "bun",
+        "check",
+        "--no-script",
+        "-p",
+        "packages/nsh-desk/tsconfig.json",
+      ],
+    },
+    {
+      name: "typecheck:workers:desk-mcp",
+      cmd: [
+        "bun",
+        "check",
+        "--no-script",
+        "-p",
+        "workers/desk-mcp/tsconfig.json",
+      ],
+    },
+    {
+      name: "typecheck:workers:ppm-live-ticks",
+      cmd: [
+        "bun",
+        "check",
+        "--no-script",
+        "-p",
+        "workers/ppm-live-ticks/tsconfig.json",
+      ],
+    },
+    {
+      name: "typecheck:workers-root",
+      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.workers-root.json"],
+    },
+    {
+      name: "typecheck:coverage",
+      cmd: ["bun", "test", "tests/typecheck_coverage.test.ts"],
+    },
+    {
       name: "ensure:tsconfig",
       cmd: ["bun", "run", "scripts/ensure_deep_tsconfig.ts"],
     },
@@ -421,6 +471,20 @@ export function planTypecheckTasks(
           "-p",
           "src/dashboard/tsconfig.json",
         ],
+      },
+      {
+        name: "typecheck:ui-importers",
+        cmd: [
+          "bun",
+          "check",
+          "--no-script",
+          "-p",
+          "tsconfig.ui-importers.json",
+        ],
+      },
+      {
+        name: "typecheck:ui-tests",
+        cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
       },
     ];
   }
@@ -481,10 +545,32 @@ export function planTypecheckTasks(
     closure.has("packages/ui") ||
     changed.some((f) => f.startsWith("src/dashboard/"))
   ) {
-    specs.push({
-      name: "typecheck:ui",
-      cmd: ["bun", "check", "--no-script", "-p", "src/dashboard/tsconfig.json"],
-    });
+    specs.push(
+      {
+        name: "typecheck:ui",
+        cmd: [
+          "bun",
+          "check",
+          "--no-script",
+          "-p",
+          "src/dashboard/tsconfig.json",
+        ],
+      },
+      {
+        name: "typecheck:ui-importers",
+        cmd: [
+          "bun",
+          "check",
+          "--no-script",
+          "-p",
+          "tsconfig.ui-importers.json",
+        ],
+      },
+      {
+        name: "typecheck:ui-tests",
+        cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
+      },
+    );
   }
 
   if (closure.has("")) {
@@ -807,19 +893,17 @@ interface TaskResult {
 
 /**
  * Whether a task runs the Bun test runner, directly (`bun test`) or through a
- * `test`/`test:<script>` script (`bun run test:changed`). Runtime flags before
- * the subcommand (`bun --bun run test`) are skipped, and `tests:render` is not
- * a test run. Spawned tests must not inherit FORCE_COLOR: it outranks the
- * NO_COLOR their assertions rely on.
+ * `test`/`test:<script>` script (`bun run test:changed`), wherever the token
+ * sits after flags and their values (`bun run --filter pkg test`). A false
+ * positive only drops color, a false negative breaks plain-text assertions,
+ * so the scan is deliberately permissive. `tests:render` is not a test run.
+ * Spawned tests must not inherit FORCE_COLOR: it outranks the NO_COLOR their
+ * assertions rely on.
  */
 export function spawnsBunTest(cmd: readonly string[]): boolean {
   const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
   if (bin !== "bun" && bin !== "bun.exe") return false;
-  const [sub, script] = cmd.slice(1).filter((arg) => !arg.startsWith("-"));
-  if (sub === "test") return true;
-  return (
-    sub === "run" && (script === "test" || (script ?? "").startsWith("test:"))
-  );
+  return cmd.slice(1).some((arg) => arg === "test" || arg.startsWith("test:"));
 }
 
 async function runTask(

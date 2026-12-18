@@ -899,7 +899,14 @@ export class ManagedWebView {
         raw instanceof Uint8Array
           ? raw
           : new Uint8Array(raw as ArrayBufferLike);
-      return new Blob([bytes], { type: mimeTypeForFormat(format) });
+      return new Blob(
+        [
+          bytes as unknown as NonNullable<
+            ConstructorParameters<typeof Blob>[0]
+          >[number],
+        ],
+        { type: mimeTypeForFormat(format) },
+      );
     } catch (error) {
       throw screenshotFailed("screenshot", error);
     }
@@ -1125,7 +1132,7 @@ export class ManagedWebView {
     const handler = (event: MessageEvent<T>): void => {
       listener(event.data);
     };
-    this.view.addEventListener(method, handler);
+    this.view.addEventListener(method, handler as unknown as EventListener);
     return () => {
       this.view.removeEventListener(
         method,

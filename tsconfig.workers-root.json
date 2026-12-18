@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [],
+  "files": [
+    "workers/customer_rankings_daily.ts",
+    "workers/health_watcher.ts",
+    "workers/weblog_sentinel.ts",
+    "packages/sportsdesk-ops/bin/bun-surface.ts"
+  ],
+  "exclude": ["node_modules"]
+}

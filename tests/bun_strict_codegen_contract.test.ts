@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 const ROOT = resolve(import.meta.dir, "..");
 const dirs: string[] = [];

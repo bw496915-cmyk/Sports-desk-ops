@@ -17,7 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 export const PROFILE_CODE_MODE_ALIAS_REMOVAL = "2026-06-01";
 

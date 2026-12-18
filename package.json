@@ -52,7 +52,7 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "semver": "7.8.6",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "zod": "4.6.7"
   },
   "main": "cli/sportsdesk_cli.ts",
@@ -510,7 +510,8 @@
     "pele": "catalog:",
     "semver": "catalog:",
     "sportsdesk-ops": "workspace:packages/sportsdesk-ops",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "typescript-legacy": "npm:typescript@5.9.3"
   },
   "repository": {
     "type": "git",

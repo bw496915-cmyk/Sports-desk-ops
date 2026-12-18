@@ -14,7 +14,7 @@
 
 import path from "node:path";
 import { parseArgs } from "node:util";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 export interface SliceBitsetViolation {
   readonly file: string;

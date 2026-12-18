@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,7 +15,68 @@ import { collectTypecheckCoverage } from "../lib/typecheck_coverage.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
+/** Project configs actually named by the typecheck* scripts, plus their references. */
+function gateProjectConfigs(root: string): string[] {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    scripts?: Record<string, string>;
+  };
+  const configs = new Set<string>();
+  for (const [name, cmd] of Object.entries(pkg.scripts ?? {})) {
+    if (name !== "typecheck" && !name.startsWith("typecheck:")) continue;
+    for (const match of cmd.matchAll(/(?:^|\s)-p\s+(\S+)/g)) {
+      if (match[1] !== undefined) configs.add(resolve(root, match[1]));
+    }
+  }
+  for (const configPath of [...configs]) {
+    const cfg = JSON.parse(readFileSync(configPath, "utf8")) as {
+      references?: readonly { path: string }[];
+    };
+    for (const ref of cfg.references ?? [])
+      configs.add(resolve(root, ref.path));
+  }
+  return [...configs].sort();
+}
+
 describe("typecheck coverage", () => {
+  test("the compiler-loaded union covers every git-tracked TS-family file", () => {
+    const configs = gateProjectConfigs(REPO_ROOT);
+    expect(configs.length).toBeGreaterThan(8);
+    const loaded = new Set<string>();
+    for (const config of configs) {
+      const r = Bun.spawnSync(
+        [
+          process.execPath,
+          "check",
+          "--no-script",
+          "--listFilesOnly",
+          "-p",
+          config,
+        ],
+        { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+      );
+      if (r.exitCode !== 0)
+        throw new Error(
+          `bun check failed for ${config}: ${r.stderr.toString()}`,
+        );
+      for (const line of r.stdout.toString().split("\n")) {
+        const raw = line.trim();
+        if (raw === "" || raw.startsWith("bundled://")) continue;
+        if (!raw.startsWith(REPO_ROOT + "/")) continue;
+        loaded.add(realpathSync(raw));
+      }
+    }
+    const tracked = execFileSync("git", ["ls-files", "-z"], {
+      cwd: REPO_ROOT,
+    })
+      .toString()
+      .split("\0")
+      .filter((p) => /\.(ts|tsx|mts|cts)$/.test(p));
+    const missing = tracked.filter(
+      (p) => !loaded.has(realpathSync(join(REPO_ROOT, p))),
+    );
+    expect(missing).toEqual([]);
+  }, 120_000);
+
   test("every root-excluded file in this repo is claimed by some project", async () => {
     const report = await collectTypecheckCoverage(REPO_ROOT);
     expect(report.rootExcludedFiles.length).toBeGreaterThan(0);
