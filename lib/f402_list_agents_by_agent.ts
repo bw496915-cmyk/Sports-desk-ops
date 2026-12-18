@@ -3,6 +3,12 @@
  * `GENERAL` is the flat agent tree; `PLAYERS` may include plaintext passwords — redact before logs.
  */
 
+import type {
+  DiagnosticHandler,
+  LoadContext,
+  LoadDiagnostic,
+} from "./errors/policy.ts";
+
 export type F402AgentTypeWire = "A" | "M" | (string & {});
 
 /** Commission / product rate columns on `GENERAL` rows (PascalCase on wire). */
@@ -256,15 +262,97 @@ export function normalizeAgentTreeGeneralRow(
   };
 }
 
+export interface SeqIntegrityOptions {
+  readonly loadContext?: LoadContext;
+  readonly onDiagnostic?: DiagnosticHandler["onDiagnostic"];
+}
+
 export function normalizeAgentTreeGeneralRows(
   wireRows: readonly ListAgentsByAgentGeneralWireRow[],
+  options?: SeqIntegrityOptions,
 ): AgentTreeGeneralRow[] {
   const out: AgentTreeGeneralRow[] = [];
+  let dropped = 0;
   for (const row of wireRows) {
     const normalized = normalizeAgentTreeGeneralRow(row);
     if (normalized !== null) out.push(normalized);
+    else dropped += 1;
+  }
+  if (dropped > 0) {
+    const diagnostic: LoadDiagnostic = {
+      code: "hierarchy.row_dropped",
+      message: `${dropped} row(s) dropped during normalization (invalid SeqNumber/Level or blank identity)`,
+    };
+    if (options?.loadContext?.strict === true) {
+      throw new Error(
+        `[load][fatal] ${diagnostic.code}: ${diagnostic.message}`,
+      );
+    }
+    options?.onDiagnostic?.(diagnostic);
   }
   return out;
+}
+
+/**
+ * Seq-integrity diagnostics over RAW wire rows (before normalization drops
+ * anything): missing/invalid SeqNumber, duplicate SeqNumber, and
+ * non-consecutive sequences. Pure — enforcement lives in enforceSeqIntegrity.
+ */
+export function seqIntegrityDiagnosticsFromRows(
+  wireRows: readonly ListAgentsByAgentGeneralWireRow[],
+): LoadDiagnostic[] {
+  const diagnostics: LoadDiagnostic[] = [];
+  const seqs = wireRows.map((row) => num(row.SeqNumber));
+  const finite = seqs.filter((s) => Number.isFinite(s));
+  const missing = wireRows.length - finite.length;
+  if (missing > 0) {
+    diagnostics.push({
+      code: "hierarchy.missing_seq",
+      message: `${missing} row(s) missing/invalid SeqNumber`,
+    });
+  }
+  const counts = new Map<number, number>();
+  for (const s of finite) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const duplicates = [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([seq]) => seq)
+    .sort((a, b) => a - b);
+  if (duplicates.length > 0) {
+    diagnostics.push({
+      code: "hierarchy.duplicate_seq",
+      message: `duplicate SeqNumber(s): ${duplicates.join(", ")}`,
+    });
+  }
+  for (let i = 1; i < finite.length; i += 1) {
+    if (finite[i] !== finite[i - 1]! + 1) {
+      diagnostics.push({
+        code: "hierarchy.seq_gaps",
+        message: `SeqNumber sequence is not strictly consecutive (first break: ${finite[i - 1]} -> ${finite[i]})`,
+      });
+      break;
+    }
+  }
+  return diagnostics;
+}
+
+/**
+ * Gate a capture on Seq integrity: STRICT_LOAD_CONTEXT throws on the first
+ * diagnostic set, PROD_LOAD_CONTEXT collects them via onDiagnostic and
+ * returns them for the caller to surface. No context = collect-only return.
+ */
+export function enforceSeqIntegrity(
+  wireRows: readonly ListAgentsByAgentGeneralWireRow[],
+  options?: SeqIntegrityOptions,
+): LoadDiagnostic[] {
+  const diagnostics = seqIntegrityDiagnosticsFromRows(wireRows);
+  if (diagnostics.length === 0) return diagnostics;
+  if (options?.loadContext?.strict === true) {
+    throw new Error(
+      `[load][fatal] ${diagnostics.map((d) => d.code).join(", ")}: ${diagnostics[0]!.message}`,
+    );
+  }
+  for (const diagnostic of diagnostics) options?.onDiagnostic?.(diagnostic);
+  return diagnostics;
 }
 
 /** First `GENERAL` row in live captures is typically `5183` (= seq at array index 0). */

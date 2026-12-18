@@ -16,6 +16,7 @@ import {
 } from "./f402_hierarchy_dedupe.ts";
 import { HierarchyEnvelopeView } from "./f402_hierarchy_envelope_view.ts";
 import { envelopeTreeHash, stableStringify } from "./f402_hierarchy_hash.ts";
+import { PROD_LOAD_CONTEXT, STRICT_LOAD_CONTEXT } from "./errors/policy.ts";
 import { redactUnknown } from "./f402_hierarchy_redact.ts";
 import { withTrace } from "./f402_hierarchy_trace.ts";
 import { parseListAgentsByAgentEnvelope } from "./f402_list_agents_by_agent.ts";
@@ -68,6 +69,26 @@ describe("f402 hierarchy bun-native", () => {
     const b = await envelopeTreeHash(env);
     expect(a).toBe(b);
     expect(stableStringify({ b: 1, a: 2 })).toBe('{"a":2,"b":1}\n');
+  });
+
+  test("envelopeTreeHash enforces seq integrity (prod collects, strict rejects)", async () => {
+    const env = {
+      GENERAL: [
+        { AgentID: "A1", Login: "A1", SeqNumber: 1, Level: 1, AgentType: "A" },
+        { AgentID: "A2", Login: "A2", SeqNumber: 1, Level: 1, AgentType: "A" },
+      ],
+      PLAYERS: [],
+    };
+    const seen: string[] = [];
+    const hash = await envelopeTreeHash(env, {
+      loadContext: PROD_LOAD_CONTEXT,
+      onDiagnostic: (d) => seen.push(d.code),
+    });
+    expect(hash).toBeString();
+    expect(seen).toContain("hierarchy.duplicate_seq");
+    await expect(
+      envelopeTreeHash(env, { loadContext: STRICT_LOAD_CONTEXT }),
+    ).rejects.toThrow(/hierarchy\.duplicate_seq/);
   });
 
   test("Bun.deepEquals dedupe detects identical envelope", async () => {
