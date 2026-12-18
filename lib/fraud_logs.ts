@@ -22,6 +22,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
+import { readAgentTreeFile } from "./agent_tree.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 import { classifyIp, parseAccessMs } from "./f402_weblog.ts";
 import { parseGsliveTimestampMs } from "./gslive_bet_event_log.ts";
@@ -2767,6 +2768,7 @@ async function loadAgentIndex(
   let agents = new Map<string, AgentIndexEntry>();
   let roots: string[] = [];
   let collisions: { key: string; ids: readonly string[] }[] = [];
+  let treeSchemaUnsupported = false;
   let agentCount = 0;
   let error: string | null = null;
   try {
@@ -2786,41 +2788,26 @@ async function loadAgentIndex(
       }
     }
     if (treeInfo !== null && treeAbsolute !== null) {
-      const treeRaw = asRecord(await Bun.file(treeAbsolute).json());
-      const nodes = asRecord(treeRaw?.["nodes"]);
-      if (nodes !== null) {
-        for (const [id, nodeRaw] of Object.entries(nodes)) {
-          const node = asRecord(nodeRaw);
+      const treeFile = readAgentTreeFile(await Bun.file(treeAbsolute).json());
+      if (treeFile === null) {
+        treeSchemaUnsupported = true;
+      } else {
+        for (const [id, node] of Object.entries(treeFile.nodes)) {
           const existing = agents.get(id);
           agents.set(id, {
             id,
-            level: finiteNumber(node?.["l"]) ?? existing?.level ?? null,
-            type: textAt(node?.["t"]) ?? existing?.type ?? null,
-            parent: textAt(node?.["p"]),
+            level: finiteNumber(node.l) ?? existing?.level ?? null,
+            type: textAt(node.t) ?? existing?.type ?? null,
+            parent: textAt(node.p),
             sequence: existing?.sequence ?? null,
           });
         }
-      }
-      const treeRoots = treeRaw?.["roots"];
-      if (Array.isArray(treeRoots)) {
-        roots = treeRoots.filter(
-          (value): value is string => typeof value === "string",
-        );
-      }
-      const treeCollisions = treeRaw?.["collisions"];
-      if (Array.isArray(treeCollisions)) {
-        collisions = treeCollisions.flatMap((collisionRaw) => {
-          const collision = asRecord(collisionRaw);
-          const key = textAt(collision?.["key"]);
-          const ids = collision?.["agentIds"];
-          if (key === null || !Array.isArray(ids)) return [];
-          return [
-            {
-              key,
-              ids: ids.filter((id): id is string => typeof id === "string"),
-            },
-          ];
-        });
+        roots = [...treeFile.roots];
+        collisions =
+          treeFile.collisions?.map((collision) => ({
+            key: collision.key,
+            ids: [...collision.agentIds],
+          })) ?? collisions;
       }
     }
   } catch {
@@ -2830,7 +2817,9 @@ async function loadAgentIndex(
     `derived agent index: ${agentCount} agents`,
     treeInfo === null
       ? "agent-tree.json missing (hierarchy null)"
-      : "parent chain from agent-tree.json",
+      : treeSchemaUnsupported
+        ? "agent-tree.json schema unsupported (hierarchy from agent index only)"
+        : "parent chain from agent-tree.json",
     ...(collisions.length > 0
       ? [`${collisions.length} id collisions reported`]
       : []),
