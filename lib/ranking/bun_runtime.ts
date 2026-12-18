@@ -36,43 +36,29 @@ export function newRunId(): string {
   return Bun.randomUUIDv7();
 }
 
-const STAMP_SEGMENT_BYTES = 4096;
-const STAMP_SEGMENTS = 8;
-const STAMP_WHOLE_LIMIT = STAMP_SEGMENTS * STAMP_SEGMENT_BYTES;
+const STAMP_CHUNK_BYTES = 256 * 1024;
 
 /**
- * Cache stamp combining size + mtime + a sampled-content hash, so neither an
- * mtime-only touch busts the cache nor an mtime-preserved rewrite evades it
- * (the sampled segments cover head/middle/tail). Files up to 32 KiB are
- * hashed whole. Residual risk, accepted: a same-size, same-mtime rewrite
- * confined to an unsampled gap still collides. Returns "missing" when the
- * file does not exist.
+ * Cache stamp: exact sha256 over the whole file, hashed in chunks so large
+ * corpora are never held whole in memory. Equal stamps mean byte-identical
+ * content — no sampled-gap collisions — and mtime is not part of the stamp,
+ * so a touch never busts the cache. Cost is one sequential read per check;
+ * the ranking input file is read for the ranking itself on a miss anyway.
+ * Returns "missing" when the file does not exist.
  */
 export async function contentStamp(file: Bun.BunFile): Promise<string> {
   if (!(await file.exists())) return "missing";
 
   const size = file.size;
-  const mtime = file.lastModified;
   const hasher = new Bun.CryptoHasher("sha256");
-  hasher.update(`${size}:${mtime}:`);
-
-  if (size > 0 && size <= STAMP_WHOLE_LIMIT) {
-    hasher.update(await file.arrayBuffer());
-  } else if (size > STAMP_WHOLE_LIMIT) {
-    const starts = Array.from({ length: STAMP_SEGMENTS - 1 }, (_, i) =>
-      Math.floor((size / STAMP_SEGMENTS) * i),
+  for (let offset = 0; offset < size; offset += STAMP_CHUNK_BYTES) {
+    hasher.update(
+      await file
+        .slice(offset, Math.min(size, offset + STAMP_CHUNK_BYTES))
+        .bytes(),
     );
-    starts.push(size - STAMP_SEGMENT_BYTES);
-    for (const start of starts) {
-      hasher.update(
-        await file
-          .slice(start, Math.min(size, start + STAMP_SEGMENT_BYTES))
-          .arrayBuffer(),
-      );
-    }
   }
-
-  return `${size}:${mtime}:${hasher.digest("hex").slice(0, 16)}`;
+  return hasher.digest("hex");
 }
 
 /** True when the file's first lines look like bet rows (Login/CustomerID + AmountWagered). */
