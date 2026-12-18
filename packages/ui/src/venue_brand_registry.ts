@@ -12,7 +12,7 @@
  *  - Logos: all 8 SVGs under `./assets/brands/*.svg` are geometric shortCode monograms (no
  *    third-party trademark artwork committed).
  *  - Colors: Kalshi (`VENUE:10`) uses B-supplied `#00D285` / `#00D2851A` / `0x00d285ff`.
- *    Fantasy402 (`VENDOR:1`), Partner 118 (`VENDOR:2`), and Polymarket US (`VENUE:11`) use
+ *    Fantasy402 (`VENDOR:1`), Buckeye 2 (`VENDOR:2`), and Polymarket US (`VENUE:11`) use
  *    neutral slate placeholders (`#64748B` / `#64748B1A` / `0x64748bff`) awaiting B's values.
  *  - Novig (`12`) is a reserved numeric venue constant only — intentionally absent here.
  */
@@ -140,7 +140,8 @@ export const BRAND_ASSET_REGISTRY: readonly BrandAssetRecord[] = Object.freeze([
     entityId: 2,
     entityScope: "VENDOR",
     slug: "partner-118",
-    displayName: "Partner 118",
+    // human label, unverified since 2026-11-02; display-only (r5 F1)
+    displayName: "Buckeye 2",
     shortCode: "P118",
     publicPath: extractPublicPathPrefix(p118MarkSvg),
     logoMarkUrl: p118MarkSvg,

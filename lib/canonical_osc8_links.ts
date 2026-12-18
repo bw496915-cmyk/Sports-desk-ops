@@ -109,7 +109,7 @@ export function formatOpenApiSpecOsc8Markdown(
 }
 
 /**
- * Format OSC 8 markdown hyperlink for GSLive Partner 118 7-Parameter Player Report (`#/reports/users?bot=true...`).
+ * Format OSC 8 markdown hyperlink for GSLIVE 7-Parameter Player Report (`#/reports/users?bot=true...`).
  */
 export function formatGsLiveUsersReportOsc8Markdown(
   customerId: string,
@@ -126,7 +126,7 @@ export function formatGsLiveUsersReportOsc8Markdown(
 }
 
 /**
- * Format OSC 8 markdown hyperlink for GSLive Partner 118 Live Bet-History Sidecar (`#/events/bet-history?minVolume=0...`).
+ * Format OSC 8 markdown hyperlink for GSLIVE Live Bet-History Sidecar (`#/events/bet-history?minVolume=0...`).
  */
 export function formatGsLiveSidecarOsc8Markdown(
   dateFilterBy: "calcTime" | "betTime" = "calcTime",

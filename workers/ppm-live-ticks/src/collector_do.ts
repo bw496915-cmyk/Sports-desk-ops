@@ -1,5 +1,5 @@
 /**
- * SQLite-backed Durable Object (`PpmLiveTicksCollectorDO`) that streams Ganchrow Partner 118 live
+ * SQLite-backed Durable Object (`PpmLiveTicksCollectorDO`) that streams Ganchrow GSLIVE live
  * game ticks anonymously from `wss://pandora.ganchrow.com`, persists `(event_id, ts_ms)` into DO
  * SQLite, auto-unsubscribes settled events, flushes immutable chunks to R2 via ETag CAS, and
  * serves real-time bet anomaly evaluations.
@@ -2511,7 +2511,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     }
   }
 
-  /** Query stored PPM market line & odds ticks (or closing snapshots) for Partner 118 `eID`s. */
+  /** Query stored PPM market line & odds ticks (or closing snapshots) for GSLIVE `eID`s. */
   queryLines(
     eventIds: readonly number[],
     options: {
@@ -2569,7 +2569,7 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       .toArray();
   }
 
-  /** Query stored ticks for one or more Partner 118 `eID`s within a `[fromMs, toMs]` window, joined with leagues, sports, and events. */
+  /** Query stored ticks for one or more GSLIVE `eID`s within a `[fromMs, toMs]` window, joined with leagues, sports, and events. */
   queryTicks(
     eventIds: readonly number[],
     fromMs = 0,

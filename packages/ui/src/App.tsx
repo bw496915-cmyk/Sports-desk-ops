@@ -2947,13 +2947,12 @@ export function App(): React.ReactElement {
               {
                 id: "GSLIVE",
                 label: "🔴 GSLIVE",
-                title: "Filter Live Wagers to GSLIVE (Partner 118 in-play)",
+                title: "Filter Live Wagers to GSLIVE (in-play)",
               },
               {
                 id: "GSBUILDER",
                 label: "🧩 GS Builder",
-                title:
-                  "Filter Live Wagers to GS Builder (Partner 118 SGP builder)",
+                title: "Filter Live Wagers to GS Builder (SGP builder)",
               },
             ] as const
           ).map((channel) => {

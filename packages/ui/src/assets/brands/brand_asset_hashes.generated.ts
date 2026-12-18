@@ -5,7 +5,7 @@ export const BRAND_ASSET_HASHES = Object.freeze({
   "VENDOR:1":
     "415c2ef0a8654ef044e74ce559e8d52398df4006372eaafe49ff3e0f1011c8e3",
   "VENDOR:2":
-    "411f64b0a7970155e401caf1edcbb0ab6df031d7d54e8b5abe3da1bb81b89ac1",
+    "42860a41ab012b6571328e1d73dd88708496af2bcaeb8f77a7428673a5e524a2",
   "VENUE:10":
     "ad79bdb21b857a0d4c76f29e812348fa1abda96c646a1e4684551010fabf7e5f",
   "VENUE:11":

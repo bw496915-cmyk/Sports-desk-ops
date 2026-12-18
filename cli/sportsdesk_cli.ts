@@ -2398,7 +2398,7 @@ export async function main(): Promise<void> {
       "========================================================================================================================",
     );
     console.log(
-      `  🎯 GSLIVE MANAGER (PARTNER 118) DUAL-SURFACE DEEP-LINK & LIVE SIDECAR (${desc.gsLivePlayerId})`,
+      `  🎯 GSLIVE MANAGER DUAL-SURFACE DEEP-LINK & LIVE SIDECAR (${desc.gsLivePlayerId})`,
     );
     console.log(
       "========================================================================================================================",

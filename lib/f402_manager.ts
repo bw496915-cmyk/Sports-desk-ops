@@ -4,7 +4,7 @@
  *
  * ARCHITECTURAL PARTITION INVARIANTS:
  * 1. Fantasy402 Mutations: All writes (Manager/updateByColumn, Manager/vigSetupInsert) route
- *    strictly to cloud.fantasy402.com. GSLive (Partner 118) has NO mutation API; mutations must
+ *    strictly to cloud.fantasy402.com. GSLIVE has NO mutation API; mutations must
  *    never target sportswidgets.pro.
  * 2. Token-Bucket Pacing: Enforces 20 req/s rate-limiting with burst capacity of 20 to prevent
  *    tripping Fantasy402 endpoint guards.
