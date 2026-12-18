@@ -4,7 +4,7 @@
     "dx_command": 66,
     "mcp_tool": 28,
     "runbook": 27,
-    "script": 429,
+    "script": 430,
     "skill": 11
   },
   "entries": [
@@ -8882,6 +8882,30 @@
       "name": "check:stale-pointers",
       "path": "package.json",
       "summary": "bun run scripts/check_stale_pointers.ts"
+    },
+    {
+      "id": "script:check:stale-pointers:all",
+      "keywords": [
+        "--file",
+        "all",
+        "bun",
+        "check",
+        "check:stale-pointers:all",
+        "check_stale_pointers",
+        "file",
+        "pointers",
+        "run",
+        "script",
+        "scripts",
+        "stale",
+        "stale-pointers",
+        "ts",
+        "txt"
+      ],
+      "kind": "script",
+      "name": "check:stale-pointers:all",
+      "path": "package.json",
+      "summary": "bun run scripts/check_stale_pointers.ts --file scripts/stale-pointers.txt"
     },
     {
       "id": "script:check:tracked-ignored",

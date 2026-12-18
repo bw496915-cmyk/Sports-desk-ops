@@ -218,6 +218,7 @@
     "check:unresolved-imports": "bun run scripts/check_unresolved_imports.ts",
     "check:closing-keywords": "bun run scripts/check_closing_keywords.ts",
     "check:stale-pointers": "bun run scripts/check_stale_pointers.ts",
+    "check:stale-pointers:all": "bun run scripts/check_stale_pointers.ts --file scripts/stale-pointers.txt",
     "agent:index": "bun run scripts/agent_search_index.ts",
     "agent:search": "bun run scripts/agent_search_index.ts search",
     "agent:text": "bun run scripts/agent_text.ts",
