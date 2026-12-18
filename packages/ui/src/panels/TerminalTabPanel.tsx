@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { renderAnsiReact } from "../ansi.tsx";
+import { renderAnsiReact, stripAnsi } from "../ansi.tsx";
 import { styles } from "../dashboard_styles.ts";
 import { formatBytes } from "../format_bytes.ts";
 import { countLines } from "../text_count.ts";
@@ -512,8 +512,8 @@ export function TerminalTabPanel({
                 <button
                   type="button"
                   style={ENTRY_ACTION_STYLE}
-                  title="Copy raw terminal output"
-                  onClick={() => onCopyOutput(idx, item.stdout)}
+                  title="Copy plain terminal output"
+                  onClick={() => onCopyOutput(idx, stripAnsi(item.stdout))}
                 >
                   {copiedTerminalIdx === idx ? "✓ Copied" : "📋 Copy"}
                 </button>
