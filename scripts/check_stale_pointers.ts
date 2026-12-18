@@ -77,6 +77,18 @@ interface CheckerOptions {
   readonly runCitations: boolean;
 }
 
+/**
+ * Repo-relative path as `git ls-files` spells it: no leading `./`, no
+ * duplicate or trailing slashes. Applied to --exclude values and pattern
+ * allowlist entries so `./scripts`, `scripts/`, and `scripts` all match
+ * the same tracked paths.
+ */
+export function normalizeRepoPath(raw: string): string {
+  let path = raw.trim().replace(/\/{2,}/g, "/");
+  while (path.startsWith("./")) path = path.slice(2);
+  return path.replace(/\/+$/, "");
+}
+
 function usageError(message: string): never {
   console.error(`ERR_STALE_POINTER_USAGE: ${message}`);
   console.error(
@@ -98,7 +110,7 @@ export function parsePatternFileText(text: string): StalePattern[] {
     const allowFiles = new Set(
       allow
         .split(",")
-        .map((entry) => entry.trim())
+        .map((entry) => normalizeRepoPath(entry))
         .filter(Boolean),
     );
     const existing = byPattern.get(pattern);
@@ -151,9 +163,8 @@ async function parseArgs(argv: readonly string[]): Promise<CheckerOptions> {
       i += 1;
     } else if (arg === "--exclude") {
       excludes.push(
-        (argv[i + 1] ?? usageError("--exclude requires a path")).replace(
-          /\/+$/,
-          "",
+        normalizeRepoPath(
+          argv[i + 1] ?? usageError("--exclude requires a path"),
         ),
       );
       i += 1;

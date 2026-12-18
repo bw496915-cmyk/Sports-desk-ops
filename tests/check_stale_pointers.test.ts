@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   findPatternInText,
   isSkippableBinaryPath,
+  normalizeRepoPath,
   parsePatternFileText,
 } from "../scripts/check_stale_pointers.ts";
 
@@ -97,6 +98,14 @@ describe("check_stale_pointers", () => {
     ]);
   });
 
+  test("normalizeRepoPath canonicalizes ./ prefixes and duplicate slashes", () => {
+    expect(normalizeRepoPath("./scripts")).toBe("scripts");
+    expect(normalizeRepoPath("././scripts//deep/")).toBe("scripts/deep");
+    expect(normalizeRepoPath("scripts/")).toBe("scripts");
+    expect(normalizeRepoPath("scripts")).toBe("scripts");
+    expect(normalizeRepoPath(" bunfig.toml ")).toBe("bunfig.toml");
+  });
+
   test("CLI exits 0 for an absent pattern (and citations pass)", () => {
     // Assembled at runtime: the literal must not appear in this tracked
     // file or the checker would (correctly) find it in the test itself.
@@ -136,6 +145,31 @@ describe("check_stale_pointers", () => {
       "--no-citations",
     ]);
     expect(result.exitCode).toBe(0);
+  });
+
+  test("CLI --exclude normalizes ./ prefixes without over-excluding", () => {
+    const partial = runChecker([
+      "check_coverage_floor",
+      "--exclude",
+      "./scripts",
+      "--no-citations",
+    ]);
+    expect(partial.exitCode).toBe(1);
+    expect(partial.stderr).toContain("ERR_STALE_POINTER_FOUND");
+
+    const clean = runChecker([
+      "check_coverage_floor",
+      "--exclude",
+      "./.github",
+      "--exclude",
+      "./bunfig.toml",
+      "--exclude",
+      "./scripts",
+      "--exclude",
+      "./tests",
+      "--no-citations",
+    ]);
+    expect(clean.exitCode).toBe(0);
   });
 
   test("CLI --json emits structured results with pre-truncation counts", () => {
@@ -212,7 +246,7 @@ describe("check_stale_pointers", () => {
     );
     writeFileSync(
       patternFile,
-      `${present}\treason text\tscripts/check_coverage_floor.ts\n`,
+      `${present}\treason text\t./scripts/check_coverage_floor.ts\n`,
     );
     const result = runChecker([
       "--file",
