@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { stripNullishForToml, toTomlDocument } from "../lib/toml_safe.ts";
+import { parseTokensToml } from "../lib/gen_tokens/tokens_ssot.ts";
 import { findTemporal } from "../scripts/validate_dashboard_config.ts";
 
 /**
@@ -26,6 +27,100 @@ describe("Bun.TOML contract", () => {
     // A Blob holding bytes is fine; only a file-backed Blob is refused.
     // audit:bun-failclosed-ignore BUN-PARSE-NON-STRING -- in-memory Blob is accepted
     expect(() => Bun.TOML.parse(new Blob([text]))).not.toThrow();
+  });
+
+  test("native parse accepts memory inputs and poison keys keep own-property shape", () => {
+    const text = "a = 1\n";
+    const bytes = new TextEncoder().encode(text);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const padded = new TextEncoder().encode(`XXXX${text}`);
+    const offsetView = new DataView(padded.buffer, 4, text.length);
+    for (const input of [
+      text,
+      bytes,
+      bytes.buffer,
+      view,
+      offsetView,
+      bytes.subarray(0),
+      Buffer.from(text),
+      new Blob([text]),
+    ]) {
+      expect(Bun.TOML.parse(input as string)).toEqual({ a: 1 });
+    }
+    const parsed = Bun.TOML.parse(
+      '"__proto__" = { polluted = true }\n',
+    ) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(
+      true,
+    );
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("parseTokensToml strips injected poison keys before building the SSOT", async () => {
+    const base = await Bun.file("design/tokens.toml").text();
+    const poisoned = base.replace(
+      "[meta]",
+      '"__proto__" = { polluted = true }\n\n[meta]',
+    );
+    expect(poisoned).not.toBe(base);
+    const parsed = parseTokensToml(poisoned);
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(
+      false,
+    );
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("TOML-safe projection preserves own __proto__ without prototype mutation", () => {
+    const parsed = Bun.TOML.parse(
+      '"__proto__" = { polluted = true }\n',
+    ) as Record<string, unknown>;
+    const projected = stripNullishForToml(parsed) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(projected)).toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(projected, "__proto__")).toBe(
+      true,
+    );
+    expect((projected as { polluted?: boolean }).polluted).toBeUndefined();
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+    const toml = toTomlDocument(projected);
+    expect(toml).toContain("[__proto__]");
+    expect(toml).toContain("polluted = true");
+    const round = Bun.TOML.parse(toml) as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(round, "__proto__")).toBe(true);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+
+    const nested = stripNullishForToml({ nested: parsed }) as {
+      nested?: Record<string, unknown>;
+    };
+    if (nested.nested === undefined) throw new Error("nested map missing");
+    expect(Object.getPrototypeOf(nested.nested)).toBeNull();
+    expect(
+      Object.prototype.hasOwnProperty.call(nested.nested, "__proto__"),
+    ).toBe(true);
+    expect((nested.nested as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  test("Bun.file text/bytes paths feed native parse and reject a lazy blob", async () => {
+    const file = Bun.file(SLAB);
+    expect(await file.exists()).toBe(true);
+    expect(file.size).toBeGreaterThan(0);
+
+    const [text, bytes] = await Promise.all([file.text(), file.bytes()]);
+    expect(Bun.TOML.parse(text)).toEqual(Bun.TOML.parse(bytes));
+    expect(() => Bun.TOML.parse(file as unknown as string)).toThrow(
+      /File blob/,
+    );
+  });
+
+  test("missing file paths reject and Bun.file().size is not an existence check", async () => {
+    const missing = resolve(
+      process.cwd(),
+      `config/definitely-missing-${process.pid}-${Date.now()}.toml`,
+    );
+    expect(await Bun.file(missing).exists()).toBe(false);
+    expect(Bun.file(missing).size).toBe(0);
+    await expect(Bun.file(missing).text()).rejects.toThrow();
   });
 
   test("an S3 file-backed Blob throws like Bun.file() instead of parsing as empty", () => {
@@ -364,19 +459,15 @@ describe("Bun.TOML contract", () => {
     const pdt = Temporal.PlainDateTime.from("2026-12-15T14:00:00");
     const pd = Temporal.PlainDate.from("2026-12-15");
     const pt = Temporal.PlainTime.from("14:00:00");
-    const zdt = Temporal.ZonedDateTime.from(
-      "2026-12-15T14:00:00-06:00[America/Chicago]",
-    );
     const projected = stripNullishForToml({
       dt,
       inst,
       pdt,
       pd,
       pt,
-      zdt,
       drop: null,
     });
-    expect(projected).toEqual({ dt, inst, pdt, pd, pt, zdt });
+    expect(projected).toEqual({ dt, inst, pdt, pd, pt });
     const round = Bun.TOML.parse(toTomlDocument(projected)) as Record<
       string,
       unknown
@@ -386,7 +477,20 @@ describe("Bun.TOML contract", () => {
     expect(round.pdt instanceof Temporal.PlainDateTime).toBe(true);
     expect(round.pd instanceof Temporal.PlainDate).toBe(true);
     expect(round.pt instanceof Temporal.PlainTime).toBe(true);
-    expect(round.zdt instanceof Temporal.Instant).toBe(true);
+
+    // ZonedDateTime loses its zone/calendar in TOML; fail closed instead of silent loss.
+    const zdt = Temporal.ZonedDateTime.from(
+      "2026-12-15T14:00:00-06:00[America/Chicago]",
+    );
+    expect(() => stripNullishForToml({ zdt })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
+    expect(() => stripNullishForToml({ nested: [{ zdt }] })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
+    expect(() => toTomlDocument({ zdt }, { header: "must fail" })).toThrow(
+      /ERR_TOML_ZONEDDATETIME_UNSUPPORTED/,
+    );
   });
 
   test("stringify refuses values TOML cannot represent", () => {

@@ -6,7 +6,9 @@
  */
 
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   CHANNEL_BRIDGE_ID2_COL,
@@ -52,6 +54,34 @@ async function sha256(path: string): Promise<string> {
 describe("contracts tokens.toml copy", () => {
   test("is byte-identical to design/tokens.toml", async () => {
     expect(await sha256(PACKAGE_TOML)).toBe(await sha256(ROOT_TOML));
+  });
+
+  test("node-target build inlines tokens.toml without a runtime loader", async () => {
+    const outdir = mkdtempSync(join(tmpdir(), "contracts-node-build-"));
+    try {
+      const result = await Bun.build({
+        entrypoints: [
+          resolve(import.meta.dir, "../packages/contracts/src/index.ts"),
+        ],
+        root: resolve(import.meta.dir, "../packages/contracts/src"),
+        outdir,
+        format: "esm",
+        target: "node",
+      });
+      expect(result.success, result.logs.map(String).join("\n")).toBe(true);
+      const entry =
+        result.outputs.find((output) => output.path.endsWith("index.js")) ??
+        result.outputs[0];
+      expect(entry).toBeDefined();
+      if (entry === undefined) throw new Error("missing build output");
+      const code = await entry.text();
+      expect(code).toContain("GS_SKIN_GSLIVE_L23");
+      expect(code).toContain("GS_SKIN_BRIDGE_3C");
+      expect(code).not.toContain('from "./tokens.toml"');
+      expect(code).not.toMatch(/with\s*\{\s*type:\s*["']toml["']\s*\}/);
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
   });
 
   test("matches the parsed SSOT channel-by-channel", async () => {

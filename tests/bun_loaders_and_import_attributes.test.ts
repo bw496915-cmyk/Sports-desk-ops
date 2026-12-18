@@ -19,8 +19,15 @@
 
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { Database } from "bun:sqlite";
-import { unlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 // 1. Static loader imports
 import bunfigStatic from "../bunfig.toml" with { type: "toml" };
@@ -234,6 +241,125 @@ describe("Bun Native Loaders & Import Attributes", () => {
       expect(row?.score).toBe(98.5);
 
       db.close();
+    });
+  });
+
+  describe("bun build loader overrides", () => {
+    function buildFixture(
+      files: Record<string, string>,
+      prefix: string,
+    ): string {
+      const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
+      for (const [name, body] of Object.entries(files)) {
+        writeFileSync(join(dir, name), body);
+      }
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      return dir;
+    }
+
+    function runBuild(
+      dir: string,
+      out: string,
+      args: readonly string[],
+    ): { exitCode: number | null; output: string } {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "build",
+          join(dir, "entry.ts"),
+          "--outdir",
+          out,
+          ...args,
+        ],
+        { cwd: dir, stdout: "pipe", stderr: "pipe" },
+      );
+      return {
+        exitCode: result.exitCode,
+        output: result.stdout.toString() + result.stderr.toString(),
+      };
+    }
+
+    it("parses custom extensions via --loader toml/text", () => {
+      const dir = buildFixture(
+        {
+          "config.custom": '[meta]\nversion = "1.2.3"\n',
+          "message.tmpl": "hello loader\n",
+          "entry.ts": [
+            'import cfg from "./config.custom";',
+            'import message from "./message.tmpl";',
+            "console.log(JSON.stringify([cfg.meta.version, message]));",
+          ].join("\n"),
+        },
+        "bun-loader-build",
+      );
+      const out = join(dir, "out");
+      const build = runBuild(dir, out, [
+        "--loader",
+        ".custom:toml",
+        "--loader",
+        ".tmpl:text",
+      ]);
+      expect(build.exitCode, build.output).toBe(0);
+      const run = Bun.spawnSync([process.execPath, join(out, "entry.js")], {
+        cwd: dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(run.exitCode, run.stderr.toString()).toBe(0);
+      expect(run.stdout.toString().trim()).toBe('["1.2.3","hello loader\\n"]');
+      expect(readFileSync(join(out, "entry.js"), "utf8")).toContain(
+        'version: "1.2.3"',
+      );
+    });
+
+    it("rejects CSS loader override names unavailable on this pin", () => {
+      const dir = buildFixture(
+        {
+          "style.css": ".root { color: red; }\n",
+          "entry.ts": 'import "./style.css";\nconsole.log("ok");\n',
+        },
+        "bun-loader-css",
+      );
+      for (const loader of ["empty", "local-css", "global-css"]) {
+        const result = runBuild(dir, join(dir, `out-${loader}`), [
+          "--loader",
+          `.css:${loader}`,
+        ]);
+        expect(result.exitCode, loader).not.toBe(0);
+        expect(result.output).toContain(`invalid loader "${loader}"`);
+      }
+      const moduleResult = runBuild(dir, join(dir, "out-module"), [
+        "--loader",
+        ".module.css:global-css",
+      ]);
+      expect(moduleResult.exitCode).not.toBe(0);
+      expect(moduleResult.output).toContain('invalid loader "global-css"');
+    });
+
+    it("pins the 1.4.5 dataurl/base64 build override empty-string behavior", () => {
+      const dir = buildFixture(
+        {
+          "logo.svg":
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>',
+          "entry.ts":
+            'import svg from "./logo.svg";\nconsole.log(JSON.stringify(svg));\n',
+        },
+        "bun-loader-dataurl",
+      );
+      for (const loader of ["dataurl", "base64"]) {
+        const out = join(dir, `out-${loader}`);
+        const build = runBuild(dir, out, ["--loader", `.svg:${loader}`]);
+        expect(build.exitCode, build.output).toBe(0);
+        const code = readFileSync(join(out, "entry.js"), "utf8");
+        expect(code).not.toContain("data:image");
+        const run = Bun.spawnSync([process.execPath, join(out, "entry.js")], {
+          cwd: dir,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(run.exitCode).toBe(0);
+        expect(run.stdout.toString().trim(), loader).toBe('""');
+      }
     });
   });
 });

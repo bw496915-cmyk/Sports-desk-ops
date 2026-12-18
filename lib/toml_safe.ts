@@ -15,21 +15,32 @@ const TOML_TEMPORAL_TAGS = new Set([
   "[object Temporal.PlainDateTime]",
   "[object Temporal.PlainDate]",
   "[object Temporal.PlainTime]",
-  "[object Temporal.ZonedDateTime]",
 ]);
 
-/** Strip `null`/`undefined` entries because `Bun.TOML.stringify` rejects `null`. */
+/**
+ * Strip `null`/`undefined` entries because `Bun.TOML.stringify` rejects `null`.
+ * `Temporal.ZonedDateTime` fails closed: Bun's TOML writer drops its time zone
+ * and calendar, so passing it through would silently lossy-serialize.
+ */
 export function stripNullishForToml(value: unknown): unknown {
   if (value === null || value === undefined) return undefined;
   if (value instanceof Date) return value;
-  if (TOML_TEMPORAL_TAGS.has(Object.prototype.toString.call(value))) {
+  const tag = Object.prototype.toString.call(value);
+  if (tag === "[object Temporal.ZonedDateTime]") {
+    throw new TypeError(
+      "ERR_TOML_ZONEDDATETIME_UNSUPPORTED: Temporal.ZonedDateTime drops time zone/calendar in Bun.TOML.stringify; convert to Instant or ISO string first",
+    );
+  }
+  if (TOML_TEMPORAL_TAGS.has(tag)) {
     return value;
   }
   if (Array.isArray(value)) {
     return value.map(stripNullishForToml).filter((item) => item !== undefined);
   }
   if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
+    // Null-prototype map: an own `__proto__` key from parsed TOML must stay an
+    // ordinary property instead of mutating this object's prototype.
+    const out: Record<string, unknown> = Object.create(null);
     for (const [key, entry] of Object.entries(value)) {
       const cleaned = stripNullishForToml(entry);
       if (cleaned !== undefined) out[key] = cleaned;
