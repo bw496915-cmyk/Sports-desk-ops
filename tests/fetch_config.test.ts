@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   assertOkJson,
+  findPartnerRecord,
   isJsonContentType,
   parsePartnerConfig,
   parsePartnerConfigJson,
+  partnerRecordsFromConfig,
+  readResponseTextCapped,
   shouldWritePartnerConfig,
 } from "../scripts/fetch-config.ts";
 
@@ -203,6 +206,90 @@ describe("shouldWritePartnerConfig", () => {
     );
     // Decision: an empty partner array is refused so a truncated response cannot clobber the file.
     expect(shouldWritePartnerConfig(parsePartnerConfig([]))).toBe(false);
+  });
+});
+
+describe("partner record lookup", () => {
+  const parsed = parsePartnerConfig([
+    { id: "118", name: "Buckeye 2", allow: "1" },
+    { id: "119", name: "Second", allow: false },
+  ]);
+
+  test("returns validated records and finds by exact string id", () => {
+    expect(partnerRecordsFromConfig(parsed).map((record) => record.id)).toEqual(
+      ["118", "119"],
+    );
+    expect(findPartnerRecord(parsed, "118")).toEqual({
+      id: "118",
+      name: "Buckeye 2",
+      allow: "1",
+    });
+    expect(findPartnerRecord(parsed, "119")).toEqual({
+      id: "119",
+      name: "Second",
+      allow: false,
+    });
+    expect(findPartnerRecord(parsed, 118 as unknown as string)).toBeNull();
+    expect(findPartnerRecord(parsed, "999")).toBeNull();
+    expect(
+      findPartnerRecord(parsePartnerConfig({ partners: [] }), "118"),
+    ).toBeNull();
+  });
+});
+
+describe("readResponseTextCapped", () => {
+  test("reads bodies up to the byte limit and stops oversize streams", async () => {
+    const small = new Response("hello");
+    expect(await readResponseTextCapped(small, 10)).toBe("hello");
+
+    const exact = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("12345"));
+          controller.enqueue(new TextEncoder().encode("67890"));
+          controller.close();
+        },
+      }),
+    );
+    expect(await readResponseTextCapped(exact, 10)).toBe("1234567890");
+
+    const over = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("12345"));
+          controller.enqueue(new TextEncoder().encode("678901"));
+          controller.close();
+        },
+      }),
+    );
+    expect(await readResponseTextCapped(over, 10)).toBeNull();
+  });
+
+  test("caps streamed bytes (not chars) and cancels the source on overflow", async () => {
+    let cancelled = false;
+    const multibyteOver = new Response(
+      new ReadableStream({
+        start(controller) {
+          // 3 JS chars, 6 UTF-8 bytes; limit 5 must reject on byte length.
+          controller.enqueue(new TextEncoder().encode("ééé"));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    );
+    expect(await readResponseTextCapped(multibyteOver, 5)).toBeNull();
+    expect(cancelled).toBe(true);
+
+    const multibyteFits = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("éé"));
+          controller.close();
+        },
+      }),
+    );
+    expect(await readResponseTextCapped(multibyteFits, 4)).toBe("éé");
   });
 });
 
