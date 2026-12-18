@@ -31,6 +31,7 @@ import {
   FraudConfigError,
   SETTLEMENT_VERIFICATION,
   aggregateBets,
+  agentHierarchy,
   compactSourceStates,
   filterBets,
   ipGraphSummary,
@@ -1658,41 +1659,22 @@ async function cmdDossier(
           (record) => record.userId.toUpperCase() === subject.id.toUpperCase(),
         )?.agentId ?? null)
       : subject.id;
+  const resolvedHierarchy = agentHierarchy(
+    perception.agentIndex,
+    subjectAgentId,
+  );
+  const hierarchyEntry =
+    resolvedHierarchy.chain[0] === undefined
+      ? null
+      : (perception.agentIndex?.agents.get(resolvedHierarchy.chain[0].id) ??
+        null);
   const hierarchy = {
-    ...(perception.agentIndex === null
-      ? {
-          agentId: subjectAgentId,
-          parentAgent: null,
-          level: null,
-          agentType: null,
-          rootAgent: null,
-          chain: [],
-        }
-      : ((): Record<string, unknown> => {
-          const chain: { id: string; level: number | null }[] = [];
-          const seen = new Set<string>();
-          let cursor = subjectAgentId;
-          let rootAgent: string | null = null;
-          while (cursor !== null && !seen.has(cursor)) {
-            seen.add(cursor);
-            const node = perception.agentIndex?.agents.get(cursor) ?? null;
-            chain.push({ id: cursor, level: node?.level ?? null });
-            rootAgent = cursor;
-            cursor = node?.parent ?? null;
-          }
-          const node =
-            subjectAgentId === null
-              ? null
-              : (perception.agentIndex?.agents.get(subjectAgentId) ?? null);
-          return {
-            agentId: subjectAgentId,
-            parentAgent: node?.parent ?? null,
-            level: node?.level ?? null,
-            agentType: node?.type ?? null,
-            rootAgent,
-            chain,
-          };
-        })()),
+    ...resolvedHierarchy,
+    agentId: subjectAgentId,
+    parentAgent: resolvedHierarchy.chain[1]?.id ?? null,
+    level: resolvedHierarchy.chain[0]?.level ?? null,
+    agentType: hierarchyEntry?.type ?? null,
+    rootAgent: resolvedHierarchy.rootId,
   };
   const bets = corpus === null ? null : subjectBetAggregate(corpus, subject);
   const modelResult = await readFraudModel(context.root);

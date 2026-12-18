@@ -37,6 +37,8 @@ import {
 } from "../lib/fraud_model.ts";
 import {
   parseFraudCorpus,
+  type AgentIndexEntry,
+  type FraudAgentIndex,
   type FraudBetRecord,
   type FraudCorpus,
 } from "../lib/fraud_logs.ts";
@@ -1221,19 +1223,22 @@ describe("agent index alias resolution", () => {
 
     // Corpus-form AgentID (JAKEMASTER) aliases to the BLUEMASTER login key.
     const viaAlias = agentHierarchy(index, "JAKEMASTER");
-    expect(viaAlias.parentAgent).toBe("NOLAPPH");
-    expect(viaAlias.level).toBe(3);
-    expect(viaAlias.rootAgent).toBe("NOLAWOLF");
-    expect(viaAlias.chain.map((step) => step.id)).toEqual([
-      "BLUEMASTER",
-      "NOLAPPH",
-      "NOLAWOLF",
+    expect(viaAlias.resolved).toBe(true);
+    expect(viaAlias.truncated).toBe(false);
+    expect(viaAlias.reason).toBeUndefined();
+    expect(viaAlias.rootId).toBe("NOLAWOLF");
+    expect(viaAlias.terminalId).toBe("NOLAWOLF");
+    expect(viaAlias.depth).toBe(3);
+    expect(viaAlias.chain).toEqual([
+      { id: "BLUEMASTER", level: 3 },
+      { id: "NOLAPPH", level: 2 },
+      { id: "NOLAWOLF", level: 1 },
     ]);
 
     // Lowercase login input resolves through canonicalization.
     const viaLower = agentHierarchy(index, "bluemaster");
-    expect(viaLower.rootAgent).toBe("NOLAWOLF");
-    expect(viaLower.level).toBe(3);
+    expect(viaLower.rootId).toBe("NOLAWOLF");
+    expect(viaLower.chain[0]).toEqual({ id: "BLUEMASTER", level: 3 });
 
     expect(resolveDossierSubject(perception, "JAKEMASTER")?.kind).toBe("agent");
     expect(resolveDossierSubject(perception, "bluemaster")?.kind).toBe("agent");
@@ -1241,7 +1246,59 @@ describe("agent index alias resolution", () => {
     // Negative: a collision AgentID must not alias-resolve to the shared key.
     expect(resolveDossierSubject(perception, "AMBIG1")).toBeNull();
     const ambig = agentHierarchy(index, "AMBIG1");
+    expect(ambig.resolved).toBe(false);
+    expect(ambig.reason).toBe("unknown_agent");
+    expect(ambig.missingAt).toBe("AMBIG1");
+    expect(ambig.rootId).toBeNull();
+    expect(ambig.terminalId).toBe("AMBIG1");
     expect(ambig.chain).toEqual([{ id: "AMBIG1", level: null }]);
-    expect(ambig.parentAgent).toBeNull();
+  });
+
+  test("reports cycles, missing parents, and absent index honestly", () => {
+    const entry = (
+      id: string,
+      parent: string | null,
+      level: number,
+    ): AgentIndexEntry => ({ id, level, type: "A", parent, sequence: null });
+    const index: FraudAgentIndex = {
+      sourcePath: "test",
+      treePath: null,
+      agentCount: 3,
+      agents: new Map([
+        ["CYCA", entry("CYCA", "CYCB", 2)],
+        ["CYCB", entry("CYCB", "CYCA", 1)],
+        ["LEAF", entry("LEAF", "GHOST", 2)],
+      ]),
+      aliases: new Map(),
+      roots: [],
+      collisions: [],
+    };
+
+    const cyclic = agentHierarchy(index, "CYCA");
+    expect(cyclic.resolved).toBe(false);
+    expect(cyclic.truncated).toBe(true);
+    expect(cyclic.reason).toBe("cycle");
+    expect(cyclic.cycleAt).toBe("CYCA");
+    expect(cyclic.rootId).toBeNull();
+    expect(cyclic.depth).toBe(2);
+
+    const orphan = agentHierarchy(index, "LEAF");
+    expect(orphan.resolved).toBe(false);
+    expect(orphan.reason).toBe("missing_parent");
+    expect(orphan.missingAt).toBe("GHOST");
+    expect(orphan.terminalId).toBe("LEAF");
+    expect(orphan.chain).toEqual([{ id: "LEAF", level: 2 }]);
+
+    const notIndexed = agentHierarchy(null, "LEAF");
+    expect(notIndexed.reason).toBe("not_indexed");
+    expect(notIndexed.resolved).toBe(false);
+    expect(notIndexed.chain).toEqual([{ id: "LEAF", level: null }]);
+    expect(notIndexed.terminalId).toBe("LEAF");
+
+    const noAgent = agentHierarchy(index, "  ");
+    expect(noAgent.reason).toBe("no_agent");
+    expect(noAgent.chain).toEqual([]);
+    expect(noAgent.depth).toBe(0);
+    expect(agentHierarchy(index, null).reason).toBe("no_agent");
   });
 });

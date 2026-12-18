@@ -3452,16 +3452,91 @@ export function listPrefixClusters(
 /* Dossier helpers                                                             */
 /* -------------------------------------------------------------------------- */
 
-export interface DossierHierarchy {
-  readonly agentId: string | null;
-  readonly parentAgent: string | null;
+export interface DossierAgentLink {
+  readonly id: string;
   readonly level: number | null;
-  readonly agentType: string | null;
-  readonly rootAgent: string | null;
-  readonly chain: readonly {
-    readonly id: string;
-    readonly level: number | null;
-  }[];
+}
+
+export interface DossierHierarchy {
+  readonly chain: readonly DossierAgentLink[];
+  readonly rootId: string | null;
+  readonly terminalId: string | null;
+  readonly depth: number;
+  readonly resolved: boolean;
+  readonly truncated: boolean;
+  readonly cycleAt?: string | undefined;
+  readonly missingAt?: string | undefined;
+  readonly reason?:
+    | "no_agent"
+    | "not_indexed"
+    | "unknown_agent"
+    | "cycle"
+    | "missing_parent"
+    | undefined;
+}
+
+interface AgentNodeLike {
+  readonly id?: string | undefined;
+  readonly level?: number | null | undefined;
+  readonly parentId?: string | null | undefined;
+  readonly parentAgentId?: string | null | undefined;
+  readonly parent?: string | null | undefined;
+}
+
+function asAgentNode(value: unknown): AgentNodeLike | undefined {
+  return value && typeof value === "object"
+    ? (value as AgentNodeLike)
+    : undefined;
+}
+
+function getAgentNode(
+  index: FraudAgentIndex | null,
+  id: string,
+): AgentNodeLike | undefined {
+  if (!index) return undefined;
+
+  const idx = index as unknown as {
+    get?: (key: string) => unknown;
+    byId?: { get?: (key: string) => unknown } | Record<string, unknown>;
+    agents?: { get?: (key: string) => unknown } | Record<string, unknown>;
+  };
+
+  if (typeof idx.get === "function") return asAgentNode(idx.get(id));
+
+  for (const bag of [idx.byId, idx.agents]) {
+    if (!bag) continue;
+    if (typeof (bag as { get?: unknown }).get === "function") {
+      return asAgentNode((bag as { get: (k: string) => unknown }).get(id));
+    }
+    return asAgentNode((bag as Record<string, unknown>)[id]);
+  }
+
+  return asAgentNode((idx as Record<string, unknown>)[id]);
+}
+
+function getParentId(node: AgentNodeLike): string | null {
+  const raw = node.parentId ?? node.parentAgentId ?? node.parent ?? null;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function levelOf(node: AgentNodeLike): number | null {
+  return typeof node.level === "number" && Number.isFinite(node.level)
+    ? node.level
+    : null;
+}
+
+function emptyHierarchy(reason: "no_agent" | "not_indexed"): DossierHierarchy {
+  return {
+    chain: [],
+    rootId: null,
+    terminalId: null,
+    depth: 0,
+    resolved: false,
+    truncated: false,
+    reason,
+  };
 }
 
 /**
@@ -3472,68 +3547,99 @@ function resolveAgentIndexKey(
   agentIndex: FraudAgentIndex,
   rawId: string,
 ): string | null {
+  const agents = agentIndex.agents as unknown as {
+    has?: (key: string) => boolean;
+    get?: (key: string) => unknown;
+  } & Record<string, unknown>;
+  const hasKey = (key: string): boolean =>
+    typeof agents.has === "function"
+      ? agents.has(key)
+      : agents[key] !== undefined;
   const trimmed = rawId.trim();
-  if (agentIndex.agents.has(trimmed)) return trimmed;
+  if (hasKey(trimmed)) return trimmed;
   const key = tryAgentKeyOf({ AgentID: rawId });
   if (key === null) return null;
   const canonical = String(key);
-  if (agentIndex.agents.has(canonical)) return canonical;
-  const alias = agentIndex.aliases.get(canonical);
-  return alias !== undefined && agentIndex.agents.has(alias) ? alias : null;
+  if (hasKey(canonical)) return canonical;
+  const alias = agentIndex.aliases?.get(canonical);
+  return alias !== undefined && hasKey(alias) ? alias : null;
 }
 
-/** Walk the agent-tree parent chain to a root; cycles are cut, not followed forever. */
+/**
+ * Walk the agent-tree parent chain to a root; cycles are cut, not followed
+ * forever. Every hop canonicalizes through the alias-aware resolver first,
+ * so AgentID-form and lowercase ids walk the same chain as Login keys.
+ * Unresolved walks report `resolved: false` with a reason instead of
+ * presenting the queried id as its own root.
+ */
 export function agentHierarchy(
   agentIndex: FraudAgentIndex | null,
   agentId: string | null,
 ): DossierHierarchy {
-  if (agentId === null) {
+  const start = typeof agentId === "string" ? agentId.trim() : "";
+  if (!start) return emptyHierarchy("no_agent");
+
+  if (!agentIndex) {
     return {
-      agentId: null,
-      parentAgent: null,
-      level: null,
-      agentType: null,
-      rootAgent: null,
-      chain: [],
+      ...emptyHierarchy("not_indexed"),
+      chain: [{ id: start, level: null }],
+      terminalId: start,
     };
   }
-  if (agentIndex === null) {
-    return {
-      agentId,
-      parentAgent: null,
-      level: null,
-      agentType: null,
-      rootAgent: null,
-      chain: [],
-    };
-  }
-  const startKey = resolveAgentIndexKey(agentIndex, agentId) ?? agentId;
-  const entry = agentIndex.agents.get(startKey) ?? null;
-  const chain: { id: string; level: number | null }[] = [];
+
+  const chain: DossierAgentLink[] = [];
   const seen = new Set<string>();
-  let cursor: string | null = startKey;
-  let rootAgent: string | null = null;
-  while (cursor !== null && !seen.has(cursor)) {
-    seen.add(cursor);
-    const node = agentIndex.agents.get(cursor);
-    chain.push({ id: cursor, level: node?.level ?? null });
-    rootAgent = cursor;
-    const parent = node?.parent ?? null;
-    cursor =
-      parent === null
-        ? null
-        : (resolveAgentIndexKey(agentIndex, parent) ?? parent);
+  let current: string | null = start;
+  let missingAt: string | undefined;
+  let cycleAt: string | undefined;
+
+  while (current !== null) {
+    const resolved = resolveAgentIndexKey(agentIndex, current) ?? current;
+    if (seen.has(resolved)) {
+      cycleAt = resolved;
+      break;
+    }
+    current = resolved;
+
+    const node = getAgentNode(agentIndex, current);
+    if (!node) {
+      if (chain.length === 0) chain.push({ id: current, level: null });
+      missingAt = current;
+      break;
+    }
+
+    seen.add(current);
+    const id =
+      typeof node.id === "string" && node.id.trim().length > 0
+        ? node.id.trim()
+        : current;
+
+    chain.push({ id, level: levelOf(node) });
+    current = getParentId(node);
   }
+
+  const truncated = missingAt !== undefined || cycleAt !== undefined;
+  const terminalId = chain.length > 0 ? chain[chain.length - 1]!.id : null;
+  const rootId = !truncated ? terminalId : null;
+
+  const reason = cycleAt
+    ? ("cycle" as const)
+    : missingAt
+      ? missingAt === start && chain.length === 1
+        ? ("unknown_agent" as const)
+        : ("missing_parent" as const)
+      : undefined;
+
   return {
-    agentId,
-    parentAgent:
-      entry?.parent == null
-        ? null
-        : (resolveAgentIndexKey(agentIndex, entry.parent) ?? entry.parent),
-    level: entry?.level ?? null,
-    agentType: entry?.type ?? null,
-    rootAgent,
     chain,
+    rootId,
+    terminalId,
+    depth: chain.length,
+    resolved: !truncated,
+    truncated,
+    ...(cycleAt !== undefined ? { cycleAt } : {}),
+    ...(missingAt !== undefined ? { missingAt } : {}),
+    ...(reason !== undefined ? { reason } : {}),
   };
 }
 
