@@ -88,8 +88,7 @@ function wagerTierOf(value: unknown): WagerTier {
  */
 export function deriveAgentCustomers(
   wagers: readonly Record<string, unknown>[],
-  rankedLookup?:
-    ((customerId: string) => AgentRankedCustomerHit | null) | undefined,
+  rankedLookup?: (customerId: string) => AgentRankedCustomerHit | null,
 ): AgentCustomerInput[] {
   const byKey = new Map<
     string,
@@ -225,7 +224,7 @@ export function createAgentDetailService(
       // signal-honesty: intentional-agent-tree-optional-fallback
       console.warn(
         "[backend:agents] failed to read agent tree:",
-        err instanceof Error ? err.message : String(err),
+        error instanceof Error ? error.message : String(error),
       );
       return null;
     }

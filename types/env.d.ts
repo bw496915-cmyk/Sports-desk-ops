@@ -34,7 +34,6 @@ declare module "bun" {
     readonly SPORTSDESK_AUTH_REQUIRED?: string;
     readonly SPORTSDESK_AUTH_DISABLED?: string;
     readonly SPORTSDESK_CSRF_SECRET?: string;
-    readonly SPORTSDESK_CURSOR_SECRET?: string;
     readonly SPORTSDESK_AUDIT_DIR?: string;
     readonly SPORTSDESK_AUDIT_MAX_BYTES?: string;
     readonly SPORTSDESK_AUDIT_RETENTION_DAYS?: string;
@@ -66,14 +65,6 @@ declare module "bun" {
     readonly F402_BEARER_TOKEN?: string;
     readonly F402_WEBVIEW_PROFILE?: string;
     readonly F402_REPLAY_PROXY_URL?: string;
-    /** Shared auth token for the replay proxy (see lib/secret_manifest.ts). */
-    readonly F402_REPLAY_PROXY_TOKEN?: string;
-    /** document-proxy origin (default `http://127.0.0.1:3100`); plain http only on loopback. */
-    readonly DOCPROXY_BASE_URL?: string;
-    /** document-proxy app Bearer for `/api/f402/*`; wins over `F402_API_TOKEN`. */
-    readonly DOCPROXY_API_TOKEN?: string;
-    /** document-proxy's own name for the same Bearer; read only as the fallback. */
-    readonly F402_API_TOKEN?: string;
     readonly F402_PORTAL_DRIFT_CRON?: string;
     readonly PRETEST_SKIP?: string;
     readonly DEBUG_TRACE?: string;
@@ -97,10 +88,19 @@ declare module "bun" {
     /** Optional Google Analytics cookie fragment appended to the GSID cookie header */
     readonly GA?: string;
 
-    /** Ledger writers also support the dedicated bookdeskops-mcp keychain service. */
-    readonly LEDGER_WRITE_TOKEN?: string;
-    /** Graph sync reads its dedicated bookdeskops-search-graph service when unset. */
-    readonly SEARCH_MCP_TOKEN?: string;
+    // PPM Manager Tools (ppm.sportswidgets.pro/manager-tools/) — isolated from plive GSLIVE_* sessions
+    /** PPM Manager Tools `GSID` session cookie value (keychain: `PPM_SESSION_ID`). */
+    readonly PPM_SESSION_ID?: string;
+    /** Optional full browser Cookie header for `ppm.sportswidgets.pro/manager-tools/`. */
+    readonly PPM_COOKIE_HEADER?: string;
+    /** `x-gs-session` header (`ganchrowSessionId`) paired with `PPM_SESSION_ID`. */
+    readonly PPM_GANCHROW_SESSION?: string;
+    /** PPM Manager Tools login username (paired with `PPM_PASSWORD`). */
+    readonly PPM_USERNAME?: string;
+    /** PPM Manager Tools login password (keychain: `PPM_PASSWORD`). */
+    readonly PPM_PASSWORD?: string;
+    /** 32-byte hex HMAC salt shared by LinePros MCP server and PPM poller for `/24#hash` masking. */
+    readonly PPM_IP_MASK_SALT?: string;
 
     // Cloudflare API & R2 Storage
     readonly CLOUDFLARE_ACCOUNT_ID?: string;
@@ -132,6 +132,8 @@ declare module "bun" {
     readonly BLOB_API_TOKEN?: string;
     /** HMAC secret for short-lived WebSocket tickets. */
     readonly BLOB_TICKET_SECRET?: string;
+    /** Bearer token for BookLedgerDO / `bookdeskops-mcp` write and timing-ring routes. */
+    readonly LEDGER_WRITE_TOKEN?: string;
     readonly BLOB_MAX_UPLOAD_BYTES?: string;
     readonly BLOB_MAX_PIXELS?: string;
     readonly BLOB_PORT?: string;
@@ -151,12 +153,6 @@ declare module "bun" {
     readonly TELEGRAM_WEBHOOK_SECRET?: string;
     readonly TELEGRAM_ACTIVITY_LOG?: string;
     readonly TELEGRAM_ALERT_THRESHOLD_CENTS?: string;
-    /** Dedicated live-bet ticker bot (separate from the shared desk bot above). */
-    readonly TELEGRAM_TICKER_BOT_TOKEN?: string;
-    readonly TELEGRAM_TICKER_CHAT_ID?: string;
-    /** Comma-separated ticker logins to alert on, e.g. `LOGIN1,LOGIN2`. */
-    readonly TELEGRAM_TICKER_WATCH_LOGINS?: string;
-    readonly TELEGRAM_TICKER_INTERVAL_MS?: string;
 
     // CLI Runtime Control & Offline Probe Flags
     /** Extra `bun run` flags injected before the script target by `bin/dx` and `dx_run_control.ts`. */
@@ -165,7 +161,7 @@ declare module "bun" {
     readonly DX_STATUS_OFFLINE?: string;
     /** Workspace root containing sibling desk checkouts (default: `$HOME/code`). */
     readonly CODE_ROOT?: string;
-    /** Probe corpus checkout root override (default: `~/code/4c-odds-integration`, legacy `~/4c-odds-intergration`). */
+    /** Probe corpus checkout root override (default: `~/4c-odds-intergration` or `$CODE_ROOT/4c-odds-intergration`). */
     readonly FOURC_ROOT?: string;
   }
 }

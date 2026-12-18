@@ -1,7 +1,7 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  GS_SKIN_GROUPS,
+  PARTNER_118_CHANNELS,
   WAGER_CHANNEL_LABELS,
   wagerChannelOf,
   writerChannelOf,
@@ -16,7 +16,7 @@ import {
   gameKeyOf,
 } from "../gslive_game_log.ts";
 import { GsliveGameLogSection } from "./GsliveGameLogSection.tsx";
-import { findWagerByTicketParam } from "../ticket_inspector.ts";
+import { findAlertForWager } from "../ticket_inspector.ts";
 import { sanitizeCaptureText } from "../capture_text.ts";
 import { formatWagerSelection } from "../wager_display.ts";
 import { TicketInspectorPanel } from "./TicketInspectorPanel.tsx";
@@ -279,6 +279,13 @@ export function LiveWagersTabPanel({
       .slice(0, 8);
   }, [wagers, selectedWager]);
 
+  const inspectorMatchedAlert = useMemo(() => {
+    if (selectedWager === null) {
+      return null;
+    }
+    return findAlertForWager(alertRecords, selectedWager);
+  }, [alertRecords, selectedWager]);
+
   // A game selection belongs to the GSLIVE scope; leaving it must not silently keep
   // filtering another channel's table.
   useEffect(() => {
@@ -330,12 +337,15 @@ export function LiveWagersTabPanel({
   ).length;
   const totalRiskUsd = activeWagers.reduce((acc, w) => acc + w.riskUsd, 0);
   const totalToWinUsd = activeWagers.reduce((acc, w) => acc + w.toWinUsd, 0);
-  // GS skin channel split is computed over the whole capture, not the filtered slice, so
-  // the two channel profiles stay comparable while an operator narrows the table.
-  const gsSkinProfiles = profileChannels(activeWagers, GS_SKIN_GROUPS);
-  const nonGsSkinTicketCount =
+  // Partner 118 split is computed over the whole capture, not the filtered slice, so the
+  // two channel profiles stay comparable while an operator narrows the table.
+  const partner118Profiles = profileChannels(
+    activeWagers,
+    PARTNER_118_CHANNELS,
+  );
+  const nonPartnerTicketCount =
     activeWagers.length -
-    gsSkinProfiles.reduce((acc, profile) => acc + profile.tickets, 0);
+    partner118Profiles.reduce((acc, profile) => acc + profile.tickets, 0);
   // Game/event logs only exist for the GSLIVE scope; deriving them elsewhere would show
   // an empty section on every channel.
   const gsliveGames = isGsliveScope ? buildGsliveGameLog(activeWagers) : [];
@@ -802,7 +812,7 @@ export function LiveWagersTabPanel({
         </div>
       </div>
 
-      {/* GS skin channel profile: GSLIVE vs GS Builder, split before filtering */}
+      {/* Partner 118 channel profile: GSLIVE vs GSBUILDER, split before filtering */}
       <div
         style={{
           display: "flex",
@@ -812,7 +822,7 @@ export function LiveWagersTabPanel({
           padding: "0 14px 10px",
         }}
       >
-        {gsSkinProfiles.map((profile) => {
+        {partner118Profiles.map((profile) => {
           const active =
             wagerChannelFilter.toUpperCase() === profile.channel.toUpperCase();
           return (
@@ -896,8 +906,8 @@ export function LiveWagersTabPanel({
             Other channels
           </div>
           <div style={{ marginTop: "4px" }}>
-            {nonGsSkinTicketCount} ticket
-            {nonGsSkinTicketCount === 1 ? "" : "s"} (Internet, other writers)
+            {nonPartnerTicketCount} ticket
+            {nonPartnerTicketCount === 1 ? "" : "s"} (Internet, other writers)
           </div>
         </div>
       </div>
@@ -909,8 +919,8 @@ export function LiveWagersTabPanel({
           selectedGame={selectedGame}
           onSelectGame={setSelectedGame}
           onSelectEvent={(ticketId) => {
-            const wager = findWagerByTicketParam(activeWagers, ticketId);
-            if (wager) onSelectWager(wager);
+            const wager = activeWagers.find((w) => w.ticketId === ticketId);
+            if (wager !== undefined) onSelectWager(wager);
           }}
           lastUpdatedAt={wagersLastUpdatedAt}
           newTicketIds={newTicketIds}
@@ -1209,12 +1219,9 @@ export function LiveWagersTabPanel({
             <tbody>
               {visibleWagers.map((w) => (
                 <tr
-                  key={JSON.stringify([w.customerId, w.ticketId])}
+                  key={w.ticketId}
                   style={{
-                    ...styles.wagerRow(
-                      selectedWager?.ticketId === w.ticketId &&
-                        selectedWager.customerId === w.customerId,
-                    ),
+                    ...styles.wagerRow(selectedWager?.ticketId === w.ticketId),
                     ...(newTicketIds?.has(w.ticketId) === true
                       ? { backgroundColor: tint("--sd-state-ok", 10) }
                       : {}),
@@ -1497,12 +1504,7 @@ export function LiveWagersTabPanel({
         <TicketInspectorPanel
           wager={selectedWager}
           relatedWagers={inspectorRelatedWagers}
-          alertRecords={
-            activeProvenance.kind === "capture" ||
-            activeProvenance.kind === "live"
-              ? alertRecords
-              : []
-          }
+          matchedAlert={inspectorMatchedAlert}
           copiedTicketId={copiedTicketId}
           onCopyText={onCopyText}
           onSelectCustomerById={onSelectCustomerById}

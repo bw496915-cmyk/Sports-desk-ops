@@ -241,7 +241,7 @@ export async function collectTypecheckCoverage(
   }
 
   const claimed = new Set<string>();
-  for (const configPath of await findProjectConfigs(rootDir)) {
+  for (const configPath of findProjectConfigs(rootDir)) {
     const patterns = [
       ...effectiveIncludePatterns(configPath, rootDir),
       ...effectiveFilesEntries(configPath, rootDir),

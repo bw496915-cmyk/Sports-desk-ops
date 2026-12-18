@@ -4287,7 +4287,7 @@ export async function saveRingSnapshotZst(
   const tmpPath = `${absPath}.tmp.${Bun.randomUUIDv7()}`;
   try {
     const writer = Bun.file(tmpPath).writer();
-    writer.write(compressed);
+    await writer.write(compressed);
     await writer.flush();
     await writer.end();
     chmodSync(tmpPath, 0o600);
