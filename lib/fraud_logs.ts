@@ -3457,11 +3457,19 @@ export interface DossierAgentLink {
   readonly level: number | null;
 }
 
+/**
+ * Invariants (pinned by tests): `nodeCount === chain.length`;
+ * `terminalId` is the last chain id (or null when empty); a non-null
+ * `rootId` implies `resolved`; `truncated` implies `rootId === null`.
+ * `edges` counts parent links actually walked (`nodeCount - 1`, min 0) —
+ * deliberately not named "depth", which consumers read as hops-to-root.
+ */
 export interface DossierHierarchy {
   readonly chain: readonly DossierAgentLink[];
   readonly rootId: string | null;
   readonly terminalId: string | null;
-  readonly depth: number;
+  readonly nodeCount: number;
+  readonly edges: number;
   readonly resolved: boolean;
   readonly truncated: boolean;
   readonly cycleAt?: string | undefined;
@@ -3532,7 +3540,8 @@ function emptyHierarchy(reason: "no_agent" | "not_indexed"): DossierHierarchy {
     chain: [],
     rootId: null,
     terminalId: null,
-    depth: 0,
+    nodeCount: 0,
+    edges: 0,
     resolved: false,
     truncated: false,
     reason,
@@ -3584,6 +3593,8 @@ export function agentHierarchy(
       ...emptyHierarchy("not_indexed"),
       chain: [{ id: start, level: null }],
       terminalId: start,
+      nodeCount: 1,
+      edges: 0,
     };
   }
 
@@ -3634,7 +3645,8 @@ export function agentHierarchy(
     chain,
     rootId,
     terminalId,
-    depth: chain.length,
+    nodeCount: chain.length,
+    edges: Math.max(0, chain.length - 1),
     resolved: !truncated,
     truncated,
     ...(cycleAt !== undefined ? { cycleAt } : {}),
@@ -3643,10 +3655,54 @@ export function agentHierarchy(
   };
 }
 
+/**
+ * Upper-cased raw corpus keys that belong to an agent subject: the subject
+ * id itself, its canonical subtree (descendants included, via the index
+ * parent links), and every alias that targets a subtree key. Corpus rows
+ * carry raw AgentID forms while the hierarchy is keyed by canonical Login,
+ * so matching must expand the subject side — never canonicalize per record.
+ * Unresolvable subjects map to themselves only.
+ */
+function expandedAgentRawKeys(
+  subjectId: string,
+  agentIndex: FraudAgentIndex | null | undefined,
+): ReadonlySet<string> {
+  const keys = new Set<string>([subjectId.trim().toUpperCase()]);
+  if (agentIndex === null || agentIndex === undefined) return keys;
+  const canonical = resolveAgentIndexKey(agentIndex, subjectId);
+  if (canonical === null) return keys;
+
+  const childrenOf = new Map<string, string[]>();
+  for (const [key, entry] of agentIndex.agents) {
+    if (entry.parent === null) continue;
+    const parentKey =
+      resolveAgentIndexKey(agentIndex, entry.parent) ?? entry.parent;
+    const siblings = childrenOf.get(parentKey) ?? [];
+    siblings.push(key);
+    childrenOf.set(parentKey, siblings);
+  }
+
+  const subtree = new Set<string>();
+  const stack = [canonical];
+  while (stack.length > 0) {
+    const key = stack.pop()!;
+    if (subtree.has(key)) continue;
+    subtree.add(key);
+    for (const child of childrenOf.get(key) ?? []) stack.push(child);
+  }
+
+  for (const key of subtree) keys.add(key.trim().toUpperCase());
+  for (const [aliasKey, target] of agentIndex.aliases) {
+    if (subtree.has(target)) keys.add(aliasKey.trim().toUpperCase());
+  }
+  return keys;
+}
+
 /** Bet aggregate for one account or one agent (dossier). */
 export function subjectBetAggregate(
   corpus: FraudCorpus,
   subject: { readonly kind: "account" | "agent"; readonly id: string },
+  agentIndex?: FraudAgentIndex | null,
 ): BetsAggregate & {
   readonly firstPlacedAtIso: string | null;
   readonly lastPlacedAtIso: string | null;
@@ -3654,10 +3710,15 @@ export function subjectBetAggregate(
   readonly toWinUsd: number;
   readonly avgOddsPlaced: number | null;
 } {
+  const agentRawKeys =
+    subject.kind === "agent"
+      ? expandedAgentRawKeys(subject.id, agentIndex)
+      : null;
   const matched = corpus.records.filter((record) =>
     subject.kind === "account"
       ? record.userId.toUpperCase() === subject.id.toUpperCase()
-      : record.agentId?.toUpperCase() === subject.id.toUpperCase(),
+      : record.agentId !== null &&
+        agentRawKeys!.has(record.agentId.trim().toUpperCase()),
   );
   const aggregate = aggregateBets(matched);
   const seenTicket = new Set<string>();

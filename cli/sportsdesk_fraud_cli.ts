@@ -1670,13 +1670,26 @@ async function cmdDossier(
         null);
   const hierarchy = {
     ...resolvedHierarchy,
+    // Legacy fields: `agentId` echoes the queried id (raw), while
+    // parent/level/type/rootAgent describe the resolved chain. On a broken
+    // chain the missing/cycle parent surfaces via missingAt/cycleAt instead
+    // of vanishing, and rootAgent is null (no unverified root claims).
     agentId: subjectAgentId,
-    parentAgent: resolvedHierarchy.chain[1]?.id ?? null,
+    parentAgent:
+      resolvedHierarchy.chain[1]?.id ??
+      (resolvedHierarchy.reason === "missing_parent"
+        ? (resolvedHierarchy.missingAt ?? null)
+        : resolvedHierarchy.reason === "cycle"
+          ? (resolvedHierarchy.cycleAt ?? null)
+          : null),
     level: resolvedHierarchy.chain[0]?.level ?? null,
     agentType: hierarchyEntry?.type ?? null,
     rootAgent: resolvedHierarchy.rootId,
   };
-  const bets = corpus === null ? null : subjectBetAggregate(corpus, subject);
+  const bets =
+    corpus === null
+      ? null
+      : subjectBetAggregate(corpus, subject, perception.agentIndex);
   const modelResult = await readFraudModel(context.root);
   const modelPayload: Record<string, unknown> =
     modelResult.artifact === null

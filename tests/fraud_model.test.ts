@@ -9,6 +9,8 @@ import {
   loadFraudConfig,
   loadFraudPerception,
   resolveDossierSubject,
+  subjectBetAggregate,
+  type DossierHierarchy,
 } from "../lib/fraud_logs.ts";
 import {
   FRAUD_FEATURE_IDS,
@@ -1228,7 +1230,8 @@ describe("agent index alias resolution", () => {
     expect(viaAlias.reason).toBeUndefined();
     expect(viaAlias.rootId).toBe("NOLAWOLF");
     expect(viaAlias.terminalId).toBe("NOLAWOLF");
-    expect(viaAlias.depth).toBe(3);
+    expect(viaAlias.nodeCount).toBe(3);
+    expect(viaAlias.edges).toBe(2);
     expect(viaAlias.chain).toEqual([
       { id: "BLUEMASTER", level: 3 },
       { id: "NOLAPPH", level: 2 },
@@ -1280,7 +1283,8 @@ describe("agent index alias resolution", () => {
     expect(cyclic.reason).toBe("cycle");
     expect(cyclic.cycleAt).toBe("CYCA");
     expect(cyclic.rootId).toBeNull();
-    expect(cyclic.depth).toBe(2);
+    expect(cyclic.nodeCount).toBe(2);
+    expect(cyclic.edges).toBe(1);
 
     const orphan = agentHierarchy(index, "LEAF");
     expect(orphan.resolved).toBe(false);
@@ -1298,7 +1302,133 @@ describe("agent index alias resolution", () => {
     const noAgent = agentHierarchy(index, "  ");
     expect(noAgent.reason).toBe("no_agent");
     expect(noAgent.chain).toEqual([]);
-    expect(noAgent.depth).toBe(0);
+    expect(noAgent.nodeCount).toBe(0);
+    expect(noAgent.edges).toBe(0);
     expect(agentHierarchy(index, null).reason).toBe("no_agent");
+
+    // Shape invariants hold across every state, broken or resolved.
+    const expectInvariants = (h: DossierHierarchy): void => {
+      expect(h.nodeCount).toBe(h.chain.length);
+      expect(h.terminalId).toBe(h.chain.at(-1)?.id ?? null);
+      expect(h.edges).toBe(Math.max(0, h.chain.length - 1));
+      if (h.rootId !== null) expect(h.resolved).toBe(true);
+      if (h.truncated) expect(h.rootId).toBeNull();
+    };
+    for (const h of [
+      cyclic,
+      orphan,
+      notIndexed,
+      noAgent,
+      agentHierarchy(index, "CYCB"),
+      agentHierarchy(index, "GHOST"),
+      agentHierarchy(null, "LEAF"),
+    ]) {
+      expectInvariants(h);
+    }
+  });
+});
+
+describe("subjectBetAggregate agent expansion", () => {
+  const betRow = (
+    n: number,
+    agent: string,
+    stakeDollars: number,
+  ): Record<string, unknown> => ({
+    id: String(9_000_000 + n),
+    betGroupId: String(8_000_000 + n),
+    ticketNumber: String(7_000_000 + n),
+    ipAddress: "47.223.36.100",
+    userID: `U${n}`,
+    agent,
+    sID: "8",
+    displaySportId: "8",
+    eID: "1001",
+    fVal: "2.00",
+    fVal_new: "2.10",
+    bet: String(stakeDollars),
+    betGroupToWin: String(stakeDollars * 2),
+    result: "-100",
+    period: "m",
+    type: "0",
+    logTime: String(BASE_EPOCH_SEC + n * 60),
+    acceptTime: String(BASE_EPOCH_SEC + n * 60 + 6),
+    delay: "5",
+    accept: "1",
+    state: "2",
+    isSuspectedBot: "0",
+    reversedCredit: null,
+    manualLogExists: "0",
+    adminUser: null,
+    partnerUserID: `PR${n}`,
+    profile: `PLAYER_PR${n}`,
+  });
+
+  test("expands alias + canonical + descendant raw keys without deduping distinct wagers", async () => {
+    const entry = (
+      id: string,
+      parent: string | null,
+      level: number,
+      type: string,
+    ): AgentIndexEntry => ({ id, level, type, parent, sequence: null });
+    const index: FraudAgentIndex = {
+      sourcePath: "test",
+      treePath: null,
+      agentCount: 4,
+      agents: new Map([
+        ["ROOTM", entry("ROOTM", null, 1, "M")],
+        ["BLUEMASTER", entry("BLUEMASTER", "ROOTM", 3, "A")],
+        ["CHILDKEY", entry("CHILDKEY", "BLUEMASTER", 4, "A")],
+        ["LONELY", entry("LONELY", "ROOTM", 2, "A")],
+      ]),
+      aliases: new Map([
+        ["JAKEMASTER", "BLUEMASTER"],
+        ["CHILDALIAS", "CHILDKEY"],
+      ]),
+      roots: ["ROOTM"],
+      collisions: [],
+    };
+    const { corpus } = await syntheticCorpus([
+      betRow(0, "JAKEMASTER", 100),
+      betRow(1, "BLUEMASTER", 200),
+      betRow(2, "CHILDALIAS", 400),
+      betRow(3, "NOPE", 1600),
+      betRow(4, "OTHERROOT", 3200),
+    ]);
+
+    // Alias-form and canonical-form subjects aggregate the same subtree:
+    // alias row + canonical row + descendant-alias row, all distinct tickets.
+    for (const id of ["BLUEMASTER", "JAKEMASTER", "bluemaster"]) {
+      const agg = subjectBetAggregate(corpus, { kind: "agent", id }, index);
+      expect(agg.rows).toBe(3);
+      expect(agg.agents).toBe(3);
+      expect(agg.stakeUsd).toBe(700);
+    }
+
+    // Unknown raw key maps to itself and stays aggregateable.
+    const unknown = subjectBetAggregate(
+      corpus,
+      { kind: "agent", id: "NOPE" },
+      index,
+    );
+    expect(unknown.rows).toBe(1);
+    expect(unknown.stakeUsd).toBe(1600);
+
+    // Canonical id with no raw rows returns a measured zero, not unresolved.
+    const lonely = subjectBetAggregate(
+      corpus,
+      { kind: "agent", id: "LONELY" },
+      index,
+    );
+    expect(lonely.rows).toBe(0);
+    expect(lonely.stakeUsd).toBe(0);
+
+    // Account subjects are unaffected by agent expansion.
+    const account = subjectBetAggregate(
+      corpus,
+      { kind: "account", id: "U0" },
+      index,
+    );
+    expect(account.rows).toBe(1);
+    expect(account.stakeUsd).toBe(100);
   });
 });
