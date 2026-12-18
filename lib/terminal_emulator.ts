@@ -24,7 +24,17 @@ import {
   renderConsoleDepthReport,
   resolveConsoleDepthChain,
 } from "./console_depth.ts";
-import { benchmarkResolverLatency, classifyIpAddress } from "./bun_dns.ts";
+import {
+  benchmarkResolverLatency,
+  BUN_DNS_CACHE_CAPACITY,
+  classifyIpAddress,
+  formatDnsDiagnosticsMarkdown,
+  getDnsLookupHints,
+  getDnsServers,
+  getDnsTelemetry,
+  probeBunDnsCapabilities,
+  resolveDnsFullReport,
+} from "./bun_dns.ts";
 import {
   buildReverseDnsForensicsView,
   formatReverseDnsForensicsAnsi,
@@ -2755,8 +2765,72 @@ async function executeTerminalQueryInner(
     };
   }
 
-  // Quick Command: DNS Latency Benchmark
+  // Quick Command: DNS Diagnostics & Latency Benchmark
   if (canonicalCmd === "dns") {
+    const sub = (cmdArgs[0] || "").toLowerCase();
+    if (sub === "stats" || sub === "cache") {
+      const t = getDnsTelemetry();
+      const stdout = [
+        `\x1b[1;36m🌐 Bun.dns Cache Telemetry\x1b[0m`,
+        `  size / capacity   : \x1b[1m${t.size}/${BUN_DNS_CACHE_CAPACITY}\x1b[0m (TTL: ${t.defaultTtlSeconds}s)`,
+        `  request hit rate  : \x1b[1m${t.hitRatePercent}%\x1b[0m (${t.cacheHitsTotal}/${t.totalCount} total)`,
+        `  cache hit rate    : \x1b[1m${t.cacheHitRatePercent}%\x1b[0m (completed=${t.cacheHitsCompleted}, inflight=${t.cacheHitsInflight}, misses=${t.cacheMisses})`,
+        `  unclassified      : ${t.unclassifiedRequests} · errors: ${t.errors}`,
+      ].join("\n");
+      return {
+        command: trimmed,
+        stdout,
+        exitCode: 0,
+        durationMs: Date.now() - startedAt,
+        timestamp: startedAt,
+      };
+    }
+    if (sub === "caps" || sub === "surface") {
+      const caps = probeBunDnsCapabilities();
+      const hints = getDnsLookupHints();
+      const servers = (() => {
+        try {
+          return getDnsServers().join(", ") || "(none)";
+        } catch (err) {
+          return err instanceof Error ? err.message : "unavailable";
+        }
+      })();
+      const stdout = [
+        `\x1b[1;36m🌐 Bun.dns Runtime Surface\x1b[0m \x1b[90m(Bun ${Bun.version})\x1b[0m`,
+        `  constants (${caps.availableConstants.length}/3) : ${caps.availableConstants.join(", ") || "none"}${caps.missingConstants.length ? ` (missing: ${caps.missingConstants.join(", ")})` : ""}`,
+        `  methods   (${caps.availableMethods.length}/19): ${caps.availableMethods.join(", ") || "none"}${caps.missingMethods.length ? ` (missing: ${caps.missingMethods.join(", ")})` : ""}`,
+        `  hints             : ADDRCONFIG=${hints.ADDRCONFIG ?? "null"} ALL=${hints.ALL ?? "null"} V4MAPPED=${hints.V4MAPPED ?? "null"}`,
+        `  resolvers         : ${servers}`,
+      ].join("\n");
+      return {
+        command: trimmed,
+        stdout,
+        exitCode: 0,
+        durationMs: Date.now() - startedAt,
+        timestamp: startedAt,
+      };
+    }
+    if (sub === "records" || sub === "rr" || sub === "full") {
+      const rrHost = cmdArgs[1] || "fantasy402.com";
+      try {
+        const report = await resolveDnsFullReport(rrHost);
+        return {
+          command: trimmed,
+          stdout: formatDnsDiagnosticsMarkdown(report),
+          exitCode: 0,
+          durationMs: Date.now() - startedAt,
+          timestamp: startedAt,
+        };
+      } catch (err) {
+        return {
+          command: trimmed,
+          stdout: `\x1b[31m[DNS_ERROR] Failed record query for ${rrHost}: ${err instanceof Error ? err.message : String(err)}\x1b[0m`,
+          exitCode: 1,
+          durationMs: Date.now() - startedAt,
+          timestamp: startedAt,
+        };
+      }
+    }
     const host = cmdArgs[0] || "fantasy402.com";
     try {
       const res = await benchmarkResolverLatency(host, ["c-ares", "system"], 3);
@@ -2768,6 +2842,7 @@ async function executeTerminalQueryInner(
         `  system resolver   : \x1b[1m${sys ? `${sys.meanMs.toFixed(2)}ms` : "N/A"}\x1b[0m (min: ${sys?.minMs.toFixed(2) ?? 0}ms, max: ${sys?.maxMs.toFixed(2) ?? 0}ms)`,
         `  fastest engine    : \x1b[1;32m${res.fastestBackend.toUpperCase()}\x1b[0m (${res.speedupFactor}x speedup)`,
         `  samples tested    : 3 iterations per resolver`,
+        `\x1b[90mTip: 'dns stats' for cache telemetry · 'dns caps' for runtime surface · 'dns records <host>' for full records.\x1b[0m`,
       ].join("\n");
       return {
         command: trimmed,
