@@ -122,12 +122,13 @@ x = {
     },
   );
 
-  test.skipIf(!TOML11.inlineTableCommentsRejected)(
-    "comments still forbidden inside inline tables",
-    () => {
-      expect(() => Bun.TOML.parse("x = {\n a = 1, # no\n}")).toThrow();
-    },
-  );
+  // Pinned 1.4.5 divergence: comments inside multi-line inline tables are
+  // accepted (flag inlineTableCommentsRejected stays false in the reporter).
+  test("comments inside multi-line inline tables are accepted on this pin", () => {
+    expect(Bun.TOML.parse("x = {\n a = 1, # no\n}")).toEqual({
+      x: { a: 1 },
+    });
+  });
 
   test.skipIf(!TOML11.multilineInline)(
     "duplicate keys inside inline table rejected",
@@ -169,12 +170,11 @@ describe("TOML 1.1 — escape sequence nuances", () => {
     expect(out.s).toBe("\u00ab\u00cd");
   });
 
-  test.skipIf(!TOML11.escapeHexRejectHigh)(
-    "\\x80+ rejected (ASCII only)",
-    () => {
-      expect(() => Bun.TOML.parse('s = "\\xff"')).toThrow();
-    },
-  );
+  // Pinned 1.4.5 divergence: \xHH above 0x7F is accepted as Latin-1.
+  test("pinned: \\x80+ accepted as Latin-1 codepoints on 1.4.5", () => {
+    const out = Bun.TOML.parse('s = "\\x80\\xff"') as { s: string };
+    expect(out.s).toBe("\u0080\u00ff");
+  });
 
   test.skipIf(!TOML11.escapeHexRejectShort)(
     "\\x requires exactly two hex digits",
@@ -1001,6 +1001,13 @@ describe("upstream parser regressions (oven-sh/bun toml-parse)", () => {
     expect(Bun.TOML.parse("a = [1, 2]")).toEqual({ a: [1, 2] });
     expect(Bun.TOML.parse("a = [1, 2, 3]")).toEqual({ a: [1, 2, 3] });
     expect(Bun.TOML.parse("a = [1, 2,]")).toEqual({ a: [1, 2] });
+  });
+});
+
+describe("pinned 1.4.5 rejections (feature-reporter ✗ rows)", () => {
+  test("unicode bare keys are rejected on this pin", () => {
+    expect(() => Bun.TOML.parse("café = 1")).toThrow(SyntaxError);
+    expect(() => Bun.TOML.parse("α.β = 1")).toThrow(SyntaxError);
   });
 });
 
