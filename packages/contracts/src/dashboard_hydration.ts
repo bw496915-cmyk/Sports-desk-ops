@@ -688,6 +688,58 @@ export interface AutomationsSnapshot {
   readonly ticketVerification: TicketVerificationSummary | null;
 }
 
+export interface EdgeBucketSummary {
+  readonly name: string;
+  readonly creationDate?: string | null | undefined;
+  readonly topPrefixes?: readonly string[] | undefined;
+  readonly access?: "private" | "public" | "unknown" | undefined;
+}
+
+export interface EdgeWorkerSummary {
+  readonly name: string;
+  readonly modifiedOn?: string | null | undefined;
+  readonly compatibilityDate?: string | null | undefined;
+  readonly hasCron?: boolean | undefined;
+}
+
+export interface EdgePagesSummary {
+  readonly name: string;
+  readonly subdomain?: string | null | undefined;
+  readonly productionBranch?: string | null | undefined;
+  readonly latestDeployAt?: string | null | undefined;
+  readonly latestDeployStatus?: string | null | undefined;
+}
+
+export interface EdgeDatabaseSummary {
+  readonly name: string;
+  readonly numTables: number;
+  readonly fileSize?: number | null | undefined;
+}
+
+export interface EdgeKvSummary {
+  readonly title: string;
+}
+
+export interface EdgeZoneSummary {
+  readonly name: string;
+  readonly status: string;
+  readonly plan?: string | null | undefined;
+}
+
+/**
+ * Optional read-only edge & storage inventory metadata attached alongside R2 sinks.
+ * Carries resource names, dates, prefixes, and statuses only — never credentials or account IDs.
+ */
+export interface EdgeInventorySnapshot {
+  readonly capturedAt: string;
+  readonly buckets?: readonly EdgeBucketSummary[] | undefined;
+  readonly workers?: readonly EdgeWorkerSummary[] | undefined;
+  readonly pages?: readonly EdgePagesSummary[] | undefined;
+  readonly databases?: readonly EdgeDatabaseSummary[] | undefined;
+  readonly kvNamespaces?: readonly EdgeKvSummary[] | undefined;
+  readonly zones?: readonly EdgeZoneSummary[] | undefined;
+}
+
 export interface R2PipelineApiResponse {
   readonly schemaVersion: 1;
   readonly bucketPublicBase: string;
@@ -700,6 +752,7 @@ export interface R2PipelineApiResponse {
   readonly sinks: readonly R2SinkDetail[];
   readonly daemon4020: Daemon4020Status;
   readonly automations?: AutomationsSnapshot | undefined;
+  readonly edgeInventory?: EdgeInventorySnapshot | undefined;
 }
 
 /** One recorded freshness observation for a sink. */

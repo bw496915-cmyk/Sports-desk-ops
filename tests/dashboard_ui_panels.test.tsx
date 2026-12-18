@@ -2547,10 +2547,59 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(html).toContain("core 1/1");
     expect(html).toContain("audit 0/1");
     expect(html).toContain("Copy View (2)");
+    expect(html).toContain("Copy JSON");
+    expect(html).toContain("Cards");
+    expect(html).toContain("Table");
     expect(html).toContain("🔒 live-wagers/latest.json");
     expect(html).not.toContain('href=""');
     expect(html).not.toContain("pub-d061f943df0e4477ba7ff200721eddb1.r2.dev");
     expect(html).toContain("1 sample · awaiting 2nd probe");
+
+    const inventoryHtml = renderToStaticMarkup(
+      React.createElement(R2PipelineTabPanel, {
+        data: {
+          ...privateData,
+          edgeInventory: {
+            capturedAt: "2026-12-18T03:35:35.000Z",
+            buckets: [
+              {
+                name: "reports-bucket",
+                access: "private",
+                topPrefixes: ["core/", "manifests/"],
+              },
+            ],
+            workers: [
+              {
+                name: "ops-worker",
+                modifiedOn: "2026-12-17T09:00:00.000Z",
+                hasCron: true,
+              },
+            ],
+            pages: [
+              {
+                name: "ops-ui",
+                latestDeployAt: "2026-12-06T23:57:31.000Z",
+                latestDeployStatus: "success",
+              },
+            ],
+            databases: [{ name: "sample-db", numTables: 0, fileSize: 12288 }],
+            kvNamespaces: [{ title: "ops-cache" }],
+            zones: [
+              { name: "example.com", status: "active", plan: "Free Website" },
+            ],
+          },
+        },
+        loading: false,
+        error: null,
+        onRefresh: noop,
+      }),
+    );
+    expect(inventoryHtml).toContain("Edge &amp; Storage Inventory");
+    expect(inventoryHtml).toContain("reports-bucket");
+    expect(inventoryHtml).toContain("ops-worker");
+    expect(inventoryHtml).toContain("D1:sample-db");
+    expect(inventoryHtml).toContain("KV:ops-cache");
+    expect(inventoryHtml).toContain("example.com");
   });
 
   test("UI panels, ANSI renderer, and dashboard.md replace dead desk.bookdeskops.com/agent/ URLs with local links", () => {

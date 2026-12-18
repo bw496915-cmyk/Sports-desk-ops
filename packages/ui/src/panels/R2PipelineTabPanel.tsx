@@ -12,11 +12,13 @@ import type {
 } from "../types.ts";
 import { formatBytesDecimal } from "../format_bytes.ts";
 import {
+  alignText,
   flexColumn,
   flexRow,
   hairline,
   monoText,
   plainLink,
+  scrollX,
   surface,
   textTone,
   tint,
@@ -25,6 +27,7 @@ import {
 
 type SinkStateFilter = "all" | "fresh" | "stale" | "issue";
 type SinkSortMode = "breach" | "newest" | "oldest" | "largest" | "key";
+type SinkViewMode = "cards" | "table";
 
 function getSinkGroup(sink: R2SinkDetail): string | null {
   const metric = sink.metrics.find(
@@ -354,7 +357,9 @@ export function R2PipelineTabPanel({
   const [groupFilter, setGroupFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortMode, setSortMode] = useState<SinkSortMode>("breach");
+  const [viewMode, setViewMode] = useState<SinkViewMode>("cards");
   const automations = data?.automations;
+  const edgeInventory = data?.edgeInventory;
   const ticketVerify = automations?.ticketVerification ?? null;
 
   const daemon = data?.daemon4020;
@@ -745,6 +750,31 @@ export function R2PipelineTabPanel({
               </span>
             </div>
             <div style={flexRow("8px", { wrap: true, center: true })}>
+              <div style={flexRow("4px", { center: true })}>
+                {(
+                  [
+                    { id: "cards", label: "▦ Cards" },
+                    { id: "table", label: "☰ Table" },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={viewMode === mode.id}
+                    onClick={() => setViewMode(mode.id)}
+                    style={{
+                      ...toggleChip(viewMode === mode.id),
+                      borderRadius: "6px",
+                      padding: "3px 8px",
+                      fontSize: "11px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 style={{
@@ -767,6 +797,34 @@ export function R2PipelineTabPanel({
                 {copiedCmdId === "summary"
                   ? "✓ Copied Summary"
                   : `📋 Copy View (${visibleSinks.length})`}
+              </button>
+              <button
+                type="button"
+                style={{
+                  ...styles.actionBtn,
+                  padding: "3px 8px",
+                  fontSize: "11px",
+                  fontFamily: "var(--sd-font-mono)",
+                }}
+                onClick={() => {
+                  const json = visibleSinks.map((s) => ({
+                    id: s.id,
+                    key: s.key,
+                    group: getSinkGroup(s),
+                    state: s.state,
+                    ageSeconds: s.ageSeconds,
+                    slaSeconds: s.slaSeconds,
+                    breachSeconds: s.sla?.breachSeconds ?? null,
+                    contentLength: s.contentLength,
+                    lastModified: s.lastModified,
+                  }));
+                  void copyText(JSON.stringify(json, null, 2));
+                  setCopiedCmdId("json");
+                  setTimeout(() => setCopiedCmdId(null), 1800);
+                }}
+                title="Copy visible sink metadata as JSON"
+              >
+                {copiedCmdId === "json" ? "✓ Copied JSON" : "{ } Copy JSON"}
               </button>
               {hasActiveFilter && (
                 <button
@@ -959,13 +1017,272 @@ export function R2PipelineTabPanel({
           </div>
         </div>
       ) : null}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-          gap: "16px",
-        }}
-      >
+      {viewMode === "table" ? (
+        <div style={{ ...styles.tableCard, ...scrollX() }}>
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: "12px",
+            }}
+          >
+            <thead>
+              <tr
+                style={{
+                  borderBottom: hairline("--sd-palette-slate-700"),
+                  backgroundColor: tint("--sd-surface-chip", 80),
+                }}
+              >
+                <th style={{ ...styles.th, ...alignText("left") }}>State</th>
+                <th style={{ ...styles.th, ...alignText("left") }}>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode("key")}
+                    style={{
+                      ...textTone(
+                        sortMode === "key"
+                          ? "--sd-state-accent"
+                          : "--sd-text-muted",
+                        "11px",
+                        700,
+                      ),
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Sink / Key{sortMode === "key" ? " ↑" : ""}
+                  </button>
+                </th>
+                <th style={{ ...styles.th, ...alignText("left") }}>Group</th>
+                <th style={{ ...styles.th, ...alignText("right") }}>
+                  <button
+                    type="button"
+                    onClick={() => setSortMode("largest")}
+                    style={{
+                      ...textTone(
+                        sortMode === "largest"
+                          ? "--sd-state-accent"
+                          : "--sd-text-muted",
+                        "11px",
+                        700,
+                      ),
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Size{sortMode === "largest" ? " ↓" : ""}
+                  </button>
+                </th>
+                <th style={{ ...styles.th, ...alignText("right") }}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSortMode(sortMode === "breach" ? "newest" : "breach")
+                    }
+                    style={{
+                      ...textTone(
+                        sortMode === "breach" || sortMode === "newest"
+                          ? "--sd-state-accent"
+                          : "--sd-text-muted",
+                        "11px",
+                        700,
+                      ),
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Age / SLA
+                    {sortMode === "breach"
+                      ? " ↓"
+                      : sortMode === "newest"
+                        ? " ↑"
+                        : ""}
+                  </button>
+                </th>
+                <th style={{ ...styles.th, ...alignText("left") }}>Trend</th>
+                <th style={{ ...styles.th, ...alignText("left") }}>
+                  Last-Modified
+                </th>
+                <th style={{ ...styles.th, ...alignText("right") }}>CLI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleSinks.map((sink) => {
+                const badge = stateBadgeColors(sink.state);
+                const groupName = getSinkGroup(sink);
+                const series = historySeriesById.get(sink.id);
+                const trend = series ? describeSlaTrend(series.samples) : null;
+                return (
+                  <tr
+                    key={sink.id}
+                    style={{
+                      borderBottom: hairline("--sd-border-subtle", 70),
+                    }}
+                  >
+                    <td style={styles.td}>
+                      <span
+                        style={{
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          color: badge.fg,
+                          backgroundColor: badge.bg,
+                          border: `1px solid ${badge.border}`,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                    </td>
+                    <td style={styles.td}>
+                      <div style={flexColumn("2px")}>
+                        <span
+                          style={textTone(
+                            "--sd-palette-slate-50",
+                            "12px",
+                            600,
+                          )}
+                        >
+                          {sink.label}
+                        </span>
+                        {sink.publicUrl ? (
+                          <a
+                            href={sink.publicUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={plainLink("--sd-state-accent", "11px", 500)}
+                          >
+                            {sink.key} ↗
+                          </a>
+                        ) : (
+                          <span
+                            style={monoText("--sd-text-muted", "11px")}
+                            title="Private bucket (r2.dev disabled)"
+                          >
+                            🔒 {sink.key}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td style={styles.td}>
+                      {groupName ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGroupFilter(
+                              groupFilter === groupName ? "all" : groupName,
+                            )
+                          }
+                          style={{
+                            ...toggleChip(groupFilter === groupName),
+                            borderRadius: "999px",
+                            padding: "1px 7px",
+                            fontSize: "10px",
+                            fontWeight: 600,
+                            fontFamily: "var(--sd-font-mono)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {groupName}
+                        </button>
+                      ) : (
+                        <span style={textTone("--sd-text-muted", "11px")}>
+                          —
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      style={{
+                        ...styles.td,
+                        ...alignText("right"),
+                        ...monoText("--sd-text-primary", "11px"),
+                      }}
+                    >
+                      {sink.contentLength !== null
+                        ? formatBytesDecimal(sink.contentLength)
+                        : "—"}
+                    </td>
+                    <td style={{ ...styles.td, ...alignText("right") }}>
+                      <div style={flexColumn("2px")}>
+                        <span
+                          style={textTone(
+                            sink.stale
+                              ? "--sd-palette-amber-400"
+                              : "--sd-state-ok",
+                            "11px",
+                            700,
+                          )}
+                        >
+                          {formatAge(sink.ageSeconds)} /{" "}
+                          {formatSla(sink.slaSeconds)}
+                        </span>
+                        <span style={textTone("--sd-palette-slate-500", "10px")}>
+                          {slaTimingLine(sink)}
+                        </span>
+                      </div>
+                    </td>
+                    <td style={styles.td}>
+                      <span style={textTone("--sd-text-muted", "11px")}>
+                        {series && series.samples.length >= 2
+                          ? `${trend ?? "steady"} (${series.samples.length})`
+                          : series && series.samples.length === 1
+                            ? "1pt"
+                            : "—"}
+                      </span>
+                    </td>
+                    <td
+                      style={{
+                        ...styles.td,
+                        ...monoText("--sd-text-secondary", "11px"),
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {sink.lastModified
+                        ? `${sink.lastModified.slice(0, 16)}Z`
+                        : "—"}
+                    </td>
+                    <td style={{ ...styles.td, ...alignText("right") }}>
+                      <button
+                        type="button"
+                        style={{
+                          ...styles.actionBtn,
+                          padding: "2px 7px",
+                          fontSize: "10px",
+                          fontFamily: "var(--sd-font-mono)",
+                          whiteSpace: "nowrap",
+                        }}
+                        onClick={() => {
+                          void copyText(sink.remediationCommand);
+                          setCopiedCmdId(sink.id);
+                          setTimeout(() => setCopiedCmdId(null), 1800);
+                        }}
+                      >
+                        {copiedCmdId === sink.id
+                          ? "✓ Copied"
+                          : sink.remediationCommand}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
+            gap: "16px",
+          }}
+        >
         {visibleSinks.map((sink) => {
           const badge = stateBadgeColors(sink.state);
           const groupName = getSinkGroup(sink);
@@ -1323,7 +1640,201 @@ export function R2PipelineTabPanel({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
+
+      {/* Optional Edge & Storage Inventory (non-secret metadata only) */}
+      {edgeInventory && (
+        <div style={SECTION_CARD_STYLE}>
+          <div
+            style={flexRow("10px", { wrap: true, center: true, between: true })}
+          >
+            <div style={flexRow("8px", { wrap: true, center: true })}>
+              <span style={textTone("--sd-palette-slate-50", "13px", 700)}>
+                🌐 Edge &amp; Storage Inventory
+              </span>
+              <span style={textTone("--sd-text-muted", "11px")}>
+                {edgeInventory.buckets?.length ?? 0} buckets ·{" "}
+                {edgeInventory.workers?.length ?? 0} workers ·{" "}
+                {edgeInventory.pages?.length ?? 0} pages ·{" "}
+                {edgeInventory.databases?.length ?? 0} D1 ·{" "}
+                {edgeInventory.kvNamespaces?.length ?? 0} KV ·{" "}
+                {edgeInventory.zones?.length ?? 0} zones
+              </span>
+            </div>
+            <span style={monoText("--sd-text-muted", "10px")}>
+              captured {edgeInventory.capturedAt.slice(0, 19)}Z · names &amp;
+              status only
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+              gap: "10px",
+            }}
+          >
+            {(edgeInventory.buckets?.length ?? 0) > 0 && (
+              <div style={METRIC_BOX_STYLE}>
+                <div style={textTone("--sd-text-muted", "10px", 700)}>
+                  R2 BUCKETS ({edgeInventory.buckets!.length})
+                </div>
+                <div style={flexColumn("5px")}>
+                  {edgeInventory.buckets!.map((b) => (
+                    <div key={b.name} style={flexColumn("1px")}>
+                      <div
+                        style={flexRow("6px", {
+                          wrap: true,
+                          center: true,
+                          between: true,
+                        })}
+                      >
+                        <span style={monoText("--sd-text-primary", "11px")}>
+                          {b.name}
+                        </span>
+                        <span style={textTone("--sd-text-muted", "10px")}>
+                          {b.access === "private" ? "🔒 private" : b.access ?? "—"}
+                        </span>
+                      </div>
+                      {(b.topPrefixes?.length ?? 0) > 0 && (
+                        <div style={textTone("--sd-palette-slate-500", "10px")}>
+                          {b.topPrefixes!.slice(0, 6).join(", ")}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(edgeInventory.workers?.length ?? 0) > 0 && (
+              <div style={METRIC_BOX_STYLE}>
+                <div style={textTone("--sd-text-muted", "10px", 700)}>
+                  WORKERS ({edgeInventory.workers!.length})
+                </div>
+                <div style={flexColumn("5px")}>
+                  {edgeInventory.workers!.map((w) => (
+                    <div
+                      key={w.name}
+                      style={flexRow("6px", {
+                        wrap: true,
+                        center: true,
+                        between: true,
+                      })}
+                    >
+                      <span style={monoText("--sd-text-primary", "11px")}>
+                        {w.name}
+                        {w.hasCron ? " ⏱" : ""}
+                      </span>
+                      <span style={textTone("--sd-text-muted", "10px")}>
+                        {w.modifiedOn ? w.modifiedOn.slice(0, 10) : "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {((edgeInventory.pages?.length ?? 0) > 0 ||
+              (edgeInventory.databases?.length ?? 0) > 0 ||
+              (edgeInventory.kvNamespaces?.length ?? 0) > 0) && (
+              <div style={METRIC_BOX_STYLE}>
+                <div style={textTone("--sd-text-muted", "10px", 700)}>
+                  PAGES · D1 · KV
+                </div>
+                <div style={flexColumn("5px")}>
+                  {(edgeInventory.pages ?? []).map((p) => (
+                    <div
+                      key={p.name}
+                      style={flexRow("6px", {
+                        wrap: true,
+                        center: true,
+                        between: true,
+                      })}
+                    >
+                      <span style={monoText("--sd-text-primary", "11px")}>
+                        {p.name}
+                      </span>
+                      <span
+                        style={textTone(
+                          p.latestDeployStatus === "success"
+                            ? "--sd-state-ok"
+                            : "--sd-text-muted",
+                          "10px",
+                        )}
+                      >
+                        {p.latestDeployStatus ?? "—"} ·{" "}
+                        {p.latestDeployAt ? p.latestDeployAt.slice(0, 10) : "—"}
+                      </span>
+                    </div>
+                  ))}
+                  {(edgeInventory.databases ?? []).map((d) => (
+                    <div
+                      key={d.name}
+                      style={flexRow("6px", {
+                        wrap: true,
+                        center: true,
+                        between: true,
+                      })}
+                    >
+                      <span style={monoText("--sd-text-primary", "11px")}>
+                        D1:{d.name}
+                      </span>
+                      <span style={textTone("--sd-text-muted", "10px")}>
+                        {d.numTables} tables
+                        {typeof d.fileSize === "number"
+                          ? ` · ${formatBytesDecimal(d.fileSize)}`
+                          : ""}
+                      </span>
+                    </div>
+                  ))}
+                  {(edgeInventory.kvNamespaces ?? []).map((k) => (
+                    <div key={k.title} style={monoText("--sd-text-secondary", "10px")}>
+                      KV:{k.title}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(edgeInventory.zones?.length ?? 0) > 0 && (
+              <div style={METRIC_BOX_STYLE}>
+                <div style={textTone("--sd-text-muted", "10px", 700)}>
+                  ZONES ({edgeInventory.zones!.length})
+                </div>
+                <div style={flexColumn("5px")}>
+                  {edgeInventory.zones!.map((z) => (
+                    <div
+                      key={z.name}
+                      style={flexRow("6px", {
+                        wrap: true,
+                        center: true,
+                        between: true,
+                      })}
+                    >
+                      <span style={monoText("--sd-text-primary", "11px")}>
+                        {z.name}
+                      </span>
+                      <span
+                        style={textTone(
+                          z.status === "active"
+                            ? "--sd-state-ok"
+                            : "--sd-palette-amber-400",
+                          "10px",
+                        )}
+                      >
+                        {z.status}
+                        {z.plan ? ` · ${z.plan}` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* GSLive Ticket Verification & Secret Redaction Canary */}
       {(automations !== undefined || onVerifyTickets !== undefined) && (
