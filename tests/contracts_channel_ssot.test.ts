@@ -23,6 +23,7 @@ import {
   TICKET_DISPOSITIONS,
   TICKET_WRITER_MAX_LENGTH,
   WRITER_FAMILIES,
+  writerGroupLabel,
 } from "@sportsdesk-ops/contracts";
 import {
   CHANNEL_META_PACKED32_COL as GENERATED_META_COL,
@@ -206,6 +207,16 @@ describe("classifyTicketWriter", () => {
     expect(classifyTicketWriter(oversized).surface).toBe("unknown");
   });
 
+  test("writerGroupLabel bounds unknown oversized cells and fails closed", () => {
+    expect(writerGroupLabel(" GSLIVE ")).toBe("GSLIVE");
+    expect(writerGroupLabel("gsbuilder")).toBe("GS Builder");
+    const huge = "x".repeat(TICKET_WRITER_MAX_LENGTH + 1);
+    expect(writerGroupLabel(huge)).toBe(huge);
+    expect(
+      writerGroupLabel({ toString: () => "GSLIVE" } as unknown as string),
+    ).toBe("");
+  });
+
   test("keeps the exported channel vocabularies immutable at runtime", () => {
     for (const frozen of [
       PLACEMENT_SURFACES,
@@ -287,6 +298,22 @@ describe("classifyTicketWriter", () => {
         family: "gslive",
         channel: "GSLIVE",
       } as unknown as ReturnType<typeof classifyTicketWriter>),
+    ).toBe(false);
+    const hostile = new Proxy(
+      {},
+      {
+        has() {
+          throw new Error("hostile has trap");
+        },
+        get() {
+          throw new Error("hostile get trap");
+        },
+      },
+    );
+    expect(
+      isGsSkinSurface(
+        hostile as unknown as ReturnType<typeof classifyTicketWriter>,
+      ),
     ).toBe(false);
   });
 

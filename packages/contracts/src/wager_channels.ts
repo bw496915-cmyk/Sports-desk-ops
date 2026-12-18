@@ -158,11 +158,15 @@ const WRITER_GROUP_BY_KEY: ReadonlyMap<string, WriterGroup> = new Map(
 
 /**
  * Display label for a group id, case-insensitively. Unknown values pass through unchanged, so
- * legacy hydration strings and the `"ALL"` pill still render.
+ * legacy hydration strings and the `"ALL"` pill still render. Non-strings become `""` and
+ * oversized cells bypass trimming so a malformed input cannot allocate without bound.
  */
 export function writerGroupLabel(value: string): string {
-  const group = WRITER_GROUP_BY_KEY.get(value.trim().toLowerCase());
-  return group === undefined ? value : WRITER_GROUP_LABELS[group];
+  const raw: unknown = value;
+  if (typeof raw !== "string") return "";
+  if (raw.length > TICKET_WRITER_MAX_LENGTH) return raw;
+  const group = WRITER_GROUP_BY_KEY.get(raw.trim().toLowerCase());
+  return group === undefined ? raw : WRITER_GROUP_LABELS[group];
 }
 
 /** Canonical-form check; `"GSLIVE"` is a label, not a group id. */
@@ -223,34 +227,39 @@ export function isGsSkinSurface(
   candidate: ClassifiedTicketWriter | IngestionChannelSpec,
 ): boolean {
   if (typeof candidate !== "object" || candidate === null) return false;
-  let spec: IngestionChannelSpec | undefined;
-  if ("channel_code" in candidate) {
-    if (typeof candidate.channel_code !== "string") return false;
-    spec = CHANNEL_TOKEN_MAP.get(candidate.channel_code.toUpperCase());
-    if (spec === undefined) return false;
-    if (
-      candidate.channel_code !== spec.channel_code ||
-      candidate.surface !== spec.surface ||
-      candidate.disposition !== spec.disposition ||
-      candidate.family !== spec.family
-    ) {
-      return false;
+  try {
+    let spec: IngestionChannelSpec | undefined;
+    if ("channel_code" in candidate) {
+      if (typeof candidate.channel_code !== "string") return false;
+      spec = CHANNEL_TOKEN_MAP.get(candidate.channel_code.toUpperCase());
+      if (spec === undefined) return false;
+      if (
+        candidate.channel_code !== spec.channel_code ||
+        candidate.surface !== spec.surface ||
+        candidate.disposition !== spec.disposition ||
+        candidate.family !== spec.family
+      ) {
+        return false;
+      }
+    } else {
+      if (typeof candidate.channel !== "string") return false;
+      spec = CHANNEL_TOKEN_MAP.get(candidate.channel.toUpperCase());
+      if (spec === undefined) return false;
+      if (
+        candidate.channel !== spec.channel_code ||
+        candidate.surface !== spec.surface ||
+        candidate.disposition !== spec.disposition ||
+        candidate.family !== spec.family ||
+        candidate.clerkLogin !== null
+      ) {
+        return false;
+      }
     }
-  } else {
-    if (typeof candidate.channel !== "string") return false;
-    spec = CHANNEL_TOKEN_MAP.get(candidate.channel.toUpperCase());
-    if (spec === undefined) return false;
-    if (
-      candidate.channel !== spec.channel_code ||
-      candidate.surface !== spec.surface ||
-      candidate.disposition !== spec.disposition ||
-      candidate.family !== spec.family ||
-      candidate.clerkLogin !== null
-    ) {
-      return false;
-    }
+    return spec.surface === "gslive" || spec.surface === "gsbuilder";
+  } catch {
+    // A malformed/proxy candidate throws on property access; the predicate fails closed.
+    return false;
   }
-  return spec.surface === "gslive" || spec.surface === "gsbuilder";
 }
 
 /* -------------------------------------------------------------------------- */
