@@ -19,6 +19,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startInProcessCron } from "../lib/bun_cron.ts";
 import {
+  compactShellJobLabel,
+  formatOpsLogLine,
+  scrubLogInline,
+} from "../lib/ops_console_log.ts";
+import {
   formatTelegramPulseHtml,
   runLivePositionsPulse,
   type LivePositionsPulseSummary,
@@ -337,7 +342,11 @@ export class ReportingSchedulerService {
     const runGeneration = this.serviceMachine.generation;
 
     console.log(
-      `[Reporting Scheduler] ${jobs.length} schedule(s) active: ${started.join(", ")}`,
+      formatOpsLogLine(
+        "INFO",
+        "scheduler",
+        `${jobs.length} schedule(s) active: ${started.join(", ")}`,
+      ),
     );
     return () => {
       const snap = this.serviceMachine.state;
@@ -612,7 +621,11 @@ export class ReportingSchedulerService {
     if (snap.kind === "running") {
       if (fromCron) {
         console.log(
-          `[Reporting Scheduler] ${schedule.id}: skipped overlapping tick (already running)`,
+          formatOpsLogLine(
+            "INFO",
+            "scheduler",
+            `${schedule.id}: skipped overlapping tick (already running)`,
+          ),
         );
         return;
       }
@@ -663,7 +676,11 @@ export class ReportingSchedulerService {
       } else if (schedule.reportType === "SHELL_CAPTURE") {
         if (schedule.shellJob === undefined) {
           console.warn(
-            `[Reporting Scheduler] ${schedule.id}: SHELL_CAPTURE without shellJob is a no-op`,
+            formatOpsLogLine(
+              "WARN",
+              "scheduler",
+              `${schedule.id}: SHELL_CAPTURE without shellJob is a no-op`,
+            ),
           );
           schedule.lastRun = {
             at: schedule.lastTriggeredAt,
@@ -882,7 +899,7 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
     }
     const rep = this.generateReport(type);
     console.log(
-      `[Reporting Scheduler] Dispatching ${rep.title} to Telegram...`,
+      formatOpsLogLine("INFO", "scheduler", `dispatching report=${rep.title}`),
     );
     const res = await this.telegramService.sendMessage(
       chatId || "",
@@ -906,10 +923,16 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
     chatId?: string,
   ): Promise<boolean> {
     const result = await bridgeCycleRunner(jobs);
+    const jobSummary = result.jobs
+      .map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`)
+      .join(",");
     if (result.alerts.length === 0) {
       console.log(
-        `[Reporting Scheduler] Bridge digest ${result.updatedAt}: no changes, digest suppressed ` +
-          `(jobs=${result.jobs.map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`).join(",")})`,
+        formatOpsLogLine(
+          "INFO",
+          "scheduler",
+          `bridge-digest suppressed (no changes) jobs=${jobSummary}`,
+        ),
       );
       return true;
     }
@@ -919,8 +942,11 @@ Master Agent: <code>BILLY666</code> • Generated: <code>${nowStr}</code>
       { parse_mode: "HTML" },
     );
     console.log(
-      `[Reporting Scheduler] Bridge digest ${result.updatedAt}: ${result.alerts.length} alert(s), ` +
-        `jobs=${result.jobs.map((job) => `${job.id}:${job.ok ? "ok" : "fail"}`).join(",")} delivery=${res.ok}`,
+      formatOpsLogLine(
+        "INFO",
+        "scheduler",
+        `bridge-digest alerts=${result.alerts.length} jobs=${jobSummary} delivery=${res.ok}`,
+      ),
     );
     return res.ok;
   }
@@ -982,6 +1008,14 @@ export function checkShellJobRequirements(
   return missing;
 }
 
+const SKIP_LOG_COOLDOWN_MS = 6 * 60 * 60 * 1_000;
+const shellCaptureSkipLogAt = new Map<string, number>();
+
+/** Reset skip-log deduplication state (tests). */
+export function resetShellCaptureSkipLogCache(): void {
+  shellCaptureSkipLogAt.clear();
+}
+
 /**
  * Check the requires list and spawn the capture CLI. Never prints env values, never passes the
  * parent environment with `inherit` — the spawned child inherits the daemon's env explicitly only
@@ -995,12 +1029,28 @@ export async function runShellCaptureDefault(
     readonly warn: (line: string) => void;
   } = console,
 ): Promise<ShellCaptureOutcome> {
+  const label = compactShellJobLabel(spec.bin, spec.args);
   const missing = checkShellJobRequirements(spec.requires);
   if (missing.length > 0) {
-    // Only names are logged, never values.
-    logger.log(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: skipped (missing ${missing.join(",")})`,
-    );
+    // Only names are logged, never values. Deduplicate repeated skips on the daemon console so
+    // opt-in schedules do not spam the log every 5 minutes.
+    const skipKey = `${label}|${missing.join(",")}`;
+    const nowMs = Date.now();
+    const lastLogged = shellCaptureSkipLogAt.get(skipKey);
+    const shouldLog =
+      logger !== console ||
+      lastLogged === undefined ||
+      nowMs - lastLogged >= SKIP_LOG_COOLDOWN_MS;
+    if (shouldLog) {
+      if (logger === console) shellCaptureSkipLogAt.set(skipKey, nowMs);
+      logger.log(
+        formatOpsLogLine(
+          "INFO",
+          "shell-capture",
+          `${label}: skipped (missing ${missing.join(",")})`,
+        ),
+      );
+    }
     return { status: "skipped", missing };
   }
 
@@ -1020,15 +1070,24 @@ export async function runShellCaptureDefault(
     const child = Bun.spawn([resolvedBin, ...resolvedArgs], {
       cwd: REPO_ROOT,
       stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
+      stdout: "pipe",
+      stderr: "pipe",
       signal: abort.signal,
     });
-    const exitCode = await child.exited;
+    const [stdoutText, stderrText, exitCode] = await Promise.all([
+      // `Bun.readableStreamToText` is deprecated in Bun's docs in favour of `stream.text()`.
+      child.stdout.text(),
+      child.stderr.text(),
+      child.exited,
+    ]);
     const durationMs = elapsedMs();
     if (abort.signal.aborted) {
       logger.warn(
-        `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: aborted after ${timeoutSeconds}s`,
+        formatOpsLogLine(
+          "WARN",
+          "shell-capture",
+          `${label}: aborted after ${timeoutSeconds}s`,
+        ),
       );
       return {
         status: "failed",
@@ -1039,12 +1098,21 @@ export async function runShellCaptureDefault(
     }
     if (exitCode === 0) {
       logger.log(
-        `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: ok in ${durationMs}ms`,
+        formatOpsLogLine(
+          "INFO",
+          "shell-capture",
+          `${label}: ok (${durationMs}ms)`,
+        ),
       );
       return { status: "ok", exitCode, durationMs };
     }
+    const errTail = scrubLogInline(stderrText || stdoutText, 220);
     logger.warn(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: exit ${exitCode} after ${durationMs}ms`,
+      formatOpsLogLine(
+        "WARN",
+        "shell-capture",
+        `${label}: exit=${exitCode} (${durationMs}ms)${errTail ? ` detail=${JSON.stringify(errTail)}` : ""}`,
+      ),
     );
     return {
       status: "failed",
@@ -1055,7 +1123,7 @@ export async function runShellCaptureDefault(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     logger.warn(
-      `[Shell Capture] ${spec.bin} ${spec.args.join(" ")}: ${reason}`,
+      formatOpsLogLine("WARN", "shell-capture", `${label}: ${reason}`),
     );
     return {
       status: "failed",
@@ -1098,11 +1166,23 @@ export async function startBotDaemon(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   const status = await bot.getStatus();
-  console.log(`[Telegram] ${status.mode}: ${status.modeReason}`);
-  if (status.error) console.error(`[Telegram] ${status.error}`);
+  console.log(
+    formatOpsLogLine(
+      "INFO",
+      "telegram",
+      `${status.mode}: ${status.modeReason}`,
+    ),
+  );
+  if (status.error) {
+    console.error(formatOpsLogLine("ERROR", "telegram", status.error));
+  }
   if (status.webhook?.url) {
     console.log(
-      `[Telegram] Webhook set to ${status.webhook.url}; updates arrive at the webview server, not here.`,
+      formatOpsLogLine(
+        "INFO",
+        "telegram",
+        `webhook=${status.webhook.url} (updates arrive at webview server)`,
+      ),
     );
     return;
   }
@@ -1110,7 +1190,13 @@ export async function startBotDaemon(): Promise<void> {
   if (bot.pollingFatalError !== null) {
     // A dead token also fails every scheduled send: stop the schedules and exit non-zero so the
     // supervisor (and the operator) sees a failed daemon, not a quiet one.
-    console.error(`[Telegram] daemon exiting: ${bot.pollingFatalError}`);
+    console.error(
+      formatOpsLogLine(
+        "ERROR",
+        "telegram",
+        `daemon exiting: ${bot.pollingFatalError}`,
+      ),
+    );
     shutdown();
     process.exitCode = 1;
   }
