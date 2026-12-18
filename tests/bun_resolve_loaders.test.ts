@@ -570,6 +570,27 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
+  test("require-esm-gc-roots and dynamic-import-tla-cycle pass verbatim", () => {
+    for (const rel of [
+      "require-esm-gc-roots.test.ts",
+      "dynamic-import-tla-cycle.test.ts",
+    ]) {
+      const result = runVendored(rel);
+      expect(result.exitCode, `${rel}: ${result.output}`).toBe(0);
+      expect(result.output, rel).toContain(" 0 fail");
+    }
+  });
+
+  test("require-esm-transitive-tla pins 1.4.5 missing error code", () => {
+    const result = runVendored("require-esm-transitive-tla.test.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("2 pass");
+    expect(result.output).toContain("1 fail");
+    expect(result.output).toContain(
+      "(fail) require(esm) of a module with top-level await throws Node's code",
+    );
+  });
+
   test("resolve-bad-parent passes verbatim", () => {
     const result = runVendored("resolve-bad-parent.test.mjs");
     expect(result.exitCode, result.output).toBe(0);
