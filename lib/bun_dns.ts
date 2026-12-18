@@ -12,12 +12,448 @@
  */
 
 import { dns } from "bun";
-import { promises as nodeDns } from "node:dns";
+import { isIP } from "node:net";
 
 export type DnsResolverBackend = "c-ares" | "system" | "getaddrinfo" | "libc";
 
 /** Bun's documented DNS cache capacity; getCacheStats() exposes size but not the cap. */
 export const BUN_DNS_CACHE_CAPACITY = 256 as const;
+
+/** Numeric lookup-hint constants documented under `Bun.dns`. */
+export const BUN_DNS_CONSTANTS = ["ADDRCONFIG", "ALL", "V4MAPPED"] as const;
+
+/** Methods documented under `Bun.dns` (`https://bun.sh/reference/bun/dns`). */
+export const BUN_DNS_METHODS = [
+  "getCacheStats",
+  "getServers",
+  "lookup",
+  "lookupService",
+  "prefetch",
+  "resolve",
+  "resolveAny",
+  "resolveCaa",
+  "resolveCname",
+  "resolveMx",
+  "resolveNaptr",
+  "resolveNs",
+  "resolvePtr",
+  "resolveSoa",
+  "resolveSrv",
+  "resolveTlsa",
+  "resolveTxt",
+  "reverse",
+  "setServers",
+] as const;
+
+/** All 22 members documented under `Bun.dns` (3 constants + 19 methods). */
+export const BUN_DNS_MEMBERS = [
+  ...BUN_DNS_CONSTANTS,
+  ...BUN_DNS_METHODS,
+] as const;
+
+export type BunDnsConstant = (typeof BUN_DNS_CONSTANTS)[number];
+export type BunDnsMethod = (typeof BUN_DNS_METHODS)[number];
+export type BunDnsMember = (typeof BUN_DNS_MEMBERS)[number];
+
+export type DnsContractErrorCode =
+  | "ERR_DNS_METHOD_UNAVAILABLE"
+  | "ERR_DNS_INVALID_SERVER"
+  | "ERR_DNS_INVALID_PORT"
+  | "ERR_DNS_INVALID_ADDRESS";
+
+/** Typed fail-closed error for Bun.dns wrapper guards. */
+export class DnsContractError extends Error {
+  public readonly code: DnsContractErrorCode;
+
+  constructor(code: DnsContractErrorCode, message: string) {
+    super(message);
+    this.name = "DnsContractError";
+    this.code = code;
+  }
+}
+
+export interface BunDnsCapabilities {
+  readonly availableConstants: readonly BunDnsConstant[];
+  readonly missingConstants: readonly BunDnsConstant[];
+  readonly availableMethods: readonly BunDnsMethod[];
+  readonly missingMethods: readonly BunDnsMethod[];
+}
+
+export interface DnsLookupHints {
+  readonly ADDRCONFIG: number | null;
+  readonly ALL: number | null;
+  readonly V4MAPPED: number | null;
+}
+
+export interface DnsMxRecord {
+  readonly exchange: string;
+  readonly priority: number;
+}
+
+export interface DnsSoaRecord {
+  readonly nsname: string;
+  readonly hostmaster: string;
+  readonly serial: number;
+  readonly refresh: number;
+  readonly retry: number;
+  readonly expire: number;
+  readonly minttl: number;
+}
+
+export interface DnsSrvRecord {
+  readonly name: string;
+  readonly port: number;
+  readonly priority: number;
+  readonly weight: number;
+}
+
+export interface DnsNaptrRecord {
+  readonly flags: string;
+  readonly service: string;
+  readonly regexp: string;
+  readonly replacement: string;
+  readonly order: number;
+  readonly preference: number;
+}
+
+export interface DnsCaaRecord {
+  readonly critical: number;
+  readonly issue?: string;
+  readonly issuewild?: string;
+  readonly iodef?: string;
+  readonly contactemail?: string;
+  readonly contactphone?: string;
+}
+
+export interface DnsTlsaRecord {
+  readonly usage: number;
+  readonly selector: number;
+  readonly matchingType: number;
+  readonly certificate: ArrayBuffer | Uint8Array | string;
+}
+
+export interface DnsServiceEntry {
+  readonly hostname: string;
+  readonly service: string;
+}
+
+/**
+ * Probes the live `Bun.dns` runtime object honestly via `typeof` checks.
+ * Bun `1.2.14` omits `resolveTlsa` while exposing the other 21 members.
+ */
+export function probeBunDnsCapabilities(
+  target: object = dns,
+): BunDnsCapabilities {
+  const availableConstants: BunDnsConstant[] = [];
+  const missingConstants: BunDnsConstant[] = [];
+  for (const name of BUN_DNS_CONSTANTS) {
+    if (typeof Reflect.get(target, name) === "number") {
+      availableConstants.push(name);
+    } else {
+      missingConstants.push(name);
+    }
+  }
+  const availableMethods: BunDnsMethod[] = [];
+  const missingMethods: BunDnsMethod[] = [];
+  for (const name of BUN_DNS_METHODS) {
+    if (typeof Reflect.get(target, name) === "function") {
+      availableMethods.push(name);
+    } else {
+      missingMethods.push(name);
+    }
+  }
+  return {
+    availableConstants,
+    missingConstants,
+    availableMethods,
+    missingMethods,
+  };
+}
+
+/** Reads `ADDRCONFIG`, `ALL`, and `V4MAPPED` flags directly from `Bun.dns`. */
+export function getDnsLookupHints(target: object = dns): DnsLookupHints {
+  const readNum = (name: BunDnsConstant): number | null => {
+    const val: unknown = Reflect.get(target, name);
+    return typeof val === "number" && Number.isInteger(val) ? val : null;
+  };
+  return {
+    ADDRCONFIG: readNum("ADDRCONFIG"),
+    ALL: readNum("ALL"),
+    V4MAPPED: readNum("V4MAPPED"),
+  };
+}
+
+/**
+ * Normalizes address responses from `Bun.dns.resolve(host, "A" | "AAAA")`
+ * (`{ address, ttl }[]`), `string[]`, or Bun 1.2's single `{ address }` object.
+ */
+export function extractDnsAddresses(raw: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (value: unknown): void => {
+    if (typeof value === "string" && value.length > 0 && !seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    } else if (value && typeof value === "object" && "address" in value) {
+      const addr = (value as { address?: unknown }).address;
+      if (typeof addr === "string" && addr.length > 0 && !seen.has(addr)) {
+        seen.add(addr);
+        out.push(addr);
+      }
+    }
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) push(item);
+  } else {
+    push(raw);
+  }
+  return out;
+}
+
+function requireDnsMethod<TArgs extends readonly unknown[], TResult>(
+  name: BunDnsMethod,
+  target: object = dns,
+): (...args: TArgs) => TResult {
+  const candidate: unknown = Reflect.get(target, name);
+  if (typeof candidate !== "function") {
+    throw new DnsContractError(
+      "ERR_DNS_METHOD_UNAVAILABLE",
+      `Bun.dns.${name} is not available in this runtime (Bun ${Bun.version}).`,
+    );
+  }
+  return (...args: TArgs) =>
+    (candidate as (...inner: TArgs) => TResult).apply(target, args);
+}
+
+function isValidServerLiteral(entry: string): boolean {
+  const trimmed = entry.trim();
+  if (!trimmed) return false;
+  if (isIP(trimmed) !== 0) return true;
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx <= 1) return false;
+    const ipPart = trimmed.slice(1, closeIdx);
+    const rest = trimmed.slice(closeIdx + 1);
+    if (isIP(ipPart) !== 6) return false;
+    if (rest.length === 0) return true;
+    if (!rest.startsWith(":")) return false;
+    const port = Number(rest.slice(1));
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+  }
+  const colonIdx = trimmed.lastIndexOf(":");
+  if (colonIdx > 0 && trimmed.indexOf(":") === colonIdx) {
+    const ipPart = trimmed.slice(0, colonIdx);
+    const port = Number(trimmed.slice(colonIdx + 1));
+    return (
+      isIP(ipPart) === 4 && Number.isInteger(port) && port >= 1 && port <= 65535
+    );
+  }
+  return false;
+}
+
+/** Returns configured DNS resolver servers from `Bun.dns.getServers()`. */
+export function getDnsServers(target: object = dns): string[] {
+  return requireDnsMethod<[], string[]>("getServers", target)();
+}
+
+/**
+ * Replaces DNS resolver servers via `Bun.dns.setServers()`, rejecting empty
+ * lists or non-IP server literals before mutating process-wide resolver state.
+ */
+export function setDnsServers(
+  servers: readonly string[],
+  target: object = dns,
+): void {
+  if (!Array.isArray(servers) || servers.length === 0) {
+    throw new DnsContractError(
+      "ERR_DNS_INVALID_SERVER",
+      "setDnsServers requires at least one valid IP address literal.",
+    );
+  }
+  for (const server of servers) {
+    if (typeof server !== "string" || !isValidServerLiteral(server)) {
+      throw new DnsContractError(
+        "ERR_DNS_INVALID_SERVER",
+        `Invalid DNS server address literal: ${String(server)}`,
+      );
+    }
+  }
+  requireDnsMethod<[string[]], void>("setServers", target)(
+    servers.map((s) => s.trim()),
+  );
+}
+
+/** Resolves an IP literal + port to hostname and service name via `Bun.dns.lookupService()`. */
+export async function lookupDnsService(
+  address: string,
+  port: number,
+  target: object = dns,
+): Promise<DnsServiceEntry> {
+  if (isIP(address) === 0) {
+    throw new DnsContractError(
+      "ERR_DNS_INVALID_ADDRESS",
+      `lookupDnsService requires a valid IP literal, received: ${address}`,
+    );
+  }
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new DnsContractError(
+      "ERR_DNS_INVALID_PORT",
+      `lookupDnsService port must be an integer in 0..65535, received: ${String(port)}`,
+    );
+  }
+  const raw = await requireDnsMethod<
+    [string, number],
+    Promise<readonly [string, string] | DnsServiceEntry>
+  >("lookupService", target)(address, port);
+  if (Array.isArray(raw)) {
+    return { hostname: String(raw[0] ?? ""), service: String(raw[1] ?? "") };
+  }
+  const obj = raw as DnsServiceEntry;
+  return {
+    hostname: String(obj.hostname ?? ""),
+    service: String(obj.service ?? ""),
+  };
+}
+
+/** Reverse DNS lookup via native `Bun.dns.reverse()`. */
+export async function resolveReverse(
+  ipAddress: string,
+  target: object = dns,
+): Promise<string[]> {
+  if (isIP(ipAddress) === 0) {
+    throw new DnsContractError(
+      "ERR_DNS_INVALID_ADDRESS",
+      `resolveReverse requires a valid IP literal, received: ${ipAddress}`,
+    );
+  }
+  return await requireDnsMethod<[string], Promise<string[]>>(
+    "reverse",
+    target,
+  )(ipAddress);
+}
+
+/** Generic DNS record query via native `Bun.dns.resolve()`. */
+export async function resolveDns(
+  hostname: string,
+  rrtype?: string,
+  target: object = dns,
+): Promise<unknown> {
+  const fn = requireDnsMethod<[string, string?], Promise<unknown>>(
+    "resolve",
+    target,
+  );
+  return rrtype === undefined ? await fn(hostname) : await fn(hostname, rrtype);
+}
+
+export async function resolveDnsAny(
+  hostname: string,
+  target: object = dns,
+): Promise<unknown[]> {
+  return await requireDnsMethod<[string], Promise<unknown[]>>(
+    "resolveAny",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsCaa(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsCaaRecord[]> {
+  return await requireDnsMethod<[string], Promise<DnsCaaRecord[]>>(
+    "resolveCaa",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsCname(
+  hostname: string,
+  target: object = dns,
+): Promise<string[]> {
+  return await requireDnsMethod<[string], Promise<string[]>>(
+    "resolveCname",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsMx(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsMxRecord[]> {
+  return await requireDnsMethod<[string], Promise<DnsMxRecord[]>>(
+    "resolveMx",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsNaptr(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsNaptrRecord[]> {
+  return await requireDnsMethod<[string], Promise<DnsNaptrRecord[]>>(
+    "resolveNaptr",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsNs(
+  hostname: string,
+  target: object = dns,
+): Promise<string[]> {
+  return await requireDnsMethod<[string], Promise<string[]>>(
+    "resolveNs",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsPtr(
+  hostname: string,
+  target: object = dns,
+): Promise<string[]> {
+  return await requireDnsMethod<[string], Promise<string[]>>(
+    "resolvePtr",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsSoa(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsSoaRecord> {
+  return await requireDnsMethod<[string], Promise<DnsSoaRecord>>(
+    "resolveSoa",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsSrv(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsSrvRecord[]> {
+  return await requireDnsMethod<[string], Promise<DnsSrvRecord[]>>(
+    "resolveSrv",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsTlsa(
+  hostname: string,
+  target: object = dns,
+): Promise<DnsTlsaRecord[]> {
+  return await requireDnsMethod<[string], Promise<DnsTlsaRecord[]>>(
+    "resolveTlsa",
+    target,
+  )(hostname);
+}
+
+export async function resolveDnsTxt(
+  hostname: string,
+  target: object = dns,
+): Promise<string[][]> {
+  return await requireDnsMethod<[string], Promise<string[][]>>(
+    "resolveTxt",
+    target,
+  )(hostname);
+}
 
 export interface HostTarget {
   readonly hostname: string;
@@ -389,7 +825,7 @@ export async function classifyIpAddress(
 ): Promise<ReverseDnsClassification> {
   let hostnames: string[] = [];
   try {
-    hostnames = await nodeDns.reverse(ipAddress);
+    hostnames = await resolveReverse(ipAddress);
   } catch {
     // ignore: reverse DNS lookup fails normally for unmapped IP literals
   }
@@ -471,30 +907,27 @@ export async function resolveDnsRecordSet(
   let cnameRecords: string[] = [];
 
   try {
-    aRecords = await nodeDns.resolve(hostname, "A");
+    aRecords = extractDnsAddresses(await resolveDns(hostname, "A"));
   } catch {
     // ignore: DNS A record absence throws ENODATA/ENOTFOUND
   }
   try {
-    aaaaRecords = await nodeDns.resolve(hostname, "AAAA");
+    aaaaRecords = extractDnsAddresses(await resolveDns(hostname, "AAAA"));
   } catch {
     // ignore: DNS AAAA record absence throws ENODATA/ENOTFOUND
   }
   try {
-    mxRecords = (await nodeDns.resolveMx(hostname)) as Array<{
-      exchange: string;
-      priority: number;
-    }>;
+    mxRecords = await resolveDnsMx(hostname);
   } catch {
     // ignore: DNS MX record absence throws ENODATA/ENOTFOUND
   }
   try {
-    txtRecords = (await nodeDns.resolveTxt(hostname)) as string[][];
+    txtRecords = await resolveDnsTxt(hostname);
   } catch {
     // ignore: DNS TXT record absence throws ENODATA/ENOTFOUND
   }
   try {
-    cnameRecords = await nodeDns.resolveCname(hostname);
+    cnameRecords = await resolveDnsCname(hostname);
   } catch {
     // ignore: DNS CNAME record absence throws ENODATA/ENOTFOUND
   }
