@@ -32,7 +32,13 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
         "test",
         resolve(ROOT, "fixtures/bun-resolve-upstream/esModule.test.ts"),
       ],
-      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: ROOT,
+        env: cleanEnv,
+        timeout: 60_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
     const output = stripAnsi(
       result.stdout.toString() + result.stderr.toString(),
@@ -51,7 +57,13 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
           "fixtures/bun-resolve-upstream/import-meta-resolve.test.mjs",
         ),
       ],
-      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: ROOT,
+        env: cleanEnv,
+        timeout: 60_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
     const output = stripAnsi(
       result.stdout.toString() + result.stderr.toString(),
@@ -69,6 +81,7 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       {
         cwd: upstreamDir,
         env: cleanEnv,
+        timeout: 120_000,
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -357,6 +370,7 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       const result = Bun.spawnSync([process.execPath, "test", `./${rel}`], {
         cwd: upstreamDir,
         env: cleanEnv,
+        timeout: 60_000,
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -376,7 +390,13 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     ]) {
       const result = Bun.spawnSync(
         [process.execPath, "test", `./resolve/${rel}`],
-        { cwd: upstreamDir, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+        {
+          cwd: upstreamDir,
+          env: cleanEnv,
+          timeout: 60_000,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
       );
       const output = stripAnsi(
         result.stdout.toString() + result.stderr.toString(),
