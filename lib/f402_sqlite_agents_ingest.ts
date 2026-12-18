@@ -22,7 +22,11 @@ import {
   type PortalHierarchyParserContext,
 } from "./f402_portal_hierarchy_parser.ts";
 import type { PortalGeneralRow } from "./f402_portal_hierarchy_oracle.ts";
-import { openSportsdeskSqlite, sqlInt } from "./sportsdesk_sqlite.ts";
+import {
+  openSportsdeskSqlite,
+  preparePersistent,
+  sqlInt,
+} from "./sportsdesk_sqlite.ts";
 
 export interface FlatAgentRow extends GeneralSqlRateRecord {
   readonly agent_id: GeneralAgentId;
@@ -250,11 +254,14 @@ export function ingestFlatAgentsWithTiming(
 ): { readonly rowCount: number; readonly ingestMs: number } {
   ensureAgentsSchema(db);
   const placeholders = AGENTS_ALL_SQL_COLUMNS.map(() => "?").join(", ");
-  const insert = db.prepare(`
+  const insert = preparePersistent(
+    db,
+    `
     INSERT OR REPLACE INTO agents
     (${AGENTS_SELECT_COLUMNS_SQL})
     VALUES (${placeholders})
-  `);
+  `,
+  );
   const insertAll = db.transaction((batch: readonly FlatAgentRow[]) => {
     for (const row of batch) {
       const values: (string | number | null)[] = [
@@ -272,7 +279,11 @@ export function ingestFlatAgentsWithTiming(
     }
   });
   const t0 = Bun.nanoseconds();
-  insertAll(rows);
+  try {
+    insertAll(rows);
+  } finally {
+    insert.finalize();
+  }
   const ingestMs = (Bun.nanoseconds() - t0) / 1_000_000;
   const countRow = db.query("SELECT count(*) AS c FROM agents").get() as {
     c: number | bigint;
