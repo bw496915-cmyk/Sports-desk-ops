@@ -1086,6 +1086,7 @@ export function resetShellCaptureRunner(): void {
 /** Scheduled reports plus inbound commands; polls only when no webhook is registered. */
 export async function startBotDaemon(): Promise<void> {
   const bot = new SportsDeskTelegramService();
+  await bot.initializeCredentialsFromKeychain();
   const scheduler = new ReportingSchedulerService(bot);
   // Bridge rollups are owned by the webview daemon (it is the long-lived process); starting them
   // here too would publish twice and send duplicate digests.

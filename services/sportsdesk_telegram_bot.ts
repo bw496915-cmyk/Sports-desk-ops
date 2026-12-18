@@ -199,12 +199,12 @@ type TelegramPollingSnapshot =
     };
 
 export class SportsDeskTelegramService {
-  private readonly botToken: string;
-  private readonly defaultChatId: string;
+  private botToken: string;
+  private defaultChatId: string;
   private readonly miniappBaseUrl: string;
   private readonly apiBaseUrl: string;
-  private readonly isLiveMode: boolean;
-  private readonly authorizedChatIds: ReadonlySet<string>;
+  private isLiveMode: boolean;
+  private authorizedChatIds: Set<string>;
   private readonly webhookUrl: string;
   private readonly webhookSecret: string;
   private readonly watchListMap: Map<string, WatchListAccount> = new Map();
@@ -283,6 +283,37 @@ export class SportsDeskTelegramService {
 
     this.initWatchListRegistry();
     this.initScheduleDefinitions();
+  }
+
+  /**
+   * Fill missing botToken/defaultChatId from Keychain (env wins, then
+   * `Bun.secrets` services in the same order the alert sender uses).
+   * Constructors are synchronous and `Bun.secrets` is async, so long-lived
+   * entrypoints call this before first use — letting launchd daemons run
+   * without credential copies in env files.
+   */
+  public async initializeCredentialsFromKeychain(): Promise<void> {
+    const services = [
+      "com.bookdeskops.desk",
+      "sportsdesk-ops",
+      "4c-odds-integration",
+    ] as const;
+    const lookup = async (name: string): Promise<string> => {
+      for (const service of services) {
+        try {
+          const value = await Bun.secrets.get({ service, name });
+          if (value && value.trim() !== "") return value.trim();
+        } catch {
+          // Missing/locked entry = not configured under this service.
+        }
+      }
+      return "";
+    };
+    if (!this.botToken) this.botToken = await lookup("TELEGRAM_BOT_TOKEN");
+    if (!this.defaultChatId)
+      this.defaultChatId = await lookup("TELEGRAM_CHAT_ID");
+    this.isLiveMode = Boolean(this.botToken && this.defaultChatId);
+    if (this.defaultChatId) this.authorizedChatIds.add(this.defaultChatId);
   }
 
   /**
