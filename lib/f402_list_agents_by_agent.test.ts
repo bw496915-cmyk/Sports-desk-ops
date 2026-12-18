@@ -3,9 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  AGENT_TYPE_LABELS,
   describeListAgentsByAgentProbeResponse,
   F402_GENERAL_SEQ_BASE_AT_INDEX_ZERO,
   F402_PLAYERS_TYPICAL_COUNT,
+  GENERAL_CORE_SQL_COLUMNS,
+  GENERAL_RATE_COLUMNS,
+  GeneralRowSchema,
+  GeneralRowValidationError,
   generalSeqNumbersMatchBasePlusIndex,
   normalizeAgentTreeGeneralRow,
   normalizeAgentTreeGeneralRows,
@@ -199,5 +204,123 @@ describe("getListAgenstByAgent PLAYERS", () => {
     expect(line).toContain("GENERAL=4");
     expect(line).toContain("PLAYERS=1");
     expect(line).toContain("dummyRow=true");
+  });
+});
+
+describe("GeneralRowSchema columns, types, and branding", () => {
+  test("canonical column specs map all 14 rate columns and 6 core columns", () => {
+    expect(GENERAL_CORE_SQL_COLUMNS).toEqual([
+      "agent_id",
+      "login",
+      "level",
+      "agent_type",
+      "seq_number",
+      "parent_id",
+    ]);
+    expect(GENERAL_RATE_COLUMNS).toHaveLength(14);
+    expect(new Set(GENERAL_RATE_COLUMNS.map((c) => c.wireKey)).size).toBe(14);
+    expect(new Set(GENERAL_RATE_COLUMNS.map((c) => c.camelKey)).size).toBe(14);
+    expect(new Set(GENERAL_RATE_COLUMNS.map((c) => c.sqlColumn)).size).toBe(14);
+    const masterScoped = GENERAL_RATE_COLUMNS.filter((c) => c.masterScoped);
+    expect(masterScoped).toHaveLength(7);
+    expect(masterScoped.every((c) => c.wireKey.endsWith("RateM"))).toBe(true);
+  });
+
+  test("accepts real-world 1-char, symbol, and padded AgentID/Login values", () => {
+    for (const raw of [
+      "BILLY667  ",
+      "MOOSECS   ",
+      "NOLAPPH",
+      "W",
+      "JAY222%40",
+      "MACH777$",
+      "MO777$",
+      "NV/HENNY",
+      "BRANDON..",
+    ]) {
+      const id = GeneralRowSchema.parseAgentId(raw);
+      const login = GeneralRowSchema.parseAgentLogin(raw);
+      expect(id).toBe(raw.trim());
+      expect(login).toBe(raw.trim());
+    }
+    expect(GeneralRowSchema.parseAgentTypeCode("A")).toBe("A");
+    expect(GeneralRowSchema.parseAgentTypeCode("M ")).toBe("M");
+    expect(GeneralRowSchema.describeAgentType("A")).toBe(AGENT_TYPE_LABELS.A);
+    expect(GeneralRowSchema.describeAgentType("M")).toBe(AGENT_TYPE_LABELS.M);
+    expect(GeneralRowSchema.parseAgentType("Z")).toBe("unknown");
+    expect(GeneralRowSchema.describeAgentType("unknown")).toBe("Unknown");
+  });
+
+  test("fails closed with stable error codes on invalid fields", () => {
+    const expectCode = (fn: () => unknown, code: string) => {
+      try {
+        fn();
+        throw new Error(`Expected ${code}`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(GeneralRowValidationError);
+        expect((err as GeneralRowValidationError).code).toBe(code);
+      }
+    };
+    expectCode(() => GeneralRowSchema.parseAgentId("   "), "ERR_INVALID_AGENT_ID");
+    expectCode(() => GeneralRowSchema.parseAgentId("BAD\u0000ID"), "ERR_INVALID_AGENT_ID");
+    expectCode(() => GeneralRowSchema.parseAgentLogin(""), "ERR_INVALID_AGENT_LOGIN");
+    expectCode(() => GeneralRowSchema.parseAgentTypeCode("X"), "ERR_INVALID_AGENT_TYPE");
+    expectCode(() => GeneralRowSchema.parseSeqNumber(-1), "ERR_INVALID_AGENT_SEQ");
+    expectCode(() => GeneralRowSchema.parseSeqNumber(1.5), "ERR_INVALID_AGENT_SEQ");
+    expectCode(() => GeneralRowSchema.parseLevel(0), "ERR_INVALID_AGENT_LEVEL");
+    expectCode(() => GeneralRowSchema.parseRate(-0.5, "BetBuilderRate"), "ERR_INVALID_AGENT_RATE");
+    expectCode(() => GeneralRowSchema.parseRate(Number.NaN, "CrashRate"), "ERR_INVALID_AGENT_RATE");
+    expectCode(() => GeneralRowSchema.parseRate("1", "HeadCountRateM"), "ERR_INVALID_AGENT_RATE");
+  });
+
+  test("strict rates round-trip camelCase <-> SQLite snake_case with decimals", () => {
+    const rates = GeneralRowSchema.parseRatesStrict({
+      BetBuilderRate: 0.5,
+      InetHeadCountRateM: 3.5,
+      LiveBetting2RateM: 12.5,
+      PropBuilderRateM: 0.5,
+    });
+    expect(GeneralRowSchema.hasAnyNonZeroRate(rates)).toBe(true);
+    expect(GeneralRowSchema.nonZeroRates(rates)).toEqual({
+      betBuilderRate: 0.5,
+      inetHeadCountRateM: 3.5,
+      liveBetting2RateM: 12.5,
+      propBuilderRateM: 0.5,
+    });
+    const sqlRecord = GeneralRowSchema.ratesToSqlColumns(rates);
+    expect(sqlRecord.inet_head_count_rate_m).toBe(3.5);
+    expect(sqlRecord.live_betting_2_rate_m).toBe(12.5);
+    expect(sqlRecord.crash_rate).toBe(0);
+    expect(GeneralRowSchema.ratesFromSqlRow(sqlRecord)).toEqual(rates);
+  });
+
+  test("normalizeAgentTreeGeneralRow rejects invalid seq, level, or control chars", () => {
+    expect(
+      normalizeAgentTreeGeneralRow({
+        AgentID: "A1",
+        Login: "A1",
+        SeqNumber: -1,
+        Level: 1,
+        AgentType: "A",
+      }),
+    ).toBeNull();
+    expect(
+      normalizeAgentTreeGeneralRow({
+        AgentID: "A1",
+        Login: "A1",
+        SeqNumber: 1,
+        Level: 0,
+        AgentType: "A",
+      }),
+    ).toBeNull();
+    expect(
+      normalizeAgentTreeGeneralRow({
+        AgentID: "A\n1",
+        Login: "A1",
+        SeqNumber: 1,
+        Level: 1,
+        AgentType: "A",
+      }),
+    ).toBeNull();
   });
 });

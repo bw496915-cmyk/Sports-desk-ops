@@ -5,20 +5,49 @@
 import type { Database } from "bun:sqlite";
 
 import {
+  GENERAL_CORE_SQL_COLUMNS,
+  GENERAL_RATE_COLUMNS,
+  GeneralRowSchema,
+  type GeneralAgentId,
+  type GeneralAgentLevel,
+  type GeneralAgentLogin,
+  type GeneralAgentType,
+  type GeneralCommissionRate,
+  type GeneralRateSqlColumn,
+  type GeneralSeqNumber,
+  type GeneralSqlRateRecord,
+} from "./f402_list_agents_by_agent.ts";
+import {
   runBaseHeriarchyParserWithAgentMap,
   type PortalHierarchyParserContext,
 } from "./f402_portal_hierarchy_parser.ts";
 import type { PortalGeneralRow } from "./f402_portal_hierarchy_oracle.ts";
 import { openSportsdeskSqlite, sqlInt } from "./sportsdesk_sqlite.ts";
 
-export interface FlatAgentRow {
-  readonly agent_id: string;
-  readonly login: string;
-  readonly level: number;
-  readonly agent_type: string;
-  readonly seq_number: number | null;
-  readonly parent_id: string | null;
+export interface FlatAgentRow extends GeneralSqlRateRecord {
+  readonly agent_id: GeneralAgentId;
+  readonly login: GeneralAgentLogin;
+  readonly level: GeneralAgentLevel;
+  readonly agent_type: GeneralAgentType;
+  readonly seq_number: GeneralSeqNumber | null;
+  readonly parent_id: GeneralAgentId | null;
 }
+
+/** Ordered SQLite column names for the 14 persisted commission / product rates. */
+export const AGENT_RATE_SQL_COLUMNS: readonly GeneralRateSqlColumn[] =
+  GENERAL_RATE_COLUMNS.map((col) => col.sqlColumn);
+
+/** Ordered SQLite column list covering core columns + all 14 rate columns. */
+export const AGENTS_ALL_SQL_COLUMNS: readonly string[] = [
+  ...GENERAL_CORE_SQL_COLUMNS,
+  ...AGENT_RATE_SQL_COLUMNS,
+];
+
+export const AGENTS_SELECT_COLUMNS_SQL = AGENTS_ALL_SQL_COLUMNS.join(", ");
+
+const RATE_COLUMNS_DDL = AGENT_RATE_SQL_COLUMNS.map(
+  (col) => `    ${col} REAL NOT NULL DEFAULT 0`,
+).join(",\n");
 
 export const AGENTS_TABLE_DDL = `
   CREATE TABLE IF NOT EXISTS agents (
@@ -27,7 +56,8 @@ export const AGENTS_TABLE_DDL = `
     level INTEGER NOT NULL,
     agent_type TEXT NOT NULL,
     seq_number INTEGER,
-    parent_id TEXT
+    parent_id TEXT,
+${RATE_COLUMNS_DDL}
   );
   CREATE INDEX IF NOT EXISTS idx_agents_parent ON agents(parent_id);
   CREATE INDEX IF NOT EXISTS idx_agents_level ON agents(level);
@@ -49,6 +79,19 @@ WITH RECURSIVE agent_tree(
 SELECT * FROM agent_tree ORDER BY depth, seq_number, agent_id;
 `;
 
+function sqlRatesFromRecord(
+  raw: Readonly<Record<string, unknown>>,
+): GeneralSqlRateRecord {
+  const out = {} as Record<GeneralRateSqlColumn, GeneralCommissionRate>;
+  for (const col of GENERAL_RATE_COLUMNS) {
+    out[col.sqlColumn] = GeneralRowSchema.parseRate(
+      raw[col.wireKey],
+      col.wireKey,
+    );
+  }
+  return out;
+}
+
 function isNestedAgentNode(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
@@ -61,20 +104,25 @@ function isNestedAgentNode(value: unknown): value is Record<string, unknown> {
 
 function walkNestedAgentNode(
   node: Record<string, unknown>,
-  parentId: string | null,
+  parentId: GeneralAgentId | null,
   out: FlatAgentRow[],
 ): void {
-  const agentId = String(node.AgentID).trim();
+  const agentId = GeneralRowSchema.parseAgentId(String(node.AgentID));
   const loginRaw = node.Login;
   const login =
-    loginRaw === undefined || loginRaw === null
-      ? agentId
-      : String(loginRaw).trim();
-  const level = Number(node.Level);
-  const agentType = String(node.AgentType ?? "");
+    loginRaw === undefined ||
+    loginRaw === null ||
+    String(loginRaw).trim() === ""
+      ? GeneralRowSchema.parseAgentLogin(agentId)
+      : GeneralRowSchema.parseAgentLogin(String(loginRaw));
+  const level = GeneralRowSchema.parseLevel(node.Level);
+  const agentType = GeneralRowSchema.parseAgentType(node.AgentType);
   const seqRaw = node.SeqNumber;
   const seq_number =
-    seqRaw === undefined || seqRaw === null ? null : Number(seqRaw);
+    seqRaw === undefined || seqRaw === null
+      ? null
+      : GeneralRowSchema.parseSeqNumber(seqRaw);
+  const sqlRates = sqlRatesFromRecord(node);
 
   out.push({
     agent_id: agentId,
@@ -83,6 +131,7 @@ function walkNestedAgentNode(
     agent_type: agentType,
     seq_number,
     parent_id: parentId,
+    ...sqlRates,
   });
 
   for (const value of Object.values(node)) {
@@ -108,7 +157,7 @@ export function flattenNormalizedHierarchyTree(tree: unknown): FlatAgentRow[] {
   } else if (isNestedAgentNode(tree)) {
     walkNestedAgentNode(tree, null, raw);
   }
-  const byId = new Map<string, FlatAgentRow>();
+  const byId = new Map<GeneralAgentId, FlatAgentRow>();
   for (const row of raw) {
     if (!byId.has(row.agent_id)) {
       byId.set(row.agent_id, row);
@@ -124,22 +173,36 @@ export function flatAgentsFromPortalParse(
   const { agentMap } = runBaseHeriarchyParserWithAgentMap(general, ctx);
   const rows: FlatAgentRow[] = [];
   for (const row of general) {
-    const agentId = String(row.AgentID).trim();
+    const agentId = GeneralRowSchema.parseAgentId(String(row.AgentID));
     const entry = agentMap[agentId];
     if (entry === undefined) {
       // Parser port matches pinned baseHeriarchy (levels 1–12 only).
       continue;
     }
-    const level = Number(row.Level);
+    const loginRaw = row.Login;
+    const login =
+      loginRaw.trim() === ""
+        ? GeneralRowSchema.parseAgentLogin(agentId)
+        : GeneralRowSchema.parseAgentLogin(loginRaw);
+    const level = GeneralRowSchema.parseLevel(row.Level);
     const seqRaw = row.SeqNumber;
+    const sqlRates = GeneralRowSchema.ratesToSqlColumns(
+      GeneralRowSchema.parseRatesStrict(row),
+    );
     rows.push({
       agent_id: agentId,
-      login: String(row.Login).trim(),
+      login,
       level,
-      agent_type: String(row.AgentType),
+      agent_type: GeneralRowSchema.parseAgentType(row.AgentType),
       seq_number:
-        seqRaw === undefined || seqRaw === null ? null : Number(seqRaw),
-      parent_id: level === 1 ? null : String(entry.Master).trim(),
+        seqRaw === undefined || seqRaw === null
+          ? null
+          : GeneralRowSchema.parseSeqNumber(seqRaw),
+      parent_id:
+        level === 1
+          ? null
+          : GeneralRowSchema.parseAgentId(String(entry.Master), "Master"),
+      ...sqlRates,
     });
   }
   return rows;
@@ -147,6 +210,16 @@ export function flatAgentsFromPortalParse(
 
 export function ensureAgentsSchema(db: Database): void {
   db.exec(AGENTS_TABLE_DDL);
+  const existingCols = new Set(
+    (
+      db.query("PRAGMA table_info(agents)").all() as { readonly name: string }[]
+    ).map((col) => col.name),
+  );
+  for (const col of AGENT_RATE_SQL_COLUMNS) {
+    if (!existingCols.has(col)) {
+      db.exec(`ALTER TABLE agents ADD COLUMN ${col} REAL NOT NULL DEFAULT 0;`);
+    }
+  }
 }
 
 export function ingestFlatAgentsWithTiming(
@@ -154,21 +227,26 @@ export function ingestFlatAgentsWithTiming(
   rows: readonly FlatAgentRow[],
 ): { readonly rowCount: number; readonly ingestMs: number } {
   ensureAgentsSchema(db);
+  const placeholders = AGENTS_ALL_SQL_COLUMNS.map(() => "?").join(", ");
   const insert = db.prepare(`
     INSERT OR REPLACE INTO agents
-    (agent_id, login, level, agent_type, seq_number, parent_id)
-    VALUES ($agent_id, $login, $level, $agent_type, $seq_number, $parent_id)
+    (${AGENTS_SELECT_COLUMNS_SQL})
+    VALUES (${placeholders})
   `);
   const insertAll = db.transaction((batch: readonly FlatAgentRow[]) => {
     for (const row of batch) {
-      insert.run({
-        $agent_id: row.agent_id,
-        $login: row.login,
-        $level: row.level,
-        $agent_type: row.agent_type,
-        $seq_number: row.seq_number,
-        $parent_id: row.parent_id,
-      });
+      const values: (string | number | null)[] = [
+        row.agent_id,
+        row.login,
+        row.level,
+        row.agent_type,
+        row.seq_number,
+        row.parent_id,
+      ];
+      for (const col of AGENT_RATE_SQL_COLUMNS) {
+        values.push(row[col]);
+      }
+      insert.run(...values);
     }
   });
   const t0 = Bun.nanoseconds();

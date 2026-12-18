@@ -15,9 +15,22 @@ import {
   ingestManagerHierarchy,
   type ManagerHierarchyIngestResult,
 } from "./f402_manager_hierarchy_ingest.ts";
-import type { ListAgentsByAgentEnvelope } from "./f402_list_agents_by_agent.ts";
+import {
+  GeneralRowSchema,
+  type AgentTreeGeneralRates,
+  type GeneralAgentId,
+  type GeneralAgentLevel,
+  type GeneralAgentLogin,
+  type GeneralAgentType,
+  type GeneralRateSqlColumn,
+  type GeneralSeqNumber,
+  type ListAgentsByAgentEnvelope,
+} from "./f402_list_agents_by_agent.ts";
 import type { PortalHierarchyParserContext } from "./f402_portal_hierarchy_parser.ts";
-import { AGENTS_TABLE_DDL } from "./f402_sqlite_agents_ingest.ts";
+import {
+  AGENTS_SELECT_COLUMNS_SQL,
+  ensureAgentsSchema,
+} from "./f402_sqlite_agents_ingest.ts";
 import type { F402ReplayTransport } from "./f402_replay_transport.ts";
 import { openSportsdeskSqlite } from "./sportsdesk_sqlite.ts";
 import {
@@ -27,17 +40,20 @@ import {
 } from "./f402_weekly_figure_lite.ts";
 
 export interface AgentGraphNodeData {
-  readonly id: string;
-  readonly label: string;
-  readonly level: number;
-  readonly seqNumber: number | null;
+  readonly id: GeneralAgentId;
+  readonly label: GeneralAgentLogin;
+  readonly level: GeneralAgentLevel;
+  readonly agentType: GeneralAgentType;
+  readonly agentTypeLabel: string;
+  readonly seqNumber: GeneralSeqNumber | null;
+  readonly rates: AgentTreeGeneralRates;
   readonly metrics: unknown | null;
 }
 
 export interface AgentGraphEdgeData {
   readonly id: string;
-  readonly source: string;
-  readonly target: string;
+  readonly source: GeneralAgentId;
+  readonly target: GeneralAgentId;
 }
 
 export interface CytoscapeGraphExport {
@@ -46,12 +62,13 @@ export interface CytoscapeGraphExport {
   readonly weekly?: StoredWeeklyFigureLite;
 }
 
-interface AgentRow {
+interface AgentRow extends Partial<Record<GeneralRateSqlColumn, unknown>> {
   readonly agent_id: string;
   readonly login: string;
-  readonly level: number;
+  readonly level: number | bigint;
+  readonly agent_type: string;
   readonly parent_id: string | null;
-  readonly seq_number: number | null;
+  readonly seq_number: number | bigint | null;
 }
 
 export function cytoscapeGraphFromAgentsDb(
@@ -60,27 +77,44 @@ export function cytoscapeGraphFromAgentsDb(
 ): CytoscapeGraphExport {
   const agents = db
     .query(
-      "SELECT agent_id, login, level, parent_id, seq_number FROM agents ORDER BY level, agent_id",
+      `SELECT ${AGENTS_SELECT_COLUMNS_SQL} FROM agents ORDER BY level, agent_id`,
     )
     .all() as AgentRow[];
-  const nodes = agents.map((a) => ({
-    data: {
-      id: a.agent_id,
-      label: a.login,
-      level: Number(a.level),
-      seqNumber: a.seq_number === null ? null : Number(a.seq_number),
-      metrics: null,
-    },
-  }));
+  const nodes = agents.map((a) => {
+    const id = GeneralRowSchema.parseAgentId(a.agent_id, "agent_id");
+    const label = GeneralRowSchema.parseAgentLogin(a.login, "login");
+    const level = GeneralRowSchema.parseLevel(a.level, "level");
+    const agentType = GeneralRowSchema.parseAgentType(a.agent_type);
+    const seqNumber =
+      a.seq_number === null
+        ? null
+        : GeneralRowSchema.parseSeqNumber(a.seq_number, "seq_number");
+    return {
+      data: {
+        id,
+        label,
+        level,
+        agentType,
+        agentTypeLabel: GeneralRowSchema.describeAgentType(agentType),
+        seqNumber,
+        rates: GeneralRowSchema.ratesFromSqlRow(a),
+        metrics: null,
+      },
+    };
+  });
   const edges = agents
     .filter((a) => a.parent_id !== null && a.parent_id !== "")
-    .map((a) => ({
-      data: {
-        id: `${a.parent_id}->${a.agent_id}`,
-        source: a.parent_id as string,
-        target: a.agent_id,
-      },
-    }));
+    .map((a) => {
+      const source = GeneralRowSchema.parseAgentId(a.parent_id, "parent_id");
+      const target = GeneralRowSchema.parseAgentId(a.agent_id, "agent_id");
+      return {
+        data: {
+          id: `${source}->${target}`,
+          source,
+          target,
+        },
+      };
+    });
   return options?.weekly
     ? { nodes, edges, weekly: options.weekly }
     : { nodes, edges };
@@ -143,7 +177,7 @@ export async function buildAgentGraph(
 
   const db = openSportsdeskSqlite(options.dbPath);
   try {
-    db.exec(AGENTS_TABLE_DDL);
+    ensureAgentsSchema(db);
     const ingest = ingestManagerHierarchy(db, envelope, options.parserContext);
     let weeklyMetrics: StoredWeeklyFigureLite | null = null;
     if (options.fetchWeeklyForRoot && options.transport !== undefined) {
