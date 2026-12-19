@@ -9,7 +9,9 @@
  * the shield glyph and the page). The page is the human view of the desk's
  * security posture:
  *
- *   Overview   the per-source matrix (state, provenance, records, age, reason),
+ *   Overview   the per-source evidence card (derived state/provenance tallies,
+ *              filter chips, attention-first order and per-source state,
+ *              provenance, records, age, size, snapshot, path, hash and reason),
  *              the corpus summary, the weak-label model summary with its limits,
  *              the F402 weblog posture/flags and a bet-aggregate strip.
  *   Queue      the operator triage queue: model/findings-ranked accounts with
@@ -148,7 +150,7 @@ window.__ModuleLoader__.load({
     ]);
     /** Which store entries each tab shows (Refresh re-measures exactly these). */
     const TAB_SOURCE_KEYS = Object.freeze({
-      overview: Object.freeze(["status", "weblog", "bets"]),
+      overview: Object.freeze(["status", "weblog", "bets", "patterns"]),
       queue: Object.freeze(["queue"]),
       explore: Object.freeze(["explore"]),
       ip: Object.freeze(["ipGraph"]),
@@ -200,6 +202,11 @@ window.__ModuleLoader__.load({
     const MAX_EVIDENCE = 20;
     /** Real source notes and model limits are long; the Overview stays scannable. */
     const MAX_NOTE_CHARS = 200;
+    /**
+     * The Sources card is denser than a finding: a 200-char note is half a row.
+     * A longer note truncates on a word boundary and expands in place.
+     */
+    const SOURCE_NOTE_CHARS = 120;
     /** Breakdown groups are bounded; the list keeps the head and reports the rest. */
     const MAX_BREAKDOWN_ROWS = 20;
     const MAX_OVERVIEW_LIMITS = 4;
@@ -248,6 +255,36 @@ window.__ModuleLoader__.load({
       derived: "provenanceDerived",
       fixture: "provenanceFixture",
       missing: "provenanceMissing",
+    });
+    /**
+     * Attention-first ordering: a blocked source first, then stale, then a row
+     * whose state the payload did not report, then ok. Ties keep canonical order.
+     */
+    const SOURCE_STATE_RANK = Object.freeze({
+      missing: 0,
+      session_expired: 0,
+      unreadable: 0,
+      stale: 1,
+      ok: 3,
+    });
+    /** Sources-card filters; `measured` means "not a fixture", never "not missing". */
+    const SOURCE_FILTERS = Object.freeze([
+      "all",
+      "attention",
+      "measured",
+      "fixtures",
+    ]);
+    const SOURCE_FILTER_LABEL_KEYS = Object.freeze({
+      all: "sourceFilterAll",
+      attention: "sourceFilterAttention",
+      measured: "sourceFilterMeasured",
+      fixtures: "sourceFilterFixtures",
+    });
+    const SOURCE_FILTER_HINT_KEYS = Object.freeze({
+      all: "sourceFilterAllHint",
+      attention: "sourceFilterAttentionHint",
+      measured: "sourceFilterMeasuredHint",
+      fixtures: "sourceFilterFixturesHint",
     });
     const SUBJECT_KIND_LABEL_KEYS = Object.freeze({
       account: "subjectKindAccount",
@@ -313,6 +350,14 @@ window.__ModuleLoader__.load({
         postureAllOk: "all measured",
         postureStale: "{count} stale",
         postureMissing: "{count} missing",
+        postureExpired: "{count} session expired",
+        postureUnreadable: "{count} unreadable",
+        blockedTitle: "Blocked sources",
+        blockedBody:
+          "{count} of {total} sources cannot supply evidence. Each cause below is measured, not assumed.",
+        blockedUnknownCause:
+          "no recorded cause — absence alone, not evidence of an expired session",
+        blockedMore: "+{count} more in the Sources card.",
         postureCorpus: "Corpus rows",
         postureModel: "Model",
         postureFlags: "Desk-flagged rows",
@@ -334,6 +379,7 @@ window.__ModuleLoader__.load({
         sourceOk: "ok",
         sourceStale: "stale",
         sourceMissing: "missing",
+        sourceExpired: "session expired",
         sourceSessionExpired: "session expired",
         sourceUnreadable: "unreadable",
         provenanceLiveApi: "live API",
@@ -344,6 +390,35 @@ window.__ModuleLoader__.load({
         sourceEmpty: "Status reported no source states.",
         noReason: "no reason reported",
         recordsMissing: "not counted",
+        sourceTallyLabel: "Source state tallies",
+        sourceTotal: "of {count} sources",
+        sourceProvenanceTally: "Provenance: {tally}",
+        sourceFilterLabel: "Filter",
+        sourceFilterAll: "All",
+        sourceFilterAttention: "Attention",
+        sourceFilterMeasured: "Measured",
+        sourceFilterFixtures: "Fixtures",
+        sourceFilterAllHint: "Every source in the roster.",
+        sourceFilterAttentionHint:
+          "Sources that are not ok: stale, missing, expired or unreadable.",
+        sourceFilterMeasuredHint:
+          "Every non-fixture source: live, derived, log-rollup and missing evidence.",
+        sourceFilterFixturesHint:
+          "Generated or hard-coded context; never fitted.",
+        sourceFilterEmpty: "No source matches this filter.",
+        sourceShowAll: "Show all",
+        sourceShowing: "Showing {shown} of {total}",
+        sourceOrderLabel: "Order",
+        sourceOrderAttention: "Attention first",
+        sourceOrderCanonical: "Canonical order",
+        sourceSize: "Size",
+        sourceSnapshot: "Snapshot",
+        sourceOnDisk: "On disk",
+        sourceAbsent: "not present",
+        sourceNoteMore: "More",
+        sourceNoteLess: "Less",
+        sourcesFixtureNote:
+          "Fixture sources are context only — never fitted — and a missing source is reported as missing, never as zero.",
         /* Overview */
         overviewCorpus: "Corpus",
         corpusRows: "Rows",
@@ -364,6 +439,26 @@ window.__ModuleLoader__.load({
         modelFittedAt: "Fitted at",
         modelAuc: "AUC-ROC",
         modelAp: "Average precision",
+        modelBrier: "Brier (calibration error)",
+        overviewCoverage: "Detector coverage",
+        coverageSub: "Which surveillance detectors could not run",
+        coverageNotRun: "Detectors not run",
+        coverageAllRan: "Every reported detector ran against its source.",
+        coverageNone:
+          "No detector findings were reported, so coverage is unknown.",
+        coverageNote:
+          "These detectors returned insufficient data. Each is not a zero result.",
+        coverageNoReason: "no reason reported",
+        coverageMore: "+{count} more in the Findings tab.",
+        operationalRead: "Operational read",
+        opNoPriorRows: "No-prior-bet rows",
+        opNoPriorPositives: "No-prior-bet positives",
+        opNoPriorPrecision: "Precision@20 (new accounts)",
+        opAccountKpi: "Account precision@k",
+        opNotMeasured: "not measured",
+        opBlockedBy: "Blocked by",
+        opNoPriorCaveat:
+          "Row precision is dominated by repeat offenders. On accounts with no earlier bet this model has no measured positives, so it cannot rank a new account.",
         modelReason: "Reason",
         modelFitCommand: "Fit command",
         modelProxyNote:
@@ -690,6 +785,13 @@ window.__ModuleLoader__.load({
         postureAllOk: "全部已测量",
         postureStale: "{count} 个过期",
         postureMissing: "{count} 个缺失",
+        postureExpired: "{count} 个会话过期",
+        postureUnreadable: "{count} 个不可读",
+        blockedTitle: "受阻来源",
+        blockedBody:
+          "{total} 个来源中有 {count} 个无法提供证据。下列原因均为实测，并非推定。",
+        blockedUnknownCause: "未记录原因 — 仅凭缺失不能推断会话过期",
+        blockedMore: "另有 {count} 个见来源卡片。",
         postureCorpus: "语料行数",
         postureModel: "模型",
         postureFlags: "工作台标记行",
@@ -711,6 +813,7 @@ window.__ModuleLoader__.load({
         sourceOk: "正常",
         sourceStale: "过期",
         sourceMissing: "缺失",
+        sourceExpired: "会话过期",
         sourceSessionExpired: "会话过期",
         sourceUnreadable: "不可读",
         provenanceLiveApi: "实时 API",
@@ -721,6 +824,34 @@ window.__ModuleLoader__.load({
         sourceEmpty: "状态未报告任何来源状态。",
         noReason: "未报告原因",
         recordsMissing: "未统计",
+        sourceTallyLabel: "来源状态统计",
+        sourceTotal: "共 {count} 个来源",
+        sourceProvenanceTally: "来源类型：{tally}",
+        sourceFilterLabel: "筛选",
+        sourceFilterAll: "全部",
+        sourceFilterAttention: "需关注",
+        sourceFilterMeasured: "已测量",
+        sourceFilterFixtures: "测试夹具",
+        sourceFilterAllHint: "名册中的全部来源。",
+        sourceFilterAttentionHint:
+          "状态非正常的来源：过期、缺失、会话过期或不可读。",
+        sourceFilterMeasuredHint:
+          "全部非测试夹具来源：实时、派生、API 日志汇总与缺失证据。",
+        sourceFilterFixturesHint: "生成或硬编码的背景数据；从不参与拟合。",
+        sourceFilterEmpty: "没有来源匹配此筛选条件。",
+        sourceShowAll: "显示全部",
+        sourceShowing: "显示 {shown} / {total}",
+        sourceOrderLabel: "排序",
+        sourceOrderAttention: "需关注优先",
+        sourceOrderCanonical: "规范顺序",
+        sourceSize: "大小",
+        sourceSnapshot: "快照",
+        sourceOnDisk: "磁盘",
+        sourceAbsent: "不存在",
+        sourceNoteMore: "展开",
+        sourceNoteLess: "收起",
+        sourcesFixtureNote:
+          "测试夹具仅作背景，从不参与模型拟合；缺失的来源报告为缺失，永远不是 0。",
         /* Overview */
         overviewCorpus: "语料库",
         corpusRows: "行数",
@@ -739,6 +870,24 @@ window.__ModuleLoader__.load({
         modelFittedAt: "拟合时间",
         modelAuc: "AUC-ROC",
         modelAp: "平均精度",
+        modelBrier: "Brier（校准误差）",
+        overviewCoverage: "检测器覆盖",
+        coverageSub: "哪些监控检测器未能运行",
+        coverageNotRun: "未运行的检测器",
+        coverageAllRan: "所有已报告的检测器均在其来源上运行。",
+        coverageNone: "未报告检测结果，因此覆盖率未知。",
+        coverageNote: "这些检测器返回数据不足。它们不是零结果。",
+        coverageNoReason: "未报告原因",
+        coverageMore: "另有 {count} 个见“发现”页。",
+        operationalRead: "运营解读",
+        opNoPriorRows: "无历史投注行数",
+        opNoPriorPositives: "无历史投注正例",
+        opNoPriorPrecision: "Precision@20（新账户）",
+        opAccountKpi: "账户级 precision@k",
+        opNotMeasured: "未测量",
+        opBlockedBy: "受阻于",
+        opNoPriorCaveat:
+          "行级精度主要由累犯贡献。对于此前没有投注的账户，本模型没有已测量的正例，因此无法为新账户排序。",
         modelReason: "原因",
         modelFitCommand: "拟合命令",
         modelProxyNote:
@@ -1161,6 +1310,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * A byte count in binary units ("2.4 MB"); null when the payload has none.
+     * Size is evidence: a present-but-tiny capture is not an empty source, and an
+     * absent one must render "—", never a zero.
+     * @param {unknown} value
+     * @returns {string | null}
+     */
+    function formatBytes(value) {
+      const bytes = readNumber(value);
+      if (bytes === null || bytes < 0) return null;
+      if (bytes < 1024) return `${Math.round(bytes)} B`;
+      const units = ["KB", "MB", "GB", "TB"];
+      let size = bytes / 1024;
+      let unit = 0;
+      while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024;
+        unit += 1;
+      }
+      return `${size.toFixed(size < 10 ? 1 : 0)} ${units[unit]}`;
+    }
+
+    /**
      * A {fromIso,toIso} window as text; a missing window is null.
      * @param {unknown} window
      * @returns {string | null}
@@ -1184,6 +1354,22 @@ window.__ModuleLoader__.load({
     function truncateText(text, max) {
       if (text.length <= max) return text;
       return `${text.slice(0, max - 1).trimEnd()}…`;
+    }
+
+    /**
+     * Truncate on a word boundary when one exists past the halfway point; the
+     * caller keeps the full text in a title attribute. The Sources card uses
+     * this so a cut note does not end mid-token.
+     * @param {string} text
+     * @param {number} max
+     * @returns {string}
+     */
+    function truncateAtWord(text, max) {
+      if (text.length <= max) return text;
+      const slice = text.slice(0, max - 1);
+      const cut = slice.lastIndexOf(" ");
+      const kept = cut > max * 0.6 ? slice.slice(0, cut) : slice;
+      return `${kept.trimEnd()}…`;
     }
 
     /**
@@ -1492,8 +1678,10 @@ window.__ModuleLoader__.load({
 
     /**
      * Normalize one FraudSourceState row; rows without an id are skipped.
+     * `exists`/`bytes`/`mtimeIso` are part of the frozen source record, so they
+     * are read here rather than inferred: an absent artifact is not 0 bytes.
      * @param {unknown} value
-     * @returns {{ id: string, label: string, path: string | null, state: string | null, provenance: string | null, records: number | null, ageSeconds: number | null, stale: boolean, sha256: string | null, note: string | null, reason: string | null } | null}
+     * @returns {{ id: string, label: string, path: string | null, exists: boolean | null, bytes: number | null, mtimeIso: string | null, state: string | null, provenance: string | null, records: number | null, ageSeconds: number | null, stale: boolean, sha256: string | null, note: string | null, reason: string | null } | null}
      */
     function readSource(value) {
       if (!isRecord(value)) return null;
@@ -1503,6 +1691,9 @@ window.__ModuleLoader__.load({
         id,
         label: readText(value.label) ?? id,
         path: readText(value.path),
+        exists: typeof value.exists === "boolean" ? value.exists : null,
+        bytes: readNumber(value.bytes),
+        mtimeIso: readText(value.mtimeIso),
         state: readText(value.state),
         provenance: readText(value.provenance),
         records: readNumber(value.records),
@@ -1812,6 +2003,9 @@ window.__ModuleLoader__.load({
         features: asArray(payload.features).filter(isRecord),
         metrics: isRecord(payload.metrics) ? payload.metrics : null,
         validation: isRecord(payload.validation) ? payload.validation : null,
+        metricMetadata: isRecord(payload.metricMetadata)
+          ? payload.metricMetadata
+          : null,
         limits,
         corpusProvenance: isRecord(payload.corpusProvenance)
           ? payload.corpusProvenance
@@ -2327,96 +2521,434 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The per-source rows (Overview matrix and the dossier's source freshness).
-     * A source with `records: null` renders "not counted", never 0.
+     * Derived counts for the Sources card. `blocked` is the posture tile's
+     * "missing" group (missing / session_expired / unreadable / unreported);
+     * `attention` is every non-ok state, which is what the filter selects.
+     * @param {ReturnType<typeof readSource>[]} sources
+     * @returns {{ ok: number, stale: number, blocked: number, expired: number, unreadable: number, attention: number, measured: number, fixtures: number, provenance: Record<string, number> }}
+     */
+    function sourceTally(sources) {
+      let ok = 0;
+      let stale = 0;
+      let blocked = 0;
+      let expired = 0;
+      let unreadable = 0;
+      let measured = 0;
+      let fixtures = 0;
+      const provenance = {};
+      for (const source of sources) {
+        if (source.state === "ok") ok += 1;
+        else if (source.state === "stale") stale += 1;
+        else if (source.state === "session_expired") {
+          blocked += 1;
+          expired += 1;
+        } else if (source.state === "unreadable") {
+          blocked += 1;
+          unreadable += 1;
+        } else blocked += 1;
+        if (source.provenance === "fixture") fixtures += 1;
+        else measured += 1;
+        if (source.provenance !== null) {
+          provenance[source.provenance] =
+            (provenance[source.provenance] ?? 0) + 1;
+        }
+      }
+      return {
+        ok,
+        stale,
+        blocked,
+        expired,
+        unreadable,
+        attention: sources.length - ok,
+        measured,
+        fixtures,
+        provenance,
+      };
+    }
+
+    /**
+     * One filter's rows. `measured` excludes fixtures only; a missing live source
+     * is still measured evidence (of absence), so it is not dropped.
+     * @param {ReturnType<typeof readSource>[]} sources
+     * @param {string} filter
+     * @returns {ReturnType<typeof readSource>[]}
+     */
+    function filterSources(sources, filter) {
+      if (filter === "attention") {
+        return sources.filter((source) => source.state !== "ok");
+      }
+      if (filter === "measured") {
+        return sources.filter((source) => source.provenance !== "fixture");
+      }
+      if (filter === "fixtures") {
+        return sources.filter((source) => source.provenance === "fixture");
+      }
+      return sources;
+    }
+
+    /**
+     * Attention-first or canonical order. The sort is stable, so equal-rank rows
+     * keep the CLI's canonical order (`FRAUD_SOURCE_IDS`).
+     * @param {ReturnType<typeof readSource>[]} sources
+     * @param {string} order
+     * @returns {ReturnType<typeof readSource>[]}
+     */
+    function orderSources(sources, order) {
+      if (order !== "attention") return sources.slice();
+      const rank = (source) => SOURCE_STATE_RANK[source.state] ?? 2;
+      return sources
+        .map((source, index) => ({ source, index }))
+        .sort((left, right) => {
+          const gap = rank(left.source) - rank(right.source);
+          return gap === 0 ? left.index - right.index : gap;
+        })
+        .map((row) => row.source);
+    }
+
+    /**
+     * The Sources card header: derived tallies, filter chips and the order
+     * control. Every count is computed from the rows in this render; an empty
+     * roster never renders as "0 missing".
      * @param {(key: string, params?: Record<string, unknown>) => string} t
      * @param {ReturnType<typeof readSource>[]} sources
+     * @param {{ filter: string, order: string, shown: number, onFilter: (next: string) => void, onOrder: (next: string) => void }} view
      */
-    function sourceRows(t, sources) {
-      if (sources.length === 0) {
-        return h("p", { className: "sec-empty" }, t("sourceEmpty"));
+    function sourcesToolbar(t, sources, view) {
+      const tally = sourceTally(sources);
+      const provenanceTally = Object.entries(tally.provenance)
+        .map(
+          ([provenanceId, count]) =>
+            `${labelOf(t, PROVENANCE_LABEL_KEYS, provenanceId)} ${count}`,
+        )
+        .join(" · ");
+      const filterCounts = {
+        all: sources.length,
+        attention: tally.attention,
+        measured: tally.measured,
+        fixtures: tally.fixtures,
+      };
+      return h(
+        "div",
+        { className: "sec-source-toolbar" },
+        h(
+          "div",
+          {
+            className: "sec-source-tallies",
+            role: "group",
+            "aria-label": t("sourceTallyLabel"),
+          },
+          chip(t("countChip", { label: t("sourceOk"), count: tally.ok }), {
+            key: "tally-ok",
+            state: "ok",
+          }),
+          chip(
+            t("countChip", { label: t("sourceStale"), count: tally.stale }),
+            {
+              key: "tally-stale",
+              state: "stale",
+            },
+          ),
+          chip(
+            t("countChip", {
+              label: t("sourceMissing"),
+              count: tally.blocked,
+            }),
+            { key: "tally-missing", state: "missing" },
+          ),
+          tally.expired === 0
+            ? null
+            : chip(
+                t("countChip", {
+                  label: t("sourceExpired"),
+                  count: tally.expired,
+                }),
+                { key: "tally-expired", state: "session_expired" },
+              ),
+          h(
+            "span",
+            { className: "sec-source-tally-note" },
+            t("sourceTotal", { count: sources.length }),
+          ),
+          h(
+            "span",
+            { className: "sec-source-tally-note" },
+            t("sourceProvenanceTally", { tally: provenanceTally }),
+          ),
+        ),
+        h(
+          "div",
+          { className: "sec-source-controls" },
+          h(
+            "span",
+            { className: "sec-source-filterlabel" },
+            t("sourceFilterLabel"),
+          ),
+          SOURCE_FILTERS.map((filterId) =>
+            h(
+              "button",
+              {
+                key: filterId,
+                type: "button",
+                className: "sec-filter",
+                "data-filter": filterId,
+                "aria-pressed": view.filter === filterId ? "true" : "false",
+                title: t(SOURCE_FILTER_HINT_KEYS[filterId]),
+                onClick: () => view.onFilter(filterId),
+              },
+              h("span", null, t(SOURCE_FILTER_LABEL_KEYS[filterId])),
+              h(
+                "span",
+                { className: "sec-filter-count" },
+                formatInteger(filterCounts[filterId]) ?? "0",
+              ),
+            ),
+          ),
+          h(
+            "label",
+            { className: "sec-source-order" },
+            h(
+              "span",
+              { className: "sec-source-filterlabel" },
+              t("sourceOrderLabel"),
+            ),
+            h(
+              "select",
+              {
+                className: "sec-select",
+                value: view.order,
+                "data-order": "sources",
+                onChange: (event) => view.onOrder(event.target.value),
+              },
+              h("option", { value: "attention" }, t("sourceOrderAttention")),
+              h("option", { value: "canonical" }, t("sourceOrderCanonical")),
+            ),
+          ),
+        ),
+        view.filter === "all" || view.shown === sources.length
+          ? null
+          : h(
+              "p",
+              { className: "sec-source-showing", "aria-live": "polite" },
+              t("sourceShowing", {
+                shown: view.shown,
+                total: sources.length,
+              }),
+            ),
+      );
+    }
+
+    /**
+     * One evidence row. The stats line carries the frozen fields the card used
+     * to drop (size, snapshot time, presence); a null record count stays "not
+     * counted", an absent artifact stays "not present", and the reason is shown
+     * even under an ok state (e.g. a shape sample whose rows are missing).
+     * @param {(key: string, params?: Record<string, unknown>) => string} t
+     * @param {ReturnType<typeof readSource>} source
+     * @param {{ noteOpen?: boolean, onToggleNote?: (id: string) => void }} [view]
+     */
+    function sourceRow(t, source, view) {
+      const opts = view ?? {};
+      const noteId = `sec-source-note-${source.id}`;
+      const noteCanToggle =
+        source.note !== null && source.note.length > SOURCE_NOTE_CHARS;
+      const noteOpen = noteCanToggle && opts.noteOpen === true;
+      const stats = [
+        `${t("sourceRecords")}: ${formatInteger(source.records) ?? t("recordsMissing")}`,
+        `${t("sourceAge")}: ${formatDuration(t, source.ageSeconds) ?? t("notAvailable")}`,
+        `${t("sourceSize")}: ${formatBytes(source.bytes) ?? t("notAvailable")}`,
+      ];
+      if (source.exists === false) {
+        stats.push(`${t("sourceOnDisk")}: ${t("sourceAbsent")}`);
+      }
+      const snapshot = formatTimestamp(source.mtimeIso);
+      if (snapshot !== null) {
+        stats.push(`${t("sourceSnapshot")}: ${snapshot}`);
       }
       return h(
         "div",
-        { className: "sec-matrix" },
-        sources.map((source) =>
-          h(
-            "div",
-            {
-              className: "sec-source",
-              key: source.id,
-              "data-state": source.state,
-            },
-            h(
-              "div",
-              { className: "sec-source-head" },
-              h("span", {
-                className: "sec-state-dot",
-                "data-state": source.state,
-                "aria-hidden": "true",
+        {
+          className: "sec-source",
+          key: source.id,
+          "data-state": source.state,
+        },
+        h(
+          "div",
+          { className: "sec-source-head" },
+          h("span", {
+            className: "sec-state-dot",
+            "data-state": source.state,
+            "aria-hidden": "true",
+          }),
+          h("span", { className: "sec-source-name" }, source.label),
+          h("span", { className: "sec-source-id sec-mono" }, source.id),
+          chip(sourceStateText(t, source.state), {
+            key: "state",
+            state: source.state,
+            title: source.reason,
+          }),
+          source.provenance === null
+            ? null
+            : chip(labelOf(t, PROVENANCE_LABEL_KEYS, source.provenance), {
+                key: "provenance",
+                provenance: source.provenance,
               }),
-              h("span", { className: "sec-source-name" }, source.label),
-              h("span", { className: "sec-source-id sec-mono" }, source.id),
-              chip(sourceStateText(t, source.state), {
-                key: "state",
-                state: source.state,
-                title: source.reason,
-              }),
-              source.provenance === null
-                ? null
-                : chip(labelOf(t, PROVENANCE_LABEL_KEYS, source.provenance), {
-                    key: "provenance",
-                    provenance: source.provenance,
-                  }),
-              h(
-                "span",
-                { className: "sec-source-stat" },
-                `${t("sourceRecords")}: ${formatInteger(source.records) ?? t("recordsMissing")}`,
-              ),
-              h(
-                "span",
-                { className: "sec-source-stat" },
-                `${t("sourceAge")}: ${formatDuration(t, source.ageSeconds) ?? t("notAvailable")}`,
-              ),
-            ),
-            source.path === null
-              ? null
-              : h(
-                  "div",
-                  { className: "sec-source-line" },
-                  h("span", { className: "sec-muted" }, `${t("sourcePath")}: `),
-                  h("span", { className: "sec-mono" }, source.path),
-                ),
-            source.sha256 === null
-              ? null
-              : h(
-                  "div",
-                  { className: "sec-source-line" },
-                  h("span", { className: "sec-muted" }, `${t("sourceSha")}: `),
-                  h("span", { className: "sec-mono" }, source.sha256),
-                ),
-            source.note === null
-              ? null
-              : h(
-                  "div",
-                  {
-                    className: "sec-source-line sec-muted",
-                    title: source.note,
-                  },
-                  truncateText(source.note, MAX_NOTE_CHARS),
-                ),
-            source.state === "ok" || source.reason === null
-              ? null
-              : h(
-                  "div",
-                  {
-                    className: "sec-source-line sec-source-reason",
-                    "data-state": source.state,
-                  },
-                  `${t("sourceReason")}: ${source.reason}`,
-                ),
-          ),
+          source.stale && source.state !== "stale"
+            ? chip(t("sourceStale"), { key: "stale-flag", state: "stale" })
+            : null,
         ),
+        h(
+          "div",
+          { className: "sec-source-stats" },
+          stats.map((text) => h("span", { key: text }, text)),
+        ),
+        source.path === null
+          ? null
+          : h(
+              "div",
+              { className: "sec-source-line" },
+              h("span", { className: "sec-muted" }, `${t("sourcePath")}: `),
+              h("span", { className: "sec-mono" }, source.path),
+            ),
+        source.sha256 === null
+          ? null
+          : h(
+              "div",
+              { className: "sec-source-line" },
+              h("span", { className: "sec-muted" }, `${t("sourceSha")}: `),
+              h("span", { className: "sec-mono" }, source.sha256),
+            ),
+        source.note === null
+          ? null
+          : h(
+              "div",
+              {
+                className: "sec-source-line sec-muted",
+                title: source.note,
+              },
+              h(
+                "span",
+                { id: noteId },
+                noteOpen
+                  ? source.note
+                  : truncateAtWord(source.note, SOURCE_NOTE_CHARS),
+              ),
+              noteCanToggle && typeof opts.onToggleNote === "function"
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "sec-source-toggle",
+                      "aria-expanded": noteOpen ? "true" : "false",
+                      "aria-controls": noteId,
+                      onClick: () => {
+                        if (typeof opts.onToggleNote === "function") {
+                          opts.onToggleNote(source.id);
+                        }
+                      },
+                    },
+                    noteOpen ? t("sourceNoteLess") : t("sourceNoteMore"),
+                  )
+                : null,
+            ),
+        source.reason === null
+          ? null
+          : h(
+              "div",
+              {
+                className: "sec-source-line sec-source-reason",
+                "data-state": source.state,
+              },
+              `${t("sourceReason")}: ${source.reason}`,
+            ),
+      );
+    }
+
+    /**
+     * The per-source rows (Overview card and the dossier's source freshness).
+     * The Overview gets tallies, filters and an order control; a compact view
+     * (the dossier, or no view at all) renders just the canonical roster.
+     * A source with `records: null` renders "not counted", never 0.
+     * @param {(key: string, params?: Record<string, unknown>) => string} t
+     * @param {ReturnType<typeof readSource>[]} sources
+     * @param {{ compact?: boolean, filter?: string, order?: string, expandedNotes?: Record<string, boolean>, onFilter?: (next: string) => void, onOrder?: (next: string) => void, onToggleNote?: (id: string) => void }} [view]
+     */
+    function sourceRows(t, sources, view) {
+      if (sources.length === 0) {
+        return h("p", { className: "sec-empty" }, t("sourceEmpty"));
+      }
+      const opts = view ?? {};
+      const compact = view === undefined || opts.compact === true;
+      const filter = compact
+        ? "all"
+        : typeof opts.filter === "string"
+          ? opts.filter
+          : "all";
+      const order = compact
+        ? "canonical"
+        : typeof opts.order === "string"
+          ? opts.order
+          : "attention";
+      const expandedNotes = isRecord(opts.expandedNotes)
+        ? opts.expandedNotes
+        : {};
+      const filtered = filterSources(sources, filter);
+      const rows = orderSources(filtered, order);
+      const toolbar = compact
+        ? null
+        : sourcesToolbar(t, sources, {
+            filter,
+            order,
+            shown: filtered.length,
+            onFilter:
+              typeof opts.onFilter === "function" ? opts.onFilter : () => {},
+            onOrder:
+              typeof opts.onOrder === "function" ? opts.onOrder : () => {},
+          });
+      const body =
+        rows.length === 0
+          ? h(
+              "div",
+              { className: "sec-empty" },
+              h("p", null, t("sourceFilterEmpty")),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "sec-btn",
+                  onClick: () => {
+                    if (typeof opts.onFilter === "function") {
+                      opts.onFilter("all");
+                    }
+                  },
+                },
+                t("sourceShowAll"),
+              ),
+            )
+          : h(
+              "div",
+              { className: "sec-matrix" },
+              rows.map((source) =>
+                sourceRow(t, source, {
+                  noteOpen: expandedNotes[source.id] === true,
+                  onToggleNote:
+                    typeof opts.onToggleNote === "function"
+                      ? opts.onToggleNote
+                      : undefined,
+                }),
+              ),
+            );
+      return h(
+        "div",
+        null,
+        toolbar,
+        body,
+        compact
+          ? null
+          : h(
+              "p",
+              { className: "sec-note sec-source-fixture-note" },
+              t("sourcesFixtureNote"),
+            ),
       );
     }
 
@@ -2550,8 +3082,9 @@ window.__ModuleLoader__.load({
      * @param {(key: string, params?: Record<string, unknown>) => string} t
      * @param {Record<string, ReturnType<typeof initialEntry>>} snapshot
      * @param {() => void} onRetry
+     * @param {{ filter?: string, order?: string, expandedNotes?: Record<string, boolean>, onFilter?: (next: string) => void, onOrder?: (next: string) => void, onToggleNote?: (id: string) => void }} [sourceView]
      */
-    function renderOverview(t, snapshot, onRetry) {
+    function renderOverview(t, snapshot, onRetry, sourceView) {
       const statusEntry = snapshot.status;
       const statusPayload = statusEntry.payload;
       const sources = readSources(statusPayload);
@@ -2568,10 +3101,14 @@ window.__ModuleLoader__.load({
       const weblog = readWeblog(weblogEntry.payload);
       const betsEntry = snapshot.bets;
       const aggregate = readBetsAggregate(betsEntry.payload);
+      const patternsEntry = snapshot.patterns;
+      const patterns = readPatterns(patternsEntry.payload);
 
       const sourceCard = card(
         t("sourcesTitle"),
-        measuredSection(t, statusEntry, onRetry, () => sourceRows(t, sources)),
+        measuredSection(t, statusEntry, onRetry, () =>
+          sourceRows(t, sources, sourceView),
+        ),
         { key: "sources", sub: t("sourcesSub") },
       );
 
@@ -2666,6 +3203,10 @@ window.__ModuleLoader__.load({
                       {
                         label: t("modelAp"),
                         value: formatFixed(modelMetrics?.averagePrecision, 3),
+                      },
+                      {
+                        label: t("modelBrier"),
+                        value: formatFixed(modelMetrics?.brier, 3),
                       },
                     ])
                   : [
@@ -2886,14 +3427,23 @@ window.__ModuleLoader__.load({
       const staleSources = sources.filter(
         (source) => source.state === "stale",
       ).length;
-      const missingSources = sources.filter(
+      const missingOnlySources = sources.filter(
+        (source) => source.state === "missing",
+      ).length;
+      const expiredSources = sources.filter(
+        (source) => source.state === "session_expired",
+      ).length;
+      const unreadableSources = sources.filter(
+        (source) => source.state === "unreadable",
+      ).length;
+      const blockedSources = sources.filter(
         (source) =>
           source.state === "missing" ||
           source.state === "session_expired" ||
           source.state === "unreadable",
-      ).length;
+      );
       const postureTone =
-        missingSources > 0
+        blockedSources.length > 0
           ? "error"
           : staleSources > 0
             ? "warn"
@@ -2905,8 +3455,14 @@ window.__ModuleLoader__.load({
       if (staleSources > 0) {
         postureParts.push(t("postureStale", { count: staleSources }));
       }
-      if (missingSources > 0) {
-        postureParts.push(t("postureMissing", { count: missingSources }));
+      if (expiredSources > 0) {
+        postureParts.push(t("postureExpired", { count: expiredSources }));
+      }
+      if (missingOnlySources > 0) {
+        postureParts.push(t("postureMissing", { count: missingOnlySources }));
+      }
+      if (unreadableSources > 0) {
+        postureParts.push(t("postureUnreadable", { count: unreadableSources }));
       }
       const postureSub =
         sources.length === 0
@@ -3031,6 +3587,121 @@ window.__ModuleLoader__.load({
         ),
       );
 
+      const COVERAGE_PREVIEW = 4;
+      const coverageReasons = new Map();
+      for (const line of patterns.insufficient) {
+        const split = line.indexOf(":");
+        if (split > 0) {
+          coverageReasons.set(
+            line.slice(0, split).trim(),
+            line.slice(split + 1).trim(),
+          );
+        }
+      }
+      const notRunDetectors = patterns.findings.filter(
+        (finding) => finding.insufficientData === true,
+      );
+      const coverageRows = notRunDetectors.map((finding) => {
+        const id = readText(finding.id) ?? "?";
+        return `${id} — ${coverageReasons.get(id) ?? t("coverageNoReason")}`;
+      });
+      const coverageCard = card(
+        t("overviewCoverage"),
+        measuredSection(t, patternsEntry, onRetry, () => {
+          if (patterns.findings.length === 0) {
+            return h("p", { className: "sec-empty" }, t("coverageNone"));
+          }
+          return h(
+            "div",
+            null,
+            metricGrid([
+              {
+                label: t("coverageNotRun"),
+                value: `${notRunDetectors.length} / ${patterns.findings.length}`,
+              },
+            ]),
+            notRunDetectors.length === 0
+              ? h("p", { className: "sec-muted" }, t("coverageAllRan"))
+              : [
+                  h(
+                    "p",
+                    { className: "sec-proxy-note", key: "coverage-note" },
+                    t("coverageNote"),
+                  ),
+                  h(
+                    "ul",
+                    { className: "sec-list", key: "coverage-list" },
+                    coverageRows
+                      .slice(0, COVERAGE_PREVIEW)
+                      .map((row) => h("li", { key: row }, row)),
+                    coverageRows.length > COVERAGE_PREVIEW
+                      ? h(
+                          "li",
+                          { key: "coverage-more", className: "sec-muted" },
+                          t("coverageMore", {
+                            count: coverageRows.length - COVERAGE_PREVIEW,
+                          }),
+                        )
+                      : null,
+                  ),
+                ],
+          );
+        }),
+        { key: "coverage", sub: t("coverageSub") },
+      );
+      const BLOCKED_PREVIEW = 4;
+      const blockedPanel =
+        blockedSources.length === 0
+          ? null
+          : h(
+              "div",
+              {
+                className: "sec-callout",
+                "data-tone": "warn",
+                role: "status",
+                key: "blocked",
+              },
+              h(
+                "p",
+                { className: "sec-callout-title" },
+                `${t("blockedTitle")} — ${blockedSources.length}`,
+              ),
+              h(
+                "p",
+                { className: "sec-callout-text" },
+                t("blockedBody", {
+                  count: blockedSources.length,
+                  total: sources.length,
+                }),
+              ),
+              h(
+                "ul",
+                { className: "sec-list" },
+                blockedSources
+                  .slice(0, BLOCKED_PREVIEW)
+                  .map((source) =>
+                    h(
+                      "li",
+                      { key: source.id, "data-state": source.state },
+                      h("span", { className: "sec-mono" }, source.id),
+                      ` — ${sourceStateText(t, source.state)}: `,
+                      source.reason === null
+                        ? t("blockedUnknownCause")
+                        : source.reason,
+                    ),
+                  ),
+                blockedSources.length > BLOCKED_PREVIEW
+                  ? h(
+                      "li",
+                      { key: "blocked-more", className: "sec-muted" },
+                      t("blockedMore", {
+                        count: blockedSources.length - BLOCKED_PREVIEW,
+                      }),
+                    )
+                  : null,
+              ),
+            );
+
       return h(
         "div",
         {
@@ -3039,7 +3710,9 @@ window.__ModuleLoader__.load({
           role: "tabpanel",
         },
         posture,
+        blockedPanel,
         sourceCard,
+        coverageCard,
         h("div", { className: "sec-overview-pair" }, [corpusCard, modelCard]),
         h("div", { className: "sec-overview-pair" }, [weblogCard, betsCard]),
         h("p", { className: "sec-note" }, t("overviewHint")),
@@ -4641,6 +5314,8 @@ window.__ModuleLoader__.load({
           featureTable(t, report.features),
           h("h3", { className: "sec-subtitle" }, t("metricsTitle")),
           metricsSection(t, report.metrics),
+          h("h3", { className: "sec-subtitle" }, t("operationalRead")),
+          operationalReadSection(t, report),
           h("h3", { className: "sec-subtitle" }, t("validationTitle")),
           validationSection(t, report.validation),
           h("h3", { className: "sec-subtitle" }, t("limitsTitle")),
@@ -4902,6 +5577,73 @@ window.__ModuleLoader__.load({
             }),
           ),
         ),
+      );
+    }
+
+    /**
+     * The operational read the headline metrics hide: the no-prior-bet slice
+     * (a new account has no measured positives) and the account-level KPI
+     * (not measured, so account precision@k is not a published claim).
+     * @param {(key: string, params?: Record<string, unknown>) => string} t
+     * @param {NonNullable<ReturnType<typeof readModelReport>>} report
+     */
+    function operationalReadSection(t, report) {
+      const validation = report.validation;
+      const noPrior =
+        validation !== null && isRecord(validation.noPriorBet)
+          ? validation.noPriorBet
+          : null;
+      const noPriorMetrics =
+        noPrior !== null && isRecord(noPrior.metrics) ? noPrior.metrics : null;
+      const rowK =
+        asArray(noPriorMetrics?.rowPrecisionAtK)
+          .filter(isRecord)
+          .find((row) => row.k === 20) ?? null;
+      const metadata = report.metricMetadata;
+      // The account KPI is declared as a metric definition, not a top-level field.
+      const accountKpi =
+        (metadata === null
+          ? []
+          : asArray(metadata.definitions).filter(isRecord)
+        ).find((entry) => readText(entry.name) === "accountPrecisionAtK") ??
+        null;
+      const accountState =
+        accountKpi === null ? null : readText(accountKpi.state);
+      const accountValue =
+        accountState === null
+          ? t("notAvailable")
+          : accountState === "not_measured"
+            ? t("opNotMeasured")
+            : accountState;
+      return h(
+        "div",
+        null,
+        metricGrid([
+          {
+            label: t("opNoPriorRows"),
+            value: formatInteger(noPrior?.rows),
+          },
+          {
+            label: t("opNoPriorPositives"),
+            value: formatInteger(noPrior?.positives),
+          },
+          {
+            label: t("opNoPriorPrecision"),
+            value: formatFixed(rowK?.precision, 3),
+          },
+          {
+            label: t("opAccountKpi"),
+            value: accountValue,
+          },
+        ]),
+        h("p", { className: "sec-proxy-note" }, t("opNoPriorCaveat")),
+        accountKpi === null || readText(accountKpi.blockedBy) === null
+          ? null
+          : h(
+              "p",
+              { className: "sec-muted" },
+              `${t("opBlockedBy")}: ${readText(accountKpi.blockedBy)}`,
+            ),
       );
     }
 
@@ -5325,7 +6067,11 @@ window.__ModuleLoader__.load({
         "div",
         { className: "sec-subsection" },
         h("h3", { className: "sec-subtitle" }, t("dossierSourcesTitle")),
-        sourceRows(t, dossier.sources),
+        sourceRows(t, dossier.sources, {
+          compact: true,
+          expandedNotes: expanded,
+          onToggleNote: onToggleEvidence,
+        }),
       );
 
       return h(
@@ -5535,6 +6281,24 @@ window.__ModuleLoader__.load({
 .sec-source-line { margin-top: 4px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .sec-source-reason { color: var(--dsw-alias-state-warn-primary); }
 .sec-source-reason[data-state='missing'], .sec-source-reason[data-state='session_expired'], .sec-source-reason[data-state='unreadable'] { color: var(--dsw-alias-state-error-primary); }
+/* Sources: derived tallies, filter chips and an evidence-ready stats line. */
+.sec-source-toolbar { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sec-source-tallies { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sec-source-tally-note { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.sec-source-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sec-source-filterlabel { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; letter-spacing: 0.06em; text-transform: uppercase; }
+.sec-filter { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 26px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; }
+.sec-filter:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.sec-filter:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.sec-filter[aria-pressed='true'] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.sec-filter-count { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.sec-source-order { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.sec-source-showing { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.sec-source-toolbar + .sec-matrix { margin-top: 0; }
+.sec-source-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-top: 2px; color: var(--dsw-alias-label-secondary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 18px; }
+.sec-source-toggle { margin-left: 6px; padding: 0; border: 0; background: none; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; }
+.sec-source-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.sec-source-fixture-note { margin-top: 12px; }
 .sec-clusters { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .sec-cluster { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 12px; }
 .sec-cluster:first-child { border-top: 0; padding-top: 0; }
@@ -5667,6 +6431,12 @@ window.__ModuleLoader__.load({
       const [severity, setSeverity] = React.useState("all");
       const [category, setCategory] = React.useState("all");
       const [expanded, setExpanded] = React.useState({});
+      // Sources card view: attention-first is the operator's default; the order
+      // control restores the CLI's canonical roster, and note expansion is
+      // per-source so one long backend note cannot reflow the whole matrix.
+      const [sourceFilter, setSourceFilter] = React.useState("all");
+      const [sourceOrder, setSourceOrder] = React.useState("attention");
+      const [sourceNotes, setSourceNotes] = React.useState({});
       const [dossierInput, setDossierInput] = React.useState("");
       const [dossierId, setDossierId] = React.useState(null);
       const tabRefs = React.useRef({});
@@ -5677,6 +6447,8 @@ window.__ModuleLoader__.load({
         loadSource("status", { force: true });
         loadSource("weblog", { force: true });
         loadSource("bets", { force: true });
+        // The Overview's detector-coverage card needs the patterns payload on mount.
+        loadSource("patterns", { force: true });
         return () => {
           abortAll();
         };
@@ -5793,7 +6565,18 @@ window.__ModuleLoader__.load({
 
       let body;
       if (tab === "overview") {
-        body = renderOverview(t, snapshot, refresh);
+        body = renderOverview(t, snapshot, refresh, {
+          filter: sourceFilter,
+          order: sourceOrder,
+          expandedNotes: sourceNotes,
+          onFilter: setSourceFilter,
+          onOrder: setSourceOrder,
+          onToggleNote: (id) =>
+            setSourceNotes((previous) => ({
+              ...previous,
+              [id]: previous[id] !== true,
+            })),
+        });
       } else if (tab === "queue") {
         body = renderQueue(
           t,
