@@ -2105,13 +2105,84 @@ describe("wrangler.jsonc production guardrails", () => {
 
     const obs = cfg.observability as Record<string, unknown>;
     expect(obs.enabled).toBe(true);
-    expect((obs.logs as Record<string, unknown>).enabled).toBe(true);
-    expect((obs.traces as Record<string, unknown>).enabled).toBe(true);
+    expect(obs.redact_query_string).toBe(true);
+    expect(obs.head_sampling_rate).toBe(1);
+    expect(obs.logs).toEqual({
+      enabled: true,
+      head_sampling_rate: 1,
+      invocation_logs: true,
+      persist: true,
+    });
+    expect(obs.traces).toEqual({
+      enabled: true,
+      head_sampling_rate: 0.05,
+      persist: true,
+    });
 
     const migrations = cfg.migrations as Array<Record<string, unknown>>;
     expect(migrations[0]?.new_sqlite_classes).toEqual([
       "PpmLiveTicksCollectorDO",
     ]);
+    expect(cfg.r2_buckets).toEqual([
+      { binding: "REPORTS_BUCKET", bucket_name: "sportsdesk-ops-reports" },
+    ]);
+    expect(cfg.kv_namespaces).toEqual([
+      { binding: "OPS_STATE", id: "16b1ecf068f94e34bdfff9c8582282d7" },
+    ]);
+    expect(cfg.version_metadata).toEqual({ binding: "CF_VERSION_METADATA" });
+    expect(cfg.triggers).toEqual({ crons: ["*/5 * * * *"] });
+  });
+
+  test("flushTicksBatchToR2 writes options.sinkId onto manifest sink_id", async () => {
+    const store = new Map<string, string>();
+    const bucket = {
+      async get(key: string) {
+        const val = store.get(key);
+        return val === undefined
+          ? null
+          : { etag: "e1", httpEtag: '"e1"', text: async () => val };
+      },
+      async put(key: string, value: unknown) {
+        store.set(key, String(value));
+        return { etag: "e2", httpEtag: '"e2"' };
+      },
+    };
+    const res = await flushTicksBatchToR2(
+      bucket,
+      [
+        {
+          event_id: 1,
+          ts_ms: 1_765_000_000_000,
+          sport_id: 1,
+          league_id: 2,
+          home_score: 0,
+          away_score: 0,
+          period: 0,
+          clock_sec: null,
+          is_blocked: 0,
+          score_changed: 0,
+          source_topic: "prematch.main",
+          raw_sha256: "abc",
+        },
+      ],
+      {
+        office: "buckeye",
+        supplier: "ganchrow",
+        partnerId: 118,
+        endpoint: "ppm-live-ticks",
+        provenance: "live_api",
+      },
+      { nowMs: () => 1_765_000_001_000 },
+      {
+        manifestKey: "manifests/ppm-prematch-ticks/latest",
+        sinkId: "ppm-prematch-ticks",
+      },
+    );
+    const written = JSON.parse(
+      store.get("manifests/ppm-prematch-ticks/latest") ?? "{}",
+    ) as { sink_id?: string };
+    expect(res.manifestKey).toBe("manifests/ppm-prematch-ticks/latest");
+    expect(written.sink_id).toBe("ppm-prematch-ticks");
   });
 
   test("Bun.Transpiler.scan enforces Worker module boundaries, zero Bun/dotenv imports, and DO export parity", () => {

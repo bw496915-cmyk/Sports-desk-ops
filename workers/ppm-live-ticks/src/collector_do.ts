@@ -621,9 +621,22 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
     const rawUrl =
       this.env.PPM_FEED_URL?.trim() ||
       "wss://pandora.ganchrow.com/socket.io/?EIO=4&transport=websocket";
-    const httpUpgradeUrl = rawUrl
-      .replace(/^wss:/i, "https:")
-      .replace(/^ws:/i, "http:");
+
+    let httpUpgradeUrl: string;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") {
+        throw new Error(
+          `unsupported PPM_FEED_URL protocol: ${parsed.protocol}`,
+        );
+      }
+      parsed.protocol = parsed.protocol === "wss:" ? "https:" : "http:";
+      httpUpgradeUrl = parsed.toString();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.handleWsDisconnect(message);
+      return;
+    }
 
     try {
       const resp = await fetch(httpUpgradeUrl, {
