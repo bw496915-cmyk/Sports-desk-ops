@@ -1,0 +1,1249 @@
+# bun.yaml — SportsDesk Risk Command OS | Phase 5 Unified Registry
+# Canonical model: fixture > micro_structure > micro_market > settlement_basis
+# Color contract: hex (canonical) + truecolor { rgb, [hex_int] } + Bun-derived ansi-16m
+# ROT parity: odd = away, even = home
+
+version: "6.0.0"
+runtime: "bun"
+
+formatting:
+  truecolor: true
+  ansi_mode: "ansi-16m"
+  tabular_numerals: true
+  badge_template: "{icon} {code}:{value}"
+
+# ── Micro-Structure Tokens ──────────────────────────────────────────────
+micro_structures:
+  FT:
+    {
+      icon: "◈",
+      hex: "#38BDF8",
+      truecolor: { rgb: [56, 189, 248], hex_int: 0x38BDF8 },
+      bun_alias: sky.400,
+      typography: { case: upper, weight: 600, tracking: "0.04em" },
+    }
+  LIVE:
+    {
+      icon: "◉",
+      hex: "#10B981",
+      truecolor: { rgb: [16, 185, 129], hex_int: 0x10B981 },
+      bun_alias: emerald.500,
+      typography: { case: upper, weight: 700, tracking: "0.05em" },
+    }
+  PROP:
+    {
+      icon: "◆",
+      hex: "#A78BFA",
+      truecolor: { rgb: [167, 139, 250], hex_int: 0xA78BFA },
+      bun_alias: violet.400,
+      typography: { case: smallcaps, weight: 500, tracking: "0.03em" },
+    }
+  ALT:
+    {
+      icon: "⋔",
+      hex: "#60A5FA",
+      truecolor: { rgb: [96, 165, 250], hex_int: 0x60A5FA },
+      bun_alias: blue.400,
+      typography: { case: upper, weight: 500, tracking: "0.02em" },
+    }
+  SGP:
+    {
+      icon: "⬡",
+      hex: "#F59E0B",
+      truecolor: { rgb: [245, 158, 11], hex_int: 0xF59E0B },
+      bun_alias: amber.500,
+      typography: { case: upper, weight: 700, tracking: "0.06em" },
+    }
+  GAP:
+    {
+      icon: "▲",
+      hex: "#F43F5E",
+      truecolor: { rgb: [244, 63, 94], hex_int: 0xF43F5E },
+      bun_alias: rose.500,
+      typography: { case: upper, weight: 900, tracking: "0.08em" },
+    }
+  EDGE:
+    {
+      icon: "✦",
+      hex: "#2DD4BF",
+      truecolor: { rgb: [45, 212, 191], hex_int: 0x2DD4BF },
+      bun_alias: teal.400,
+      typography: { case: upper, weight: 600, tracking: "0.04em" },
+    }
+  OK:
+    {
+      icon: "●",
+      hex: "#94A3B8",
+      truecolor: { rgb: [148, 163, 184], hex_int: 0x94A3B8 },
+      bun_alias: slate.400,
+      typography: { case: upper, weight: 400, tracking: "0.02em" },
+    }
+
+# ── ROT Registry ────────────────────────────────────────────────────────
+rot_registry:
+  parity_convention: "odd=away, even=home"
+  namespaces:
+    NFL: { rot_min: 301, rot_max: 332 }
+    NBA: { rot_min: 501, rot_max: 530 }
+    NHL: { rot_min: 701, rot_max: 732 }
+    EPL: { rot_min: 801, rot_max: 820 }
+
+  teams:
+    # ── NFL (32) ──
+    - {
+        team_id: TEAM-NFL-BUF,
+        abbr: BUF,
+        name: "Buffalo Bills",
+        league: NFL,
+        rot: 301,
+        side: away,
+        accent_hex: "#00338D",
+        accent_truecolor: { rgb: [0, 51, 141] },
+      }
+    - {
+        team_id: TEAM-NFL-KC,
+        abbr: KC,
+        name: "Kansas City Chiefs",
+        league: NFL,
+        rot: 302,
+        side: home,
+        accent_hex: "#E31837",
+        accent_truecolor: { rgb: [227, 24, 55] },
+      }
+    - {
+        team_id: TEAM-NFL-MIA,
+        abbr: MIA,
+        name: "Miami Dolphins",
+        league: NFL,
+        rot: 303,
+        side: away,
+        accent_hex: "#008E97",
+        accent_truecolor: { rgb: [0, 142, 151] },
+      }
+    - {
+        team_id: TEAM-NFL-NE,
+        abbr: NE,
+        name: "New England Patriots",
+        league: NFL,
+        rot: 304,
+        side: home,
+        accent_hex: "#002244",
+        accent_truecolor: { rgb: [0, 34, 68] },
+      }
+    - {
+        team_id: TEAM-NFL-NYJ,
+        abbr: NYJ,
+        name: "New York Jets",
+        league: NFL,
+        rot: 305,
+        side: away,
+        accent_hex: "#125740",
+        accent_truecolor: { rgb: [18, 87, 64] },
+      }
+    - {
+        team_id: TEAM-NFL-PHI,
+        abbr: PHI,
+        name: "Philadelphia Eagles",
+        league: NFL,
+        rot: 306,
+        side: home,
+        accent_hex: "#004C54",
+        accent_truecolor: { rgb: [0, 76, 84] },
+      }
+    - {
+        team_id: TEAM-NFL-BAL,
+        abbr: BAL,
+        name: "Baltimore Ravens",
+        league: NFL,
+        rot: 307,
+        side: away,
+        accent_hex: "#241773",
+        accent_truecolor: { rgb: [36, 23, 115] },
+      }
+    - {
+        team_id: TEAM-NFL-PIT,
+        abbr: PIT,
+        name: "Pittsburgh Steelers",
+        league: NFL,
+        rot: 308,
+        side: home,
+        accent_hex: "#FFB612",
+        accent_truecolor: { rgb: [255, 182, 18] },
+      }
+    - {
+        team_id: TEAM-NFL-CLE,
+        abbr: CLE,
+        name: "Cleveland Browns",
+        league: NFL,
+        rot: 309,
+        side: away,
+        accent_hex: "#311D00",
+        accent_truecolor: { rgb: [49, 29, 0] },
+      }
+    - {
+        team_id: TEAM-NFL-CIN,
+        abbr: CIN,
+        name: "Cincinnati Bengals",
+        league: NFL,
+        rot: 310,
+        side: home,
+        accent_hex: "#FB4F14",
+        accent_truecolor: { rgb: [251, 79, 20] },
+      }
+    - {
+        team_id: TEAM-NFL-HOU,
+        abbr: HOU,
+        name: "Houston Texans",
+        league: NFL,
+        rot: 311,
+        side: away,
+        accent_hex: "#03202F",
+        accent_truecolor: { rgb: [3, 32, 47] },
+      }
+    - {
+        team_id: TEAM-NFL-IND,
+        abbr: IND,
+        name: "Indianapolis Colts",
+        league: NFL,
+        rot: 312,
+        side: home,
+        accent_hex: "#002C5F",
+        accent_truecolor: { rgb: [0, 44, 95] },
+      }
+    - {
+        team_id: TEAM-NFL-TEN,
+        abbr: TEN,
+        name: "Tennessee Titans",
+        league: NFL,
+        rot: 313,
+        side: away,
+        accent_hex: "#0C2340",
+        accent_truecolor: { rgb: [12, 35, 64] },
+      }
+    - {
+        team_id: TEAM-NFL-JAX,
+        abbr: JAX,
+        name: "Jacksonville Jaguars",
+        league: NFL,
+        rot: 314,
+        side: home,
+        accent_hex: "#006778",
+        accent_truecolor: { rgb: [0, 103, 120] },
+      }
+    - {
+        team_id: TEAM-NFL-SF,
+        abbr: SF,
+        name: "San Francisco 49ers",
+        league: NFL,
+        rot: 315,
+        side: away,
+        accent_hex: "#AA0000",
+        accent_truecolor: { rgb: [170, 0, 0] },
+      }
+    - {
+        team_id: TEAM-NFL-DET,
+        abbr: DET,
+        name: "Detroit Lions",
+        league: NFL,
+        rot: 316,
+        side: home,
+        accent_hex: "#0076B6",
+        accent_truecolor: { rgb: [0, 118, 182] },
+      }
+    - {
+        team_id: TEAM-NFL-GB,
+        abbr: GB,
+        name: "Green Bay Packers",
+        league: NFL,
+        rot: 317,
+        side: away,
+        accent_hex: "#203731",
+        accent_truecolor: { rgb: [32, 55, 49] },
+      }
+    - {
+        team_id: TEAM-NFL-CHI,
+        abbr: CHI,
+        name: "Chicago Bears",
+        league: NFL,
+        rot: 318,
+        side: home,
+        accent_hex: "#0B162A",
+        accent_truecolor: { rgb: [11, 22, 42] },
+      }
+    - {
+        team_id: TEAM-NFL-MIN,
+        abbr: MIN,
+        name: "Minnesota Vikings",
+        league: NFL,
+        rot: 319,
+        side: away,
+        accent_hex: "#4F2683",
+        accent_truecolor: { rgb: [79, 38, 131] },
+      }
+    - {
+        team_id: TEAM-NFL-DAL,
+        abbr: DAL,
+        name: "Dallas Cowboys",
+        league: NFL,
+        rot: 320,
+        side: home,
+        accent_hex: "#003594",
+        accent_truecolor: { rgb: [0, 53, 148] },
+      }
+    - {
+        team_id: TEAM-NFL-NO,
+        abbr: NO,
+        name: "New Orleans Saints",
+        league: NFL,
+        rot: 321,
+        side: away,
+        accent_hex: "#D3BC8D",
+        accent_truecolor: { rgb: [211, 188, 141] },
+      }
+    - {
+        team_id: TEAM-NFL-TB,
+        abbr: TB,
+        name: "Tampa Bay Buccaneers",
+        league: NFL,
+        rot: 322,
+        side: home,
+        accent_hex: "#D50A0A",
+        accent_truecolor: { rgb: [213, 10, 10] },
+      }
+    - {
+        team_id: TEAM-NFL-ATL,
+        abbr: ATL,
+        name: "Atlanta Falcons",
+        league: NFL,
+        rot: 323,
+        side: away,
+        accent_hex: "#A71930",
+        accent_truecolor: { rgb: [167, 25, 48] },
+      }
+    - {
+        team_id: TEAM-NFL-CAR,
+        abbr: CAR,
+        name: "Carolina Panthers",
+        league: NFL,
+        rot: 324,
+        side: home,
+        accent_hex: "#0085CA",
+        accent_truecolor: { rgb: [0, 133, 202] },
+      }
+    - {
+        team_id: TEAM-NFL-SEA,
+        abbr: SEA,
+        name: "Seattle Seahawks",
+        league: NFL,
+        rot: 325,
+        side: away,
+        accent_hex: "#002244",
+        accent_truecolor: { rgb: [0, 34, 68] },
+      }
+    - {
+        team_id: TEAM-NFL-LAR,
+        abbr: LAR,
+        name: "Los Angeles Rams",
+        league: NFL,
+        rot: 326,
+        side: home,
+        accent_hex: "#003594",
+        accent_truecolor: { rgb: [0, 53, 148] },
+      }
+    - {
+        team_id: TEAM-NFL-ARI,
+        abbr: ARI,
+        name: "Arizona Cardinals",
+        league: NFL,
+        rot: 327,
+        side: away,
+        accent_hex: "#97233F",
+        accent_truecolor: { rgb: [151, 35, 63] },
+      }
+    - {
+        team_id: TEAM-NFL-LV,
+        abbr: LV,
+        name: "Las Vegas Raiders",
+        league: NFL,
+        rot: 328,
+        side: home,
+        accent_hex: "#A5ACAF",
+        accent_truecolor: { rgb: [165, 172, 175] },
+      }
+    - {
+        team_id: TEAM-NFL-DEN,
+        abbr: DEN,
+        name: "Denver Broncos",
+        league: NFL,
+        rot: 329,
+        side: away,
+        accent_hex: "#FB4F14",
+        accent_truecolor: { rgb: [251, 79, 20] },
+      }
+    - {
+        team_id: TEAM-NFL-LAC,
+        abbr: LAC,
+        name: "Los Angeles Chargers",
+        league: NFL,
+        rot: 330,
+        side: home,
+        accent_hex: "#0080C6",
+        accent_truecolor: { rgb: [0, 128, 198] },
+      }
+    - {
+        team_id: TEAM-NFL-NYG,
+        abbr: NYG,
+        name: "New York Giants",
+        league: NFL,
+        rot: 331,
+        side: away,
+        accent_hex: "#0B2265",
+        accent_truecolor: { rgb: [11, 34, 101] },
+      }
+    - {
+        team_id: TEAM-NFL-WAS,
+        abbr: WAS,
+        name: "Washington Commanders",
+        league: NFL,
+        rot: 332,
+        side: home,
+        accent_hex: "#5A1414",
+        accent_truecolor: { rgb: [90, 20, 20] },
+      }
+
+    # ── NBA (30) ──
+    - {
+        team_id: TEAM-NBA-BOS,
+        abbr: BOS,
+        name: "Boston Celtics",
+        league: NBA,
+        rot: 501,
+        side: away,
+        accent_hex: "#007A33",
+        accent_truecolor: { rgb: [0, 122, 51] },
+      }
+    - {
+        team_id: TEAM-NBA-NYK,
+        abbr: NYK,
+        name: "New York Knicks",
+        league: NBA,
+        rot: 502,
+        side: home,
+        accent_hex: "#006BB6",
+        accent_truecolor: { rgb: [0, 107, 182] },
+      }
+    - {
+        team_id: TEAM-NBA-BKN,
+        abbr: BKN,
+        name: "Brooklyn Nets",
+        league: NBA,
+        rot: 503,
+        side: away,
+        accent_hex: "#000000",
+        accent_truecolor: { rgb: [0, 0, 0] },
+      }
+    - {
+        team_id: TEAM-NBA-PHI,
+        abbr: PHI,
+        name: "Philadelphia 76ers",
+        league: NBA,
+        rot: 504,
+        side: home,
+        accent_hex: "#006BB6",
+        accent_truecolor: { rgb: [0, 107, 182] },
+      }
+    - {
+        team_id: TEAM-NBA-TOR,
+        abbr: TOR,
+        name: "Toronto Raptors",
+        league: NBA,
+        rot: 505,
+        side: away,
+        accent_hex: "#CE1141",
+        accent_truecolor: { rgb: [206, 17, 65] },
+      }
+    - {
+        team_id: TEAM-NBA-CHI,
+        abbr: CHI,
+        name: "Chicago Bulls",
+        league: NBA,
+        rot: 506,
+        side: home,
+        accent_hex: "#CE1141",
+        accent_truecolor: { rgb: [206, 17, 65] },
+      }
+    - {
+        team_id: TEAM-NBA-CLE,
+        abbr: CLE,
+        name: "Cleveland Cavaliers",
+        league: NBA,
+        rot: 507,
+        side: away,
+        accent_hex: "#860038",
+        accent_truecolor: { rgb: [134, 0, 56] },
+      }
+    - {
+        team_id: TEAM-NBA-DET,
+        abbr: DET,
+        name: "Detroit Pistons",
+        league: NBA,
+        rot: 508,
+        side: home,
+        accent_hex: "#C8102E",
+        accent_truecolor: { rgb: [200, 16, 46] },
+      }
+    - {
+        team_id: TEAM-NBA-IND,
+        abbr: IND,
+        name: "Indiana Pacers",
+        league: NBA,
+        rot: 509,
+        side: away,
+        accent_hex: "#002D62",
+        accent_truecolor: { rgb: [0, 45, 98] },
+      }
+    - {
+        team_id: TEAM-NBA-MIL,
+        abbr: MIL,
+        name: "Milwaukee Bucks",
+        league: NBA,
+        rot: 510,
+        side: home,
+        accent_hex: "#00471B",
+        accent_truecolor: { rgb: [0, 71, 27] },
+      }
+    - {
+        team_id: TEAM-NBA-ATL,
+        abbr: ATL,
+        name: "Atlanta Hawks",
+        league: NBA,
+        rot: 511,
+        side: away,
+        accent_hex: "#E03A3E",
+        accent_truecolor: { rgb: [224, 58, 62] },
+      }
+    - {
+        team_id: TEAM-NBA-CHA,
+        abbr: CHA,
+        name: "Charlotte Hornets",
+        league: NBA,
+        rot: 512,
+        side: home,
+        accent_hex: "#1D1160",
+        accent_truecolor: { rgb: [29, 17, 96] },
+      }
+    - {
+        team_id: TEAM-NBA-MIA,
+        abbr: MIA,
+        name: "Miami Heat",
+        league: NBA,
+        rot: 513,
+        side: away,
+        accent_hex: "#98002E",
+        accent_truecolor: { rgb: [152, 0, 46] },
+      }
+    - {
+        team_id: TEAM-NBA-ORL,
+        abbr: ORL,
+        name: "Orlando Magic",
+        league: NBA,
+        rot: 514,
+        side: home,
+        accent_hex: "#0077C0",
+        accent_truecolor: { rgb: [0, 119, 192] },
+      }
+    - {
+        team_id: TEAM-NBA-WAS,
+        abbr: WAS,
+        name: "Washington Wizards",
+        league: NBA,
+        rot: 515,
+        side: away,
+        accent_hex: "#002B5C",
+        accent_truecolor: { rgb: [0, 43, 92] },
+      }
+    - {
+        team_id: TEAM-NBA-DEN,
+        abbr: DEN,
+        name: "Denver Nuggets",
+        league: NBA,
+        rot: 516,
+        side: home,
+        accent_hex: "#0E2240",
+        accent_truecolor: { rgb: [14, 34, 64] },
+      }
+    - {
+        team_id: TEAM-NBA-MIN,
+        abbr: MIN,
+        name: "Minnesota Timberwolves",
+        league: NBA,
+        rot: 517,
+        side: away,
+        accent_hex: "#0C2340",
+        accent_truecolor: { rgb: [12, 35, 64] },
+      }
+    - {
+        team_id: TEAM-NBA-OKC,
+        abbr: OKC,
+        name: "Oklahoma City Thunder",
+        league: NBA,
+        rot: 518,
+        side: home,
+        accent_hex: "#007AC1",
+        accent_truecolor: { rgb: [0, 122, 193] },
+      }
+    - {
+        team_id: TEAM-NBA-POR,
+        abbr: POR,
+        name: "Portland Trail Blazers",
+        league: NBA,
+        rot: 519,
+        side: away,
+        accent_hex: "#E03A3E",
+        accent_truecolor: { rgb: [224, 58, 62] },
+      }
+    - {
+        team_id: TEAM-NBA-UTA,
+        abbr: UTA,
+        name: "Utah Jazz",
+        league: NBA,
+        rot: 520,
+        side: home,
+        accent_hex: "#002B5C",
+        accent_truecolor: { rgb: [0, 43, 92] },
+      }
+    - {
+        team_id: TEAM-NBA-GSW,
+        abbr: GSW,
+        name: "Golden State Warriors",
+        league: NBA,
+        rot: 521,
+        side: away,
+        accent_hex: "#1D428A",
+        accent_truecolor: { rgb: [29, 66, 138] },
+      }
+    - {
+        team_id: TEAM-NBA-LAC,
+        abbr: LAC,
+        name: "LA Clippers",
+        league: NBA,
+        rot: 522,
+        side: home,
+        accent_hex: "#C8102E",
+        accent_truecolor: { rgb: [200, 16, 46] },
+      }
+    - {
+        team_id: TEAM-NBA-LAL,
+        abbr: LAL,
+        name: "Los Angeles Lakers",
+        league: NBA,
+        rot: 523,
+        side: away,
+        accent_hex: "#552583",
+        accent_truecolor: { rgb: [85, 37, 131] },
+      }
+    - {
+        team_id: TEAM-NBA-PHX,
+        abbr: PHX,
+        name: "Phoenix Suns",
+        league: NBA,
+        rot: 524,
+        side: home,
+        accent_hex: "#1D1160",
+        accent_truecolor: { rgb: [29, 17, 96] },
+      }
+    - {
+        team_id: TEAM-NBA-SAC,
+        abbr: SAC,
+        name: "Sacramento Kings",
+        league: NBA,
+        rot: 525,
+        side: away,
+        accent_hex: "#5A2D81",
+        accent_truecolor: { rgb: [90, 45, 129] },
+      }
+    - {
+        team_id: TEAM-NBA-DAL,
+        abbr: DAL,
+        name: "Dallas Mavericks",
+        league: NBA,
+        rot: 526,
+        side: home,
+        accent_hex: "#00538C",
+        accent_truecolor: { rgb: [0, 83, 140] },
+      }
+    - {
+        team_id: TEAM-NBA-HOU,
+        abbr: HOU,
+        name: "Houston Rockets",
+        league: NBA,
+        rot: 527,
+        side: away,
+        accent_hex: "#CE1141",
+        accent_truecolor: { rgb: [206, 17, 65] },
+      }
+    - {
+        team_id: TEAM-NBA-MEM,
+        abbr: MEM,
+        name: "Memphis Grizzlies",
+        league: NBA,
+        rot: 528,
+        side: home,
+        accent_hex: "#5D76A9",
+        accent_truecolor: { rgb: [93, 118, 169] },
+      }
+    - {
+        team_id: TEAM-NBA-NOP,
+        abbr: NOP,
+        name: "New Orleans Pelicans",
+        league: NBA,
+        rot: 529,
+        side: away,
+        accent_hex: "#0C2340",
+        accent_truecolor: { rgb: [12, 35, 64] },
+      }
+    - {
+        team_id: TEAM-NBA-SAS,
+        abbr: SAS,
+        name: "San Antonio Spurs",
+        league: NBA,
+        rot: 530,
+        side: home,
+        accent_hex: "#C4CED4",
+        accent_truecolor: { rgb: [196, 206, 212] },
+      }
+
+    # ── NHL (32) ──
+    - {
+        team_id: TEAM-NHL-BOS,
+        abbr: BOS,
+        name: "Boston Bruins",
+        league: NHL,
+        rot: 701,
+        side: away,
+        accent_hex: "#FFB81C",
+        accent_truecolor: { rgb: [255, 184, 28] },
+      }
+    - {
+        team_id: TEAM-NHL-TOR,
+        abbr: TOR,
+        name: "Toronto Maple Leafs",
+        league: NHL,
+        rot: 702,
+        side: home,
+        accent_hex: "#00205B",
+        accent_truecolor: { rgb: [0, 32, 91] },
+      }
+    - {
+        team_id: TEAM-NHL-MTL,
+        abbr: MTL,
+        name: "Montreal Canadiens",
+        league: NHL,
+        rot: 703,
+        side: away,
+        accent_hex: "#AF1E2D",
+        accent_truecolor: { rgb: [175, 30, 45] },
+      }
+    - {
+        team_id: TEAM-NHL-OTT,
+        abbr: OTT,
+        name: "Ottawa Senators",
+        league: NHL,
+        rot: 704,
+        side: home,
+        accent_hex: "#C52032",
+        accent_truecolor: { rgb: [197, 32, 50] },
+      }
+    - {
+        team_id: TEAM-NHL-DET,
+        abbr: DET,
+        name: "Detroit Red Wings",
+        league: NHL,
+        rot: 705,
+        side: away,
+        accent_hex: "#CE1126",
+        accent_truecolor: { rgb: [206, 17, 38] },
+      }
+    - {
+        team_id: TEAM-NHL-TBL,
+        abbr: TBL,
+        name: "Tampa Bay Lightning",
+        league: NHL,
+        rot: 706,
+        side: home,
+        accent_hex: "#002868",
+        accent_truecolor: { rgb: [0, 40, 104] },
+      }
+    - {
+        team_id: TEAM-NHL-FLA,
+        abbr: FLA,
+        name: "Florida Panthers",
+        league: NHL,
+        rot: 707,
+        side: away,
+        accent_hex: "#C8102E",
+        accent_truecolor: { rgb: [200, 16, 46] },
+      }
+    - {
+        team_id: TEAM-NHL-BUF,
+        abbr: BUF,
+        name: "Buffalo Sabres",
+        league: NHL,
+        rot: 708,
+        side: home,
+        accent_hex: "#003087",
+        accent_truecolor: { rgb: [0, 48, 135] },
+      }
+    - {
+        team_id: TEAM-NHL-CAR,
+        abbr: CAR,
+        name: "Carolina Hurricanes",
+        league: NHL,
+        rot: 709,
+        side: away,
+        accent_hex: "#CC0000",
+        accent_truecolor: { rgb: [204, 0, 0] },
+      }
+    - {
+        team_id: TEAM-NHL-NJD,
+        abbr: NJD,
+        name: "New Jersey Devils",
+        league: NHL,
+        rot: 710,
+        side: home,
+        accent_hex: "#CE1126",
+        accent_truecolor: { rgb: [206, 17, 38] },
+      }
+    - {
+        team_id: TEAM-NHL-NYI,
+        abbr: NYI,
+        name: "New York Islanders",
+        league: NHL,
+        rot: 711,
+        side: away,
+        accent_hex: "#00539B",
+        accent_truecolor: { rgb: [0, 83, 155] },
+      }
+    - {
+        team_id: TEAM-NHL-NYR,
+        abbr: NYR,
+        name: "New York Rangers",
+        league: NHL,
+        rot: 712,
+        side: home,
+        accent_hex: "#0038A8",
+        accent_truecolor: { rgb: [0, 56, 168] },
+      }
+    - {
+        team_id: TEAM-NHL-PHI,
+        abbr: PHI,
+        name: "Philadelphia Flyers",
+        league: NHL,
+        rot: 713,
+        side: away,
+        accent_hex: "#F74902",
+        accent_truecolor: { rgb: [247, 73, 2] },
+      }
+    - {
+        team_id: TEAM-NHL-PIT,
+        abbr: PIT,
+        name: "Pittsburgh Penguins",
+        league: NHL,
+        rot: 714,
+        side: home,
+        accent_hex: "#FCB514",
+        accent_truecolor: { rgb: [252, 181, 20] },
+      }
+    - {
+        team_id: TEAM-NHL-WSH,
+        abbr: WSH,
+        name: "Washington Capitals",
+        league: NHL,
+        rot: 715,
+        side: away,
+        accent_hex: "#041E42",
+        accent_truecolor: { rgb: [4, 30, 66] },
+      }
+    - {
+        team_id: TEAM-NHL-CBJ,
+        abbr: CBJ,
+        name: "Columbus Blue Jackets",
+        league: NHL,
+        rot: 716,
+        side: home,
+        accent_hex: "#002654",
+        accent_truecolor: { rgb: [0, 38, 84] },
+      }
+    - {
+        team_id: TEAM-NHL-CHI,
+        abbr: CHI,
+        name: "Chicago Blackhawks",
+        league: NHL,
+        rot: 717,
+        side: away,
+        accent_hex: "#CF0A2C",
+        accent_truecolor: { rgb: [207, 10, 44] },
+      }
+    - {
+        team_id: TEAM-NHL-COL,
+        abbr: COL,
+        name: "Colorado Avalanche",
+        league: NHL,
+        rot: 718,
+        side: home,
+        accent_hex: "#6F263D",
+        accent_truecolor: { rgb: [111, 38, 61] },
+      }
+    - {
+        team_id: TEAM-NHL-DAL,
+        abbr: DAL,
+        name: "Dallas Stars",
+        league: NHL,
+        rot: 719,
+        side: away,
+        accent_hex: "#006847",
+        accent_truecolor: { rgb: [0, 104, 71] },
+      }
+    - {
+        team_id: TEAM-NHL-MIN,
+        abbr: MIN,
+        name: "Minnesota Wild",
+        league: NHL,
+        rot: 720,
+        side: home,
+        accent_hex: "#154734",
+        accent_truecolor: { rgb: [21, 71, 52] },
+      }
+    - {
+        team_id: TEAM-NHL-NSH,
+        abbr: NSH,
+        name: "Nashville Predators",
+        league: NHL,
+        rot: 721,
+        side: away,
+        accent_hex: "#FFB81C",
+        accent_truecolor: { rgb: [255, 184, 28] },
+      }
+    - {
+        team_id: TEAM-NHL-STL,
+        abbr: STL,
+        name: "St. Louis Blues",
+        league: NHL,
+        rot: 722,
+        side: home,
+        accent_hex: "#002F87",
+        accent_truecolor: { rgb: [0, 47, 135] },
+      }
+    - {
+        team_id: TEAM-NHL-WPG,
+        abbr: WPG,
+        name: "Winnipeg Jets",
+        league: NHL,
+        rot: 723,
+        side: away,
+        accent_hex: "#041E42",
+        accent_truecolor: { rgb: [4, 30, 66] },
+      }
+    - {
+        team_id: TEAM-NHL-UTA,
+        abbr: UTA,
+        name: "Utah Hockey Club",
+        league: NHL,
+        rot: 724,
+        side: home,
+        accent_hex: "#6CACE4",
+        accent_truecolor: { rgb: [108, 172, 228] },
+      }
+    - {
+        team_id: TEAM-NHL-ANA,
+        abbr: ANA,
+        name: "Anaheim Ducks",
+        league: NHL,
+        rot: 725,
+        side: away,
+        accent_hex: "#F47A38",
+        accent_truecolor: { rgb: [244, 122, 56] },
+      }
+    - {
+        team_id: TEAM-NHL-CGY,
+        abbr: CGY,
+        name: "Calgary Flames",
+        league: NHL,
+        rot: 726,
+        side: home,
+        accent_hex: "#C8102E",
+        accent_truecolor: { rgb: [200, 16, 46] },
+      }
+    - {
+        team_id: TEAM-NHL-EDM,
+        abbr: EDM,
+        name: "Edmonton Oilers",
+        league: NHL,
+        rot: 727,
+        side: away,
+        accent_hex: "#FF4C00",
+        accent_truecolor: { rgb: [255, 76, 0] },
+      }
+    - {
+        team_id: TEAM-NHL-LAK,
+        abbr: LAK,
+        name: "Los Angeles Kings",
+        league: NHL,
+        rot: 728,
+        side: home,
+        accent_hex: "#A2AAAD",
+        accent_truecolor: { rgb: [162, 170, 173] },
+      }
+    - {
+        team_id: TEAM-NHL-SJS,
+        abbr: SJS,
+        name: "San Jose Sharks",
+        league: NHL,
+        rot: 729,
+        side: away,
+        accent_hex: "#006D75",
+        accent_truecolor: { rgb: [0, 109, 117] },
+      }
+    - {
+        team_id: TEAM-NHL-SEA,
+        abbr: SEA,
+        name: "Seattle Kraken",
+        league: NHL,
+        rot: 730,
+        side: home,
+        accent_hex: "#001628",
+        accent_truecolor: { rgb: [0, 22, 40] },
+      }
+    - {
+        team_id: TEAM-NHL-VAN,
+        abbr: VAN,
+        name: "Vancouver Canucks",
+        league: NHL,
+        rot: 731,
+        side: away,
+        accent_hex: "#00205B",
+        accent_truecolor: { rgb: [0, 32, 91] },
+      }
+    - {
+        team_id: TEAM-NHL-VGK,
+        abbr: VGK,
+        name: "Vegas Golden Knights",
+        league: NHL,
+        rot: 732,
+        side: home,
+        accent_hex: "#B4975A",
+        accent_truecolor: { rgb: [180, 151, 90] },
+      }
+
+    # ── EPL (20) ──
+    - {
+        team_id: TEAM-EPL-ARS,
+        abbr: ARS,
+        name: "Arsenal",
+        league: EPL,
+        rot: 801,
+        side: away,
+        accent_hex: "#EF0107",
+        accent_truecolor: { rgb: [239, 1, 7] },
+      }
+    - {
+        team_id: TEAM-EPL-MCI,
+        abbr: MCI,
+        name: "Manchester City",
+        league: EPL,
+        rot: 802,
+        side: home,
+        accent_hex: "#6CABDD",
+        accent_truecolor: { rgb: [108, 171, 221] },
+      }
+    - {
+        team_id: TEAM-EPL-LIV,
+        abbr: LIV,
+        name: "Liverpool",
+        league: EPL,
+        rot: 803,
+        side: away,
+        accent_hex: "#C8102E",
+        accent_truecolor: { rgb: [200, 16, 46] },
+      }
+    - {
+        team_id: TEAM-EPL-MUN,
+        abbr: MUN,
+        name: "Manchester United",
+        league: EPL,
+        rot: 804,
+        side: home,
+        accent_hex: "#DA291C",
+        accent_truecolor: { rgb: [218, 41, 28] },
+      }
+    - {
+        team_id: TEAM-EPL-CHE,
+        abbr: CHE,
+        name: "Chelsea",
+        league: EPL,
+        rot: 805,
+        side: away,
+        accent_hex: "#034694",
+        accent_truecolor: { rgb: [3, 70, 148] },
+      }
+    - {
+        team_id: TEAM-EPL-TOT,
+        abbr: TOT,
+        name: "Tottenham Hotspur",
+        league: EPL,
+        rot: 806,
+        side: home,
+        accent_hex: "#132257",
+        accent_truecolor: { rgb: [19, 34, 87] },
+      }
+    - {
+        team_id: TEAM-EPL-NEW,
+        abbr: NEW,
+        name: "Newcastle United",
+        league: EPL,
+        rot: 807,
+        side: away,
+        accent_hex: "#241F20",
+        accent_truecolor: { rgb: [36, 31, 32] },
+      }
+    - {
+        team_id: TEAM-EPL-AVL,
+        abbr: AVL,
+        name: "Aston Villa",
+        league: EPL,
+        rot: 808,
+        side: home,
+        accent_hex: "#670E36",
+        accent_truecolor: { rgb: [103, 14, 54] },
+      }
+    - {
+        team_id: TEAM-EPL-BHA,
+        abbr: BHA,
+        name: "Brighton & Hove Albion",
+        league: EPL,
+        rot: 809,
+        side: away,
+        accent_hex: "#0057B8",
+        accent_truecolor: { rgb: [0, 87, 184] },
+      }
+    - {
+        team_id: TEAM-EPL-WHU,
+        abbr: WHU,
+        name: "West Ham United",
+        league: EPL,
+        rot: 810,
+        side: home,
+        accent_hex: "#7A263A",
+        accent_truecolor: { rgb: [122, 38, 58] },
+      }
+    - {
+        team_id: TEAM-EPL-BRE,
+        abbr: BRE,
+        name: "Brentford",
+        league: EPL,
+        rot: 811,
+        side: away,
+        accent_hex: "#E30613",
+        accent_truecolor: { rgb: [227, 6, 19] },
+      }
+    - {
+        team_id: TEAM-EPL-CRY,
+        abbr: CRY,
+        name: "Crystal Palace",
+        league: EPL,
+        rot: 812,
+        side: home,
+        accent_hex: "#1B458F",
+        accent_truecolor: { rgb: [27, 69, 143] },
+      }
+    - {
+        team_id: TEAM-EPL-FUL,
+        abbr: FUL,
+        name: "Fulham",
+        league: EPL,
+        rot: 813,
+        side: away,
+        accent_hex: "#000000",
+        accent_truecolor: { rgb: [0, 0, 0] },
+      }
+    - {
+        team_id: TEAM-EPL-EVE,
+        abbr: EVE,
+        name: "Everton",
+        league: EPL,
+        rot: 814,
+        side: home,
+        accent_hex: "#003399",
+        accent_truecolor: { rgb: [0, 51, 153] },
+      }
+    - {
+        team_id: TEAM-EPL-BOU,
+        abbr: BOU,
+        name: "AFC Bournemouth",
+        league: EPL,
+        rot: 815,
+        side: away,
+        accent_hex: "#DA291C",
+        accent_truecolor: { rgb: [218, 41, 28] },
+      }
+    - {
+        team_id: TEAM-EPL-NFO,
+        abbr: NFO,
+        name: "Nottingham Forest",
+        league: EPL,
+        rot: 816,
+        side: home,
+        accent_hex: "#DD0000",
+        accent_truecolor: { rgb: [221, 0, 0] },
+      }
+    - {
+        team_id: TEAM-EPL-WOL,
+        abbr: WOL,
+        name: "Wolverhampton Wanderers",
+        league: EPL,
+        rot: 817,
+        side: away,
+        accent_hex: "#FDB913",
+        accent_truecolor: { rgb: [253, 185, 19] },
+      }
+    - {
+        team_id: TEAM-EPL-LEI,
+        abbr: LEI,
+        name: "Leicester City",
+        league: EPL,
+        rot: 818,
+        side: home,
+        accent_hex: "#003090",
+        accent_truecolor: { rgb: [0, 48, 144] },
+      }
+    - {
+        team_id: TEAM-EPL-SOU,
+        abbr: SOU,
+        name: "Southampton",
+        league: EPL,
+        rot: 819,
+        side: away,
+        accent_hex: "#D71920",
+        accent_truecolor: { rgb: [215, 25, 32] },
+      }
+    - {
+        team_id: TEAM-EPL-IPS,
+        abbr: IPS,
+        name: "Ipswich Town",
+        league: EPL,
+        rot: 820,
+        side: home,
+        accent_hex: "#3A64A3",
+        accent_truecolor: { rgb: [58, 100, 163] },
+      }
+
+# ── Fixtures (per-slate ROT overrides + micro-containers) ───────────────
+fixtures:
+  - fixture_id: EVT-NFL-202614-BUF@KC
+    away_rot: 301
+    home_rot: 302
+    micro_containers: [LIVE_3Q, DRIVE_MICRO, PROP_CORRELATED, FT_INCL_OT]
+  - fixture_id: EVT-NFL-202614-SF@DET
+    away_rot: 315
+    home_rot: 316
+    micro_containers: [FT_INCL_OT, ALT_SPREAD_LADDER, SGP_3LEG]
