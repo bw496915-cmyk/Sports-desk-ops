@@ -6,7 +6,6 @@
 
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { escapeRegExp } from "../lib/shared_primitives.ts";
 
 const LLMS_FULL_URL = "https://bun.sh/llms-full.txt";
 const LLMS_INDEX_URL = "https://bun.sh/llms.txt";
@@ -154,7 +153,6 @@ export const TARGETS: readonly TargetSpec[] = [
           Object.getOwnPropertyNames(proto).filter((k) => k !== "constructor"),
         );
       } catch {
-        // ignore: Bun.s3 prototype probe returns empty set when unavailable
         return new Set();
       }
     },
@@ -212,7 +210,6 @@ export const TARGETS: readonly TargetSpec[] = [
           probe.close();
         }
       } catch {
-        // ignore: Bun.udpSocket prototype probe returns empty set when unavailable
         return new Set();
       }
     },
@@ -234,7 +231,7 @@ export const TARGETS: readonly TargetSpec[] = [
           tcp.stop(true);
           accepted.add(candidate);
         } catch {
-          // ignore: probe expects Bun.listen to reject unsupported binaryType candidates
+          // Rejected by TCP SocketHandler.binaryType.
         }
       }
       return accepted;
@@ -397,6 +394,10 @@ const NON_MEMBER_FILE_EXTS = new Set([
   "webp",
   "yaml",
 ]);
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 function buildReceiverRegexes(receivers: readonly string[]): {
   backtickMemberRe: RegExp;
