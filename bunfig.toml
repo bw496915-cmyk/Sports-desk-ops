@@ -172,4 +172,8 @@ coveragePathIgnorePatterns = [
   "docs/**",
 ]
 
-
+# JUnit reporter (documented form). Measured 2026-12-04 on 1.4.5+a7733435c: an active
+# [test.reporter] table wins over --reporter-outfile, so a one-off CLI outfile is ignored.
+# CI keeps the explicit flags; uncomment to always write junit-report.xml.
+# [test.reporter]
+# junit = "junit-report.xml"
