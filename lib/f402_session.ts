@@ -21,7 +21,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { decodeF402BearerWindow } from "./f402_jwt.ts";
-import { resolveF402Origin } from "./f402_origin.ts";
+import { parseAdminAuth401Envelope } from "./linepros_signals.ts";
+
+export { parseAdminAuth401Envelope };
 
 export interface F402Session {
   /** Raw Cookie header value. Never log this field. */
@@ -79,7 +81,6 @@ function modeIsPrivate(path: string): boolean {
   try {
     return (statSync(path).mode & 0o077) === 0;
   } catch {
-    // ignore: missing or unstatable session file fails closed to insecure permissions
     return false;
   }
 }
@@ -99,15 +100,10 @@ function parseF402SessionValue(
   const record = value as Record<string, unknown>;
   const cookieHeader = record["cookieHeader"];
   if (typeof cookieHeader !== "string") return null;
-  const hasCookieHeader = cookieHeader.trim() !== "";
-  if (
-    hasCookieHeader &&
-    (!cookieHeader.includes("=") ||
-      // A cookie header is one header line; CR/LF here would be header injection.
-      /[\r\n\0]/.test(cookieHeader))
-  ) {
-    return null;
-  }
+  if (cookieHeader.trim() === "") return null;
+  if (!cookieHeader.includes("=")) return null;
+  // A cookie header is one header line; CR/LF here would be header injection.
+  if (/[\r\n\0]/.test(cookieHeader)) return null;
 
   const authorizationHeader = record["authorizationHeader"];
   let authorization: string | undefined;
@@ -118,10 +114,6 @@ function parseF402SessionValue(
     if (!AUTHORIZATION_HEADER.test(authorizationHeader)) return null;
     authorization = authorizationHeader;
   }
-
-  // A portal that authenticates with a bearer in storage mints no cookies; one credential is
-  // enough, as long as it is the one the transport will send.
-  if (!hasCookieHeader && authorization === undefined) return null;
 
   const session: F402Session = {
     cookieHeader,
@@ -153,7 +145,6 @@ export function readF402Session(
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    // ignore: missing or unreadable session file returns null
     return null;
   }
   return parseF402SessionValue(parsed, options?.now ?? Date.now());
@@ -183,7 +174,7 @@ export function writeF402Session(
     try {
       unlinkSync(temp);
     } catch {
-      // ignore: temp file cleanup must not mask original atomic write failure
+      // Nothing to clean up; surface the original failure below.
     }
     throw error;
   }
@@ -242,9 +233,9 @@ export async function refreshF402Session(
       "F402 live login disabled (set F402_LIVE_LOGIN=1 to allow one WebView login)",
     );
   }
-  // Never default to a plausible host: a session minted for one origin and
-  // used against the other 403s every poll (2026-12-13).
-  const baseUrl = resolveF402Origin(env);
+  const baseUrl = (
+    env["F402_BASE_URL"]?.trim() || "https://www.fantasy402.com"
+  ).replace(/\/$/, "");
   const { authenticateWithWebView } =
     await import("../scripts/evidence_capture.ts");
   const { resolveLoginConfig } = await import("../scripts/capture/ops.ts");
@@ -298,36 +289,19 @@ export async function ensureF402Session(
   writeF402Session(session, { now });
 }
 
-const EXPIRY_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
-
-/**
- * Local-time rendering of an ISO instant with zone abbreviation
- * (`2026-12-10 01:14:05 CST`). Unparseable input falls back to the raw
- * string so a corrupt expiry is visible rather than silently blanked.
- */
-function formatExpiryLocal(expiresAtIso: string): string {
-  const ms = Date.parse(expiresAtIso);
-  if (!Number.isFinite(ms)) return expiresAtIso;
-  const date = new Date(ms);
-  const zone =
-    new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
-      .formatToParts(date)
-      .find((p) => p.type === "timeZoneName")?.value ?? "";
-  return `${EXPIRY_FORMAT.format(date).replace(", ", " ")} ${zone}`.trim();
-}
-
-/** One-line, secret-free description for logs. Expiry renders in local time
- * with its zone abbreviation — never the raw UTC ISO bare, which reads as
- * local time shifted by the UTC offset. */
+/** One-line, secret-free description for logs. */
 export function describeF402Session(session: F402Session | null): string {
   if (session === null) return "no cached session";
-  return `session cookies=[${session.cookieNames.join(",")}] expires=${formatExpiryLocal(session.expiresAtIso)}`;
+  return `session cookies=[${session.cookieNames.join(",")}] expires=${session.expiresAtIso}`;
+}
+
+/** Secret-free one-line summary for a LinePros admin auth 401 envelope (`authenticating-an-admin-user#page-26`). */
+export function describeLineProsAuth401(raw: unknown): string | null {
+  const parsed = parseAdminAuth401Envelope(raw);
+  if (parsed === null) return null;
+  const suffix =
+    parsed.matchedError === null
+      ? ""
+      : ` category=${parsed.matchedError.category}`;
+  return `linepros auth 401 code=${parsed.code} ts=${parsed.timestampIso}${suffix}`;
 }

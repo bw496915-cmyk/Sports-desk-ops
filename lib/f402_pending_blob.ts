@@ -4,6 +4,7 @@
  */
 
 import { sportCategoryFor } from "./sport_taxonomy.ts";
+import { type CliInspectContext, defineInspect } from "./cli_inspect.ts";
 
 export interface PendingBlobLeg {
   readonly catalogId: string;
@@ -13,11 +14,6 @@ export interface PendingBlobLeg {
   readonly period: string;
   readonly market: string;
   readonly selection: string;
-}
-
-/** Structural subset of Bun's inspect options used by the pending-blob renderer. */
-interface InspectRenderOptions {
-  readonly colors?: boolean;
 }
 
 export interface ParsedPendingBlob {
@@ -35,7 +31,8 @@ export interface ParsedPendingBlob {
   readonly channel: "GSBUILDER" | "GSLIVE" | "CONTEST" | "OTHER";
   readonly [Bun.inspect.custom]?: (
     depth: number,
-    options?: InspectRenderOptions,
+    options: CliInspectContext,
+    inspect: typeof Bun.inspect,
   ) => string;
   readonly toString?: () => string;
 }
@@ -194,7 +191,7 @@ export function formatParsedPendingBlob(
     readonly desc?: string;
     readonly selection?: string;
   },
-  options: InspectRenderOptions = {},
+  options: Pick<Partial<CliInspectContext>, "colors"> = {},
 ): string {
   const colors = options?.colors === true;
   const dim = (s: string) => (colors ? `\x1b[2m${s}\x1b[0m` : s);
@@ -240,12 +237,13 @@ export function parsePendingBlobDescription(
     legCount: legs.length,
     legs,
     channel: isContest ? "CONTEST" : "OTHER",
-    [Bun.inspect.custom](
-      _depth: number,
-      options: InspectRenderOptions = {},
-    ): string {
+    [Bun.inspect.custom]: defineInspect(function (
+      this: ParsedPendingBlob,
+      _depth,
+      options,
+    ) {
       return formatParsedPendingBlob(this, options);
-    },
+    }),
     toString(): string {
       return formatParsedPendingBlob(this, { colors: false });
     },
@@ -261,57 +259,6 @@ export function pendingBlobChannel(
   if (writer === "GSBUILDER") return "GSBUILDER";
   if (writer === "GSLIVE") return "GSLIVE";
   return "OTHER";
-}
-
-// Bound each private description before parsing. Only wire formatting differs
-// between a ticker's M.G… prefix and the two G… pending descriptions.
-const maxMatchBytes = 4096;
-
-/** Canonical UTF-8 for exact in-memory comparison, including the opaque group
- * and the complete selection. A rotation hash cannot prove identity. */
-export async function internalWagerBlob(
-  row: Record<string, unknown>,
-  source: "ticker" | "pending",
-): Promise<Uint8Array | null> {
-  const ticker = source === "ticker";
-  if (
-    !ticker &&
-    (row.WagerType !== "G" ||
-      pendingBlobChannel(row) !== "GSLIVE" ||
-      (row.TicketWriter != null && text(row.TicketWriter) !== "GSLIVE"))
-  )
-    return null;
-  const raw = ticker ? row.ShortDesc : row.Description;
-  if (
-    typeof raw !== "string" ||
-    raw.length > maxMatchBytes ||
-    !raw.isWellFormed() ||
-    /(?![\t\r\n])\p{Cc}/u.test(raw)
-  )
-    return null;
-  const body = raw.trim().replace(/&#x0D;/gi, " ");
-  const prefix = ticker ? /^M\.G(\d{1,20})\s+/i : /^G(\d{1,20})\s+/;
-  const token = prefix.exec(body);
-  if (!token || /^0+$/.test(token[1]!)) return null;
-  const rest = body.slice(token[0].length);
-  if (/\bG\d+/i.test(rest)) return null;
-  const cleaned = sanitizePendingBlobText("G" + token[1] + " " + rest);
-  if (splitPendingBlobSegments(cleaned).length !== 1) return null;
-  const normalized = cleaned.replace(/\s+/g, " ");
-  const parsed = parsePendingBlobDescription(normalized, "G");
-  if (
-    !parsed ||
-    parsed.catalogId !== token[1] ||
-    parsed.legCount !== 1 ||
-    !parsed.sport ||
-    !parsed.matchup ||
-    !parsed.period ||
-    !parsed.market ||
-    !parsed.selection
-  )
-    return null;
-  const blob = new Blob([normalized]);
-  return blob.size <= maxMatchBytes ? blob.bytes() : null;
 }
 
 /** Stable 20-bit rotation in the builder band from catalog / prop identity. */

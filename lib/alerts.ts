@@ -6,73 +6,21 @@
 
 import {
   auditWager,
-  MAX_FIELD_BYTES,
-  PIPE_BUF_LIMIT,
   readAuditEntries,
   writeAuditEntry,
   type AuditEntry,
 } from "./audit_log.ts";
-import {
-  classifySurveillanceTier,
-  type AlertTier,
-} from "./surveillance_policy.ts";
-import { liveIdentifier } from "./wager_integrity.ts";
 import { sendTelegramAlert } from "./telegram.ts";
-import { createStateMachine, defineStateGraph } from "./state_machine.ts";
+import { deskDateOf } from "./desk_clock.ts";
 import { loadTomlConfig, type WagerTiersConfig } from "./wager_config.ts";
-import {
-  incidentTelemetry,
-  type IncidentTelemetry,
-  type TelemetryOmission,
-} from "./incident_snapshot.ts";
 
-const ALERT_DELIVERY_STATES = [
-  "queued",
-  "delivered",
-  "dead",
-  "acknowledged",
-] as const;
-type AlertDeliveryStateKind = (typeof ALERT_DELIVERY_STATES)[number];
+export type AlertTier = "CRITICAL" | "STEAM" | "LATENCY" | "RECREATIONAL";
 
-/**
- * Monotonic alert delivery lifecycle:
- * - `queued` -> `delivered` | `dead` | `acknowledged` (or idempotent `queued`)
- * - `delivered` -> `acknowledged` (cannot regress to `dead` or `queued`)
- * - `dead` -> `acknowledged` (cannot transition to `delivered` or `queued`; DLQ replay mints a new UUID)
- * - `acknowledged` is terminal (only idempotent `acknowledged`)
- */
-export const ALERT_DELIVERY_GRAPH = defineStateGraph(
-  "AlertDelivery",
-  ALERT_DELIVERY_STATES,
-  {
-    queued: ["queued", "delivered", "dead", "acknowledged"],
-    delivered: ["delivered", "acknowledged"],
-    dead: ["dead", "acknowledged"],
-    acknowledged: ["acknowledged"],
-  },
-);
-
-const ALERT_DISPATCHER_STATES = ["stopped", "idle", "sweeping"] as const;
-type AlertDispatcherStateKind = (typeof ALERT_DISPATCHER_STATES)[number];
-
-export const ALERT_DISPATCHER_GRAPH = defineStateGraph(
-  "AlertDispatcher",
-  ALERT_DISPATCHER_STATES,
-  {
-    stopped: ["idle", "sweeping", "stopped"],
-    idle: ["sweeping", "stopped"],
-    sweeping: ["sweeping", "idle", "stopped"],
-  },
-);
-
-interface AlertPayload {
-  source?: string | undefined;
-  telemetry?: IncidentTelemetry | undefined;
+export interface AlertPayload {
   customerId: string;
   sport?: string | undefined;
   event?: string | undefined;
   amountUsd?: number | undefined;
-  toWinUsd?: number | undefined;
   clvCents?: number | undefined;
   directive?: string | undefined;
   oddsAmerican?: string | undefined;
@@ -95,17 +43,17 @@ export interface AlertDeliveryResult {
   retryAfterSec?: number | undefined;
 }
 
-type AlertSender = (alert: QueuedAlert) => Promise<AlertDeliveryResult>;
+export type AlertSender = (alert: QueuedAlert) => Promise<AlertDeliveryResult>;
 
-const DEFAULT_MAX_ALERT_ATTEMPTS = 5;
+export const DEFAULT_MAX_ALERT_ATTEMPTS = 5;
 export const MAX_ALERT_ATTEMPTS =
   Number.isInteger(Number(Bun.env.SPORTSDESK_ALERT_MAX_ATTEMPTS)) &&
   Number(Bun.env.SPORTSDESK_ALERT_MAX_ATTEMPTS) >= 1
     ? Number(Bun.env.SPORTSDESK_ALERT_MAX_ATTEMPTS)
     : DEFAULT_MAX_ALERT_ATTEMPTS;
 
-const MAX_RETRY_LIFECYCLE_SEC = MAX_ALERT_ATTEMPTS * 3600; // 5 x 1h cap = 18,000s (5h)
-const RECOVERY_WINDOW_SEC = 48 * 3600; // 48h = 172,800s
+export const MAX_RETRY_LIFECYCLE_SEC = MAX_ALERT_ATTEMPTS * 3600; // 5 x 1h cap = 18,000s (5h)
+export const RECOVERY_WINDOW_SEC = 48 * 3600; // 48h = 172,800s
 
 // Invariant: recovery scan window must exceed maximum possible retry lifecycle
 if (MAX_RETRY_LIFECYCLE_SEC >= RECOVERY_WINDOW_SEC) {
@@ -114,14 +62,13 @@ if (MAX_RETRY_LIFECYCLE_SEC >= RECOVERY_WINDOW_SEC) {
   );
 }
 
-const RATE_LIMIT_MS = 1000; // Telegram 1 msg/sec chat rate-limit
-const DEFAULT_SWEEP_INTERVAL_MS = 5000;
+export const RATE_LIMIT_MS = 1000; // Telegram 1 msg/sec chat rate-limit
+export const DEFAULT_SWEEP_INTERVAL_MS = 5000;
 
-interface EnqueueAlertOptions {
+export interface EnqueueAlertOptions {
   deduplicate?: boolean | undefined;
   strict?: boolean | undefined;
   retriedFrom?: string | undefined;
-  telemetryOmitted?: TelemetryOmission | undefined;
 }
 
 /**
@@ -142,120 +89,14 @@ export function isDuplicatePayload(
  * If deduplicate is enabled (default: true), returns the existing deliveryId
  * when an in-flight alert with an identical payload already exists.
  */
-/** Details of the durable alert_queued record; bounded to one atomic PIPE_BUF write. */
-function alertQueueDetails(
-  tier: AlertTier,
-  wagerId: string,
-  payload: AlertPayload,
-  deliveryId: string,
-  createdAt: string,
-  flags: Pick<EnqueueAlertOptions, "telemetryOmitted" | "retriedFrom">,
-): Record<string, unknown> {
-  return {
-    deliveryId,
-    tier,
-    wagerId,
-    payload,
-    createdAt,
-    ...(flags.telemetryOmitted
-      ? { telemetryOmitted: flags.telemetryOmitted }
-      : {}),
-    ...(flags.retriedFrom ? { retriedFrom: flags.retriedFrom } : {}),
-  };
-}
-
-function enqueueAlertRecord(
-  tier: AlertTier,
-  wagerId: string,
-  payload: AlertPayload,
-  deliveryId: string,
-  createdAt: string,
-  flags: Pick<EnqueueAlertOptions, "telemetryOmitted" | "retriedFrom">,
-): AuditEntry {
-  return {
-    ts: createdAt,
-    category: "alert_queued",
-    action: "enqueue",
-    success: true,
-    target: wagerId,
-    details: alertQueueDetails(
-      tier,
-      wagerId,
-      payload,
-      deliveryId,
-      createdAt,
-      flags,
-    ),
-  };
-}
-
-function enqueueAlertRecordFits(record: AuditEntry): boolean {
-  return (
-    Buffer.byteLength(JSON.stringify(record) + "\n", "utf8") < PIPE_BUF_LIMIT
-  );
-}
-
-type AlertInput = Pick<QueuedAlert, "tier" | "wagerId" | "payload">;
-
 export async function enqueueAlert(
-  params: AlertInput,
+  params: {
+    tier: AlertTier;
+    wagerId: string;
+    payload: AlertPayload;
+  },
   options?: EnqueueAlertOptions,
 ): Promise<string> {
-  return appendAlert(params, options);
-}
-
-function appendAlert(
-  params: AlertInput,
-  options?: EnqueueAlertOptions,
-): string {
-  const deliveryId = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
-
-  // The audit log truncates an over-PIPE_BUF record to { _truncated }, which would drop
-  // deliveryId and the payload and make the queued alert unrecoverable. Optional telemetry
-  // must not be able to do that: drop telemetry before the write when the record would not
-  // fit, and refuse (instead of silently losing the alert) if the base record still cannot fit.
-  let payload: AlertPayload = params.payload;
-  let telemetryOmitted = options?.telemetryOmitted;
-  // Optional evidence cannot invalidate a delivery. Strip unrecognized fields
-  // before the log write and mark rejected measurements explicitly.
-  if (payload.telemetry !== undefined) {
-    const parsed = incidentTelemetry.safeParse(payload.telemetry);
-    payload = { ...payload };
-    if (parsed.success) {
-      payload.telemetry = parsed.data;
-      telemetryOmitted = undefined;
-    } else {
-      delete payload.telemetry;
-      telemetryOmitted = "invalid_measurement";
-    }
-  }
-  let record = enqueueAlertRecord(
-    params.tier,
-    params.wagerId,
-    payload,
-    deliveryId,
-    createdAt,
-    { telemetryOmitted, retriedFrom: options?.retriedFrom },
-  );
-  if (!enqueueAlertRecordFits(record)) {
-    const withoutTelemetry: AlertPayload = { ...payload };
-    delete withoutTelemetry.telemetry;
-    payload = withoutTelemetry;
-    telemetryOmitted = "pipe_buf_budget";
-    record = enqueueAlertRecord(
-      params.tier,
-      params.wagerId,
-      payload,
-      deliveryId,
-      createdAt,
-      { telemetryOmitted, retriedFrom: options?.retriedFrom },
-    );
-    if (!enqueueAlertRecordFits(record)) {
-      throw new Error("ERR_ALERT_RECORD_TOO_LARGE");
-    }
-  }
-
   const shouldDedupe = options?.deduplicate ?? true;
   if (shouldDedupe) {
     const isStrict = options?.strict ?? false;
@@ -264,32 +105,49 @@ function appendAlert(
       if (
         existing.wagerId === params.wagerId &&
         existing.tier === params.tier &&
-        Bun.deepEquals(existing.payload, payload, isStrict)
+        Bun.deepEquals(existing.payload, params.payload, isStrict)
       ) {
         return existing.deliveryId;
       }
     }
   }
 
-  writeAuditEntry(record);
+  const deliveryId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+
+  writeAuditEntry({
+    ts: createdAt,
+    category: "alert_queued",
+    action: "enqueue",
+    success: true,
+    target: params.wagerId,
+    details: {
+      deliveryId,
+      tier: params.tier,
+      wagerId: params.wagerId,
+      payload: params.payload,
+      createdAt,
+      ...(options?.retriedFrom ? { retriedFrom: options.retriedFrom } : {}),
+    },
+  });
 
   // Primary hook for wager action auditing
   auditWager({
     action: "alert_enqueued",
-    customerId: payload.customerId,
+    customerId: params.payload.customerId,
     ticketId: params.wagerId,
-    amount: payload.amountUsd,
+    amount: params.payload.amountUsd,
     tier: params.tier,
     details: {
       deliveryId,
-      directive: payload.directive,
+      directive: params.payload.directive,
     },
   });
 
   return deliveryId;
 }
 
-interface ReconstructedAlertState {
+export interface ReconstructedAlertState {
   delivered: Set<string>;
   dead: Set<string>;
   acknowledged: Set<string>;
@@ -297,15 +155,6 @@ interface ReconstructedAlertState {
   retrySchedules: Map<string, number>;
   queued: Map<string, QueuedAlert>;
   surveilledWagers: Set<string>;
-  lastDeliveryAt: string | null;
-}
-
-function advanceDeliveryStatus(
-  current: AlertDeliveryStateKind | undefined,
-  next: AlertDeliveryStateKind,
-): AlertDeliveryStateKind {
-  if (current === undefined) return next;
-  return ALERT_DELIVERY_GRAPH.canTransition(current, next) ? next : current;
 }
 
 /**
@@ -319,10 +168,7 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
   const failCounts = new Map<string, number>();
   const retrySchedules = new Map<string, number>();
   const queued = new Map<string, QueuedAlert>();
-  const queuedPayloads = new Map<string, QueuedAlert>();
-  const statusByDelivery = new Map<string, AlertDeliveryStateKind>();
   const surveilledWagers = new Set<string>();
-  let lastDeliveryAt: string | null = null;
 
   const daysToScan = Math.max(2, Math.ceil(RECOVERY_WINDOW_SEC / 86400));
   const dates: Date[] = [];
@@ -341,26 +187,30 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
   for (const entry of entries) {
     const details = entry.details as Record<string, unknown> | undefined;
 
+    // Track surveilled wager tickets across restarts & reconnects
+    if (entry.category === "alert_queued" || entry.category === "wager") {
+      const ticketId =
+        (details?.wagerId as string | undefined) ??
+        (details?.ticketId as string | undefined) ??
+        entry.target;
+      if (ticketId) {
+        surveilledWagers.add(ticketId);
+      }
+    }
+
     const deliveryId = details?.deliveryId as string | undefined;
     if (!deliveryId) continue;
 
-    const currentStatus = statusByDelivery.get(deliveryId);
     if (entry.category === "alert_delivered") {
-      const next = advanceDeliveryStatus(currentStatus, "delivered");
-      statusByDelivery.set(deliveryId, next);
-      if (next === "delivered") {
-        lastDeliveryAt = entry.ts;
-      }
+      delivered.add(deliveryId);
+      queued.delete(deliveryId);
     } else if (entry.category === "alert_dead") {
-      statusByDelivery.set(
-        deliveryId,
-        advanceDeliveryStatus(currentStatus, "dead"),
-      );
+      dead.add(deliveryId);
+      queued.delete(deliveryId);
     } else if (entry.category === "alert_acknowledged") {
-      statusByDelivery.set(
-        deliveryId,
-        advanceDeliveryStatus(currentStatus, "acknowledged"),
-      );
+      acknowledged.add(deliveryId);
+      dead.delete(deliveryId);
+      queued.delete(deliveryId);
     } else if (entry.category === "alert_delivery_failed") {
       const attemptN = Number(details?.attemptN ?? 1);
       failCounts.set(
@@ -374,48 +224,21 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
         retrySchedules.set(deliveryId, nextRetryAt);
       }
     } else if (entry.category === "alert_queued") {
-      // Only a committed queue record proves delivery was scheduled. A generic
-      // wager audit can concern a lookup or a failed attempt for this ticket.
-      const payload = details?.payload as AlertPayload | undefined;
-      const identity = surveillanceIdentity(
-        details?.wagerId ?? entry.target,
-        payload?.customerId,
-        payload?.source,
-      );
-      if (entry.success && identity) surveilledWagers.add(identity);
-      const next = advanceDeliveryStatus(currentStatus, "queued");
-      statusByDelivery.set(deliveryId, next);
-      if (!queuedPayloads.has(deliveryId)) {
-        queuedPayloads.set(deliveryId, {
+      if (
+        !delivered.has(deliveryId) &&
+        !dead.has(deliveryId) &&
+        !acknowledged.has(deliveryId)
+      ) {
+        queued.set(deliveryId, {
           deliveryId,
           tier: (details?.tier as AlertTier) ?? "CRITICAL",
           wagerId: (details?.wagerId as string) ?? "",
-          payload: payload ?? { customerId: "UNKNOWN" },
+          payload: (details?.payload as AlertPayload) ?? {
+            customerId: "UNKNOWN",
+          },
           createdAt: (details?.createdAt as string) ?? entry.ts,
         });
       }
-    }
-  }
-
-  // Materialize strictly disjoint state partitions from the per-delivery state machine.
-  for (const [deliveryId, status] of statusByDelivery) {
-    switch (status) {
-      case "queued": {
-        const alert = queuedPayloads.get(deliveryId);
-        if (alert !== undefined) {
-          queued.set(deliveryId, alert);
-        }
-        break;
-      }
-      case "delivered":
-        delivered.add(deliveryId);
-        break;
-      case "dead":
-        dead.add(deliveryId);
-        break;
-      case "acknowledged":
-        acknowledged.add(deliveryId);
-        break;
     }
   }
 
@@ -427,51 +250,37 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
     retrySchedules,
     queued,
     surveilledWagers,
-    lastDeliveryAt,
   };
 }
 
-function computeOldestQueuedAgeMs(
-  queued: ReadonlyMap<string, QueuedAlert>,
-  nowMs: number,
-): number {
-  if (queued.size === 0) return 0;
-  let minTs = Number.POSITIVE_INFINITY;
-  for (const record of queued.values()) {
-    const parsed = Date.parse(record.createdAt);
-    if (Number.isFinite(parsed) && parsed < minTs) {
-      minTs = parsed;
-    }
+const inMemorySurveilledTickets = new Set<string>();
+
+/**
+ * Checks whether a wager ticket has already been processed by the surveillance engine,
+ * verifying both the active in-memory set and the durable audit log recovery state.
+ */
+export function isWagerSurveilled(ticketId: string): boolean {
+  if (inMemorySurveilledTickets.has(ticketId)) return true;
+  const state = recoverAlertState();
+  if (state.surveilledWagers.has(ticketId)) {
+    inMemorySurveilledTickets.add(ticketId);
+    return true;
   }
-  return Number.isFinite(minTs) ? Math.max(0, nowMs - minTs) : 0;
+  return false;
 }
 
-/** Match the customer join rules while preserving opaque ticket identifiers. */
-function surveillanceIdentity(
-  ticketId: unknown,
-  customerId: unknown,
-  source: unknown = "default",
-): string | null {
-  // Reject identities that the audit writer would truncate before recovery.
-  if (
-    typeof ticketId !== "string" ||
-    typeof customerId !== "string" ||
-    typeof source !== "string" ||
-    Buffer.byteLength(ticketId) > MAX_FIELD_BYTES ||
-    Buffer.byteLength(customerId) > MAX_FIELD_BYTES ||
-    Buffer.byteLength(source) > MAX_FIELD_BYTES
-  )
-    return null;
-  const ticket = liveIdentifier(ticketId);
-  const customer = liveIdentifier(customerId);
-  if (!ticket || !customer || !source.trim()) return null;
-  return JSON.stringify([source.trim(), customer.toUpperCase(), ticket]);
+export function recordSurveilledWager(ticketId: string): void {
+  inMemorySurveilledTickets.add(ticketId);
+}
+
+export function resetSurveilledWagersCache(): void {
+  inMemorySurveilledTickets.clear();
 }
 
 /**
  * Computes exponential backoff seconds for retries, honoring Telegram retry-after.
  */
-function calculateBackoffSec(
+export function calculateBackoffSec(
   attemptN: number,
   customRetryAfterSec?: number,
 ): number {
@@ -482,7 +291,7 @@ function calculateBackoffSec(
   return Math.min(3600, Math.pow(2, attemptN) * 2);
 }
 
-interface AlertDispatcherOptions {
+export interface AlertDispatcherOptions {
   sender?: AlertSender | undefined;
   maxAttempts?: number | undefined;
   rateLimitMs?: number | undefined;
@@ -490,11 +299,6 @@ interface AlertDispatcherOptions {
   calculateBackoff?:
     ((attemptN: number, customRetryAfterSec?: number) => number) | undefined;
 }
-
-type AlertDispatcherSnapshot =
-  | { readonly kind: "stopped"; readonly timer: null }
-  | { readonly kind: "idle"; readonly timer: Timer }
-  | { readonly kind: "sweeping"; readonly timer: Timer | null };
 
 /**
  * Surveillance Alert Dispatcher.
@@ -507,10 +311,8 @@ export class AlertDispatcher {
   private rateLimitMs: number;
   private sweepIntervalMs: number;
   private backoffFn: (attemptN: number, customRetryAfterSec?: number) => number;
-  private readonly machine = createStateMachine<AlertDispatcherSnapshot>({
-    graph: ALERT_DISPATCHER_GRAPH,
-    initial: { kind: "stopped", timer: null },
-  });
+  private timer: Timer | null = null;
+  private isSweeping = false;
   private lastSendTime = 0;
   private retrySchedule = new Map<string, number>();
 
@@ -522,10 +324,6 @@ export class AlertDispatcher {
     this.backoffFn = opts?.calculateBackoff ?? calculateBackoffSec;
   }
 
-  get state(): AlertDispatcherStateKind {
-    return this.machine.kind;
-  }
-
   private liveMetrics: AlertHealthMetrics | null = null;
   private lastMetricsSync = 0;
   private readonly METRICS_CACHE_MS = 15_000;
@@ -535,12 +333,8 @@ export class AlertDispatcher {
    * Public for deterministic unit testing and immediate on-demand flushes.
    */
   async sweepOnce(): Promise<{ sent: number; failed: number; dead: number }> {
-    const initial = this.machine.state;
-    if (initial.kind === "sweeping") return { sent: 0, failed: 0, dead: 0 };
-    this.machine.transition(
-      { kind: "sweeping", timer: initial.timer },
-      "sweep_start",
-    );
+    if (this.isSweeping) return { sent: 0, failed: 0, dead: 0 };
+    this.isSweeping = true;
 
     let sent = 0;
     let failed = 0;
@@ -653,20 +447,7 @@ export class AlertDispatcher {
         }
       }
     } finally {
-      const current = this.machine.state;
-      if (current.kind === "sweeping") {
-        if (current.timer !== null) {
-          this.machine.transition(
-            { kind: "idle", timer: current.timer },
-            "sweep_done",
-          );
-        } else {
-          this.machine.transition(
-            { kind: "stopped", timer: null },
-            "sweep_done",
-          );
-        }
-      }
+      this.isSweeping = false;
       this.lastMetricsSync = 0;
     }
 
@@ -692,8 +473,6 @@ export class AlertDispatcher {
     const dead = state.dead.size;
     const backlog = state.queued.size;
     const acknowledged = state.acknowledged.size;
-    const oldestQueuedAgeMs = computeOldestQueuedAgeMs(state.queued, now);
-    const lastDeliveryAt = state.lastDeliveryAt;
     const status: "ok" | "warning" | "degraded" =
       dead > 0 ? "degraded" : backlog > 10 ? "warning" : "ok";
 
@@ -704,8 +483,6 @@ export class AlertDispatcher {
       dead,
       backlog,
       acknowledged,
-      oldestQueuedAgeMs,
-      lastDeliveryAt,
     };
     this.lastMetricsSync = now;
     return this.liveMetrics;
@@ -719,36 +496,25 @@ export class AlertDispatcher {
    * Starts the background sweep timer with an unref'd handle.
    */
   start(): void {
-    const snap = this.machine.state;
-    if (snap.timer !== null) return;
+    if (this.timer) return;
     setActiveDispatcher(this);
-    const timer = setInterval(() => {
+    this.timer = setInterval(() => {
       this.sweepOnce().catch((err) => {
         if (Bun.env.DEBUG_TRACE === "1") {
           console.warn("[alert_dispatcher] sweep error:", err);
         }
       });
     }, this.sweepIntervalMs);
-    (timer as unknown as { unref?: () => void }).unref?.();
-    if (snap.kind === "sweeping") {
-      this.machine.transition({ kind: "sweeping", timer }, "start_timer");
-    } else {
-      this.machine.transition({ kind: "idle", timer }, "start_timer");
-    }
+    (this.timer as unknown as { unref?: () => void }).unref?.();
   }
 
   /**
    * Stops the background sweep timer.
    */
   stop(): void {
-    const snap = this.machine.state;
-    if (snap.timer !== null) {
-      clearInterval(snap.timer);
-    }
-    if (snap.kind === "sweeping") {
-      this.machine.transition({ kind: "sweeping", timer: null }, "stop_timer");
-    } else if (snap.kind !== "stopped") {
-      this.machine.transition({ kind: "stopped", timer: null }, "stop_timer");
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
     }
     if (activeDispatcherInstance === this) {
       setActiveDispatcher(null);
@@ -758,19 +524,21 @@ export class AlertDispatcher {
 
 let activeDispatcherInstance: AlertDispatcher | null = null;
 
-function setActiveDispatcher(dispatcher: AlertDispatcher | null): void {
+export function setActiveDispatcher(dispatcher: AlertDispatcher | null): void {
   activeDispatcherInstance = dispatcher;
 }
 
-interface AlertHealthMetrics {
+export function getActiveDispatcher(): AlertDispatcher | null {
+  return activeDispatcherInstance;
+}
+
+export interface AlertHealthMetrics {
   status: "ok" | "warning" | "degraded";
   queued: number;
   delivered: number;
   dead: number;
   backlog: number;
-  acknowledged: number;
-  oldestQueuedAgeMs: number;
-  lastDeliveryAt: string | null;
+  acknowledged?: number | undefined;
 }
 
 /**
@@ -788,11 +556,6 @@ export function getAlertHealthMetrics(now = new Date()): AlertHealthMetrics {
   const dead = state.dead.size;
   const backlog = state.queued.size;
   const acknowledged = state.acknowledged.size;
-  const oldestQueuedAgeMs = computeOldestQueuedAgeMs(
-    state.queued,
-    now.getTime(),
-  );
-  const lastDeliveryAt = state.lastDeliveryAt;
 
   const status: "ok" | "warning" | "degraded" =
     dead > 0 ? "degraded" : backlog > 10 ? "warning" : "ok";
@@ -804,8 +567,6 @@ export function getAlertHealthMetrics(now = new Date()): AlertHealthMetrics {
     dead,
     backlog,
     acknowledged,
-    oldestQueuedAgeMs,
-    lastDeliveryAt,
   };
 }
 
@@ -900,12 +661,7 @@ export async function retryAlert(params: {
   // Re-enqueue as fresh alert with linkage to previous delivery UUID
   const newDeliveryId = await enqueueAlert(
     { tier, wagerId, payload },
-    {
-      deduplicate: false,
-      retriedFrom: params.deliveryId,
-      telemetryOmitted: details.telemetryOmitted as
-        TelemetryOmission | undefined,
-    },
+    { deduplicate: false, retriedFrom: params.deliveryId },
   );
 
   await acknowledgeAlert({
@@ -917,8 +673,7 @@ export async function retryAlert(params: {
   return newDeliveryId;
 }
 
-interface AlertRecord {
-  telemetryOmitted?: TelemetryOmission | undefined;
+export interface AlertRecord {
   deliveryId: string;
   wagerId: string;
   tier: AlertTier;
@@ -966,26 +721,19 @@ export function listAlerts(
     if (!deliveryId) continue;
 
     if (entry.category === "alert_queued") {
-      const existing = alertMap.get(deliveryId);
-      if (!existing) {
-        alertMap.set(deliveryId, {
-          deliveryId,
-          wagerId: (details?.wagerId as string) ?? entry.target ?? "",
-          tier: (details?.tier as AlertTier) ?? "CRITICAL",
-          status: "queued",
-          payload: (details?.payload as AlertPayload) ?? {
-            customerId: "UNKNOWN",
-          },
-          createdAt: (details?.createdAt as string) ?? entry.ts,
-          updatedAt: entry.ts,
-          retriedFrom: details?.retriedFrom as string | undefined,
-          telemetryOmitted: details?.telemetryOmitted as
-            TelemetryOmission | undefined,
-          attempts: 0,
-        });
-      } else {
-        existing.status = advanceDeliveryStatus(existing.status, "queued");
-      }
+      alertMap.set(deliveryId, {
+        deliveryId,
+        wagerId: (details?.wagerId as string) ?? entry.target ?? "",
+        tier: (details?.tier as AlertTier) ?? "CRITICAL",
+        status: "queued",
+        payload: (details?.payload as AlertPayload) ?? {
+          customerId: "UNKNOWN",
+        },
+        createdAt: (details?.createdAt as string) ?? entry.ts,
+        updatedAt: entry.ts,
+        retriedFrom: details?.retriedFrom as string | undefined,
+        attempts: 0,
+      });
     } else if (entry.category === "alert_delivery_failed") {
       const existing = alertMap.get(deliveryId);
       const record: AlertRecord = existing ?? {
@@ -1014,12 +762,9 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      const next = advanceDeliveryStatus(existing?.status, "delivered");
-      if (next === "delivered") {
-        record.status = "delivered";
-        record.messageId = details?.messageId as number | undefined;
-        record.updatedAt = entry.ts;
-      }
+      record.status = "delivered";
+      record.messageId = details?.messageId as number | undefined;
+      record.updatedAt = entry.ts;
       alertMap.set(deliveryId, record);
     } else if (entry.category === "alert_dead") {
       const existing = alertMap.get(deliveryId);
@@ -1032,16 +777,10 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      const next = advanceDeliveryStatus(existing?.status, "dead");
-      if (next === "dead") {
-        record.status = "dead";
-        record.attempts = Number(
-          details?.afterAttempts ?? record.attempts ?? 1,
-        );
-        record.finalError =
-          (details?.finalError as string) ?? record.finalError;
-        record.updatedAt = entry.ts;
-      }
+      record.status = "dead";
+      record.attempts = Number(details?.afterAttempts ?? record.attempts ?? 1);
+      record.finalError = (details?.finalError as string) ?? record.finalError;
+      record.updatedAt = entry.ts;
       alertMap.set(deliveryId, record);
     } else if (entry.category === "alert_acknowledged") {
       const existing = alertMap.get(deliveryId);
@@ -1054,14 +793,11 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      const next = advanceDeliveryStatus(existing?.status, "acknowledged");
-      if (next === "acknowledged") {
-        record.status = "acknowledged";
-        record.acknowledgedBy =
-          (details?.acknowledgedBy as string) ?? entry.actor?.username;
-        record.acknowledgedNotes = details?.notes as string | undefined;
-        record.updatedAt = entry.ts;
-      }
+      record.status = "acknowledged";
+      record.acknowledgedBy =
+        (details?.acknowledgedBy as string) ?? entry.actor?.username;
+      record.acknowledgedNotes = details?.notes as string | undefined;
+      record.updatedAt = entry.ts;
       alertMap.set(deliveryId, record);
     }
   }
@@ -1076,8 +812,20 @@ export function listAlerts(
   return allAlerts.filter((a) => a.status === statusFilter);
 }
 
-interface ShiftSummary {
+export interface ShiftSummary {
+  /**
+   * Legacy field name (`YYYY-MM-DD`), retained for older API consumers. Its value
+   * is now the America/Chicago desk date of `windowStart`, matching the desk clock.
+   * @deprecated Prefer `windowStart` / `windowEnd` for exact bounds and `deskDate`
+   * for the America/Chicago handoff day.
+   */
   date: string;
+  /** America/Chicago desk day (`YYYY-MM-DD`) on which the handoff window ends. */
+  deskDate: string;
+  /** Inclusive ISO-8601 UTC start of the rolling handoff window. */
+  windowStart: string;
+  /** Inclusive ISO-8601 UTC end of the rolling handoff window. */
+  windowEnd: string;
   operatorId: string;
   totalAlerts: number;
   deliveredAlerts: number;
@@ -1088,7 +836,7 @@ interface ShiftSummary {
   loginEventsCount: number;
 }
 
-interface ShiftWindowOptions {
+export interface ShiftWindowOptions {
   from?: Date | string | undefined;
   to?: Date | string | undefined;
 }
@@ -1158,7 +906,12 @@ export function getShiftSummary(
   }
 
   return {
-    date: new Date(fromMs).toISOString().split("T")[0]!,
+    // Legacy field name retained: the America/Chicago desk date of windowStart.
+    date: deskDateOf(fromMs),
+    // Display date: the America/Chicago desk day on which this handoff lands.
+    deskDate: deskDateOf(toMs),
+    windowStart: new Date(fromMs).toISOString(),
+    windowEnd: new Date(toMs).toISOString(),
     operatorId,
     totalAlerts,
     deliveredAlerts,
@@ -1171,9 +924,6 @@ export function getShiftSummary(
 }
 
 export interface WagerCandidate {
-  source?: string | undefined;
-  telemetry?: IncidentTelemetry | undefined;
-  toWinUsd?: number | undefined;
   ticketId: string;
   customerId: string;
   sport?: string | undefined;
@@ -1181,7 +931,7 @@ export interface WagerCandidate {
   selection?: string | undefined;
   oddsAmerican?: string | undefined;
   riskUsd: number;
-  clvCents?: number | undefined;
+  clvCents: number;
   sharpScore?: number | undefined;
   surveilledAt?: string | undefined;
 }
@@ -1189,8 +939,8 @@ export interface WagerCandidate {
 /**
  * Classifies an incoming wager against declarative TOML tier policies.
  * If the matched tier mandates Telegram alerts, atomically enqueues an alert
- * and records an auditWager entry. A source, customer and ticket together identify
- * a wager across reconnects within the audit recovery window.
+ * and records an auditWager entry. Deduplicates against in-flight alerts via Bun.deepEquals.
+ * Producer invariant: Idempotent by stable ticketId to prevent alert storms on reconnect/re-delivery.
  */
 export async function processWagerSurveillance(
   wager: WagerCandidate,
@@ -1202,40 +952,84 @@ export async function processWagerSurveillance(
   deliveryId?: string | undefined;
   deduplicated?: boolean | undefined;
 }> {
-  const cfg = config ?? (await loadTomlConfig());
-  const { ticketId, customerId, source } = wager;
-  const identity = surveillanceIdentity(ticketId, customerId, source);
-  if (!identity) throw new Error("ERR_SURVEILLANCE_IDENTITY_INVALID");
-  const tier = classifySurveillanceTier(wager, cfg);
-  const tierConfig = cfg.tiers[tier] ?? cfg.tiers.BASELINE;
-  if (!tierConfig.alertTelegram)
-    return { tier, enqueued: false, deduplicated: false };
-
-  // Keep recovery and append synchronous so concurrent calls on this event
-  // loop cannot both reserve the same identity. A failed write stays retryable.
-  if (recoverAlertState().surveilledWagers.has(identity))
-    return { tier, enqueued: false, deduplicated: true };
-
-  const deliveryId = appendAlert(
-    {
-      tier,
-      wagerId: ticketId,
-      payload: {
-        source,
-        customerId,
-        sport: wager.sport,
-        event: wager.event,
-        selection: wager.selection,
-        oddsAmerican: wager.oddsAmerican,
-        amountUsd: wager.riskUsd,
-        toWinUsd: wager.toWinUsd,
-        telemetry: wager.telemetry,
-        clvCents: wager.clvCents,
-        directive: `${tierConfig.action} (autoExecute: false)`,
-      },
-    },
-    { ...options, deduplicate: false },
-  );
+  // Producer invariant guard: idempotent by stable ticket identifier across reconnects and restarts
+  if (wager.surveilledAt || isWagerSurveilled(wager.ticketId)) {
+    return {
+      tier: "RECREATIONAL",
+      enqueued: false,
+      deduplicated: true,
+      deliveryId: undefined,
+    };
+  }
   wager.surveilledAt = new Date().toISOString();
-  return { tier, enqueued: true, deliveryId, deduplicated: false };
+  recordSurveilledWager(wager.ticketId);
+
+  const cfg = config ?? (await loadTomlConfig());
+  const score =
+    wager.sharpScore ??
+    (wager.clvCents >= 10 ? 9.0 : wager.clvCents >= 7 ? 7.5 : 3.0);
+
+  let tier: AlertTier = "RECREATIONAL";
+  const isHighRiskStake =
+    wager.riskUsd >= cfg.surveillance.highRiskThresholdUsd &&
+    (wager.clvCents > 0 || score >= 7.0);
+
+  if (score >= cfg.tiers.CRITICAL.minScore || isHighRiskStake) {
+    tier = "CRITICAL";
+  } else if (
+    score >= cfg.tiers.STEAM.minScore ||
+    wager.clvCents >= cfg.surveillance.clvAlertThresholdCents
+  ) {
+    tier = "STEAM";
+  } else if (score >= cfg.tiers.LATENCY.minScore) {
+    tier = "LATENCY";
+  }
+
+  const tierConfig = cfg.tiers[tier] ?? cfg.tiers.BASELINE;
+  let enqueued = false;
+  let deliveryId: string | undefined = undefined;
+  let deduplicated = false;
+
+  if (tierConfig.alertTelegram) {
+    const payload: AlertPayload = {
+      customerId: wager.customerId,
+      sport: wager.sport,
+      event: wager.event,
+      selection: wager.selection,
+      oddsAmerican: wager.oddsAmerican,
+      amountUsd: wager.riskUsd,
+      clvCents: wager.clvCents,
+      directive: `${tierConfig.action} (autoExecute: false)`,
+    };
+
+    if (options?.deduplicate ?? true) {
+      const state = recoverAlertState();
+      for (const existing of state.queued.values()) {
+        if (
+          existing.wagerId === wager.ticketId &&
+          existing.tier === tier &&
+          Bun.deepEquals(existing.payload, payload, options?.strict ?? false)
+        ) {
+          deliveryId = existing.deliveryId;
+          deduplicated = true;
+          enqueued = true;
+          break;
+        }
+      }
+    }
+
+    if (!deliveryId) {
+      deliveryId = await enqueueAlert(
+        {
+          tier,
+          wagerId: wager.ticketId,
+          payload,
+        },
+        options,
+      );
+      enqueued = true;
+    }
+  }
+
+  return { tier, enqueued, deliveryId, deduplicated };
 }

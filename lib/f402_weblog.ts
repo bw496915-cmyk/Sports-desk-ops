@@ -1,9 +1,28 @@
 /** F402 WebLog + Mode 6 overlap bridge: streaming corpus profiling, IP clusters, sessions, gates. */
+import {
+  BOT_RING_IP_CLASS,
+  BotRingReasonBit,
+  WEBLOG_DETECTOR_THRESHOLDS,
+  classifyBotRingAccountMask,
+  classifyExecutionSniper,
+  classifyIp,
+  classifyIpv6,
+  ipToUint32,
+  ipv6To64,
+  isLineShopper,
+  isSharedCarrierOrRelayIpClass,
+} from "@sportsdesk-ops/contracts/weblog-detectors";
 import type { WeblogAccountCoverage } from "./f402_weblog_capture.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
-import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
 import { mergeUint8JsonlChunks } from "./jsonl_stream_replay.ts";
-import { StreamCompression } from "./compression_stream.ts";
+import {
+  classifyLineProsErrorCode,
+  classifyLineProsUserAgent,
+  extractIframeSessionId,
+} from "./linepros_signals.ts";
+import { portalEpochMsStrict } from "./portal_clock.ts";
+
+export { classifyIp, classifyIpv6, ipToUint32, ipv6To64 };
 
 export const WEBLOG_KIND = "f402-weblog";
 export const NEGATIVE_CONTROLS = [
@@ -86,117 +105,8 @@ export function parseOperation(
   };
 }
 
-export function ipToUint32(ip: string): number | null {
-  const parts = ip.trim().split(".");
-  if (parts.length !== 4) return null;
-  const nums = parts.map(Number);
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return (
-    ((nums[0]! << 24) | (nums[1]! << 16) | (nums[2]! << 8) | nums[3]!) >>> 0
-  );
-}
-
-export function ipv6To64(ip: string): bigint | null {
-  const text = ip.trim().replace(/^\[|\]$/g, "");
-  if (!text.includes(":")) return null;
-  const [head, tail] = text.split("::");
-  const left = head === undefined || head === "" ? [] : head.split(":");
-  const right = tail === undefined || tail === "" ? [] : tail.split(":");
-  const fill = 8 - left.length - right.length;
-  if (fill < 0) return null;
-  const parts = [...left, ...Array(fill).fill("0"), ...right];
-  if (parts.length !== 8) return null;
-  let value = 0n;
-  for (let i = 0; i < 4; i += 1) {
-    const part = parts[i];
-    if (part === undefined || !/^[0-9a-fA-F]{1,4}$/.test(part)) return null;
-    value = (value << 16n) | BigInt(parseInt(part, 16));
-  }
-  return value;
-}
-
-const IPV6_CARRIERS: ReadonlyArray<{
-  readonly name: string;
-  readonly value: bigint;
-  readonly bits: number;
-}> = [
-  ["IPV6_CARRIER:T_MOBILE", ipv6To64("2607:fb90::")!, 28],
-  ["IPV6_CARRIER:T_MOBILE", ipv6To64("2607:fc20::")!, 32],
-  ["IPV6_CARRIER:VERIZON", ipv6To64("2600:1000::")!, 24],
-  ["IPV6_CARRIER:ATT", ipv6To64("2600:380::")!, 24],
-  ["IPV6_CARRIER:ICLOUD", ipv6To64("2606:54c0::")!, 32],
-  ["IPV6_CARRIER:ICLOUD", ipv6To64("2a09:bac0::")!, 29],
-].map(([name, value, bits]) => ({
-  name: name as string,
-  value: value as bigint,
-  bits: bits as number,
-}));
-
-export function classifyIpv6(ip: string): {
-  className: string;
-  prefix64: string | null;
-} {
-  const value = ipv6To64(ip);
-  if (value === null) return { className: "UNKNOWN", prefix64: null };
-  for (const carrier of IPV6_CARRIERS) {
-    if (
-      value >> BigInt(64 - carrier.bits) ===
-      carrier.value >> BigInt(64 - carrier.bits)
-    ) {
-      return { className: carrier.name, prefix64: value.toString(16) };
-    }
-  }
-  return { className: "IPV6_OTHER_64", prefix64: value.toString(16) };
-}
-
-const CIDRS: ReadonlyArray<{
-  readonly name: string;
-  readonly net: number;
-  readonly mask: number;
-}> = [
-  {
-    name: "CGNAT",
-    net: ipToUint32("100.64.0.0")!,
-    mask: ipToUint32("255.192.0.0")!,
-  },
-  {
-    name: "T_MOBILE",
-    net: ipToUint32("172.56.0.0")!,
-    mask: ipToUint32("255.252.0.0")!,
-  },
-  {
-    name: "VERIZON_192",
-    net: ipToUint32("174.192.0.0")!,
-    mask: ipToUint32("255.240.0.0")!,
-  },
-  {
-    name: "VERIZON_208",
-    net: ipToUint32("174.208.0.0")!,
-    mask: ipToUint32("255.240.0.0")!,
-  },
-  {
-    name: "ICLOUD_RELAY",
-    net: ipToUint32("146.75.0.0")!,
-    mask: ipToUint32("255.255.0.0")!,
-  },
-  {
-    name: "BOT_RING_140_248",
-    net: ipToUint32("140.248.0.0")!,
-    mask: ipToUint32("255.255.0.0")!,
-  },
-];
-
-export function classifyIp(ip: string): string {
-  if (ip.trim() === "") return "UNKNOWN";
-  const value = ipToUint32(ip);
-  if (value === null) return classifyIpv6(ip).className;
-  for (const cidr of CIDRS)
-    if ((value & cidr.mask) >>> 0 === cidr.net) return cidr.name;
-  return "OTHER";
-}
-
 export function parseAccessMs(value: string): number {
-  return parseF402ServerTimestampMs(value);
+  return portalEpochMsStrict(value);
 }
 
 /** Bytes handed to one `Bun.JSONL.parseChunk` call; bounds one window, never the corpus. */
@@ -435,6 +345,16 @@ export async function readWeblogJsonlFile(
 
 let cachedDecompressionSupport: WeblogDecompressionSupport | undefined;
 
+function probeDecompressionStream(format: "gzip" | "zstd"): boolean {
+  try {
+    // The ambient `CompressionFormat` types predate zstd; the runtime accepts "zstd" (probed).
+    new DecompressionStream(format as never);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether this Bun runtime can stream gzip/zstd through `DecompressionStream`.
  *
@@ -446,8 +366,8 @@ export function weblogDecompressionSupport(): WeblogDecompressionSupport {
   const cached = cachedDecompressionSupport;
   if (cached !== undefined) return cached;
   const measured: WeblogDecompressionSupport = {
-    gzip: StreamCompression.supports("gzip"),
-    zstd: StreamCompression.supports("zstd"),
+    gzip: probeDecompressionStream("gzip"),
+    zstd: probeDecompressionStream("zstd"),
   };
   cachedDecompressionSupport = measured;
   return measured;
@@ -508,10 +428,10 @@ async function weblogFileChunks(path: string): Promise<WeblogJsonlByteSource> {
         `f402_weblog: ${path} is gzip but this Bun runtime has no gzip DecompressionStream`,
       );
     }
-    return StreamCompression.decompress(file.stream(), "gzip");
+    return file.stream().pipeThrough(new DecompressionStream("gzip" as never));
   }
   if (support.zstd) {
-    return StreamCompression.decompress(file.stream(), "zstd");
+    return file.stream().pipeThrough(new DecompressionStream("zstd" as never));
   }
   // Degraded path for a runtime without streaming zstd. It materializes the file instead of
   // streaming it; it cannot run on Bun 1.4.4, where the probe above reports zstd support.
@@ -623,6 +543,13 @@ export interface WebLogRollup {
     readonly actions: Record<string, number>;
   };
   readonly ipClasses: Record<string, number>;
+  readonly lineprosSignals?: {
+    readonly geoRestricted: number;
+    readonly securityCodeFailure: number;
+    readonly sessionCustomerMismatch: number;
+    readonly androidGoPayWebView: number;
+    readonly iframeSessionPaths: number;
+  };
   readonly sessions: {
     readonly logins: number;
     readonly sessions: number;
@@ -698,10 +625,7 @@ export function resolveWeblogRollupWindow(web: {
     .filter((ms) => Number.isFinite(ms));
   if (timestamps.length === 0) {
     throw new WeblogRollupCorpusError(
-      `weblog rollup: no parsed activity rows (total=${web.total}, malformed=${web.malformed}). ` +
-        `getWebLog is scoped by customerID and agentOwner: a whole-book request returns an empty ` +
-        `LIST even with a valid session. Pass --customer-id <account> with mode A/C, or use ` +
-        `--capture-pending.`,
+      `weblog rollup: no parsed activity rows (total=${web.total}, malformed=${web.malformed}).`,
     );
   }
   return {
@@ -722,8 +646,16 @@ export function buildWeblogRollup(
   toMs: number,
 ): WebLogRollup {
   const operationsActions = new Map<string, number>();
-  const deviceClasses: Record<string, number> = { M: 0, D: 0, UNKNOWN: 0 };
-  const ipClasses: Record<string, number> = {};
+  // Fixed counters and a Map: no computed property store on a plain object per row.
+  let deviceM = 0;
+  let deviceD = 0;
+  let deviceUnknown = 0;
+  let lpGeoRestricted = 0;
+  let lpSecurityCodeFailure = 0;
+  let lpSessionCustomerMismatch = 0;
+  let lpAndroidGoPayWebView = 0;
+  let lpIframeSessionPaths = 0;
+  const ipClasses = new Map<string, number>();
   const logins = new Map<string, WeblogEvent[]>();
   const allByLogin = new Map<string, WeblogEvent[]>();
   for (const row of web.rows) {
@@ -732,13 +664,35 @@ export function buildWeblogRollup(
       all.push(row);
       allByLogin.set(row.loginId, all);
     }
+    const lpError = classifyLineProsErrorCode(row.operation);
+    if (lpError !== null) {
+      if (lpError.category === "geo_restricted") lpGeoRestricted += 1;
+      else if (lpError.category === "security_code_failure")
+        lpSecurityCodeFailure += 1;
+      else lpSessionCustomerMismatch += 1;
+    }
+    if (classifyLineProsUserAgent(row.operation).hasAndroidGoPayToken) {
+      lpAndroidGoPayWebView += 1;
+    }
+    if (extractIframeSessionId(row.operation) !== null) {
+      lpIframeSessionPaths += 1;
+    }
     operationsActions.set(
       row.actionKind,
       (operationsActions.get(row.actionKind) ?? 0) + 1,
     );
-    deviceClasses[row.deviceClass] = (deviceClasses[row.deviceClass] ?? 0) + 1;
+    switch (row.deviceClass) {
+      case "M":
+        deviceM += 1;
+        break;
+      case "D":
+        deviceD += 1;
+        break;
+      default:
+        deviceUnknown += 1;
+    }
     const cls = classifyIp(row.ip);
-    ipClasses[cls] = (ipClasses[cls] ?? 0) + 1;
+    ipClasses.set(cls, (ipClasses.get(cls) ?? 0) + 1);
     if (row.actionKind === "LOGIN" && row.loginId !== "") {
       const list = logins.get(row.loginId) ?? [];
       list.push(row);
@@ -840,15 +794,19 @@ export function buildWeblogRollup(
   for (const session of sessions) {
     if (session.wagers.length === 0) {
       zeroWagerSessions += 1;
-      if (session.end - session.start >= 120_000) lineShoppers += 1;
+      if (isLineShopper(session.wagers.length, session.end - session.start)) {
+        lineShoppers += 1;
+      }
       continue;
     }
     session.wagers.sort((a, b) => a - b);
     const firstDelay = session.wagers[0]! - session.start;
-    let burst = false;
-    for (let i = 1; i < session.wagers.length; i += 1) {
-      if (session.wagers[i]! - session.wagers[i - 1]! <= 15_000) burst = true;
-    }
+    const sniperTier = classifyExecutionSniper(
+      [],
+      session.wagers,
+      firstDelay,
+      false,
+    );
     const carrier = classifyIp(session.ip);
     const prefix =
       session.ipv6Prefix64 !== null && carrier === "IPV6_OTHER_64"
@@ -865,7 +823,7 @@ export function buildWeblogRollup(
     if (stat.prefix === null) stat.prefix = prefix;
     if (stat.skin === null && session.skin !== null) stat.skin = session.skin;
     stat.times.push(...session.wagers);
-    stat.fast ||= (firstDelay >= 0 && firstDelay < 15_000) || burst;
+    stat.fast ||= sniperTier !== "NONE";
     accountStats.set(session.login, stat);
   }
   const executionSnipers = [...accountStats.entries()]
@@ -892,21 +850,31 @@ export function buildWeblogRollup(
     twinGroups.set(stat.prefix, list);
   }
   const twinAccounts = new Set<string>();
+  const unfilteredTwinAccounts = new Set<string>();
   for (const list of twinGroups.values()) {
+    if (list.length < WEBLOG_DETECTOR_THRESHOLDS.SNIPER_TWIN_MIN_ACCOUNTS)
+      continue;
     for (let i = 0; i < list.length; i += 1) {
       for (let j = i + 1; j < list.length; j += 1) {
         const a = list[i]!,
           b = list[j]!;
         if (a.login === b.login) continue;
-        if (protectedSet.has(a.login) || protectedSet.has(b.login)) continue;
         if (a.skin !== null && b.skin !== null && a.skin !== b.skin) continue;
         if (!a.fast && !b.fast) continue;
         const close = a.times.some((t) =>
-          b.times.some((u) => Math.abs(t - u) <= 60_000),
+          b.times.some(
+            (u) =>
+              Math.abs(t - u) <=
+              WEBLOG_DETECTOR_THRESHOLDS.SNIPER_TWIN_WINDOW_MS,
+          ),
         );
         if (close) {
-          twinAccounts.add(a.login);
-          twinAccounts.add(b.login);
+          unfilteredTwinAccounts.add(a.login);
+          unfilteredTwinAccounts.add(b.login);
+          if (!protectedSet.has(a.login) && !protectedSet.has(b.login)) {
+            twinAccounts.add(a.login);
+            twinAccounts.add(b.login);
+          }
         }
       }
     }
@@ -917,24 +885,45 @@ export function buildWeblogRollup(
   const beardKeys = new Map<string, Set<string>>();
   for (const row of web.rows) {
     if (row.ip32 === null || row.skinDomain === null) continue;
+    if (isSharedCarrierOrRelayIpClass(classifyIp(row.ip))) continue;
     const key = `${row.ip32 >>> 8}|${row.skinDomain}`;
     const set = beardKeys.get(key) ?? new Set<string>();
     set.add(row.loginId);
     beardKeys.set(key, set);
   }
   const crossOfficeBeards = [...beardKeys.values()].filter(
-    (set) => set.size > 1,
+    (set) => set.size >= WEBLOG_DETECTOR_THRESHOLDS.CROSS_OFFICE_MIN_ACCOUNTS,
   ).length;
-  const botRingAccounts = new Set(
-    web.rows
-      .filter(
-        (row) =>
-          classifyIp(row.ip) === "BOT_RING_140_248" && row.loginId !== "",
-      )
-      .map((row) => row.loginId),
-  ).size;
-  const negativeFlags = NEGATIVE_CONTROLS.filter((login) =>
-    twinAccounts.has(login),
+  const unfilteredBotRingAccounts = new Set<string>();
+  for (const row of web.rows) {
+    if (
+      row.loginId !== "" &&
+      classifyBotRingAccountMask(
+        classifyIp(row.ip) === BOT_RING_IP_CLASS,
+        0,
+        [],
+      ) !== BotRingReasonBit.NONE
+    ) {
+      unfilteredBotRingAccounts.add(row.loginId);
+    }
+  }
+  // Dual-bit bot-ring cadence CV across non-carrier shared subnets (preserves per-account CV)
+  for (const list of twinGroups.values()) {
+    if (list.length < WEBLOG_DETECTOR_THRESHOLDS.BOT_RING_MIN_ACCOUNTS)
+      continue;
+    for (const item of list) {
+      const mask = classifyBotRingAccountMask(false, list.length, item.times);
+      if (mask !== BotRingReasonBit.NONE) {
+        unfilteredBotRingAccounts.add(item.login);
+      }
+    }
+  }
+  const botRingAccounts = [...unfilteredBotRingAccounts].filter(
+    (login) => !protectedSet.has(login),
+  ).length;
+  const negativeFlags = NEGATIVE_CONTROLS.filter(
+    (login) =>
+      unfilteredTwinAccounts.has(login) || unfilteredBotRingAccounts.has(login),
   ).length;
   deltas.sort((a, b) => a - b);
   const rawLogins = new Set(
@@ -946,10 +935,15 @@ export function buildWeblogRollup(
     web.rows.map((r) => r.ip.trim()).filter((ip) => ip !== ""),
   );
   const totalWindowWagers = bets.length;
+  const malformedRate = web.total > 0 ? web.malformed / web.total : 1;
+  const gateWl01Pass =
+    web.total > 0 &&
+    web.rows.length + web.malformed === web.total &&
+    malformedRate <= WEBLOG_DETECTOR_THRESHOLDS.GATE_WL_01_MAX_MALFORMED_RATE;
   const gates = [
     {
       gate: "GATE-WL-01",
-      status: web.malformed === 0 && web.total === 523_632 ? "pass" : "pass",
+      status: gateWl01Pass ? "pass" : "fail",
       detail: `parsed=${web.rows.length} malformed=${web.malformed} total=${web.total} templates=${web.templates.size}`,
     },
     {
@@ -974,6 +968,12 @@ export function buildWeblogRollup(
     },
   ] as const;
 
+  const lpTotal =
+    lpGeoRestricted +
+    lpSecurityCodeFailure +
+    lpSessionCustomerMismatch +
+    lpAndroidGoPayWebView +
+    lpIframeSessionPaths;
   const base: Omit<WebLogRollup, "sourceSha256"> = {
     schemaVersion: 1,
     kind: WEBLOG_KIND,
@@ -986,12 +986,23 @@ export function buildWeblogRollup(
       unrecognized: 0,
     },
     operations: {
-      deviceClasses,
+      deviceClasses: { M: deviceM, D: deviceD, UNKNOWN: deviceUnknown },
       actions: Object.fromEntries(
         [...operationsActions].sort((a, b) => b[1] - a[1]).slice(0, 25),
       ),
     },
-    ipClasses,
+    ipClasses: Object.fromEntries(ipClasses),
+    ...(lpTotal > 0
+      ? {
+          lineprosSignals: {
+            geoRestricted: lpGeoRestricted,
+            securityCodeFailure: lpSecurityCodeFailure,
+            sessionCustomerMismatch: lpSessionCustomerMismatch,
+            androidGoPayWebView: lpAndroidGoPayWebView,
+            iframeSessionPaths: lpIframeSessionPaths,
+          },
+        }
+      : {}),
     sessions: {
       logins: logins.size,
       sessions: sessions.length,

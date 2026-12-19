@@ -11,12 +11,6 @@
  * @see https://bun.com/reference/bun/ImportKind
  */
 
-import {
-  catalogDescriptorForSymbol,
-  resolveCatalogReference,
-} from "./bun_catalog_url.ts";
-import { escapeRegExp } from "./shared_primitives.ts";
-
 export const BUN_ORIGIN = "https://bun.com" as const;
 
 /** Hosts that serve bun.com's paths; {@link canonicalBunUrl} maps all of them to {@link BUN_ORIGIN}. */
@@ -78,6 +72,12 @@ export interface BunReferenceSymbol {
   readonly symbolName: string;
 }
 
+const BUN_REFERENCE_PATTERN = new URLPattern({
+  protocol: "https",
+  hostname: "bun.com",
+  pathname: "/reference/*",
+});
+
 /**
  * Parses a Bun reference URL (e.g. `https://bun.com/reference/bun/markdown/AnsiTheme`)
  * into its constituent module path and symbol name. The legacy
@@ -88,32 +88,47 @@ export function parseBunReferenceUrl(raw: string): BunReferenceSymbol | null {
   const canonical = canonicalBunUrl(raw);
   if (canonical === null) return null;
 
-  try {
-    const url = new URL(canonical);
-    const prefix = "/reference/";
-    if (!url.pathname.startsWith(prefix)) return null;
-
-    const symbolPath = url.pathname.slice(prefix.length);
-    if (symbolPath === "" || symbolPath.endsWith("/")) return null;
-
-    const lastSlash = symbolPath.lastIndexOf("/");
-    if (lastSlash <= 0) return null;
-
-    const modulePath = symbolPath.slice(0, lastSlash);
-    const symbolName = symbolPath.slice(lastSlash + 1);
-
-    if (symbolName === "") return null;
-
-    return {
-      canonicalUrl: canonical,
-      symbolPath,
-      modulePath,
-      symbolName,
-    };
-  } catch {
-    // ignore: malformed URL string returns null for symbol path extraction
+  const match = BUN_REFERENCE_PATTERN.exec(canonical);
+  const symbolPath = match?.pathname.groups[0];
+  if (
+    !symbolPath ||
+    symbolPath.startsWith("/") ||
+    symbolPath.includes("//") ||
+    symbolPath.endsWith("/") ||
+    /%00|\0/i.test(symbolPath) ||
+    symbolPath.split("/").some((seg) => {
+      let decoded = seg;
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {
+        return true;
+      }
+      return (
+        decoded.includes("\0") ||
+        decoded.includes("/") ||
+        decoded.includes("\\") ||
+        decoded === "." ||
+        decoded === ".."
+      );
+    })
+  ) {
     return null;
   }
+
+  const lastSlash = symbolPath.lastIndexOf("/");
+  if (lastSlash <= 0) return null;
+
+  const modulePath = symbolPath.slice(0, lastSlash);
+  const symbolName = symbolPath.slice(lastSlash + 1);
+
+  if (symbolName === "") return null;
+
+  return {
+    canonicalUrl: canonical,
+    symbolPath,
+    modulePath,
+    symbolName,
+  };
 }
 
 /**
@@ -419,9 +434,6 @@ const BUN_NESTED_AND_ALIAS_REFERENCE_SYMBOLS: Readonly<Record<string, string>> =
     ArchiveInput: "bun/ArchiveInput",
     "Bun.ArchiveInput": "bun/ArchiveInput",
     ArchiveOptions: "bun/ArchiveOptions",
-    "Bun.ArchiveOptions.format": "bun/ArchiveOptions/format",
-    FormDataEntryValue: "bun/FormDataEntryValue",
-    "Bun.FormDataEntryValue": "bun/FormDataEntryValue",
     "Bun.TOML.parse": "bun/TOML/parse",
     "Bun.TOML.stringify": "bun/TOML/stringify",
     "dns.lookup": "bun/dns/lookup",
@@ -433,8 +445,6 @@ const BUN_NESTED_AND_ALIAS_REFERENCE_SYMBOLS: Readonly<Record<string, string>> =
     "bun:jsc": "bun/jsc",
     "bun:sqlite": "bun/sqlite",
     "bun:test": "bun/test",
-    "bun:test.Test.for": "bun/test/Test/for",
-    "test.for": "bun/test/Test/for",
   };
 
 /**
@@ -459,6 +469,10 @@ for (const [key, path] of Object.entries(BUN_KNOWN_REFERENCE_SYMBOLS)) {
   }
 }
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 const REFERENCE_SYMBOL_ALTERNATION = Object.keys(BUN_KNOWN_REFERENCE_SYMBOLS)
   .sort((a, b) => b.length - a.length)
   .map(escapeRegExp)
@@ -478,12 +492,6 @@ const LINKIFY_REFERENCE_SYMBOLS_REGEX = new RegExp(
  * Resolves a Bun symbol name (e.g. `"AnsiTheme"`, `"Bun.markdown.ansi"`, `"bun/markdown/AnsiTheme"`,
  * `"globals/bun/markdown/AnsiTheme"` (legacy), or `"https://bun.com/reference/bun/markdown/AnsiTheme"`)
  * to its canonical Bun reference URL.
- *
- * Known symbols resolve from the inventories below first. A module-qualified name that the
- * inventories have not learned yet (`Bun.diff`, `Bun.ArchiveOptions.format`,
- * `bun:sqlite.Database.query`) falls back to the structural catalog rules in `bun_catalog_url.ts`.
- * A bare identifier stays unresolved: without a module there is no provable page, and guessing
- * would turn typos into links.
  */
 export function resolveBunSymbolReferenceUrl(symbol: string): BunUrl | null {
   const trimmed = symbol.trim().replace(/^`|`$/g, "");
@@ -511,7 +519,6 @@ export function resolveBunSymbolReferenceUrl(symbol: string): BunUrl | null {
     try {
       return bunReferenceUrl(normalizedPath);
     } catch {
-      // ignore: non-normalizable reference path retains canonical URL
       return parsedRef.canonicalUrl;
     }
   }
@@ -525,20 +532,6 @@ export function resolveBunSymbolReferenceUrl(symbol: string): BunUrl | null {
     try {
       return bunReferenceUrl(directPath);
     } catch {
-      // ignore: non-reference direct path returns null
-      return null;
-    }
-  }
-
-  // Structural fallback for documented, module-qualified surfaces the inventories have not
-  // caught up with. The catalog rules only accept the canonical path shapes and fail closed on
-  // uppercase globals, lane mismatches and unsafe segments, so a typo cannot become a link.
-  const descriptor = catalogDescriptorForSymbol(trimmed);
-  if (descriptor !== null) {
-    try {
-      return resolveCatalogReference(descriptor).url as BunUrl;
-    } catch {
-      // ignore: unsafe or unsupported qualified name stays unresolved
       return null;
     }
   }
@@ -632,7 +625,6 @@ export function canonicalBunUrl(raw: string): BunUrl | null {
   try {
     url = new URL(withScheme);
   } catch {
-    // ignore: invalid URL input returns null
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
@@ -668,7 +660,6 @@ export function sanitizeBunUrl(raw: string): BunUrl | null {
     if (!isBunPath(pathname)) return null;
     return `${BUN_ORIGIN}${pathname}${query}${url.hash}`;
   } catch {
-    // ignore: unparseable URL retains original canonical string
     return canonical;
   }
 }
