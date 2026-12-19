@@ -6,11 +6,11 @@
  * `gslive-tally/latest.json` pointer to R2. No raw row, identifier or free text is written.
  *
  * ARCHITECTURAL BOUNDARY & PARTITION INVARIANTS:
- * 1. Strictly read-only: GSLIVE is an in-play observation stream only.
+ * 1. Strictly read-only: GSLive Partner 118 is an in-play observation stream only.
  *    Zero mutation capabilities. Zero references to `updateByColumn`, `Bun.secrets`, or
  *    Fantasy402 write endpoints.
  * 2. Fail-closed exit 2 (`CLASS_D_GSLIVE_GAP_HALT`): bound solely to `betGroupIdNumeric` drops/regressions
- *    and GSLIVE HTML login traps.
+ *    and Partner 118 HTML login traps.
  *
  * Usage:
  *   bun run bridge3c:rollup --from scratch/betReport-all.json --dry-run
@@ -40,7 +40,7 @@ export const GSLIVE_USER_AGENT =
 
 /**
  * Custom error thrown when a fail-closed exit 2 condition occurs:
- * 1. GSLIVE HTML login trap (session expired / HTML login page returned)
+ * 1. Partner 118 HTML login trap (session expired / HTML login page returned)
  * 2. betGroupIdNumeric drop or regression below lastCommittedBetGroupIdNumeric
  */
 export class GsliveGapHaltError extends Error {
@@ -56,7 +56,7 @@ export class GsliveGapHaltError extends Error {
   }
 }
 
-/** Detects if an upstream error represents a GSLIVE HTML login trap. */
+/** Detects if an upstream error represents a Partner 118 HTML login trap. */
 export function isPartner118HtmlLoginTrap(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const msg = err.message.toLowerCase();
@@ -103,11 +103,6 @@ export function assertGsliveReadOnlyBoundary(): void {
   if ((globalThis as Record<string, unknown>)[mutationOp] !== undefined) {
     throw new Error("GSLive Bridge 3c must remain strictly read-only");
   }
-}
-
-/** State-only compatibility helper. Check the full group before counting exposure. */
-export function isOpenState(value: unknown): boolean {
-  return isOpenGsliveBet({ state: value });
 }
 
 /** A partial group cannot be published as a complete open parlay.
@@ -333,9 +328,7 @@ export async function runBridge3c(
   if (values["no-r2"]) process.exit(0);
 
   const result = await publishGsliveTallyRollup(rollup);
-  const publicStatus = await fetch(result.publicUrl, {
-    signal: AbortSignal.timeout(15_000),
-  })
+  const publicStatus = await fetch(result.publicUrl)
     .then((r) => r.status)
     .catch(() => -1);
   console.log(

@@ -4,14 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { z } from "zod";
-import { DateFilterByError } from "../lib/plive_date_filter.ts";
 
 import {
   ALL_STATES,
-  BET_REPORT_DATE_FILTERS,
   bootstrapGanchrowSession,
   buildBetReportPayload,
-  DEFAULT_CLI_DATE_FILTER,
   cookieHeaderFromEnv,
   extractBetRows,
   fetchBetReportRows,
@@ -22,9 +19,7 @@ import {
   resolveManagerSession,
   resolveManagerSessionGate,
   GSLIVE_NUMERIC_STATE_MAP,
-  isDateFilterBy,
   parseBetReportRequest,
-  parseDateFilterBy,
   runBetTally,
   selectStateField,
   sessionGateFromEnv,
@@ -34,7 +29,7 @@ import {
   type BetTallyResult,
 } from "./fetch-bet-tally.ts";
 
-describe("GSLIVE report coverage", () => {
+describe("Partner 118 report coverage", () => {
   test("retries both halves down to 15 minutes, preserving all distinct parlay legs", async () => {
     const windows: number[][] = [];
     const rows = await fetchBetReportRows({
@@ -180,45 +175,6 @@ const WINDOW = {
   toEpochSec: 1_793_771_999,
 } as const;
 
-describe("manager redirect handling", () => {
-  for (const label of ["signin", "getBetReport"]) {
-    const request = (
-      fetchImpl: ReturnType<typeof queuedFetch>["fetchImpl"],
-    ) => {
-      const options = { cookieHeader: "GSID=fixture-session", fetchImpl };
-      return label === "signin"
-        ? bootstrapGanchrowSession(options)
-        : fetchBetReportRows({ ...WINDOW, ...options });
-    };
-
-    test(`${label} stops at a redirect without disclosing its destination`, async () => {
-      const response = new Response("<html>login</html>", {
-        status: 307,
-        headers: { location: "https://example.test/login?reason=timeout" },
-      });
-      const { calls, fetchImpl } = queuedFetch([response]);
-      await expect(request(fetchImpl)).rejects.toMatchObject({
-        message: `${label} returned HTTP 307 (redirect refused). Check whether the session expired`,
-      });
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.init.redirect).toBe("manual");
-      expect(response.bodyUsed).toBe(false);
-    });
-
-    test(`${label} rejects already-followed responses even with valid JSON`, async () => {
-      const response = mislabeledJsonResponse({
-        bets: [],
-        ganchrowSessionId: "fixture",
-      });
-      Object.defineProperty(response, "redirected", { value: true });
-      const { calls, fetchImpl } = queuedFetch([response]);
-      await expect(request(fetchImpl)).rejects.toThrow("redirect refused");
-      expect(calls).toHaveLength(1);
-      expect(response.bodyUsed).toBe(false);
-    });
-  }
-});
-
 describe("buildBetReportPayload", () => {
   test("sends state:'' for All and keeps group null so rows are bets, not grouped rows", () => {
     const payload = buildBetReportPayload(WINDOW);
@@ -240,97 +196,10 @@ describe("buildBetReportPayload", () => {
     const payload = buildBetReportPayload({
       ...WINDOW,
       state: "cancel",
-      dateFilterBy: "logTime",
+      dateFilterBy: "betTime",
     });
     expect(payload.state).toBe("cancel");
-    expect(payload.dateFilterBy).toBe("logTime");
-  });
-});
-
-describe("dateFilterBy: calcTime = grade time, logTime = bet time", () => {
-  test("only the two proven body values are accepted", () => {
-    expect([...BET_REPORT_DATE_FILTERS]).toEqual(["calcTime", "logTime"]);
-    expect(isDateFilterBy("calcTime")).toBe(true);
-    expect(isDateFilterBy("logTime")).toBe(true);
-    for (const bad of ["betTime", "", "calctime", "LOGTIME", null, 1]) {
-      expect(isDateFilterBy(bad)).toBe(false);
-    }
-  });
-
-  test("parseDateFilterBy returns each proven value unchanged", () => {
-    expect(parseDateFilterBy("calcTime")).toBe("calcTime");
-    expect(parseDateFilterBy("logTime")).toBe("logTime");
-  });
-
-  test("parseDateFilterBy defaults to logTime (bet time), never betTime", () => {
-    expect(DEFAULT_CLI_DATE_FILTER).toBe("logTime");
-    expect(parseDateFilterBy(undefined)).toBe("logTime");
-    expect(parseDateFilterBy("")).toBe("logTime");
-  });
-
-  test("parseDateFilterBy throws on betTime and any unknown token", () => {
-    for (const bad of ["betTime", "nope", "calctime", " logTime"]) {
-      expect(() => parseDateFilterBy(bad)).toThrow(/--date-filter-by/);
-    }
-    expect(() => parseDateFilterBy("betTime")).toThrow(/calcTime \| logTime/);
-  });
-
-  test("buildBetReportPayload sends the chosen proven value; default stays calcTime", () => {
-    expect(buildBetReportPayload(WINDOW).dateFilterBy).toBe("calcTime");
-    expect(
-      buildBetReportPayload({ ...WINDOW, dateFilterBy: "calcTime" })
-        .dateFilterBy,
-    ).toBe("calcTime");
-    expect(
-      buildBetReportPayload({ ...WINDOW, dateFilterBy: "logTime" })
-        .dateFilterBy,
-    ).toBe("logTime");
-  });
-
-  test("the type rejects betTime at compile time, and the builder at run time", () => {
-    expect(() =>
-      // @ts-expect-error betTime is a hash-route value, not a getBetReport body value
-      buildBetReportPayload({ ...WINDOW, dateFilterBy: "betTime" }),
-    ).toThrow(DateFilterByError);
-  });
-
-  test("runBetTally POSTs logTime in the body and reports it back", async () => {
-    const { calls, fetchImpl } = queuedFetch([
-      jsonResponse({ bets: [{ state: "win" }, { state: "lose" }] }),
-    ]);
-    const result = await runBetTally({
-      ...WINDOW,
-      cookieHeader: "GSID=fixture-session",
-      fetchImpl,
-      probe: "never",
-      dateFilterBy: "logTime",
-    });
-    expect(result.dateFilterBy).toBe("logTime");
-    const sent = z
-      .object({ dateFilterBy: z.string() })
-      .parse(JSON.parse(String(calls[0]?.init.body)));
-    expect(sent.dateFilterBy).toBe("logTime");
-  });
-
-  test("a supplied body with betTime is rejected before any network call", () => {
-    expect(() =>
-      parseBetReportRequest({
-        action: "getBetReport",
-        from: 1,
-        to: 2,
-        dateFilterBy: "betTime",
-      }),
-    ).toThrow(/dateFilterBy/);
-    for (const ok of ["calcTime", "logTime"] as const) {
-      expect(
-        parseBetReportRequest({
-          action: "getBetReport",
-          from: 1,
-          to: 2,
-          dateFilterBy: ok,
-        }).dateFilterBy,
-      ).toBe(ok);
-    }
+    expect(payload.dateFilterBy).toBe("betTime");
   });
 });
 
@@ -418,7 +287,7 @@ describe("state labels", () => {
     expect(stateLabel("not-a-row", "state")).toBe("(non-object row)");
   });
 
-  test("distinguishes GSLIVE lifecycle values from outcome labels", () => {
+  test("distinguishes Partner 118 lifecycle values from outcome labels", () => {
     const lifecycle = { partnerID: "118", state: 1, betGroupResult: null };
     expect(stateLabel(lifecycle, "state")).toBe("pending");
     expect(
@@ -449,36 +318,6 @@ describe("state labels", () => {
 });
 
 describe("tallyRows and formatTally", () => {
-  test("an isolated leg needs straight evidence to use ticket money", () => {
-    const settled = { partnerID: 118, state: 2, betGroupResult: "8" };
-    expect(
-      tallyRows([
-        { ...settled, betGroupId: "11", sequenceNumber: "2" },
-        { ...settled, betGroupId: "12", sequenceNumber: 0 },
-        { ...settled, openParlay: "1" },
-        { ...settled, openSpots: 2 },
-        { ...settled, sequenceNumber: "1", type: "0" },
-        { ...settled, openSpots: "0", openParlay: false },
-      ]).counts,
-    ).toEqual({ other: 4, win: 2 });
-  });
-
-  test("an untyped shared group or ticket cannot repeat its net as a leg grade", () => {
-    const settled = { partnerID: 118, state: 2, betGroupResult: "12" };
-    expect(
-      tallyRows([
-        { ...settled, ticketNumber: "10", betGroupId: "41" },
-        { ...settled, ticketNumber: "11", betGroupId: 41 },
-        { ...settled, ticketNumber: "12" },
-        { ...settled, ticketNumber: "13" },
-        { ...settled, ticketNumber: "013" },
-        { ...settled, ticketNumber: 12 },
-        { ...settled, partnerID: 119, ticketNumber: "13" },
-        { ...settled, partnerID: 119, ticketNumber: "13" },
-      ]).counts,
-    ).toEqual({ other: 4, win: 2, lose: 2 });
-  });
-
   test("counts states and percentages", () => {
     const tally = tallyRows([
       { state: "win" },
@@ -708,6 +547,27 @@ describe("session bootstrap (x-gs-session)", () => {
     });
     const headers = new Headers(calls[0]?.init.headers);
     expect(headers.get("cookie")).toBe("GSID=fixture-session");
+    expect(calls[0]?.init.redirect).toBe("manual");
+  });
+
+  test("fails closed on a signin redirect without following it", async () => {
+    let redirect: RequestInit["redirect"];
+    const message = await bootstrapGanchrowSession({
+      cookieHeader: "GSID=fixture-session",
+      fetchImpl: async (_url, init) => {
+        redirect = init.redirect;
+        return new Response(null, {
+          status: 302,
+          headers: { location: "/manager-tools/login" },
+        });
+      },
+    }).catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    );
+    expect(redirect).toBe("manual");
+    expect(message).toContain("signin redirected (HTTP 302)");
+    expect(message).toContain("expired");
+    expect(message).not.toContain("fixture-session");
   });
 
   test("accepts a JSON signin body labeled text/html", async () => {

@@ -17,30 +17,11 @@
  *   `{ RRO, agentID, agentOwner, customerID, date, figureDate, graded: 0, path, sort: 1, typeSort: 2, week: 0 }`
  *   → graded tickets; `Σ AmountWon - Σ AmountLost` is the day's customer net in cents.
  *
- * Every call is a **POST** (form or JSON) even though it reads: the portal's WAF counts POSTs as
- * writes, so calls are spaced by `PortalRequestGuard` (default 350 ms) and a 403/429 trips a
- * persisted cooldown instead of being retried. `--dry-run` prints the plan and exits without
+ * Read-only: every call is a GET-shaped report. `--dry-run` prints the plan and exits without
  * building a transport; `--out` writes only after a run really read its inputs.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-
-import {
-  DEFAULT_CARRYOVER_CACHE_TTL_MS,
-  DEFAULT_MAX_CARRYOVER_FETCHES,
-  carryOverCacheKey,
-  emptyCarryOverCache,
-  freshCarryOverEntry,
-  planCarryOverFetches,
-  readCarryOverCache,
-  withCarryOverEntry,
-  writeCarryOverCache,
-  type CarryOverCacheFile,
-} from "../lib/f402_carryover_cache.ts";
-import {
-  PortalBlockedError,
-  PortalRequestGuard,
-} from "../lib/f402_portal_guard.ts";
 
 import {
   flagValue,
@@ -83,7 +64,7 @@ import {
   type ReconciliationTotals,
 } from "../lib/f402_player_performance_reconcile.ts";
 import { createF402ReplayTransport } from "../lib/f402_replay_transport.ts";
-import { errorMessage, isRecord } from "../lib/shared_primitives.ts";
+import { createRequestLimiter } from "../lib/f402_request_limiter.ts";
 
 const PERFORMANCE_PATH = "/cloud/api/Manager/getPerformancePlayer";
 const INFO_PLAYER_PATH = "/cloud/api/Manager/getInfoPlayer";
@@ -102,10 +83,6 @@ export const CLI_VALUE_FLAGS: readonly string[] = [
   "--from-file",
   "--wagers-dir",
   "--dump-wagers",
-  "--min-interval-ms",
-  "--cooldown-min",
-  "--carryover-cache-ttl-min",
-  "--max-carryover-fetches",
 ];
 const SWITCH_FLAGS: readonly string[] = [
   "--drill-down",
@@ -113,7 +90,6 @@ const SWITCH_FLAGS: readonly string[] = [
   "--json",
   "--dry-run",
   "--fail-on-mismatch",
-  "--refresh-carryover",
   "--help",
   "-h",
 ];
@@ -137,15 +113,6 @@ Options:
                         Σ AmountWon - Σ AmountLost against that day's Won - Lost.
   --max-days <n>        Cap the drill-down to the <n> newest active days (default: 31).
   --concurrency <n>     Parallel ticket reads per account (default: 4, max: 32).
-  --min-interval-ms <n> Minimum spacing between manager POSTs (default: 350; env F402_MIN_INTERVAL_MS).
-  --cooldown-min <n>    Cooldown after a 403/429, persisted to scratch/f402-portal-cooldown.json
-                        (default: 60; env F402_COOLDOWN_MIN).
-  --carryover-cache-ttl-min <n>
-                        Reuse a cached getInfoPlayer carryover this many minutes (default: 1440).
-  --refresh-carryover   Ignore cached carryover values; still writes the fresh ones.
-  --max-carryover-fetches <n>
-                        Refuse to start if the run would fetch more than n uncached carryovers
-                        (default: 40); 0 disables the cap.
   --date <YYYY-MM-DD>   Reconcile only this figure date (must fall inside the returned window).
   --dump-wagers <dir>   With --drill-down, save each day's raw ticket response under <dir>/<acc>/
                         so a batch can be replayed account by account.
@@ -194,8 +161,6 @@ export class CliError extends Error {
 
 export interface CliEnv {
   readonly F402_AGENT_ID?: string | undefined;
-  readonly F402_MIN_INTERVAL_MS?: string | undefined;
-  readonly F402_COOLDOWN_MIN?: string | undefined;
 }
 
 export interface CliOptions {
@@ -215,14 +180,6 @@ export interface CliOptions {
   readonly fromFile: string | null;
   readonly wagersDir: string | null;
   readonly dumpWagersDir: string | null;
-  /** Minimum spacing between manager POSTs. */
-  readonly minIntervalMs: number;
-  /** Cooldown persisted after a 403/429, in milliseconds. */
-  readonly cooldownMs: number;
-  /** Ignore cached carryover values for this run (still writes fresh ones). */
-  readonly refreshCarryover: boolean;
-  readonly carryoverCacheTtlMs: number;
-  readonly maxCarryoverFetches: number;
 }
 
 const USAGE_EXAMPLE =
@@ -230,6 +187,10 @@ const USAGE_EXAMPLE =
 
 const WATCHLIST_EXAMPLE =
   "bun run performance:player --acc-file <watchlist.txt> --agent <agentID>";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function requirePositiveInt(
   raw: string,
@@ -331,70 +292,6 @@ export function buildOptions(args: ParsedArgs, env: CliEnv): CliOptions {
     throw new UsageError("--concurrency must be at least 1", "--concurrency 8");
   }
 
-  const minIntervalRaw =
-    flagValue(args, "--min-interval-ms", "").trim() ||
-    (env.F402_MIN_INTERVAL_MS ?? "").trim();
-  const minIntervalMs =
-    minIntervalRaw === ""
-      ? 350
-      : requirePositiveInt(
-          minIntervalRaw,
-          "--min-interval-ms",
-          "--min-interval-ms 500",
-          60_000,
-        );
-  if (minIntervalMs === 0) {
-    throw new UsageError(
-      "--min-interval-ms must be at least 1",
-      "--min-interval-ms 500",
-    );
-  }
-  const cooldownRaw =
-    flagValue(args, "--cooldown-min", "").trim() ||
-    (env.F402_COOLDOWN_MIN ?? "").trim();
-  const cooldownMin =
-    cooldownRaw === ""
-      ? 60
-      : requirePositiveInt(
-          cooldownRaw,
-          "--cooldown-min",
-          "--cooldown-min 90",
-          1440,
-        );
-  if (cooldownMin === 0) {
-    throw new UsageError(
-      "--cooldown-min must be at least 1",
-      "--cooldown-min 90",
-    );
-  }
-
-  const carryoverCacheTtlMin = requirePositiveInt(
-    flagValue(
-      args,
-      "--carryover-cache-ttl-min",
-      String(DEFAULT_CARRYOVER_CACHE_TTL_MS / 60_000),
-    ),
-    "--carryover-cache-ttl-min",
-    "--carryover-cache-ttl-min 60",
-    60 * 24 * 30,
-  );
-  if (carryoverCacheTtlMin === 0) {
-    throw new UsageError(
-      "--carryover-cache-ttl-min must be at least 1",
-      "--carryover-cache-ttl-min 60",
-    );
-  }
-  const maxCarryoverFetches = requirePositiveInt(
-    flagValue(
-      args,
-      "--max-carryover-fetches",
-      String(DEFAULT_MAX_CARRYOVER_FETCHES),
-    ),
-    "--max-carryover-fetches",
-    "--max-carryover-fetches 10",
-    5000,
-  );
-
   const drillDown = hasFlag(args, "--drill-down");
   const carryover = hasFlag(args, "--carryover");
   const wagersDirRaw = flagValue(args, "--wagers-dir", "").trim();
@@ -472,11 +369,6 @@ export function buildOptions(args: ParsedArgs, env: CliEnv): CliOptions {
       wagersDirRaw === "" ? null : resolve(process.cwd(), wagersDirRaw),
     dumpWagersDir:
       dumpWagersRaw === "" ? null : resolve(process.cwd(), dumpWagersRaw),
-    minIntervalMs,
-    cooldownMs: cooldownMin * 60_000,
-    refreshCarryover: hasFlag(args, "--refresh-carryover"),
-    carryoverCacheTtlMs: carryoverCacheTtlMin * 60_000,
-    maxCarryoverFetches,
   };
 }
 
@@ -503,7 +395,7 @@ export function serializeInfoPlayerFormBody(
   params.set("customerID", account);
   params.set("agentID", agentID);
   params.set("operation", "getInfoPlayer");
-  params.set("RRO", "0");
+  params.set("RRO", "1");
   params.set("agentOwner", agentOwner);
   return params.toString();
 }
@@ -513,9 +405,8 @@ async function mapWithConcurrency<T, R>(
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
-  const results: R[] = [];
-  // Preallocate the slots; every index is written by exactly one worker before `Promise.all`.
-  results.length = items.length;
+  // eslint-disable-next-line unicorn/no-new-array -- dense preallocation filled by index
+  const results = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from(
     { length: Math.min(limit, items.length) },
@@ -688,14 +579,10 @@ async function postJson(
   label: string,
   url: string,
   init: RequestInit,
-  guard: PortalRequestGuard,
 ): Promise<unknown> {
-  guard.assertNotBlocked();
-  await guard.wait();
   const response = await transport.fetch(url, init);
   const text = await response.text();
   if (!response.ok) {
-    guard.noteResponse(response.status, text, label);
     throw new CliError(
       `${label} HTTP ${response.status}: ${text.slice(0, 200)}`,
     );
@@ -712,24 +599,17 @@ async function readSeries(
   url: string,
   formBody: string,
   acc: string,
-  guard: PortalRequestGuard,
 ): Promise<readonly PlayerPerformanceDay[]> {
-  const raw = await postJson(
-    transport,
-    "getPerformancePlayer",
-    url,
-    {
-      method: "POST",
-      headers: {
-        accept: "application/json, text/plain, */*",
-        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "x-requested-with": "XMLHttpRequest",
-      },
-      body: formBody,
-      redirect: "manual",
+  const raw = await postJson(transport, "getPerformancePlayer", url, {
+    method: "POST",
+    headers: {
+      accept: "application/json, text/plain, */*",
+      "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+      "x-requested-with": "XMLHttpRequest",
     },
-    guard,
-  );
+    body: formBody,
+    redirect: "manual",
+  });
   if (!Array.isArray(raw)) {
     // Observed 2026-11-28: an unknown/out-of-scope account answers HTTP 200 with `{"data":[]}`
     // rather than an empty array. Say that instead of leaking the parser's "must be an array".
@@ -750,7 +630,6 @@ async function readCarryOverSource(
   transport: { fetch(url: string, init: RequestInit): Promise<Response> },
   account: string,
   options: CliOptions,
-  guard: PortalRequestGuard,
 ): Promise<CarryOverSource | null> {
   const raw = await postJson(
     transport,
@@ -770,7 +649,6 @@ async function readCarryOverSource(
       ),
       redirect: "manual",
     },
-    guard,
   );
   try {
     const probe = parseGetInfoPlayerProbe(raw);
@@ -810,7 +688,6 @@ async function runDrillDown(
   transport: { fetch(url: string, init: RequestInit): Promise<Response> },
   options: CliOptions,
   account: string,
-  guard: PortalRequestGuard,
   summary: PerformancePlayerSummary,
   dumpDir: string | null,
 ): Promise<DrillDownReport> {
@@ -836,22 +713,16 @@ async function runDrillDown(
         figureDate: day.figureDate,
         graded: 0,
       });
-      const raw = await postJson(
-        transport,
-        "getWagersByFigureDate",
-        url,
-        {
-          method: "POST",
-          headers: {
-            accept: "application/json, text/plain, */*",
-            "content-type": "application/json",
-            "x-requested-with": "XMLHttpRequest",
-          },
-          body: buildManagerWagersByFigureDateBody(payload),
-          redirect: "manual",
+      const raw = await postJson(transport, "getWagersByFigureDate", url, {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/plain, */*",
+          "content-type": "application/json",
+          "x-requested-with": "XMLHttpRequest",
         },
-        guard,
-      );
+        body: buildManagerWagersByFigureDateBody(payload),
+        redirect: "manual",
+      });
       if (dumpDir !== null) {
         const accountDir = join(dumpDir, account);
         mkdirSync(accountDir, { recursive: true });
@@ -1268,6 +1139,10 @@ function finish(report: BatchReport, options: CliOptions): number {
   );
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function runOffline(options: CliOptions): Promise<number> {
   const fromFile = options.fromFile;
   if (fromFile === null) throw new CliError("offline mode needs --from-file");
@@ -1316,8 +1191,6 @@ async function reconcileAccountLive(
   transport: { fetch(url: string, init: RequestInit): Promise<Response> },
   options: CliOptions,
   account: string,
-  guard: PortalRequestGuard,
-  carryOverFor: (account: string) => Promise<CarryOverSource | null>,
 ): Promise<AccountReport> {
   const request = buildPerformancePlayerRequest({
     acc: account,
@@ -1329,8 +1202,10 @@ async function reconcileAccountLive(
   const url = reportUrl(PERFORMANCE_PATH);
 
   const [days, carryOverSource] = await Promise.all([
-    readSeries(transport, url, formBody, account, guard),
-    options.carryover ? carryOverFor(account) : Promise.resolve(null),
+    readSeries(transport, url, formBody, account),
+    options.carryover
+      ? readCarryOverSource(transport, account, options)
+      : Promise.resolve(null),
   ]);
   const summary = summarizePerformancePlayer(toWireRows(days));
   const drillDown = options.drillDown
@@ -1338,7 +1213,6 @@ async function reconcileAccountLive(
         transport,
         options,
         account,
-        guard,
         summary,
         options.dumpWagersDir,
       )
@@ -1362,107 +1236,19 @@ async function reconcileAccountLive(
 }
 
 async function runLive(options: CliOptions): Promise<number> {
-  const cachePath =
-    (Bun.env.F402_CARRYOVER_CACHE_FILE ?? "").trim() ||
-    resolve(process.cwd(), "scratch", "f402-carryover-cache.json");
-  let cacheFile: CarryOverCacheFile = options.carryover
-    ? readCarryOverCache(cachePath)
-    : emptyCarryOverCache();
-  const cacheKeyFor = (account: string): string =>
-    carryOverCacheKey(options.agentID, options.agentOwner, account);
-  const nowMs = Date.now();
-  const cacheTtlMs = options.refreshCarryover ? 0 : options.carryoverCacheTtlMs;
-  if (options.carryover) {
-    const plan = planCarryOverFetches(
-      options.accounts,
-      cacheFile,
-      cacheKeyFor,
-      nowMs,
-      cacheTtlMs,
-      options.maxCarryoverFetches,
-    );
-    if (plan.overCap) {
-      throw new CliError(
-        `--carryover would fetch ${plan.fetches.length} getInfoPlayer value(s) (cap ${options.maxCarryoverFetches}); ` +
-          "split the watchlist, raise --max-carryover-fetches deliberately, or let the cache fill",
-      );
-    }
-    if (plan.hits.length > 0 || plan.fetches.length > 0) {
-      process.stderr.write(
-        `carryover cache: ${plan.hits.length} hit(s), ${plan.fetches.length} fetch(es)\n`,
-      );
-    }
-  }
-  const cachedCarryOver = new Map<string, CarryOverSource>();
-  if (options.carryover) {
-    for (const account of options.accounts) {
-      const entry = freshCarryOverEntry(
-        cacheFile,
-        cacheKeyFor(account),
-        nowMs,
-        cacheTtlMs,
-      );
-      if (entry !== null) {
-        cachedCarryOver.set(account, {
-          carryOverCents: entry.carryOverCents,
-          previousBalanceUsd: entry.previousBalanceUsd,
-        });
-      }
-    }
-  }
-
-  const guard = new PortalRequestGuard({
-    minIntervalMs: options.minIntervalMs,
-    cooldownMs: options.cooldownMs,
-    cooldownFile: resolve(
-      process.cwd(),
-      "scratch",
-      "f402-portal-cooldown.json",
-    ),
-  });
-  // Refuse before building a transport: a cooldown must cost zero requests.
-  guard.assertNotBlocked();
-  const transport = await createF402ReplayTransport();
-  const carryOverFor = async (
-    account: string,
-  ): Promise<CarryOverSource | null> => {
-    const hit = cachedCarryOver.get(account);
-    if (hit !== undefined) return hit;
-    const source = await readCarryOverSource(
-      transport,
-      account,
-      options,
-      guard,
-    );
-    if (source !== null) {
-      cachedCarryOver.set(account, source);
-      cacheFile = withCarryOverEntry(cacheFile, cacheKeyFor(account), {
-        carryOverCents: source.carryOverCents,
-        previousBalanceUsd: source.previousBalanceUsd,
-        fetchedAtIso: new Date().toISOString(),
-      });
-      try {
-        writeCarryOverCache(cachePath, cacheFile);
-      } catch (error) {
-        process.stderr.write(
-          `warning: carryover cache not written: ${errorMessage(error)}\n`,
-        );
-      }
-    }
-    return source;
-  };
+  // Budget and pacing come from F402_MAX_REQUESTS / F402_MIN_INTERVAL_MS. The transport already
+  // wraps every consumer; disabling its wrapper here keeps the CLI's own limiter (and its stats
+  // line) from double-counting.
+  const transport = createRequestLimiter(
+    await createF402ReplayTransport({ requestLimit: false }),
+    {
+      label: "performance:player",
+    },
+  );
   try {
     const accounts: AccountReport[] = [];
     for (const account of options.accounts) {
-      accounts.push(
-        await reconcileAccountLive(
-          transport,
-          options,
-          account,
-          guard,
-          carryOverFor,
-        ),
-      );
+      accounts.push(await reconcileAccountLive(transport, options, account));
     }
     return finish(
       {
@@ -1474,6 +1260,12 @@ async function runLive(options: CliOptions): Promise<number> {
       options,
     );
   } finally {
+    // Accounting, not decoration: without a request count a later block or throttle cannot be
+    // attributed to this run. stderr keeps stdout parseable.
+    const stats = transport.stats;
+    console.error(
+      `performance:player: ${stats.requests}/${stats.maxRequests} request(s), ${stats.retries} retr(ies)`,
+    );
     await transport.close();
   }
 }
@@ -1525,11 +1317,6 @@ async function main(argv: readonly string[]): Promise<number> {
       ? await runOffline(options)
       : await runLive(options);
   } catch (error) {
-    if (error instanceof PortalBlockedError) {
-      // 75 (EX_TEMPFAIL): nothing was sent after the breaker opened; retry after the cooldown.
-      console.error(`portal blocked: ${error.message}`);
-      return 75;
-    }
     // Message only: a CLI should not print a stack at an operator or an agent.
     console.error(`Error: ${errorMessage(error)}`);
     return 1;

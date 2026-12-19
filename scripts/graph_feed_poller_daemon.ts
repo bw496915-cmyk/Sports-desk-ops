@@ -19,7 +19,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
+import { deskTimestampOf } from "../lib/desk_clock.ts";
+import { spawnSync } from "node:child_process";
 import {
   formatCronScheduleLine,
   previewCronSchedule,
@@ -72,6 +73,7 @@ import {
   refreshF402Session,
   writeF402Session,
 } from "../lib/f402_session.ts";
+import { loadGraphWalletRegistry } from "../lib/graph_wallet_registry.ts";
 
 const repoRoot = path.resolve(
   import.meta.dirname ?? path.dirname(Bun.main),
@@ -100,6 +102,8 @@ export interface TrackedWalletProfile {
   readonly lastSyncedIso: string;
   readonly dataSource?: "LIVE" | "STALE" | "FIXTURE";
   readonly walletAddressValid?: boolean;
+  readonly quarantined?: boolean;
+  readonly quarantineReason?: string | null;
   readonly positionsValueUsd?: number;
   readonly openPnlUsd?: number;
   readonly fetchedAtIso?: string;
@@ -189,460 +193,39 @@ export interface GraphLiveFeedPayload {
   readonly gsliveWagers?: WagersLiveEvent;
 }
 
-const CDT_TIMESTAMP_FORMAT = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-  timeZoneName: "short",
-});
-
 function formatCdtTimestamp(date: Date): string {
   try {
-    return CDT_TIMESTAMP_FORMAT.format(date);
+    return deskTimestampOf(date.getTime(), { zoneName: true });
   } catch {
-    // ignore: Intl timestamp formatter falls back to ISO-8601 string
     return date.toISOString();
   }
 }
 
-const RAW_WALLETS: Array<
-  [number, string, string, string, string, string, number, number, string]
-> = [
-  [
-    1,
-    "0x26cf4a41eb49f0c560d32a2d2e4f45715e47c612",
-    "BGD101",
-    "BIGDAD",
-    "On-Chain CTF Whale #1 (64 Positions)",
-    "KC -1.5 Wk10 ($18K), LAL Alt -7.5 ($24K), CFB Combos ($31.3K)",
-    73300,
-    14,
-    "Ban-Hammer $1K / 6s",
-  ],
-  [
-    2,
-    "0x07db5765beba17be154cbfbd6324a15f3c81fa4f",
-    "MJ102",
-    "MJ2026",
-    "On-Chain CTF Whale #2 (NBA Key-3 & 1Q)",
-    "LAL/BOS 1Q O55.5 ($16.2K), LAL -3.0 ($26.4K), GSW 3Q -1.5 ($18K)",
-    60600,
-    12,
-    "Ban-Hammer + FG-Only",
-  ],
-  [
-    3,
-    "0x91aF0041c882d190e4412a9b77c01f98a220f112",
-    "MJ103",
-    "MJ2026",
-    "6-Gate Discovery #1 (99.3% Cosine to MJ102)",
-    "LAL/BOS 1Q O55.5 ($11.5K), LAL -3.0 ($14.0K)",
-    25500,
-    6,
-    "Caught Bet #1 (<320ms)",
-  ],
-  [
-    4,
-    "0x50cc8708aff3791f2d6125645c82bda532baa534",
-    "EJ8834",
-    "MJ2026",
-    "On-Chain CTF Sniper #7 (Subnet 104.28.34.0/24)",
-    "LAL/BOS 1Q O55.5 ($9.8K), SAC +4.5 ($11.5K), GSW 3Q -1.5 ($19K)",
-    40300,
-    9,
-    "Ban-Hammer $1K / 6s",
-  ],
-  [
-    5,
-    "0x44cB8812e901a345b778c120d99e34a11200a881",
-    "EJ8835",
-    "MJ2026",
-    "6-Gate Discovery #2 (98.8% Cosine to EJ8834)",
-    "LAL/BOS 1Q O55.5 ($8.7K), GSW 3Q -1.5 ($17K)",
-    25700,
-    6,
-    "Caught Bet #1 (<320ms)",
-  ],
-  [
-    6,
-    "0x120640a1deffe6b53e291eba74acf1dbe8274528",
-    "GP300",
-    "GPRO50RSK",
-    "On-Chain CTF Whale #3 (NBA Celtics Key-6)",
-    "LAL/BOS 1Q O55.5 ($9.5K), BOS TT O118.5 ($3.5K), Key-6 ($18.9K)",
-    31900,
-    9,
-    "6s Delay + 20c SGP Tax",
-  ],
-  [
-    7,
-    "0x53224176b413f20ac63d61f1a0e19002ffb38acb",
-    "AT10359",
-    "ATEAM",
-    "On-Chain CTF Whale #4 (NBA Totals Steam)",
-    "IND/SAC 1H O123.5 ($14.5K), DEN 2Q U54.5 ($16.4K), DEN U223.5 ($4.5K rem)",
-    35400,
-    8,
-    "FG-Only + Trap Resolved",
-  ],
-  [
-    8,
-    "0x22e29a644a9d14564967b3f9f50346b7ad425c32",
-    "ABC700",
-    "JUICEPLUS",
-    "On-Chain CTF Sharp #5 (NBA+CFB Parlays)",
-    "LAL/BOS 1Q O55.5 ($8.5K), BOS TT O118.5 ($4.0K), BOS 4Q +1.5 ($10.2K)",
-    22700,
-    7,
-    "+15c/+20c Vig Shaded",
-  ],
-  [
-    9,
-    "0x231699490d08919d8f1d3f0b90fd2a677e3e9819",
-    "DAN245",
-    "DAN318",
-    "On-Chain CTF Sharp #6 (High-CLV Extractor)",
-    "KC -1.5 Wk10 ($11.8K), BOS TT O118.5 ($3.5K), BOS 4Q +1.5 ($9.0K)",
-    24300,
-    7,
-    "Parlay Cap $5K + 15c",
-  ],
-  [
-    10,
-    "0xaa7789219c17e180dcb5933099c90d885f1d15a5",
-    "DA4401",
-    "JUICEPLUS",
-    "On-Chain CTF Sniper #8 (+270 bps CLV)",
-    "SAC +4.5 ($10.0K), BOS TT O118.5 ($3.0K), Whale Combo ($8.1K)",
-    21100,
-    6,
-    "Manual Approval >$2.5K",
-  ],
-  [
-    11,
-    "0x7a0da16a1205ee51a56fa862e8baa61e350eff14",
-    "BCC1530",
-    "SPEN",
-    "On-Chain CTF Chaser #9 (Multi-Sport Steam)",
-    "IND/SAC 1H O123.5 ($8.5K), Multi-Sport Combos ($7.6K)",
-    16100,
-    6,
-    "6s Dynamic Delay Gate",
-  ],
-  [
-    12,
-    "0x1eb93479b3425ad57aef1442be4624a27880f884",
-    "DN2019",
-    "SHARP66",
-    "On-Chain CTF Sharp #10 (NBA 1H/FG Arb)",
-    "IND/SAC 1H O123.5 ($9.0K), SAC/NOP 1H U116.5 ($12K Shaded)",
-    21000,
-    6,
-    "Branch 3 Vig Shaded",
-  ],
-  [
-    13,
-    "0x3aF8c9104E2b78a142dE90B218a91D89D",
-    "CB112_2",
-    "CUB22HR",
-    "Baylor Tout Burst (Lead Wallet #1)",
-    "TXST +14.5 ($7.5K Shadow), Baylor +3.5 / O47.5 ($4.2K)",
-    11700,
-    5,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    14,
-    "0x7bE21d08F449C0213A8E100c9f2A41c12",
-    "CB112_3",
-    "CUB22HR",
-    "Baylor Tout Burst (Syndicate #2)",
-    "TXST +14.5 ($6.5K Shadow), Baylor +3.5 / O47.5 ($3.1K)",
-    9600,
-    4,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    15,
-    "0x9cD44e12A8b7F30192c44d8E11a08B3e7",
-    "CUST_BAY_1",
-    "BILLY666",
-    "Baylor Tout Burst (3rd Wallet Trigger)",
-    "TXST +14.5 ($6.0K Shadow), Baylor +3.5 / O47.5 ($2.8K)",
-    8800,
-    4,
-    "DEDUP_THEN_LEAD Lock",
-  ],
-  [
-    16,
-    "0x1fA98b34C7d2E60154a91B2c33d09F4a1",
-    "CB112_4",
-    "CUB22HR",
-    "Baylor Tout Burst (Syndicate #4)",
-    "TXST +14.5 ($5.5K Shadow), Baylor +3.5 / O47.5 ($2.5K)",
-    8000,
-    4,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    17,
-    "0x5eB67c89D1a4F20387b12C4d55e10A8c9",
-    "MX920_1",
-    "MAX92",
-    "Baylor Tout Burst (Syndicate #5)",
-    "TXST +14.5 ($5.5K Shadow), Baylor +3.5 / O47.5 ($2.2K)",
-    7700,
-    4,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    18,
-    "0x8dC12f45E6b9A10476c23D5e66f21B7d4",
-    "CUST_BAY_2",
-    "BILLY666",
-    "Baylor Tout Burst (Syndicate #6)",
-    "TXST +14.5 ($5.0K Shadow), Baylor +3.5 / O47.5 ($1.9K)",
-    6900,
-    4,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    19,
-    "0x4aE39d78F2c1B50891d34E6f77a32C6e0",
-    "CB112_5",
-    "CUB22HR",
-    "Baylor Tout Burst (Syndicate #7)",
-    "TXST +14.5 ($5.0K Shadow), Baylor +3.5 / O47.5 ($1.7K)",
-    6700,
-    3,
-    "WSS Stepped @ 345ms",
-  ],
-  [
-    20,
-    "0x2cB81a90D4e7F31265e45F7a88b43D9f2",
-    "MM1012",
-    "BILLY666",
-    "Key-7 Teaser / Middle Extractor #1",
-    "KC -1.5 Wk10 ($12.5K Shadow), NE -6.5 ($8.5K)",
-    21000,
-    8,
-    "Key 3/7 Crossing Guard",
-  ],
-  [
-    21,
-    "0x6fD92b01E5f8A42376f56A8b99c54E1a5",
-    "MM1023",
-    "BILLY666",
-    "Key-7 Teaser / Middle Extractor #2",
-    "KC -1.5 Wk10 ($10.5K Shadow), NE -6.5 ($7.0K)",
-    17500,
-    7,
-    "Key 3/7 Crossing Guard",
-  ],
-  [
-    22,
-    "0x0aE03c12F6a9B53487a67B9c00d65F2b8",
-    "BL4402",
-    "ATEAM",
-    "ATEAM Syndicate Downline & Key-7 Extractor",
-    "IND/SAC 1H O123.5 ($9.5K), DEN 2Q U54.5 ($12K), PHI/MIL -4.5 ($28K)",
-    49500,
-    9,
-    "Branch 2 Moved -6.0",
-  ],
-  [
-    23,
-    "0x9bF14d23A7b0C64598b78C0d11e76A3c1",
-    "FL3301",
-    "DAN318",
-    "Key-7 Teaser / Subnet 104.28.38.0/24 Twin",
-    "NE -6.5 ($4.0K), NFL Key-7 Middles ($6.0K)",
-    10000,
-    5,
-    "6pt Teaser @ -135",
-  ],
-  [
-    24,
-    "0x3dA25e34B8c1D75609c89D1e22f87B4d6",
-    "AK1092",
-    "GPRO50RSK",
-    "Prop & Tempo Stack Sniper #1",
-    "NFL/NBA Correlated Stacks ($3.5K)",
-    3500,
-    3,
-    "+25c Correlated Tax",
-  ],
-  [
-    25,
-    "0x7eB36f45C9d2E86710d90E2f33a98C5e9",
-    "LG237",
-    "GPRO50RSK",
-    "Prop & Tempo Stack Sniper #2",
-    "NFL/NBA Correlated Stacks ($2.75K)",
-    2750,
-    3,
-    "+25c Correlated Tax",
-  ],
-  [
-    26,
-    "0x1cC47a56D0e3F97821e01F3a44b09D6f3",
-    "CM5510",
-    "SPEN",
-    "SPEN Downline Steam Partner",
-    "IND/SAC 1H O123.5 ($7.0K Shadow), Stacks ($2.0K)",
-    9000,
-    4,
-    "6s Delay + +15c Vig",
-  ],
-  [
-    27,
-    "0x5fD58b67E1f4A08932f12A4b55c10E7a7",
-    "RF2003",
-    "FAKEMONEY",
-    "Cross-Sport CTF Whale Arbitrage",
-    "SAC +4.5 ($8.0K Shadow), NFL+NBA Combos ($4.5K)",
-    12500,
-    5,
-    "Single Bet Cap $5,000",
-  ],
-  [
-    28,
-    "0x3af8392189d021cfa82000000000000000021cfa",
-    "CB112_1",
-    "CUB22HR",
-    "Patriots Key-7 Proxy Attribution",
-    "NE -6.5 vs -7.5 ($6.5K Matched Parlay)",
-    6500,
-    5,
-    "Layoff Alert Bridged",
-  ],
-  [
-    29,
-    "0x3af8771189d099bf710000000000000000099bf71",
-    "CUST_BAY_3",
-    "BILLY666",
-    "Baylor Total 48 Whale Proxy",
-    "Baylor Over 47.5 vs 48.0 ($18.4K Matched)",
-    18400,
-    6,
-    "Total 48 Window Frozen",
-  ],
-  [
-    30,
-    "0x88d199c044a210f877b312e900c412a881b999c0",
-    "CHURN_059",
-    "LAKERS",
-    "Subnet 192.168.9.0/24 Bridge (NBA 1H/Alt)",
-    "LAL Alt -10.5 ($18.0K); Blocked Alt+ML Subset Parlay",
-    18000,
-    4,
-    "Blocked (Probit ρ=0.756)",
-  ],
-  [
-    31,
-    "0x77c088b933f109e766a201d899b301f770a888b1",
-    "CHURN_049",
-    "SOUTHSHORE",
-    "Subnet 192.168.9.0/24 Twin (w/ CHURN_059)",
-    "NBA 1H Derivative Spread ($8.2K)",
-    8200,
-    4,
-    "FG-Only Clamped",
-  ],
-  [
-    32,
-    "0x66b977a822e098d655f190c788a290e669f777a2",
-    "CHURN_060",
-    "KOBE24",
-    "Subnet 192.168.0.0/24 Bridge (w/ CHURN_050)",
-    "NBA Period & Off-Tracker Tennis ($6.36K)",
-    6360,
-    4,
-    "Silo 3 Tennis Clamped",
-  ],
-  [
-    33,
-    "0x55a866f711d987c544e089b677f189d558e666f3",
-    "PEY101",
-    "MACHR",
-    "Subnet 104.28.18.0/24 Execution Sniper Pair",
-    "CFB/NFL Straight & 2-Leg Combos ($20.0K)",
-    20000,
-    4,
-    "Ban-Hammer $1K Cap",
-  ],
-  [
-    34,
-    "0x44f755e600c876b433d978a566e078c447d555e4",
-    "GX195",
-    "GOLD22",
-    "Subnet 104.28.22.0/24 Execution Sniper Pair",
-    "NBA/NFL Key-Number Spreads ($20.0K)",
-    20000,
-    4,
-    "Ban-Hammer $1K Cap",
-  ],
-  [
-    35,
-    "0x33e644d599b765a322c867f455d967b336c444d5",
-    "TEX500",
-    "TEXANS",
-    "Subnet 172.56.33.0/24 Steam Twin Pair",
-    "CFB/NFL Totals & Spreads ($19.0K)",
-    19000,
-    5,
-    "6s Delay + 15c Vig",
-  ],
-  [
-    36,
-    "0x22d533c488a654f211b756e344c856a225b333c6",
-    "HB7720",
-    "APEX99",
-    "High-Velocity Totals Steam Originator (+245 bps)",
-    "NBA 1H/Full-Game Totals ($12.0K)",
-    12000,
-    5,
-    "6s Dynamic Delay Gate",
-  ],
-  [
-    37,
-    "0x11c422b377f543e100a645d233b745f114a222b7",
-    "NOISE_BOT_77",
-    "ATEAM",
-    "6-Gate Discovery #3 (Sakoe-Chiba DTW 95.0%)",
-    "Decoy $15 MLB Noise + $10K NBA 1H Steam",
-    10015,
-    5,
-    "DTW Caught & Clamped",
-  ],
-  [
-    38,
-    "0x99e811a266d432c099f534c122a634e003f111a8",
-    "AC9901",
-    "ATEAM",
-    "ATEAM Late-Steam Syndicate Pair",
-    "NBA/CFB Late Steam Totals ($14.0K)",
-    14000,
-    5,
-    "6s Delay + +15c Vig",
-  ],
-  [
-    39,
-    "0x88f100e912a34b56c78d90e123f456a789b088f1",
-    "FUNDING_ROOT",
-    "MULTI_BRANCH",
-    "Gate-6 1-Hop Polygon USDC Distributor Root",
-    "Funded MJ103, EJ8835 & 14 Smurf Wallets",
-    0,
-    0,
-    "Auto-Clamps 1-Hop Child",
-  ],
+type RawWalletTuple = [
+  number,
+  string,
+  string,
+  string,
+  string,
+  string,
+  number,
+  number,
+  string,
 ];
+const GRAPH_WALLET_REGISTRY = loadGraphWalletRegistry();
+const RAW_WALLETS: RawWalletTuple[] = GRAPH_WALLET_REGISTRY.wallets.map(
+  (wallet) => [
+    wallet.rank,
+    wallet.address,
+    wallet.f402CustomerId,
+    wallet.agentOwner,
+    wallet.archetype,
+    wallet.openBetsSummary,
+    wallet.openVolumeUsd,
+    wallet.openLegsCount,
+    wallet.enforcementStatus,
+  ],
+);
 
 export const TRACKED_WALLET_ADDRESSES = RAW_WALLETS.map(
   ([, address]) => address,
@@ -733,6 +316,10 @@ export function buildGraphLiveFeed(
         lastSyncedIso: nowIso,
         dataSource: live?.dataSource ?? "FIXTURE",
         walletAddressValid: addressValid,
+        quarantined: !addressValid,
+        quarantineReason: !addressValid
+          ? "invalid_wallet_address: fails /^0x[a-fA-F0-9]{40}$/; await canonical replacement"
+          : null,
         positionsValueUsd: aggregate?.openValueUsd ?? 0,
         openPnlUsd: aggregate?.openPnlUsd ?? 0,
         fetchedAtIso: live?.fetchedAtIso ?? nowIso,
@@ -1194,11 +781,8 @@ function readPositionCache(filePath: string): PositionCache {
     ) {
       return parsed as PositionCache;
     }
-  } catch (err) {
-    console.warn(
-      "[GraphPoller] position cache unreadable or corrupt; starting cold:",
-      err instanceof Error ? err.message : String(err),
-    );
+  } catch {
+    // Missing or corrupt cache: start cold and let the next successful poll fill it.
   }
   return { schemaVersion: 1, wallets: {} };
 }
@@ -1220,11 +804,7 @@ async function readGsliveWagersSidecar(): Promise<WagersLiveEvent | null> {
       "[GraphPoller] gslive-wagers sidecar is present but not a valid event; ignoring",
     );
     return null;
-  } catch (err) {
-    console.warn(
-      "[GraphPoller] failed to read gslive-wagers local sidecar:",
-      err instanceof Error ? err.message : String(err),
-    );
+  } catch {
     return null;
   }
 }
@@ -1335,7 +915,6 @@ export async function writeGraphLiveFeedOnce(
       };
       return typeof prior.dataMode === "string" ? prior.dataMode : null;
     } catch {
-      // ignore: prior output artifact is optional on first daemon run
       return null;
     }
   })();
@@ -1381,25 +960,21 @@ export async function writeGraphLiveFeedOnce(
         "[GraphPoller] WARNING: publishing a FIXTURE feed to the public R2 edge.",
       );
     }
-    const res = spawnSyncBounded(
-      [
-        process.execPath,
-        path.join(repoRoot, "scripts", "publish_r2_graph.mjs"),
-      ],
+    const res = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, "scripts", "publish_r2_graph.mjs")],
       {
         cwd: repoRoot,
-        stdin: "inherit",
-        stdout: "inherit",
-        stderr: "inherit",
+        stdio: "inherit",
       },
     );
-    if (res.exitCode === 0) {
+    if (res.status === 0) {
       console.log(
         `[GraphPoller] ✓ Published live feed & graph.html to Cloudflare R2 edge @ ${payload.lastUpdatedCdt}`,
       );
     } else {
       console.error(
-        `[GraphPoller] ✗ R2 publish failed (status ${String(res.exitCode)}; signal ${String(res.signalCode)})`,
+        `[GraphPoller] ✗ R2 publish failed (status ${String(res.status)}; signal ${String(res.signal)})`,
       );
     }
   }

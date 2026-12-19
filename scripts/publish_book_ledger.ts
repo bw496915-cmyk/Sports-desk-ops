@@ -15,61 +15,37 @@
  *    R2 JSON caps slice from) plus the pending capture
  *    (data/live-bets.json games). Deduped by wager id, live precedence.
  *
- * Every publish archives both raw graded captures in private R2 before
- * the first ledger POST. Dry runs and prune-only never write the archive.
- * Ledger payloads are allowlist-built; amounts are wire cents in
+ * Zero raw PII: payloads are allowlist-built; amounts are wire cents in
  * the stream and converted to USD here; IPs travel only as clamped
  * subnets (patterns) — wager rows carry no login/agent-login fields.
  *
  * Usage:
  *   bun scripts/publish_book_ledger.ts [--dry-run] [--window-days=7]
  *   bun scripts/publish_book_ledger.ts --wagers-only --window-days=1   (incremental tick)
- *   Add --refresh-grading to fetch the agent reports and publish their own ticket table.
  *   bun scripts/publish_book_ledger.ts --full --window-days=7          (roster + backfill)
  * Wagers are windowed to the most recent N days of the stream (default 7;
  * 1 with --wagers-only); the full stream is 1.3M+ wagers since October.
- * Pending capture rows are always included. --wagers-only skips customer
- * upserts and pattern snapshots. With --refresh-grading it reads the roster
- * for agent attribution and publishes independent graded ticket updates.
+ * Pending capture rows are always included. --wagers-only skips the roster
+ * and pattern-snapshot loads entirely (tail-reads the stream), so a tick
+ * only upserts recent wagers.
  * Token: env LEDGER_WRITE_TOKEN, else Bun.secrets
  * bookdeskops-mcp/LEDGER_WRITE_TOKEN. Never printed.
  */
 
 import { resolve } from "node:path";
 
-import {
-  ledgerCustomerId,
-  ledgerWagerId,
-  type LedgerCustomerId,
-  type LedgerWagerId,
-} from "../lib/ledger_ids.ts";
-import { isRecord } from "../lib/shared_primitives.ts";
-import {
-  readGradedPair,
-  archiveGradedPair,
-  type GradedPair,
-} from "../lib/graded_archive.ts";
-import { normalizeGradingReport } from "../lib/ledger_grading.ts";
-import {
-  buildGradingReceipt,
-  readVerifiedReports,
-  refreshLedgerReports,
-  retainLedgerReports,
-  verifyGradingReceipt,
-  type GradingReceipt,
-} from "../lib/ledger_report.ts";
 import { parseBetMarket } from "../lib/bet_market_parse.ts";
 import { SPORT_CATEGORIES } from "../lib/sport_taxonomy.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
 import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
 import { splitWireLegs } from "../lib/wager_composition.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
+import { getSecretBounded } from "../lib/secrets.ts";
 import {
   buildCustomerPatternsSnapshot,
   clampIpSubnet,
   loadCustomerPatternSources,
   resolveMasterAgentId,
-  resolveLedgerToken,
   type CustomerPatternsSnapshot,
   type GraphTreeNodes,
 } from "./publish_customer_patterns.ts";
@@ -81,7 +57,7 @@ const LEDGER_URL =
 const BATCH_SIZE = 2000;
 
 export interface LedgerCustomerRow {
-  readonly customerId: LedgerCustomerId;
+  readonly customerId: string;
   readonly agentId: string | null;
   readonly masterAgentId: string | null;
   readonly venues: readonly string[];
@@ -103,7 +79,7 @@ export interface LedgerCustomerRow {
 }
 
 export interface LedgerWagerRow {
-  readonly wagerId: LedgerWagerId;
+  readonly wagerId: string;
   readonly customerId: string | null;
   readonly agentId: string | null;
   readonly source: "live" | "pending";
@@ -145,7 +121,7 @@ export interface LedgerWagerRow {
 }
 
 export interface LedgerCustomerSubnet {
-  readonly customerId: LedgerCustomerId;
+  readonly customerId: string;
   readonly subnet: string;
 }
 
@@ -160,18 +136,36 @@ function str(v: unknown): string | null {
 }
 
 function normalizePlacedAt(value: string | null): string | null {
-  if (value === null) return null;
+  if (value === null || value.length > 64) return null;
   return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)
     ? `${value.slice(0, 10)}T${value.slice(11)}`
     : value;
 }
 
+const SPORT_CATEGORY_PATTERNS: ReadonlyArray<{
+  readonly category: string;
+  readonly pattern: RegExp;
+}> = [...SPORT_CATEGORIES]
+  .filter((c) => c !== "Other")
+  .sort((a, b) => b.length - a.length)
+  .map((cat) => ({
+    category: cat,
+    pattern: new RegExp(
+      `\\b${cat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+      "i",
+    ),
+  }));
+
 export function sportOfWagerDescription(desc: string | null): string | null {
   if (desc === null) return null;
-  const m = desc.match(
-    /(Basketball|Football|Hockey|Soccer|Baseball|Tennis|MMA|Boxing|Golf)/i,
-  );
-  return m ? m[1]![0]!.toUpperCase() + m[1]!.slice(1).toLowerCase() : null;
+  // Sport words live at the head of a description; bound the scan so
+  // oversized capture text cannot smuggle a late sport word into the label.
+  const head = desc.slice(0, 4096);
+  if (/\bmma\b/i.test(head)) return "Martial Arts";
+  for (const { category, pattern } of SPORT_CATEGORY_PATTERNS) {
+    if (pattern.test(head)) return category;
+  }
+  return null;
 }
 
 /**
@@ -207,52 +201,86 @@ export function normalizeWagerPeriod(
  * leg, or >1 rotation token) return all-null: a single line/price would
  * misrepresent a combo ticket.
  */
-export function parseTicketFields(
-  descriptionRaw: string | null,
-  wagerType: string | null,
-  hints: {
-    readonly period?: string | null;
-    readonly writer?: string | null;
-  } = {},
-): {
+export interface TicketFields {
   readonly period: string | null;
   readonly line: number | null;
   readonly price: number | null;
   readonly legCount: number | null;
   readonly isLive: number | null;
   readonly rotNum: number | null;
-} {
+  /** Canonical parser sport category, or null when unrecognised/multi-leg. */
+  readonly sport: string | null;
+}
+
+interface ExtractedTicketFields {
+  readonly fields: TicketFields;
+  /** Shared parser result when the description reached `parseBetMarket`. */
+  readonly parsed: ReturnType<typeof parseBetMarket> | null;
+}
+
+function extractTicketFields(
+  descriptionRaw: string | null,
+  wagerType: string | null,
+  hints: {
+    readonly period?: string | null;
+    readonly writer?: string | null;
+  } = {},
+): ExtractedTicketFields {
+  const writerIsLive =
+    (hints.writer ?? "").trim().toUpperCase() === "GSLIVE" ? 1 : 0;
+  if (
+    descriptionRaw !== null &&
+    descriptionRaw.length > MAX_DESCRIPTION_PARSE_CHARS
+  ) {
+    return {
+      fields: {
+        period: null,
+        line: null,
+        price: null,
+        legCount: null,
+        isLive: writerIsLive,
+        rotNum: null,
+        sport: null,
+      },
+      parsed: null,
+    };
+  }
+  const trimmed = descriptionRaw === null ? "" : descriptionRaw.trim();
   const legs = descriptionRaw === null ? [] : splitWireLegs(descriptionRaw);
   // Strip HTML entities first: "&#189;" would otherwise count as rotation #189.
   const rotations =
-    descriptionRaw === null
+    descriptionRaw === null || !descriptionRaw.includes("#")
       ? []
       : (descriptionRaw.replace(/&#x?[0-9a-f]+;/gi, " ").match(/#\d+/g) ?? []);
   const legCount =
-    descriptionRaw === null || descriptionRaw.trim() === ""
-      ? null
-      : Math.max(legs.length, rotations.length, 1);
-  const writerIsLive =
-    (hints.writer ?? "").trim().toUpperCase() === "GSLIVE" ? 1 : 0;
-  if (descriptionRaw === null || descriptionRaw.trim() === "") {
+    trimmed === "" ? null : Math.max(legs.length, rotations.length, 1);
+  if (descriptionRaw === null || trimmed === "") {
     return {
-      period: null,
-      line: null,
-      price: null,
-      legCount,
-      isLive: null,
-      rotNum: null,
+      fields: {
+        period: null,
+        line: null,
+        price: null,
+        legCount,
+        isLive: null,
+        rotNum: null,
+        sport: null,
+      },
+      parsed: null,
     };
   }
   const isParlayType = (wagerType ?? "").trim().toUpperCase() === "P";
   if (isParlayType || legs.length !== 1 || rotations.length > 1) {
     return {
-      period: "MULTI",
-      line: null,
-      price: null,
-      legCount,
-      isLive: writerIsLive,
-      rotNum: null,
+      fields: {
+        period: "MULTI",
+        line: null,
+        price: null,
+        legCount,
+        isLive: writerIsLive,
+        rotNum: null,
+        sport: null,
+      },
+      parsed: null,
     };
   }
   const firstRotation = rotations[0] ? Number(rotations[0].slice(1)) : null;
@@ -263,16 +291,19 @@ export function parseTicketFields(
       hints.period ? { period: hints.period } : {},
     );
   } catch {
-    // ignore: keep the wager with null line and price when market text cannot be parsed.
     return {
-      period:
-        normalizeWagerPeriod(hints.period ?? null) ??
-        (writerIsLive === 1 ? null : "GAME"),
-      line: null,
-      price: null,
-      legCount,
-      isLive: writerIsLive,
-      rotNum: firstRotation,
+      fields: {
+        period:
+          normalizeWagerPeriod(hints.period ?? null) ??
+          (writerIsLive === 1 ? null : "GAME"),
+        line: null,
+        price: null,
+        legCount,
+        isLive: writerIsLive,
+        rotNum: firstRotation,
+        sport: null,
+      },
+      parsed: null,
     };
   }
   const explicitPeriod =
@@ -290,13 +321,28 @@ export function parseTicketFields(
     price = 100;
   }
   return {
-    period,
-    line: parsed.marketType === "moneyline" ? null : parsed.line,
-    price,
-    legCount,
-    isLive: writerIsLive === 1 || parsed.isLive ? 1 : 0,
-    rotNum: parsed.rotationNumber ?? firstRotation,
+    fields: {
+      period,
+      line: parsed.marketType === "moneyline" ? null : parsed.line,
+      price,
+      legCount,
+      isLive: writerIsLive === 1 || parsed.isLive ? 1 : 0,
+      rotNum: parsed.rotationNumber ?? firstRotation,
+      sport: parsed.sport === "" ? null : parsed.sport,
+    },
+    parsed,
   };
+}
+
+export function parseTicketFields(
+  descriptionRaw: string | null,
+  wagerType: string | null,
+  hints: {
+    readonly period?: string | null;
+    readonly writer?: string | null;
+  } = {},
+): TicketFields {
+  return extractTicketFields(descriptionRaw, wagerType, hints).fields;
 }
 
 /**
@@ -320,12 +366,86 @@ export function impliedAmericanOdds(
 
 function cleanDescription(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const cleaned = raw
-    .replace(/&#x0D;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+  let cleaned = raw.includes("&#") ? raw.replace(/&#x0D;/gi, " ") : raw;
+  cleaned = cleaned.replace(/\s+/g, " ").trim();
+  if (cleaned.length > 240) cleaned = cleaned.slice(0, 240);
   return cleaned === "" ? null : cleaned;
+}
+
+export interface StructuredSegments {
+  /** Sport prefix before " - " in the head segment, code token stripped. */
+  readonly sportPrefix: string | null;
+  /** Event text after " - "; may contain " / " player pairs (doubles). */
+  readonly eventText: string;
+  /** Period segment text ("Match", "1st Half", …) or null when absent. */
+  readonly periodSegment: string | null;
+  /** Market segment (segment after the period, or after the head). */
+  readonly marketSegment: string;
+  /** Selection segment remainder (pick, side, line, price). */
+  readonly selectionSegment: string;
+  /** Index of the period segment: -1 none, 1 normal, >1 shifted (doubles). */
+  readonly periodIdx: number;
+}
+
+const PERIOD_SEGMENT_RE =
+  /^(?:1st|2nd|3rd|4th)\s+(?:half|quarter|period|inning|set)\b|^(?:game|full\s+game|match(?:\s*\(.*?\))?|reg(?:ulation)?\s*time|regular\s*time|overtime|tournament|race)\b|^(?:f5|first\s+5)\b/i;
+
+/**
+ * The single segmentation grammar for structured descriptions
+ * ("<code> <Sport> - <Event> / <Period?> / <Market> / <Selection>").
+ * Segments are located by anchoring on the period segment's vocabulary,
+ * never by blind index: bare "/" appears inside names (Bodo/Glimt) and
+ * doubles pairs carry extra " / " pieces in the head, both of which shift
+ * naive indexing. Returns null for non-structured descriptions (compact
+ * rotation rows, no " - " head, fewer than 3 parts).
+ */
+function parseStructuredSegmentsFromClean(
+  cleanInput: string | null,
+): StructuredSegments | null {
+  if (cleanInput === null || cleanInput.trim() === "") return null;
+  const clean = cleanInput;
+  const parts = clean
+    .split(" / ")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  if (parts.length < 3) return null;
+  const head = (parts[0] ?? "")
+    .replace(/^[A-Z]\.(?:G?\d+)?\s+/i, "")
+    .replace(/^[A-Z]:/i, "")
+    .replace(/^G\d+\s+/i, "")
+    .trim();
+  const dash = head.indexOf(" - ");
+  if (dash <= 0) return null;
+  const sportPrefix = head.slice(0, dash).trim();
+  const eventHead = head.slice(dash + 3).trim();
+  const periodIdx = parts.findIndex(
+    (s, i) => i >= 1 && PERIOD_SEGMENT_RE.test(s),
+  );
+  if (periodIdx >= 1) {
+    return {
+      sportPrefix: sportPrefix === "" ? null : sportPrefix,
+      eventText: [eventHead, ...parts.slice(1, periodIdx)].join(" / "),
+      periodSegment: parts[periodIdx]!,
+      marketSegment: parts[periodIdx + 1] ?? "",
+      selectionSegment: parts.slice(periodIdx + 2).join(" / "),
+      periodIdx,
+    };
+  }
+  return {
+    sportPrefix: sportPrefix === "" ? null : sportPrefix,
+    eventText: eventHead,
+    periodSegment: null,
+    marketSegment: parts[1] ?? "",
+    selectionSegment: parts.slice(2).join(" / "),
+    periodIdx: -1,
+  };
+}
+
+export function parseStructuredSegments(
+  descriptionRaw: string | null,
+): StructuredSegments | null {
+  if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
+  return parseStructuredSegmentsFromClean(cleanDescription(descriptionRaw));
 }
 
 /**
@@ -336,20 +456,23 @@ function cleanDescription(raw: unknown): string | null {
 export function selectionKeyFromDescription(
   desc: string | null,
 ): string | null {
-  if (desc === null) return null;
-  const clean = desc
-    .replace(/&#x0D;/gi, " ")
-    .replace(/&#189;/gi, "½")
-    .replace(/&#x?[0-9a-f]+;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  if (desc === null || desc.length > MAX_DESCRIPTION_PARSE_CHARS) return null;
+  let cleaned = desc;
+  if (cleaned.includes("&")) {
+    cleaned = cleaned
+      .replace(/&#x0D;/gi, " ")
+      .replace(/&#189;/gi, "½")
+      .replace(/&#x?[0-9a-f]+;/gi, " ");
+  }
+  const clean = cleaned.replace(/\s+/g, " ").trim().toLowerCase();
   if (clean === "") return null;
-  const parts = clean
-    .split("/")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  if (parts.length >= 3) return parts.slice(2).join("/");
+  const rawParts = clean.split("/");
+  const parts: string[] = [];
+  for (const part of rawParts) {
+    const trimmedPart = part.trim();
+    if (trimmedPart !== "") parts.push(trimmedPart);
+  }
+  if (parts.length >= 3) return parts.slice(2).join("/").slice(0, 512);
   const m = clean.match(/#\d+\s+(.+)$/);
   return (m ? m[1]! : clean).slice(0, 240);
 }
@@ -366,6 +489,11 @@ export interface WagerMarketBreakdown {
   /** Parser event label: "Team A vs Team B" matchup, or pick team on compact rows. */
   readonly eventLabel: string | null;
 }
+
+/** Fail-closed bound on raw description text handed to the shared parser. */
+export const MAX_DESCRIPTION_PARSE_CHARS = 8192;
+/** Event labels longer than this are not trustworthy matchup names. */
+export const MAX_EVENT_LABEL_CHARS = 160;
 
 const EMPTY_BREAKDOWN: WagerMarketBreakdown = {
   marketType: null,
@@ -404,11 +532,11 @@ function subjectKindForMarketType(marketType: string): string | null {
  * O/U stat market is a player prop, and a bare stat market is an event
  * total. Unclassified rows stay all-null (never guessed).
  */
-export function classifyWagerMarket(
+function classifyWagerMarketEarly(
   descriptionRaw: string | null,
   wagerTypeRaw: string | null,
-  legCount: number | null = null,
-): WagerMarketBreakdown {
+  legCount: number | null,
+): WagerMarketBreakdown | null {
   if (descriptionRaw === null || descriptionRaw.trim() === "") {
     return EMPTY_BREAKDOWN;
   }
@@ -418,13 +546,20 @@ export function classifyWagerMarket(
   ) {
     return { ...EMPTY_BREAKDOWN, marketType: "multi" };
   }
-  let parsed: ReturnType<typeof parseBetMarket>;
-  try {
-    parsed = parseBetMarket(descriptionRaw);
-  } catch {
-    // ignore: an unparseable market retains an explicitly empty breakdown, never inferred pricing.
+  // Fail-closed input bound: the shared parser runs on the raw description
+  // (callers may pass uncapped capture text); oversized input is untrusted
+  // garbage for segmentation purposes and classifies as unknown.
+  if (descriptionRaw.length > MAX_DESCRIPTION_PARSE_CHARS) {
     return EMPTY_BREAKDOWN;
   }
+  return null;
+}
+
+function classifyWagerMarketCore(
+  parsed: ReturnType<typeof parseBetMarket>,
+  clean: string,
+  parsedSeg: StructuredSegments | null,
+): WagerMarketBreakdown {
   if (parsed.marketType === "other") return EMPTY_BREAKDOWN;
 
   const sideKind =
@@ -433,20 +568,21 @@ export function classifyWagerMarket(
       : parsed.side !== null
         ? "pick"
         : null;
-
-  const clean = cleanDescription(descriptionRaw) ?? "";
-  // Structured segments are joined with " / "; a bare "/" also appears inside
-  // team names ("Bodo/Glimt"), so split on the spaced separator only.
-  const segments = clean
-    .split(" / ")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  const structured = segments.length >= 3;
+  // Segment leakage (tennis doubles slashes shift the parser's segments)
+  // produces labels containing the segment separator; those are not names.
+  // Oversized labels are likewise not matchup names we can group on.
+  const eventLabel =
+    parsed.eventLabel !== "" &&
+    parsed.eventLabel.length <= MAX_EVENT_LABEL_CHARS &&
+    !parsed.eventLabel.includes(" / ")
+      ? parsed.eventLabel
+      : null;
 
   let statLabel: string | null = null;
-  if (structured) {
-    const marketSeg = segments[2]!;
-    const selectionSeg = segments.slice(3).join(" / ");
+  if (parsedSeg !== null) {
+    const periodIdx = parsedSeg.periodIdx;
+    const marketSeg = parsedSeg.marketSegment;
+    const selectionSeg = parsedSeg.selectionSegment;
     const marketLower = marketSeg.toLowerCase();
     const genericMarket =
       /spread|handicap|winner|money\s*line|run\s*line|puck\s*line/.test(
@@ -468,7 +604,12 @@ export function classifyWagerMarket(
     if (teamWord) statRaw = statRaw.replace(/^team\s+/i, "");
     statRaw = statRaw.replace(/\s+/g, " ").trim().toLowerCase();
     statLabel =
-      statRaw === "" || statRaw === "total" || genericMarket ? null : statRaw;
+      statRaw === "" ||
+      statRaw === "total" ||
+      genericMarket ||
+      statRaw.length > 48
+        ? null
+        : statRaw;
 
     const selSubject = selectionSeg
       .replace(/^(?:over|under)\s+.*$/i, "")
@@ -511,7 +652,9 @@ export function classifyWagerMarket(
       subjectKind,
       statLabel,
       sideKind,
-      eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
+      // Shifted segments (period past index 1, e.g. tennis doubles names)
+      // make the parser event label a single player, not the matchup.
+      eventLabel: periodIdx > 1 ? null : eventLabel,
     };
   }
 
@@ -531,7 +674,15 @@ export function classifyWagerMarket(
           .replace(/\s+/g, " ")
           .trim()
           .toLowerCase();
-        statLabel = s === "" || s === "total" ? null : s;
+        // Matchup text leaking through the slash (doubles names) is not a stat.
+        statLabel =
+          s === "" ||
+          s === "total" ||
+          s.length > 48 ||
+          /\bvs\.?\b/.test(s) ||
+          (s.match(/ /g)?.length ?? 0) >= 4
+            ? null
+            : s;
       }
     }
   }
@@ -540,7 +691,86 @@ export function classifyWagerMarket(
     subjectKind: subjectKindForMarketType(parsed.marketType),
     statLabel,
     sideKind,
-    eventLabel: parsed.eventLabel !== "" ? parsed.eventLabel : null,
+    eventLabel,
+  };
+}
+
+function classifyWagerMarketFromExtraction(
+  descriptionRaw: string | null,
+  wagerTypeRaw: string | null,
+  legCount: number | null,
+  parsed: ReturnType<typeof parseBetMarket> | null,
+  clean: string | null,
+  parsedSeg: StructuredSegments | null,
+): WagerMarketBreakdown {
+  const early = classifyWagerMarketEarly(
+    descriptionRaw,
+    wagerTypeRaw,
+    legCount,
+  );
+  if (early !== null) return early;
+  if (parsed === null) return EMPTY_BREAKDOWN;
+  return classifyWagerMarketCore(parsed, clean ?? "", parsedSeg);
+}
+
+export function classifyWagerMarket(
+  descriptionRaw: string | null,
+  wagerTypeRaw: string | null,
+  legCount: number | null = null,
+): WagerMarketBreakdown {
+  const early = classifyWagerMarketEarly(
+    descriptionRaw,
+    wagerTypeRaw,
+    legCount,
+  );
+  if (early !== null) return early;
+  const raw = descriptionRaw ?? "";
+  let parsed: ReturnType<typeof parseBetMarket>;
+  try {
+    parsed = parseBetMarket(raw);
+  } catch {
+    return EMPTY_BREAKDOWN;
+  }
+  const clean = cleanDescription(raw) ?? "";
+  const parsedSeg = parseStructuredSegmentsFromClean(clean);
+  return classifyWagerMarketCore(parsed, clean, parsedSeg);
+}
+
+export interface BreakdownFields {
+  readonly period: string | null;
+  readonly marketType: string | null;
+  readonly subjectKind: string | null;
+  readonly statLabel: string | null;
+  readonly sideKind: string | null;
+  readonly leagueLabel: string | null;
+  readonly eventLabel: string | null;
+}
+
+/**
+ * Non-null fill rates for period + breakdown fields, for publisher summary
+ * observability. Empty input reports 0 rates (same convention as fillRates).
+ */
+export function computeBreakdownFillRates(rows: readonly BreakdownFields[]): {
+  readonly period: number;
+  readonly marketType: number;
+  readonly subjectKind: number;
+  readonly statLabel: number;
+  readonly sideKind: number;
+  readonly leagueLabel: number;
+  readonly eventLabel: number;
+} {
+  const rate = (pick: (r: BreakdownFields) => string | null): number =>
+    rows.length === 0
+      ? 0
+      : rows.filter((r) => pick(r) !== null).length / rows.length;
+  return {
+    period: rate((r) => r.period),
+    marketType: rate((r) => r.marketType),
+    subjectKind: rate((r) => r.subjectKind),
+    statLabel: rate((r) => r.statLabel),
+    sideKind: rate((r) => r.sideKind),
+    leagueLabel: rate((r) => r.leagueLabel),
+    eventLabel: rate((r) => r.eventLabel),
   };
 }
 
@@ -554,21 +784,12 @@ export function classifyWagerMarket(
  * verbatim because it is the book's own label. Compact rows and anything
  * that does not validate as a short alphabetic prefix stay null.
  */
-export function leagueLabelFromDescription(
-  descriptionRaw: string | null,
+function leagueLabelFromSegments(
+  parsedSeg: StructuredSegments | null,
 ): string | null {
-  if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
-  const clean = cleanDescription(descriptionRaw) ?? "";
-  const firstSeg = clean.split(" / ")[0] ?? "";
-  if (!/\s+vs\.?\s+/i.test(firstSeg)) return null;
-  const dash = firstSeg.indexOf(" - ");
-  if (dash <= 0) return null;
-  let head = firstSeg.slice(0, dash).trim();
-  head = head
-    .replace(/^[A-Z]\.(?:[A-Z]?\d+)?\s+/i, "")
-    .replace(/^[A-Z]:/i, "")
-    .replace(/^G\d+\s+/i, "")
-    .trim();
+  if (parsedSeg === null) return null;
+  if (!/\s+vs\.?\s+/i.test(parsedSeg.eventText)) return null;
+  const head = parsedSeg.sportPrefix ?? "";
   if (head === "" || head.length > 40) return null;
   if (/[#\d()+]/.test(head)) return null;
   if (!/^[\p{L}][\p{L} '\-.]*$/u.test(head)) return null;
@@ -580,159 +801,553 @@ export function leagueLabelFromDescription(
   return head;
 }
 
+export function leagueLabelFromDescription(
+  descriptionRaw: string | null,
+): string | null {
+  if (descriptionRaw === null || descriptionRaw.trim() === "") return null;
+  return leagueLabelFromSegments(parseStructuredSegments(descriptionRaw));
+}
+
+function firstNonEmptyString(...values: readonly unknown[]): string | null {
+  for (const value of values) {
+    const s = str(value);
+    if (s !== null) return s;
+  }
+  return null;
+}
+
+const MAX_LEDGER_ID_CHARS = 64;
+const MAX_LEDGER_TEXT_CHARS = 160;
+const MAX_LEDGER_STATUS_CHARS = 16;
+const MAX_ROTATION_NUMBER = 0xffff_ffff;
+
+// oxlint-disable-next-line no-control-regex -- control characters are what gets stripped.
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+// oxlint-disable-next-line no-control-regex -- control characters are what gets stripped.
+const CONTROL_CHARS_GLOBAL_RE = /[\u0000-\u001f\u007f]+/g;
+
+/** Bound and control-strip untrusted producer strings before ledger storage. */
+function boundedText(value: unknown, limit: number): string | null {
+  const s = str(value);
+  if (s === null) return null;
+  if (s.length <= limit && !CONTROL_CHARS_RE.test(s)) return s;
+  const clean = s.replace(CONTROL_CHARS_GLOBAL_RE, " ").trim();
+  if (clean === "") return null;
+  return clean.length > limit ? clean.slice(0, limit) : clean;
+}
+
+function boundedFirstText(
+  limit: number,
+  ...values: readonly unknown[]
+): string | null {
+  for (const value of values) {
+    const s = boundedText(value, limit);
+    if (s !== null) return s;
+  }
+  return null;
+}
+
+function firstNonEmptyId(...values: readonly unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      const s = String(value).trim();
+      if (s !== "") return s;
+    }
+    const s = str(value);
+    if (s !== null) return s;
+  }
+  return null;
+}
+
+/** `ticketKey` is `${ticketNumber}-${wagerNumber}`; the ledger keys on ticketNumber. */
+function canonicalTicketIdFromKey(
+  ...values: readonly unknown[]
+): string | null {
+  const key = firstNonEmptyString(...values);
+  if (key === null) return null;
+  const canonical = key.replace(/-\d+$/, "").trim();
+  return canonical === "" ? key : canonical;
+}
+
+function numericValue(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function centsFrom(...values: readonly unknown[]): number | null {
+  for (const value of values) {
+    const n = numericValue(value);
+    if (n !== null) return Math.round(n) / 100;
+  }
+  return null;
+}
+
+function usdFrom(...values: readonly unknown[]): number | null {
+  for (const value of values) {
+    const n = numericValue(value);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+/** Valid American odds: integer magnitude in [100, 100000]. */
+function americanOddsValue(...values: readonly unknown[]): number | null {
+  for (const value of values) {
+    const n = numericValue(value);
+    if (n === null) continue;
+    const rounded = Math.round(n);
+    if (Math.abs(rounded) >= 100 && Math.abs(rounded) <= 100_000) {
+      return rounded;
+    }
+  }
+  return null;
+}
+
+function pendingStatus(row: Record<string, unknown>): string {
+  const raw = boundedFirstText(
+    MAX_LEDGER_STATUS_CHARS,
+    row["WagerStatus"],
+    row["wagerStatus"],
+    row["status"],
+    row["Outcome"],
+    row["outcome"],
+  );
+  if (raw === null) return "PENDING";
+  const code = raw.toUpperCase();
+  switch (code) {
+    case "P":
+    case "PENDING":
+    case "OPEN":
+      return "PENDING";
+    case "W":
+    case "WIN":
+    case "WON":
+      return "WON";
+    case "L":
+    case "LOSS":
+    case "LOST":
+      return "LOST";
+    case "X":
+    case "V":
+    case "VOID":
+    case "CANCEL":
+    case "CANCELED":
+    case "CANCELLED":
+      return "VOID";
+    case "T":
+    case "PUSH":
+    case "PUSHED":
+    case "TIE":
+      return "PUSH";
+    case "M":
+    case "MIXED":
+      return "MIXED";
+    default:
+      return code.slice(0, MAX_LEDGER_STATUS_CHARS);
+  }
+}
+
+function firstInteger(...values: readonly unknown[]): number | null {
+  for (const value of values) {
+    const n =
+      typeof value === "number"
+        ? value
+        : typeof value === "string" && value.trim() !== ""
+          ? Number(value)
+          : NaN;
+    if (Number.isInteger(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+function rotationText(...values: readonly unknown[]): string | null {
+  for (const value of values) {
+    const s = str(value);
+    if (s !== null) return s;
+    if (typeof value === "number" && Number.isFinite(value)) return `#${value}`;
+  }
+  return null;
+}
+
+function boundedRotation(...values: readonly unknown[]): number | null {
+  const value = firstInteger(...values);
+  return value !== null && value <= MAX_ROTATION_NUMBER ? value : null;
+}
+
+function teamRotationNumber(team: unknown): number | null {
+  if (team === null || typeof team !== "object") return null;
+  const rec = team as Record<string, unknown>;
+  return boundedRotation(
+    rec["rotationNumber"],
+    rec["rotNum"],
+    rec["RotationNumber"],
+    rec["RotNum"],
+  );
+}
+
+function selectedPendingRotation(row: Record<string, unknown>): number | null {
+  const team1 = teamRotationNumber(row["team1"]);
+  const team2 = teamRotationNumber(row["team2"]);
+  const rawTeam1 = boundedRotation(row["Team1RotNum"], row["team1RotNum"]);
+  const rawTeam2 = boundedRotation(row["Team2RotNum"], row["team2RotNum"]);
+  const rot1 = team1 ?? rawTeam1;
+  const rot2 = team2 ?? rawTeam2;
+  const chosen = firstNonEmptyString(
+    row["chosenTeam"],
+    row["ChosenTeamID"],
+    row["chosenTeamId"],
+    row["ChosenTeam"],
+  );
+  const team2Names = [
+    row["ShortName2"],
+    row["Team2ID"],
+    (row["team2"] as Record<string, unknown> | undefined)?.["name"],
+    (row["team2"] as Record<string, unknown> | undefined)?.["shortName"],
+  ]
+    .map((v) => str(v)?.toLowerCase() ?? null)
+    .filter((v): v is string => v !== null);
+  if (chosen !== null && team2Names.includes(chosen.toLowerCase())) {
+    return rot2 ?? rot1;
+  }
+  return rot1 ?? rot2;
+}
+
+function pendingAgentId(row: Record<string, unknown>): string | null {
+  const agent = row["agent"];
+  const agentRecord =
+    agent !== null && typeof agent === "object"
+      ? (agent as Record<string, unknown>)
+      : null;
+  return boundedFirstText(
+    MAX_LEDGER_ID_CHARS,
+    row["AgentID"],
+    row["agentID"],
+    row["agentId"],
+    agent,
+    agentRecord?.["id"],
+    agentRecord?.["agentId"],
+    agentRecord?.["AgentID"],
+    agentRecord?.["key"],
+  );
+}
+
+export type WagerSourceKind = "stream" | "pending";
+
+export type WagerNormalizeResult =
+  | { readonly ok: true; readonly row: LedgerWagerRow }
+  | { readonly ok: false; readonly reason: "invalid_id" | "invalid_shape" };
+
+function isRecordObject(raw: unknown): raw is Record<string, unknown> {
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw);
+}
+
 /** Map one raw f402-bets.jsonl / LIST row. Login fields are never copied. */
-export function mapStreamWager(
+function normalizeStreamWagerRecord(
   row: Record<string, unknown>,
-): LedgerWagerRow | null {
-  const wagerIdRaw = row["WagerNumber"] ?? row["wagerNumber"];
-  const wagerId =
-    typeof wagerIdRaw === "number" || typeof wagerIdRaw === "string"
-      ? String(wagerIdRaw).trim()
-      : "";
-  if (wagerId === "") return null;
-  const description = cleanDescription(row["ShortDesc"] ?? row["shortDesc"]);
-  const ticketFields = parseTicketFields(
-    str(row["ShortDesc"] ?? row["shortDesc"]),
-    str(row["WagerType"] ?? row["wagerType"]),
-    { writer: str(row["TicketWriter"] ?? row["ticketWriter"]) },
+): WagerNormalizeResult {
+  const rawWagerId = firstNonEmptyId(row["WagerNumber"], row["wagerNumber"]);
+  if (rawWagerId === null) return { ok: false, reason: "invalid_id" };
+  const wagerId = rawWagerId.slice(0, MAX_LEDGER_ID_CHARS);
+  const descriptionRaw = firstNonEmptyString(
+    row["ShortDesc"],
+    row["shortDesc"],
   );
-  const breakdown = classifyWagerMarket(
-    str(row["ShortDesc"] ?? row["shortDesc"]),
-    str(row["WagerType"] ?? row["wagerType"]),
+  const description = cleanDescription(descriptionRaw);
+  const parsedSeg = parseStructuredSegmentsFromClean(description);
+  const wagerTypeRaw = boundedFirstText(16, row["WagerType"], row["wagerType"]);
+  const writer = boundedFirstText(
+    MAX_LEDGER_ID_CHARS,
+    row["TicketWriter"],
+    row["ticketWriter"],
+  );
+  const extraction = extractTicketFields(descriptionRaw, wagerTypeRaw, {
+    writer,
+  });
+  const ticketFields = extraction.fields;
+  const breakdown = classifyWagerMarketFromExtraction(
+    descriptionRaw,
+    wagerTypeRaw,
     ticketFields.legCount,
+    extraction.parsed,
+    description,
+    parsedSeg,
   );
-  const segments = (description ?? "")
-    .split("/")
-    .map((s) => s.trim())
-    .filter((s) => s !== "");
-  const marketSegment = segments.length >= 3 ? segments[2]! : null;
-  const cents = (v: unknown): number | null => {
-    const n = num(v);
-    return n === null ? null : Math.round(n) / 100;
-  };
-  const stakeUsd = cents(row["AmountWagered"] ?? row["amountWagered"]);
-  const toWinUsd = cents(row["ToWinAmount"] ?? row["toWinAmount"]);
-  return {
-    wagerId: ledgerWagerId(wagerId),
-    customerId: str(row["CustomerID"] ?? row["customerId"]),
-    agentId: str(row["AgentID"] ?? row["agentId"]),
+  const marketSegment = parsedSeg?.marketSegment ?? null;
+  const stakeUsd = centsFrom(row["AmountWagered"], row["amountWagered"]);
+  const toWinUsd = centsFrom(row["ToWinAmount"], row["toWinAmount"]);
+  const mapped: LedgerWagerRow = {
+    wagerId,
+    customerId: boundedFirstText(
+      MAX_LEDGER_ID_CHARS,
+      row["CustomerID"],
+      row["customerID"],
+      row["customerId"],
+    ),
+    agentId: boundedFirstText(
+      MAX_LEDGER_ID_CHARS,
+      row["AgentID"],
+      row["agentID"],
+      row["agentId"],
+    ),
     source: "live",
-    sport: sportOfWagerDescription(description),
+    sport: ticketFields.sport ?? sportOfWagerDescription(description),
     subSport:
-      segments.length >= 2 &&
-      segments[0] !== description &&
-      segments[1]!.length <= 40
-        ? segments[1]!
+      parsedSeg !== null && parsedSeg.periodSegment !== null
+        ? parsedSeg.periodSegment
         : null,
     market:
-      marketSegment !== null && marketSegment.length <= 40
+      marketSegment !== null &&
+      marketSegment !== "" &&
+      marketSegment.length <= 40
         ? marketSegment
-        : str(row["WagerType"] ?? row["wagerType"]),
+        : wagerTypeRaw,
     description,
     stakeUsd,
     toWinUsd,
     placedAt: normalizePlacedAt(
-      str(row["InsertDateTime"] ?? row["insertedAt"]),
+      boundedFirstText(
+        64,
+        row["InsertDateTime"],
+        row["insertDateTime"],
+        row["insertedAt"],
+      ),
     ),
-    writer: str(row["TicketWriter"] ?? row["ticketWriter"]),
-    rotation: description?.match(/#\d+/)?.[0] ?? null,
+    writer,
+    rotation: descriptionRaw?.match(/#\d+/)?.[0] ?? null,
     period: ticketFields.period,
     line: ticketFields.line,
     price: ticketFields.price ?? impliedAmericanOdds(stakeUsd, toWinUsd),
-    wagerType: str(row["WagerType"] ?? row["wagerType"]),
+    wagerType: wagerTypeRaw,
     legCount: ticketFields.legCount,
     isLive: ticketFields.isLive,
     rotNum: ticketFields.rotNum,
-    selectionKey: selectionKeyFromDescription(
-      str(row["ShortDesc"] ?? row["shortDesc"]),
-    ),
+    selectionKey: selectionKeyFromDescription(descriptionRaw),
     marketType: breakdown.marketType,
     subjectKind: breakdown.subjectKind,
     statLabel: breakdown.statLabel,
     sideKind: breakdown.sideKind,
-    leagueLabel: leagueLabelFromDescription(
-      str(row["ShortDesc"] ?? row["shortDesc"]),
-    ),
+    leagueLabel: leagueLabelFromSegments(parsedSeg),
     eventLabel: breakdown.eventLabel,
     venue: "FANTASY_402",
     status: "PENDING",
     netUsd: null,
     gradedAt: null,
   };
+  return { ok: true, row: mapped };
 }
 
 /** Map one pending-capture game row (data/live-bets.json shape). */
-export function mapPendingWagerRow(
+function normalizePendingWagerRecord(
   row: Record<string, unknown>,
-): LedgerWagerRow | null {
-  const wagerIdRaw =
-    row["wagerNumber"] ?? row["ticketNumber"] ?? row["WagerNumber"];
-  const wagerId =
-    typeof wagerIdRaw === "number" || typeof wagerIdRaw === "string"
-      ? String(wagerIdRaw).trim()
-      : "";
-  if (wagerId === "") return null;
-  const cents = (v: unknown): number | null => {
-    const n = num(v);
-    return n === null ? null : Math.round(n) / 100;
-  };
-  const usd = (v: unknown): number | null => num(v);
-  const ticketFields = parseTicketFields(
-    str(row["description"] ?? row["ShortDesc"]),
-    str(row["wagerType"] ?? row["WagerType"]),
-    {
-      period: str(row["period"]),
-      writer: str(row["writer"] ?? row["TicketWriter"]),
-    },
+): WagerNormalizeResult {
+  // Pending captures carry the unique ticket id in `ticketNumber`; `wagerNumber`
+  // is the leg number (usually "1"), so preferring it collapses every pending
+  // row onto the same canonical wager id. A ticketKey-only row is normalized
+  // back to its ticketNumber part so live-over-pending dedupe still matches.
+  const rawWagerId =
+    firstNonEmptyId(row["ticketNumber"], row["TicketNumber"]) ??
+    canonicalTicketIdFromKey(row["ticketKey"], row["TicketKey"]) ??
+    firstNonEmptyId(row["wagerNumber"], row["WagerNumber"]);
+  if (rawWagerId === null) return { ok: false, reason: "invalid_id" };
+  const wagerId = rawWagerId.slice(0, MAX_LEDGER_ID_CHARS);
+  const descriptionRaw = firstNonEmptyString(
+    row["description"],
+    row["ShortDesc"],
+    row["Description"],
   );
-  const breakdown = classifyWagerMarket(
-    str(row["description"] ?? row["ShortDesc"]),
-    str(row["wagerType"] ?? row["WagerType"]),
+  const description = cleanDescription(descriptionRaw);
+  const parsedSeg = parseStructuredSegmentsFromClean(description);
+  const wagerTypeRaw = boundedFirstText(16, row["wagerType"], row["WagerType"]);
+  const writerRaw = boundedFirstText(
+    MAX_LEDGER_ID_CHARS,
+    row["writer"],
+    row["TicketWriter"],
+    row["writerName"],
+    row["PlacedOn"],
+    row["placedOn"],
+  );
+  const extraction = extractTicketFields(descriptionRaw, wagerTypeRaw, {
+    period: boundedFirstText(64, row["period"], row["PeriodDescription"]),
+    writer: writerRaw,
+  });
+  const ticketFields = extraction.fields;
+  const breakdown = classifyWagerMarketFromExtraction(
+    descriptionRaw,
+    wagerTypeRaw,
     ticketFields.legCount,
+    extraction.parsed,
+    description,
+    parsedSeg,
   );
   const stakeUsd =
-    usd(row["riskUsd"]) ?? cents(row["wagered"] ?? row["AmountWagered"]);
+    usdFrom(row["riskUsd"]) ?? centsFrom(row["wagered"], row["AmountWagered"]);
   const toWinUsd =
-    usd(row["toWinUsd"]) ?? cents(row["toWin"] ?? row["ToWinAmount"]);
-  return {
-    wagerId: ledgerWagerId(wagerId),
-    customerId: str(
-      row["customerID"] ?? row["customerId"] ?? row["CustomerID"],
+    usdFrom(row["toWinUsd"]) ?? centsFrom(row["toWin"], row["ToWinAmount"]);
+  const picks = firstInteger(
+    row["picks"],
+    row["Picks"],
+    row["totalPicks"],
+    row["TotalPicks"],
+  );
+  const legCount = Math.max(ticketFields.legCount ?? 0, picks ?? 0) || null;
+  const rotNum =
+    boundedRotation(ticketFields.rotNum) ?? selectedPendingRotation(row);
+  const rotation =
+    boundedText(
+      rotationText(
+        row["rotation"],
+        row["Rotation"],
+        row["rotationNumber"],
+        row["RotationNumber"],
+      ),
+      32,
+    ) ??
+    descriptionRaw?.match(/#\d+/)?.[0] ??
+    (rotNum === null ? null : `#${rotNum}`);
+  const wagerTypeUpper = (wagerTypeRaw ?? "").toUpperCase();
+  const isMoneyline =
+    breakdown.marketType === "moneyline" || wagerTypeUpper === "M";
+  const isTotal =
+    !isMoneyline &&
+    (breakdown.marketType === "total" ||
+      breakdown.marketType === "team_total" ||
+      firstNonEmptyString(row["TotalPointsOU"], row["totalPointsOU"]) !==
+        null ||
+      wagerTypeUpper === "L");
+  const rawLine = isMoneyline
+    ? null
+    : isTotal
+      ? (numericValue(row["AdjTotalPoints"]) ??
+        numericValue(row["OrigTotalPoints"]))
+      : (numericValue(row["AdjSpread"]) ?? numericValue(row["OrigSpread"]));
+  const finalMoneyPrice = americanOddsValue(
+    row["FinalMoney"],
+    row["finalMoney"],
+  );
+  const writer = writerRaw;
+  const status = pendingStatus(row);
+  const selectionKey = boundedText(
+    selectionKeyFromDescription(descriptionRaw),
+    512,
+  );
+  const mapped: LedgerWagerRow = {
+    wagerId,
+    customerId: boundedFirstText(
+      MAX_LEDGER_ID_CHARS,
+      row["customerID"],
+      row["customerId"],
+      row["CustomerID"],
     ),
-    agentId: str(row["AgentID"] ?? row["agentId"]),
+    agentId: pendingAgentId(row),
     source: "pending",
-    sport: str(row["sport"]),
-    subSport: str(row["subSport"]),
-    market: str(row["wagerType"] ?? row["market"]),
-    description: cleanDescription(row["description"] ?? row["ShortDesc"]),
+    sport:
+      boundedFirstText(MAX_LEDGER_TEXT_CHARS, row["sport"], row["SportType"]) ??
+      ticketFields.sport ??
+      sportOfWagerDescription(description),
+    subSport:
+      boundedFirstText(
+        MAX_LEDGER_TEXT_CHARS,
+        row["subSport"],
+        row["SportSubType"],
+      ) ??
+      parsedSeg?.periodSegment ??
+      null,
+    market:
+      parsedSeg !== null &&
+      parsedSeg.marketSegment !== "" &&
+      parsedSeg.marketSegment.length <= 40
+        ? parsedSeg.marketSegment
+        : boundedFirstText(
+            MAX_LEDGER_TEXT_CHARS,
+            row["wagerType"],
+            row["WagerType"],
+            row["market"],
+            row["Market"],
+          ),
+    description,
     stakeUsd,
     toWinUsd,
-    placedAt: normalizePlacedAt(str(row["acceptedAt"] ?? row["placed_at"])),
-    writer: str(row["writer"] ?? row["TicketWriter"]),
-    rotation: str(row["rotation"]),
-    period: ticketFields.period,
-    line: ticketFields.line,
-    price: ticketFields.price ?? impliedAmericanOdds(stakeUsd, toWinUsd),
-    wagerType: str(row["wagerType"] ?? row["WagerType"] ?? row["market"]),
-    legCount: ticketFields.legCount,
-    isLive: ticketFields.isLive,
-    rotNum: ticketFields.rotNum,
-    selectionKey: selectionKeyFromDescription(
-      str(row["description"] ?? row["ShortDesc"]),
+    placedAt: normalizePlacedAt(
+      boundedFirstText(
+        64,
+        row["acceptedAt"],
+        row["placed_at"],
+        row["AcceptedDateTime"],
+        row["acceptedDateTime"],
+        row["InsertDateTime"],
+        row["insertDateTime"],
+      ),
     ),
+    writer,
+    rotation,
+    period: ticketFields.period,
+    line: ticketFields.line ?? rawLine,
+    price:
+      ticketFields.price ??
+      finalMoneyPrice ??
+      impliedAmericanOdds(stakeUsd, toWinUsd),
+    wagerType:
+      wagerTypeRaw ?? boundedFirstText(16, row["market"], row["Market"]),
+    legCount,
+    isLive:
+      typeof row["isLive"] === "boolean"
+        ? row["isLive"]
+          ? 1
+          : 0
+        : (firstInteger(row["isLive"]) ??
+          ticketFields.isLive ??
+          (writer === null ? null : writer.toUpperCase() === "GSLIVE" ? 1 : 0)),
+    rotNum,
+    selectionKey,
     marketType: breakdown.marketType,
     subjectKind: breakdown.subjectKind,
     statLabel: breakdown.statLabel,
     sideKind: breakdown.sideKind,
-    leagueLabel: leagueLabelFromDescription(
-      str(row["description"] ?? row["ShortDesc"]),
-    ),
+    leagueLabel: leagueLabelFromSegments(parsedSeg),
     eventLabel: breakdown.eventLabel,
     venue: "FANTASY_402",
-    status: "PENDING",
+    status,
     netUsd: null,
     gradedAt: null,
   };
+  return { ok: true, row: mapped };
+}
+
+/**
+ * Single normalization boundary for raw stream and pending wager rows:
+ * shape validation, schema aliases, field bounds and the PII allowlist all
+ * live behind this call. Returns a typed result instead of throwing on
+ * non-object input.
+ */
+export function normalizeWagerRecord(
+  source: WagerSourceKind,
+  raw: unknown,
+): WagerNormalizeResult {
+  if (!isRecordObject(raw)) return { ok: false, reason: "invalid_shape" };
+  switch (source) {
+    case "stream":
+      return normalizeStreamWagerRecord(raw);
+    case "pending":
+      return normalizePendingWagerRecord(raw);
+  }
+}
+
+export function mapStreamWager(
+  row: Record<string, unknown>,
+): LedgerWagerRow | null {
+  const result = normalizeWagerRecord("stream", row);
+  return result.ok ? result.row : null;
+}
+
+export function mapPendingWagerRow(
+  row: Record<string, unknown>,
+): LedgerWagerRow | null {
+  const result = normalizeWagerRecord("pending", row);
+  return result.ok ? result.row : null;
 }
 
 export interface GradedOutcome {
@@ -865,7 +1480,7 @@ export function mergeGradedRows(
 /** Build BookLedgerDO graded_wagers rows from merged raw graded rows. */
 export function buildGradedWagers(
   mergedRows: readonly Record<string, unknown>[],
-  agentByCustomerId: Pick<ReadonlyMap<string, string | null>, "get">,
+  agentByCustomerId: ReadonlyMap<string, string | null>,
 ): LedgerGradedRow[] {
   const byTicket = new Map<string, Record<string, unknown>[]>();
   for (const rec of mergedRows) {
@@ -890,23 +1505,35 @@ export function buildGradedWagers(
         .map((l) => str(l["Description"] ?? l["ShortDesc"]))
         .find((d) => d !== null) ?? null;
     const wagerType = str(first["WagerType"] ?? first["wagerType"]);
-    const fields = parseTicketFields(descRaw ?? null, wagerType);
-    let sport: string | null = sportOfWagerDescription(descRaw ?? null);
+    const descSafe = descRaw ?? null;
+    const clean = cleanDescription(descSafe);
+    const parsedSeg = parseStructuredSegmentsFromClean(clean);
+    const extraction = extractTicketFields(descSafe, wagerType);
+    const fields = extraction.fields;
+    let sport: string | null = sportOfWagerDescription(descSafe);
     let parsedSport: string | null = null;
-    if (descRaw !== null) {
-      try {
-        const parsed = parseBetMarket(descRaw);
+    if (descSafe !== null && descSafe.length <= MAX_DESCRIPTION_PARSE_CHARS) {
+      if (extraction.parsed !== null) {
+        const parsed = extraction.parsed;
         parsedSport = parsed.sport === "" ? null : parsed.sport;
-      } catch {
-        parsedSport = null;
+      } else {
+        try {
+          const parsed = parseBetMarket(descSafe);
+          parsedSport = parsed.sport === "" ? null : parsed.sport;
+        } catch {
+          parsedSport = null;
+        }
       }
     }
     if (parsedSport !== null) sport = parsedSport;
-    const segments = cleanDescription(descRaw ?? null)
-      ?.split("/")
-      .map((s) => s.trim())
-      .filter((s) => s !== "");
-    const breakdown = classifyWagerMarket(descRaw, wagerType, legs.length);
+    const breakdown = classifyWagerMarketFromExtraction(
+      descSafe,
+      wagerType,
+      legs.length,
+      extraction.parsed,
+      clean,
+      parsedSeg,
+    );
     const outcome = outcomes.get(ticket);
     const stakeCents = legs.reduce(
       (acc, l) => acc + gradedAmount(l["AmountWagered"]),
@@ -923,18 +1550,18 @@ export function buildGradedWagers(
       customerId,
       agentId: agentByCustomerId.get(customerId.toUpperCase()) ?? null,
       sport,
-      subSport:
-        segments !== undefined &&
-        segments.length >= 2 &&
-        segments[1]!.length <= 40
-          ? segments[1]!
-          : null,
-      market: wagerType,
+      subSport: parsedSeg?.periodSegment ?? null,
+      market:
+        parsedSeg !== null &&
+        parsedSeg.marketSegment !== "" &&
+        parsedSeg.marketSegment.length <= 40
+          ? parsedSeg.marketSegment
+          : wagerType,
       marketType: breakdown.marketType,
       subjectKind: breakdown.subjectKind,
       statLabel: breakdown.statLabel,
       sideKind: breakdown.sideKind,
-      leagueLabel: leagueLabelFromDescription(descRaw),
+      leagueLabel: leagueLabelFromSegments(parsedSeg),
       eventLabel: breakdown.eventLabel,
       period: fields.period,
       wagerType,
@@ -951,28 +1578,41 @@ export async function loadGradedOutcomes(
   root: string = REPO_ROOT,
   opts: { readonly todayOnly?: boolean } = {},
 ): Promise<Map<string, GradedOutcome>> {
-  if (opts.todayOnly) {
-    const today = await readJsonIfExists(
-      resolve(root, "Scratch/graded/graded-today.json"),
-    );
-    return parseGradedOutcomes(Array.isArray(today) ? today : []);
+  // graded-today.json carries the same named fields alongside positional
+  // cells; graded-scheduled.json is the later capture and wins per ticket.
+  // NOTE: both sources key by Report TicketNumber (1079M space), which has
+  // ZERO overlap with the stream's WagerNumber space (762M-772M monotonic)
+  // — verified across the full 1.7M-line stream. The join is wired by
+  // ticket number for correctness; matches remain 0 until a source in
+  // stream ID space appears. Outcomes are never fuzzy-matched.
+  const merged = new Map<string, GradedOutcome>();
+  for (const rel of [
+    "Scratch/graded/graded-today.json",
+    ...(opts.todayOnly === true
+      ? []
+      : ["Scratch/graded/graded-scheduled.json"]),
+  ]) {
+    const raw = await readJsonIfExists(resolve(root, rel));
+    if (!Array.isArray(raw)) continue;
+    for (const [k, v] of parseGradedOutcomes(raw)) merged.set(k, v);
   }
-  return pairOutcomes(await readGradedPair(root));
-}
-
-function pairOutcomes(pair: GradedPair) {
-  const merged = parseGradedOutcomes(pair.today.rows);
-  for (const [ticket, outcome] of parseGradedOutcomes(pair.scheduled.rows))
-    merged.set(ticket, outcome);
   return merged;
 }
 
-function mergedRowsFor(pair: GradedPair) {
-  return mergeGradedRows(pair.today.rows, pair.scheduled.rows);
-}
-
-export async function loadMergedGradedRows(root: string = REPO_ROOT) {
-  return mergedRowsFor(await readGradedPair(root));
+/** Raw merged graded rows (today + scheduled, scheduled wins per ticket). */
+export async function loadMergedGradedRows(
+  root: string = REPO_ROOT,
+): Promise<Array<Record<string, unknown>>> {
+  const todayRaw = await readJsonIfExists(
+    resolve(root, "Scratch/graded/graded-today.json"),
+  );
+  const scheduledRaw = await readJsonIfExists(
+    resolve(root, "Scratch/graded/graded-scheduled.json"),
+  );
+  return mergeGradedRows(
+    Array.isArray(todayRaw) ? todayRaw : [],
+    Array.isArray(scheduledRaw) ? scheduledRaw : [],
+  );
 }
 
 /** Apply graded outcomes by wager id; unmatched wagers stay PENDING/null. */
@@ -1002,35 +1642,8 @@ export function dedupeLedgerWagers(
 }
 
 export interface RosterEntry {
-  readonly customerId: LedgerCustomerId;
+  readonly customerId: string;
   readonly agentId: string | null;
-}
-
-/** Stable ordering keeps the last roster entry for duplicate customer IDs. */
-export function indexRosterAgents(roster: readonly RosterEntry[]) {
-  const keys = roster.map((entry) => entry.customerId.toUpperCase());
-  const order = new Uint32Array(roster.length);
-  for (let i = 0; i < order.length; i++) order[i] = i;
-  order.sort((i, j) => {
-    const a = keys[i]!;
-    const b = keys[j]!;
-    return a === b ? 0 : a < b ? -1 : 1;
-  });
-  return {
-    get(customerId: string) {
-      let low = 0;
-      let high = order.length;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        if (keys[order[mid]!]! <= customerId) low = mid + 1;
-        else high = mid;
-      }
-      const index = order[low - 1];
-      return index !== undefined && keys[index] === customerId
-        ? roster[index]!.agentId
-        : undefined;
-    },
-  };
 }
 
 export function buildLedgerCustomers(opts: {
@@ -1049,7 +1662,7 @@ export function buildLedgerCustomers(opts: {
   const seen = new Set<string>();
 
   for (const entry of opts.roster) {
-    const id = entry.customerId;
+    const id = entry.customerId.trim();
     if (id === "" || id.toUpperCase().startsWith("SYNTH")) continue;
     const key = id.toUpperCase();
     if (seen.has(key)) continue;
@@ -1100,7 +1713,7 @@ export function buildLedgerCustomers(opts: {
       row.masterAgentId,
     );
     customers.push({
-      customerId: ledgerCustomerId(row.customerId),
+      customerId: row.customerId,
       agentId: row.agentId,
       masterAgentId: master,
       venues: row.venues,
@@ -1123,37 +1736,26 @@ export function buildLedgerCustomers(opts: {
     for (const subnet of row.ipSubnets) {
       const clamped = clampIpSubnet(subnet);
       if (clamped !== null) {
-        subnets.push({
-          customerId: ledgerCustomerId(row.customerId),
-          subnet: clamped,
-        });
+        subnets.push({ customerId: row.customerId, subnet: clamped });
       }
     }
   }
   return { customers, subnets };
 }
 
+export const MAX_LEDGER_CORPUS_JSON_BYTES = 256 * 1024 * 1024;
+export const MAX_PENDING_CORPUS_ROWS = 200_000;
+
 async function readJsonIfExists(path: string): Promise<unknown> {
   const file = Bun.file(path);
   if (!(await file.exists())) return null;
-  return file.json();
-}
-
-function rosterEntries(
-  records: readonly unknown[],
-  agentField: "agent" | "agentId",
-): RosterEntry[] {
-  const entries: RosterEntry[] = [];
-  for (const record of records) {
-    if (!isRecord(record)) continue;
-    const id = str(record["customerId"]);
-    if (id !== null)
-      entries.push({
-        customerId: ledgerCustomerId(id),
-        agentId: str(record[agentField]),
-      });
+  const stat = await file.stat();
+  if (stat.size > MAX_LEDGER_CORPUS_JSON_BYTES) {
+    throw new Error(
+      `ERR_LEDGER_CORPUS_TOO_LARGE: ${path} is ${stat.size} bytes (max ${MAX_LEDGER_CORPUS_JSON_BYTES})`,
+    );
   }
-  return entries;
+  return file.json();
 }
 
 async function loadRoster(): Promise<RosterEntry[]> {
@@ -1162,14 +1764,30 @@ async function loadRoster(): Promise<RosterEntry[]> {
   );
   const players = (projected as { players?: unknown })?.players;
   if (Array.isArray(players) && players.length > 0) {
-    return rosterEntries(players, "agent");
+    return players
+      .map((p) => {
+        const rec = p as Record<string, unknown>;
+        return {
+          customerId: str(rec["customerId"]) ?? "",
+          agentId: str(rec["agent"]),
+        };
+      })
+      .filter((r) => r.customerId !== "");
   }
   const roster = await readJsonIfExists(
     resolve(REPO_ROOT, "Scratch/agent-feed/customer-roster.json"),
   );
   const customers = (roster as { customers?: unknown })?.customers;
   if (Array.isArray(customers)) {
-    return rosterEntries(customers, "agentId");
+    return customers
+      .map((p) => {
+        const rec = p as Record<string, unknown>;
+        return {
+          customerId: str(rec["customerId"]) ?? "",
+          agentId: str(rec["agentId"]),
+        };
+      })
+      .filter((r) => r.customerId !== "");
   }
   throw new Error(
     "[ROSTER_MISSING] no Scratch/agent-feed roster projection found; recapture the agent-feed roster first",
@@ -1189,7 +1807,7 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
       return doc.nodes ?? (doc as GraphTreeNodes);
     }
   } catch {
-    // ignore: the local tree mirror below is the fallback when R2 is unavailable.
+    // fall through to the local mirror
   }
   const local = await readJsonIfExists(
     resolve(REPO_ROOT, "data/agent-tree.json"),
@@ -1199,47 +1817,298 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
 }
 
 const STREAM_TAIL_BYTES = 32 * 1024 * 1024;
+export const MAX_JSONL_MALFORMED_RECORDS = 1_000;
+export const MAX_JSONL_INPUT_BYTES = 64 * 1024 * 1024;
 
-function parseStreamText(text: string): {
-  mapped: LedgerWagerRow[];
-  maxMs: number;
-  minMs: number;
+type JsonlInput = string | Uint8Array<ArrayBufferLike>;
+
+export interface StreamParseResult {
+  readonly mapped: LedgerWagerRow[];
+  readonly maxMs: number;
+  readonly minMs: number;
+  readonly skippedRecords: number;
+  /** Object-valued parsed records processed, including unmappable ones. */
+  readonly records: number;
+  /** Mapped rows dropped for `placedAt` earlier than `sinceMs`. */
+  readonly outOfWindow: number;
+  /** Rows whose normalization threw (also counted in skippedRecords). */
+  readonly mappingErrors: number;
+}
+
+export interface StreamParseOptions {
+  readonly sinceMs?: number | null;
+}
+
+function nextJsonlRecordOffset(input: JsonlInput, read: number): number {
+  // parseChunk often reports the error at the newline terminating the last
+  // valid record; skip that delimiter before finding the end of the bad line.
+  if (typeof input === "string") {
+    const start = input.charCodeAt(read) === 0x0a ? read + 1 : read;
+    const nextNewline = input.indexOf("\n", start);
+    return nextNewline === -1 ? -1 : nextNewline + 1;
+  }
+  const start = input[read] === 0x0a ? read + 1 : read;
+  for (let i = start; i < input.length; i++) {
+    if (input[i] === 0x0a) return i + 1;
+  }
+  return -1;
+}
+
+function createStreamAccumulator(opts: StreamParseOptions = {}): {
+  accept(value: unknown): void;
+  addSkipped(count?: number): void;
+  finish(): StreamParseResult;
 } {
+  const sinceMs = opts.sinceMs ?? null;
   const mapped: LedgerWagerRow[] = [];
   let maxMs = 0;
   let minMs = Number.POSITIVE_INFINITY;
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    try {
-      const raw = JSON.parse(line) as Record<string, unknown>;
-      const wager = mapStreamWager(raw);
-      if (wager === null) continue;
-      mapped.push(wager);
-      const ms = wager.placedAt ? Date.parse(wager.placedAt) : NaN;
-      if (Number.isFinite(ms)) {
-        if (ms > maxMs) maxMs = ms;
-        if (ms < minMs) minMs = ms;
-      }
-    } catch {
-      // ignore: a byte-range tail may start mid-record. Continue with the next independent row.
+  let skippedRecords = 0;
+  let records = 0;
+  let outOfWindow = 0;
+  let mappingErrors = 0;
+  const addSkipped = (count = 1) => {
+    skippedRecords += count;
+    if (skippedRecords > MAX_JSONL_MALFORMED_RECORDS) {
+      throw new Error(
+        `ERR_JSONL_MALFORMED_RECORD_LIMIT: skipped more than ${MAX_JSONL_MALFORMED_RECORDS} malformed stream records`,
+      );
     }
-  }
-  return { mapped, maxMs, minMs };
+  };
+  return {
+    addSkipped,
+    accept(value: unknown) {
+      if (value === null || typeof value !== "object") return;
+      records += 1;
+      try {
+        const result = normalizeWagerRecord("stream", value);
+        if (!result.ok) return;
+        const wager = result.row;
+        const ms = wager.placedAt ? Date.parse(wager.placedAt) : NaN;
+        if (sinceMs !== null && Number.isFinite(ms) && ms < sinceMs) {
+          outOfWindow += 1;
+          return;
+        }
+        mapped.push(wager);
+        if (Number.isFinite(ms)) {
+          if (ms > maxMs) maxMs = ms;
+          if (ms < minMs) minMs = ms;
+        }
+      } catch {
+        mappingErrors += 1;
+        addSkipped();
+      }
+    },
+    finish() {
+      return {
+        mapped,
+        maxMs,
+        minMs,
+        skippedRecords,
+        records,
+        outOfWindow,
+        mappingErrors,
+      };
+    },
+  };
 }
 
-async function loadStreamWagers(windowDays: number): Promise<LedgerWagerRow[]> {
+/**
+ * Shared text-JSONL parsing core: UTF-8 byte bound, string BOM parity with
+ * Bun.JSONL's byte path, fail-closed malformed-line cap and next-record
+ * recovery. `parseJsonlValues` and `parseStreamText` both fold through here.
+ */
+function scanJsonlText(
+  input: JsonlInput,
+  onValue: (value: unknown) => void,
+  onMalformed: () => void,
+): void {
+  // Bun.JSONL skips a UTF-8 BOM for Uint8Array input; mirror that for strings
+  // so the first valid record is not misclassified as a malformed line.
+  const parseInput =
+    typeof input === "string" && input.charCodeAt(0) === 0xfeff
+      ? input.slice(1)
+      : input;
+  const byteLength =
+    typeof input === "string"
+      ? Buffer.byteLength(input, "utf8")
+      : input.byteLength;
+  if (byteLength > MAX_JSONL_INPUT_BYTES) {
+    throw new Error(
+      `ERR_JSONL_INPUT_TOO_LARGE: ${byteLength} bytes (max ${MAX_JSONL_INPUT_BYTES})`,
+    );
+  }
+  let offset = 0;
+  while (offset < parseInput.length) {
+    const chunk = Bun.JSONL.parseChunk(parseInput, offset);
+    if (chunk.values.length > 0) {
+      for (const value of chunk.values) onValue(value);
+    }
+    if (chunk.error) {
+      onMalformed();
+      const nextOffset = nextJsonlRecordOffset(parseInput, chunk.read);
+      if (nextOffset === -1 || nextOffset <= offset) break;
+      offset = nextOffset;
+      continue;
+    }
+    if (chunk.done) break;
+    if (chunk.read <= offset) break;
+    offset = chunk.read;
+  }
+}
+
+function parseJsonlWithStats(input: JsonlInput): {
+  readonly values: unknown[];
+  readonly skippedRecords: number;
+} {
+  const values: unknown[] = [];
+  let skippedRecords = 0;
+  scanJsonlText(
+    input,
+    (value) => {
+      values.push(value);
+    },
+    () => {
+      skippedRecords += 1;
+      if (skippedRecords > MAX_JSONL_MALFORMED_RECORDS) {
+        throw new Error(
+          `ERR_JSONL_MALFORMED_RECORD_LIMIT: skipped more than ${MAX_JSONL_MALFORMED_RECORDS} malformed stream records`,
+        );
+      }
+    },
+  );
+  return { values, skippedRecords };
+}
+
+/**
+ * Parse newline-delimited JSON with Bun's native chunk parser, skipping a
+ * malformed line (e.g. the partial first line of a tail slice) and resuming at
+ * the next record instead of dropping the rest of the stream. Passing a
+ * Uint8Array lets Bun parse ASCII bytes without copying per the Bun reference.
+ */
+export function parseJsonlValues(input: JsonlInput): unknown[] {
+  return parseJsonlWithStats(input).values;
+}
+
+export function parseStreamText(
+  input: JsonlInput,
+  opts: StreamParseOptions = {},
+): StreamParseResult {
+  const accumulator = createStreamAccumulator(opts);
+  scanJsonlText(
+    input,
+    (value) => accumulator.accept(value),
+    () => accumulator.addSkipped(),
+  );
+  return accumulator.finish();
+}
+
+/**
+ * Stream a file through Bun.JSONL.parseChunk in bounded chunks, mapping rows as
+ * they arrive and retaining only the partial trailing record between chunks.
+ * This avoids materializing the full byte buffer and parsed-values array on
+ * large full-file fallbacks.
+ */
+export async function parseStreamFile(
+  file: ReturnType<typeof Bun.file>,
+  opts: StreamParseOptions = {},
+): Promise<StreamParseResult> {
+  const accumulator = createStreamAccumulator(opts);
+  const reader = file.stream().getReader();
+  let carry: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined || value.byteLength === 0) continue;
+      let buffer: Uint8Array;
+      if (carry.length === 0) {
+        buffer = value;
+      } else {
+        buffer = new Uint8Array(carry.length + value.byteLength);
+        buffer.set(carry, 0);
+        buffer.set(value, carry.length);
+      }
+      while (buffer.length > 0) {
+        const chunk = Bun.JSONL.parseChunk(buffer);
+        for (const parsedValue of chunk.values) {
+          accumulator.accept(parsedValue);
+        }
+        if (chunk.error) {
+          const next = nextJsonlRecordOffset(buffer, chunk.read);
+          if (next === -1 || next <= 0) {
+            // Incomplete/malformed tail with no newline yet: retain only the
+            // error line so already-accepted valid rows are not re-parsed.
+            const errorStart =
+              buffer[chunk.read] === 0x0a ? chunk.read + 1 : chunk.read;
+            if (errorStart >= buffer.length) {
+              buffer = new Uint8Array(0);
+            } else {
+              buffer = new Uint8Array(
+                buffer.buffer,
+                buffer.byteOffset + errorStart,
+                buffer.length - errorStart,
+              );
+            }
+            break; // wait for the next chunk
+          }
+          accumulator.addSkipped();
+          // View the remainder without copying; Bun's typed-array view syntax.
+          buffer = new Uint8Array(
+            buffer.buffer,
+            buffer.byteOffset + next,
+            buffer.length - next,
+          );
+          continue;
+        }
+        if (chunk.done) {
+          buffer = new Uint8Array(0);
+          break;
+        }
+        if (chunk.read > 0) {
+          buffer = new Uint8Array(
+            buffer.buffer,
+            buffer.byteOffset + chunk.read,
+            buffer.length - chunk.read,
+          );
+        }
+        break; // trailing incomplete record: wait for the next chunk
+      }
+      carry = buffer;
+    }
+    if (carry.length > 0) {
+      const chunk = Bun.JSONL.parseChunk(carry);
+      for (const parsedValue of chunk.values) accumulator.accept(parsedValue);
+      if (chunk.error) accumulator.addSkipped();
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  return accumulator.finish();
+}
+
+async function loadStreamWagers(windowDays: number): Promise<{
+  readonly wagers: LedgerWagerRow[];
+  readonly skippedRecords: number;
+  readonly outOfWindow: number;
+}> {
   const path = resolveF402BetsJsonlPath();
   const file = Bun.file(path);
-  // Incremental ticks only need the recent window: read the tail first and
-  // fall back to a full read only when the tail does not cover the window.
-  const tailText =
+  // Incremental ticks only need the recent window: stream the tail first and
+  // fall back to the full file only when the tail does not cover the window.
+  const tailFile =
     file.size <= STREAM_TAIL_BYTES
-      ? await file.text()
-      : await file.slice(file.size - STREAM_TAIL_BYTES).text();
-  let parsed = parseStreamText(tailText);
+      ? file
+      : file.slice(file.size - STREAM_TAIL_BYTES);
+  let parsed = await parseStreamFile(tailFile);
   const cutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
   if (file.size > STREAM_TAIL_BYTES && parsed.minMs > cutoffMs) {
-    parsed = parseStreamText(await file.text());
+    // Bound the fallback while streaming: rows older than the tail-derived
+    // cutoff are dropped as they are mapped and never retained.
+    parsed = await parseStreamFile(file, { sinceMs: cutoffMs });
   }
   const finalCutoffMs = parsed.maxMs - windowDays * 24 * 60 * 60 * 1000;
   const byId = new Map<string, LedgerWagerRow>();
@@ -1248,7 +2117,11 @@ async function loadStreamWagers(windowDays: number): Promise<LedgerWagerRow[]> {
     if (Number.isFinite(ms) && ms < finalCutoffMs) continue;
     byId.set(wager.wagerId, wager);
   }
-  return [...byId.values()];
+  return {
+    wagers: [...byId.values()],
+    skippedRecords: parsed.skippedRecords,
+    outOfWindow: parsed.outOfWindow,
+  };
 }
 
 async function loadPendingWagers(): Promise<LedgerWagerRow[]> {
@@ -1259,12 +2132,33 @@ async function loadPendingWagers(): Promise<LedgerWagerRow[]> {
     : Array.isArray(doc?.rows)
       ? doc.rows
       : [];
+  if (games.length > MAX_PENDING_CORPUS_ROWS) {
+    throw new Error(
+      `ERR_LEDGER_PENDING_CORPUS_TOO_LARGE: ${games.length} rows (max ${MAX_PENDING_CORPUS_ROWS})`,
+    );
+  }
   const out: LedgerWagerRow[] = [];
   for (const g of games) {
     const mapped = mapPendingWagerRow(g as Record<string, unknown>);
     if (mapped !== null) out.push(mapped);
   }
   return out;
+}
+
+async function resolveLedgerToken(): Promise<string | null> {
+  const fromEnv = process.env["LEDGER_WRITE_TOKEN"]?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const v = await getSecretBounded(
+      Bun.secrets,
+      { service: "bookdeskops-mcp", name: "LEDGER_WRITE_TOKEN" },
+      5_000,
+    );
+    const trimmed = v?.trim() ?? "";
+    return trimmed === "" ? null : trimmed;
+  } catch {
+    return null;
+  }
 }
 
 /** `--window-days=N` and `--window-days N` forms; default 7. NaN if invalid. */
@@ -1289,11 +2183,8 @@ export async function buildLedgerPayload(
     readonly windowDays?: number;
     /** Incremental tick: skip roster/snapshot loads and customer upserts. */
     readonly wagersOnly?: boolean;
-    /** Graded-table backfill only: skip stream loads. */
+    /** Graded-table backfill only: skip roster/stream loads entirely. */
     readonly gradedOnly?: boolean;
-    readonly captures?: GradedPair;
-    /** Report ticket numbers have no proven correspondence with stream IDs. */
-    readonly independentGrading?: boolean;
   } = {},
 ): Promise<{
   readonly customers: LedgerCustomerRow[];
@@ -1303,12 +2194,17 @@ export async function buildLedgerPayload(
   readonly streamCount: number;
   readonly pendingCount: number;
   readonly gradedMatched: number;
+  readonly streamSkippedRecords: number;
+  readonly streamOutOfWindow: number;
 }> {
-  const captures = opts.captures ?? (await readGradedPair(REPO_ROOT));
   if (opts.gradedOnly === true) {
-    const mergedRows = mergedRowsFor(captures);
-    const roster = await loadRoster();
-    const agentById = indexRosterAgents(roster);
+    const [mergedRows, roster] = await Promise.all([
+      loadMergedGradedRows(),
+      loadRoster(),
+    ]);
+    const agentById = new Map(
+      roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
+    );
     return {
       customers: [],
       subnets: [],
@@ -1317,17 +2213,21 @@ export async function buildLedgerPayload(
       streamCount: 0,
       pendingCount: 0,
       gradedMatched: 0,
+      streamSkippedRecords: 0,
+      streamOutOfWindow: 0,
     };
   }
   if (opts.wagersOnly === true) {
-    const [streamWagers, pendingWagers] = await Promise.all([
+    const [streamResult, pendingWagers, gradedOutcomes] = await Promise.all([
       loadStreamWagers(opts.windowDays ?? 1),
       loadPendingWagers(),
+      // Fast ticks join graded outcomes from graded-today.json only; the
+      // full scheduled file is joined on --full / --graded-only runs.
+      loadGradedOutcomes(REPO_ROOT, { todayOnly: true }),
     ]);
+    const streamWagers = streamResult.wagers;
     const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
-    const { wagers, matched } = opts.independentGrading
-      ? { wagers: deduped, matched: 0 }
-      : applyGradedOutcomes(deduped, parseGradedOutcomes(captures.today.rows));
+    const { wagers, matched } = applyGradedOutcomes(deduped, gradedOutcomes);
     return {
       // Stub rows so brand-new wager customers are searchable by id/agent
       // within one tick; enrichment arrives with the next full run.
@@ -1338,9 +2238,11 @@ export async function buildLedgerPayload(
       streamCount: streamWagers.length,
       pendingCount: pendingWagers.length,
       gradedMatched: matched,
+      streamSkippedRecords: streamResult.skippedRecords,
+      streamOutOfWindow: streamResult.outOfWindow,
     };
   }
-  const [roster, treeNodes, sources, streamWagers, pendingWagers] =
+  const [roster, treeNodes, sources, streamResult, pendingWagers] =
     await Promise.all([
       loadRoster(),
       loadTreeNodes(),
@@ -1348,6 +2250,7 @@ export async function buildLedgerPayload(
       loadStreamWagers(opts.windowDays ?? 7),
       loadPendingWagers(),
     ]);
+  const streamWagers = streamResult.wagers;
   const snapshot = buildCustomerPatternsSnapshot(sources, {
     windowDays: 30,
     generatedAt: new Date().toISOString(),
@@ -1360,10 +2263,15 @@ export async function buildLedgerPayload(
   const deduped = dedupeLedgerWagers(streamWagers, pendingWagers);
   const { wagers, matched } = applyGradedOutcomes(
     deduped,
-    pairOutcomes(captures),
+    await loadGradedOutcomes(),
   );
-  const agentById = indexRosterAgents(roster);
-  const gradedWagers = buildGradedWagers(mergedRowsFor(captures), agentById);
+  const agentById = new Map(
+    roster.map((r) => [r.customerId.toUpperCase(), r.agentId]),
+  );
+  const gradedWagers = buildGradedWagers(
+    await loadMergedGradedRows(),
+    agentById,
+  );
   return {
     customers,
     subnets,
@@ -1372,6 +2280,8 @@ export async function buildLedgerPayload(
     streamCount: streamWagers.length,
     pendingCount: pendingWagers.length,
     gradedMatched: matched,
+    streamSkippedRecords: streamResult.skippedRecords,
+    streamOutOfWindow: streamResult.outOfWindow,
   };
 }
 
@@ -1392,7 +2302,7 @@ export function buildStubCustomers(
     const existing = byId.get(key);
     if (existing) continue;
     byId.set(key, {
-      customerId: ledgerCustomerId(rawId),
+      customerId: rawId,
       agentId: w.agentId,
       masterAgentId: null,
       venues: [],
@@ -1418,10 +2328,59 @@ export function buildStubCustomers(
   );
 }
 
+export const MAX_LEDGER_RESPONSE_BYTES = 256 * 1024;
+export const MAX_LEDGER_REQUEST_BYTES = 16 * 1024 * 1024;
+
+async function readBoundedResponseText(
+  res: Response,
+  maxBytes: number,
+): Promise<{ readonly text: string; readonly truncated: boolean }> {
+  if (res.body === null) return { text: "", truncated: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined || value.byteLength === 0) continue;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) {
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  if (chunks.length === 0) return { text: "", truncated };
+  // Blob concatenates the chunk views and decodes UTF-8 without another
+  // intermediate ArrayBuffer/string copy.
+  return {
+    text: await new Blob(chunks).text(),
+    truncated,
+  };
+}
+
 /**
  * POST one ledger batch and REQUIRE an explicit `{ok:true}` acknowledgement.
  * An HTTP 200 with an HTML body (e.g. a mis-scoped Cloudflare Access
  * sign-in page intercepting the path) is a failure, never a silent success.
+ * The response is bounded so a misbehaving proxy cannot exhaust memory.
  */
 export async function postLedgerBatch(
   token: string,
@@ -1433,6 +2392,14 @@ export async function postLedgerBatch(
 ): Promise<
   { readonly ok: true; readonly stats?: unknown } & Record<string, unknown>
 > {
+  const bodyText = JSON.stringify(body);
+  const requestBytes = Buffer.byteLength(bodyText, "utf8");
+  if (requestBytes > MAX_LEDGER_REQUEST_BYTES) {
+    throw new Error(
+      `ERR_LEDGER_BATCH_TOO_LARGE: ${requestBytes} bytes (max ${MAX_LEDGER_REQUEST_BYTES})`,
+    );
+  }
+  const bodyBuf = Buffer.from(bodyText, "utf8");
   const doFetch = opts.fetchImpl ?? fetch;
   const res = await doFetch(opts.endpoint ?? LEDGER_URL, {
     method: "POST",
@@ -1440,13 +2407,19 @@ export async function postLedgerBatch(
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body),
+    body: bodyBuf,
     signal: AbortSignal.timeout(60_000),
   });
-  const text = await res.text();
+  const { text, truncated } = await readBoundedResponseText(
+    res,
+    MAX_LEDGER_RESPONSE_BYTES,
+  );
+  const truncationNote = truncated
+    ? `, response truncated at ${MAX_LEDGER_RESPONSE_BYTES} bytes`
+    : "";
   if (!res.ok) {
     throw new Error(
-      `ledger upsert failed HTTP ${res.status}: ${text.slice(0, 300)}`,
+      `ledger upsert failed HTTP ${res.status}${truncationNote}: ${text.slice(0, 300)}`,
     );
   }
   let json: { ok?: unknown; stats?: unknown } | null = null;
@@ -1457,7 +2430,7 @@ export async function postLedgerBatch(
   }
   if (json === null || json.ok !== true) {
     throw new Error(
-      `ledger upsert not acknowledged (HTTP ${res.status}, possible Access HTML intercept): ${text.slice(0, 300)}`,
+      `ledger upsert not acknowledged (HTTP ${res.status}, possible Access HTML intercept${truncationNote}): ${text.slice(0, 300)}`,
     );
   }
   return json as { ok: true; stats?: unknown } & Record<string, unknown>;
@@ -1481,57 +2454,6 @@ export function parseIntFlag(
   return fallback;
 }
 
-/** Both arrays are in buildGradedWagers ticket order. A lost checkpoint
- * replays the upserts, while a failed acknowledgement never moves it. */
-export function changedGradedTickets(
-  current: readonly LedgerGradedRow[],
-  prior: readonly LedgerGradedRow[],
-  priorEventLabelsPublished = true,
-) {
-  let index = 0;
-  return current.filter((ticket) => {
-    while (
-      index < prior.length &&
-      prior[index]!.ticketNumber.localeCompare(ticket.ticketNumber) < 0
-    )
-      index++;
-    const before = prior[index];
-    // Re-parsing old source files with today's parser invents a previous
-    // label even when that field was never sent to the ledger.
-    return (
-      (!priorEventLabelsPublished && ticket.eventLabel !== null) ||
-      !before ||
-      before.ticketNumber !== ticket.ticketNumber ||
-      JSON.stringify(before) !== JSON.stringify(ticket)
-    );
-  });
-}
-
-export async function publishGradedTickets(
-  batchId: string,
-  rows: readonly LedgerGradedRow[],
-  receipt: GradingReceipt | undefined,
-  post: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
-) {
-  const batches = Math.max(
-    Math.ceil(rows.length / BATCH_SIZE),
-    receipt ? 1 : 0,
-  );
-  for (let i = 0; i < batches; i++) {
-    const final = i === batches - 1 && receipt !== undefined;
-    const reply = await post({
-      batchId,
-      customers: [],
-      subnets: [],
-      wagers: [],
-      gradedWagers: rows.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE),
-      ...(final ? { gradingReceipt: receipt } : {}),
-    });
-    if (final) verifyGradingReceipt(receipt, batchId, reply.gradingReceipt);
-  }
-  return batches;
-}
-
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
@@ -1544,13 +2466,6 @@ async function main(): Promise<void> {
   }
   const pruneOnly = args.includes("--prune-only");
   const gradedOnly = args.includes("--graded-only");
-  const refreshGrading = args.includes("--refresh-grading");
-  if (refreshGrading && (!wagersOnly || full || pruneOnly || gradedOnly)) {
-    console.error(
-      "error: --refresh-grading requires an incremental wagers-only tick",
-    );
-    process.exit(2);
-  }
   if (gradedOnly && (wagersOnly || pruneOnly)) {
     console.error(
       "error: --graded-only cannot combine with --wagers-only/--prune-only",
@@ -1627,66 +2542,23 @@ async function main(): Promise<void> {
       );
       return;
     }
-    const live = refreshGrading
-      ? await refreshLedgerReports().catch((error: unknown) => {
-          const code =
-            error instanceof Error &&
-            /^ERR_LEDGER_GRADING_[A-Z0-9_]+$/.test(error.message)
-              ? error.message
-              : "ERR_LEDGER_GRADING_CAPTURE";
-          if (dryRun) throw new Error(code);
-          console.error(
-            JSON.stringify({ event: "grading_refresh_failed", code }),
-          );
-          return null;
-        })
-      : null;
-    const captures =
-      live?.captures ??
-      (refreshGrading
-        ? await readVerifiedReports(REPO_ROOT)
-        : await readGradedPair(REPO_ROOT));
     const payload = await buildLedgerPayload({
-      captures,
-      independentGrading: refreshGrading,
       windowDays,
       wagersOnly: wagersOnly && !full,
       gradedOnly,
     });
-    let gradingReceipt: GradingReceipt | undefined;
-    let gradedTickets = payload.gradedWagers;
-    if (live) {
-      const roster = await loadRoster();
-      const agents = indexRosterAgents(roster);
-      const current = buildGradedWagers(live.report.rows, agents);
-      gradingReceipt = buildGradingReceipt(live, current.length);
-      const previous = await readVerifiedReports(REPO_ROOT).catch(() => null);
-      const prior = previous
-        ? normalizeGradingReport(
-            previous.today.rows.concat(previous.scheduled.rows),
-          )
-        : null;
-      gradedTickets = prior
-        ? changedGradedTickets(
-            current,
-            buildGradedWagers(prior.rows, agents),
-            previous?.eventLabelsPublished === true,
-          )
-        : current;
-    }
     const summary = {
       mode: dryRun ? "dry-run" : "publish",
       wagersOnly: wagersOnly && !full,
       gradedOnly,
       windowDays,
-      gradedRows: gradedTickets.length,
-      ...(refreshGrading
-        ? { gradingReceipt: gradingReceipt ?? null, gradingDegraded: !live }
-        : {}),
+      gradedRows: payload.gradedWagers.length,
       customers: payload.customers.length,
       subnets: payload.subnets.length,
       wagers: payload.wagers.length,
       streamWagers: payload.streamCount,
+      streamSkippedRecords: payload.streamSkippedRecords,
+      streamOutOfWindow: payload.streamOutOfWindow,
       pendingWagers: payload.pendingCount,
       liveWagers: payload.wagers.filter((w) => w.source === "live").length,
       pendingWagersInLedger: payload.wagers.filter(
@@ -1710,21 +2582,11 @@ async function main(): Promise<void> {
             : payload.wagers.filter((w) => w.price !== null).length /
               payload.wagers.length,
       },
+      breakdownFillRates: computeBreakdownFillRates(payload.wagers),
+      gradedBreakdownFillRates: computeBreakdownFillRates(payload.gradedWagers),
     };
     if (dryRun) {
-      console.log(
-        JSON.stringify(
-          {
-            ...summary,
-            archivePreview: [
-              captures.today.descriptor,
-              captures.scheduled.descriptor,
-            ],
-          },
-          null,
-          2,
-        ),
-      );
+      console.log(JSON.stringify(summary, null, 2));
       return;
     }
     const token = await resolveLedgerToken();
@@ -1734,19 +2596,6 @@ async function main(): Promise<void> {
       );
     }
     const batchId = crypto.randomUUID();
-    const archive = await archiveGradedPair(
-      captures,
-      batchId,
-      gradedOnly ? "graded-only" : wagersOnly && !full ? "wagers-only" : "full",
-    );
-    console.error(
-      JSON.stringify({
-        event: "graded_archive_verified",
-        batchId,
-        key: archive.key,
-        sha256: archive.sha256,
-      }),
-    );
     let customerBatches = 0;
     for (let i = 0; i < payload.customers.length; i += BATCH_SIZE) {
       const slice = payload.customers.slice(i, i + BATCH_SIZE);
@@ -1772,22 +2621,21 @@ async function main(): Promise<void> {
       });
       wagerBatches += 1;
     }
-    const gradedBatches = await publishGradedTickets(
-      batchId,
-      gradedTickets,
-      gradingReceipt,
-      (body) => postLedgerBatch(token, body),
-    );
-    if (live && gradingReceipt)
-      await retainLedgerReports(REPO_ROOT, captures, {
+    let gradedBatches = 0;
+    for (let i = 0; i < payload.gradedWagers.length; i += BATCH_SIZE) {
+      await postLedgerBatch(token, {
         batchId,
-        receipt: gradingReceipt,
+        customers: [],
+        subnets: [],
+        wagers: [],
+        gradedWagers: payload.gradedWagers.slice(i, i + BATCH_SIZE),
       });
-    if (refreshGrading && !live) process.exitCode = 1;
+      gradedBatches += 1;
+    }
     // Retention pruning rides along on full runs only (the 15-minute
     // wagers-only tick never prunes). Fail-soft: upserts already landed.
     let prune: Record<string, unknown> | null = null;
-    if (!gradedOnly && (!wagersOnly || full)) {
+    if (!wagersOnly || full) {
       try {
         const pruneResult = await postLedgerBatch(
           token,
@@ -1822,7 +2670,6 @@ async function main(): Promise<void> {
         {
           ...summary,
           batchId,
-          archive,
           customerBatches,
           wagerBatches,
           gradedBatches,

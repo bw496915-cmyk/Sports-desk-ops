@@ -1,24 +1,26 @@
 #!/usr/bin/env bun
 /**
  * @file scripts/verify_lint_surface.ts
- * @description Hardened 4-stage preflight verifier for Bun's native linter surface:
- *   Stage 1: Validate bunfig.toml ([lint]) and
- *            config/oxlintrc*.json against `bun lint --no-script --rules -f json`.
- *   Stage 2: Verify `bun lint --no-script --explain <rule>` for every required active rule.
- *   Stage 3: Verify `bun lint --no-script --print-config <target>` resolves active severities
- *            (`"deny"` / `"warn"` / `"error"` / `1` / `2`) across domain-isolated entrypoints.
- *   Stage 4: Run `bun lint --no-script --doctor` and inspect output for unsupported rules or
- *            legacy ESLint config bleed (accounting for oven-sh/bun#49393 where exit code is 0).
+ * @description Hardened 4-stage native `bun lint --no-script` preflight verifier aligned to
+ * `sportsdesk-ops`'s actual `bunfig.toml` `[lint]` policy and domain entrypoints.
  *
- * Usage:
- *   bun run verify:lint-surface
- *   bun run verify:lint-surface --json
+ * Stages:
+ * 1. Validate every rule in `bunfig.toml` `[lint.rules]` and `[[lint.overrides]][].rules`
+ *    against `bun lint --no-script --rules -f json`, and warn if an override shadows
+ *    `no-restricted-imports`.
+ * 2. Run `bun lint --no-script --explain <rule>` for every required active policy rule.
+ * 3. Run `bun lint --no-script --print-config <target>` on real domain entrypoints, slicing
+ *    around any trailing `note:` line (oven-sh/bun#47174) and asserting numeric/string active
+ *    severity (`1` / `2` / `"warn"` / `"error"`), failing closed on missing targets.
+ * 4. Run `bun lint --no-script --doctor` and inspect output for unsupported / JS-hosted rules
+ *    (oven-sh/bun#49393).
  */
 
 import { access, constants } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { resolveNativeBunLintBin } from "./lint_native.ts";
+import { detectBunReleaseChannel } from "@sportsdesk-ops/contracts/bun-release-channel";
+import { hasNativeBunLint, resolveNativeBunLintBin } from "./lint_native.ts";
 
 export const EXIT_OK = 0;
 export const EXIT_DATAERR = 65;
@@ -35,35 +37,28 @@ export const ERROR_CODES = {
   ERR_LINT_CATALOG_FAILED: EXIT_SOFTWARE,
   ERR_LINT_UNKNOWN_RULE: EXIT_DATAERR,
   ERR_LINT_CONFIG_DRIFT: EXIT_DATAERR,
-  ERR_LINT_DOCTOR_UNSUPPORTED: EXIT_DATAERR,
   ERR_SPAWN_TIMEOUT_KILLED: EXIT_TEMPFAIL,
 } as const;
 
 export type LintSurfaceErrorCode = keyof typeof ERROR_CODES;
 
-export const DEFAULT_DOMAIN_TARGETS = [
+/** Actual domain-isolated entrypoints in `sportsdesk-ops`. */
+export const DOMAIN_TARGETS = [
   "packages/contracts/src/index.ts",
-  "packages/api/src/router.ts",
-  "packages/backend/src/r2_pipeline.ts",
-  "lib/bun_runtime_pin.ts",
-  "scripts/lint_native.ts",
+  "lib/gslive_session.ts",
+  "lib/gslive_manager_endpoints.ts",
+  "lib/r2_s3_client.ts",
 ] as const;
 
-/** Active base rules configured in `config/oxlintrc.json` (loaded via `bunfig.toml` `[lint].config`). */
+/** Core active policy rules enforced in `sportsdesk-ops/bunfig.toml` (`[lint.rules]`). */
 export const REQUIRED_ACTIVE_RULES = [
-  "eqeqeq",
-  "no-restricted-imports",
-  "typescript/no-explicit-any",
-  "typescript/no-require-imports",
-  "preserve-caught-error",
-  "unicorn/no-abusive-eslint-disable",
   "unicorn/require-module-attributes",
   "unicorn/prefer-array-flat-map",
   "oxc/bad-bitwise-operator",
-  "bun:test/prefer-snapshot-hint",
-  "bun:test/no-large-snapshots",
-  "bun:test/no-interpolation-in-snapshots",
-  "bun/no-literal-temp-dir",
+  "eqeqeq",
+  "@typescript-eslint/no-explicit-any",
+  "@typescript-eslint/no-require-imports",
+  "preserve-caught-error",
 ] as const;
 
 export interface CmdResult {
@@ -73,117 +68,91 @@ export interface CmdResult {
   readonly stderr: string;
 }
 
-export interface BunfigLint {
-  readonly rules?: Readonly<Record<string, unknown>>;
+export interface BunfigLintSection {
+  readonly rules?: Record<string, unknown>;
   readonly overrides?: ReadonlyArray<{
-    readonly files?: string | ReadonlyArray<string>;
-    readonly rules?: Readonly<Record<string, unknown>>;
+    readonly files?: ReadonlyArray<string>;
+    readonly rules?: Record<string, unknown>;
   }>;
 }
 
-export interface LintSurfaceFailure {
-  readonly code: LintSurfaceErrorCode;
-  readonly detail: string;
-}
-
-export interface ExplainCheckResult {
-  readonly rule: string;
-  readonly exitCode: number;
-  readonly ok: boolean;
-}
-
-export interface ConfigCheckResult {
-  readonly target: string;
-  readonly exitCode: number;
-  readonly activeRequiredRules: string;
-  readonly missingRules: readonly string[];
-}
-
-export interface LintSurfaceReport {
-  readonly ok: boolean;
-  readonly exitCode: number;
-  readonly bunBin: string | null;
-  readonly catalogCount: number;
-  readonly warnings: readonly string[];
-  readonly failures: readonly LintSurfaceFailure[];
-  readonly explainChecks: readonly ExplainCheckResult[];
-  readonly configChecks: readonly ConfigCheckResult[];
-  readonly doctor: {
-    readonly exitCode: number;
-    readonly findings: readonly string[];
+export function buildSanitizedEnv(
+  env: Readonly<Record<string, string | undefined>> = Bun.env,
+): Record<string, string> {
+  return {
+    PATH: env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: env.HOME ?? homedir(),
+    TMPDIR: env.TMPDIR ?? tmpdir(),
+    LANG: env.LANG ?? "en_US.UTF-8",
+    NODE_ENV: env.NODE_ENV ?? "production",
   };
 }
 
-/** Normalize `@typescript-eslint/*` and `eslint/*` aliases to Bun/oxlint canonical names. */
-export function normalizeRuleName(rule: string): string {
-  return rule
-    .trim()
-    .replace(/^@typescript-eslint\//, "typescript/")
-    .replace(/^eslint\//, "")
-    .replace(/^bun-test\//, "bun:test/");
-}
-
-/**
- * Extract canonical rule names from `bun lint --no-script --rules -f json`.
- * Supports string arrays, `{ name }` / `{ rule }` / `{ id, aliases }` metadata objects,
- * and oxlint `{ scope, value }` entries.
- */
-export function extractCatalogRuleNames(catalogRaw: unknown): Set<string> {
-  const valid = new Set<string>();
-  if (!Array.isArray(catalogRaw)) return valid;
-  const add = (rule: string): void => {
-    const norm = normalizeRuleName(rule);
-    if (norm !== "") valid.add(norm);
-  };
-  for (const entry of catalogRaw) {
-    if (typeof entry === "string") {
-      add(entry);
-      continue;
-    }
-    if (typeof entry !== "object" || entry === null) continue;
-    const rec = entry as Record<string, unknown>;
-    for (const key of ["name", "rule", "id"] as const) {
-      const name = rec[key];
-      if (typeof name === "string" && name.trim() !== "") add(name);
-    }
-    // The live catalog carries `id` plus zero or more legacy `aliases` (e.g. the
-    // `@typescript-eslint/` spelling); a configured rule may use either one.
-    const aliases = Array.isArray(rec.aliases) ? rec.aliases : [];
-    for (const alias of aliases) {
-      if (typeof alias === "string" && alias.trim() !== "") add(alias);
-    }
-    const scope = typeof rec.scope === "string" ? rec.scope.trim() : "";
-    const value = typeof rec.value === "string" ? rec.value.trim() : "";
-    if (value !== "") {
-      if (scope === "" || scope === "eslint") {
-        valid.add(value);
-      } else {
-        const canonicalScope = scope === "bun-test" ? "bun:test" : scope;
-        valid.add(normalizeRuleName(`${canonicalScope}/${value}`));
-        valid.add(`${scope}/${value}`);
-      }
-    }
+export async function isExecutable(path: string): Promise<boolean> {
+  try {
+    await access(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
-  return valid;
 }
 
 /**
- * Bun/oxlint `--print-config` emits `"deny"` / `"warn"` (or `1` / `2` / `"error"` / tuple forms).
+ * Resolve an executable Bun binary that actually ships native `bun lint` (`Usage: bun lint`),
+ * failing closed with `ERR_OPS_BINARY_MISSING` on stable `1.4.5` when no canary is provisioned.
  */
+export async function resolveNativeLintExecutable(
+  env: Readonly<Record<string, string | undefined>> = Bun.env,
+): Promise<string | null> {
+  const candidate = resolveNativeBunLintBin(env);
+  if (
+    candidate !== null &&
+    (await isExecutable(candidate)) &&
+    hasNativeBunLint(candidate)
+  ) {
+    return candidate;
+  }
+  return null;
+}
+
+/** Parse `--rules -f json`; return null instead of throwing on malformed output. */
+export function parseRuleCatalog(raw: string): readonly string[] | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const rules = parsed
+      .map((entry) =>
+        typeof entry === "string"
+          ? entry
+          : entry !== null && typeof entry === "object"
+            ? String(
+                (entry as { readonly name?: unknown; readonly rule?: unknown })
+                  .name ??
+                  (entry as { readonly rule?: unknown }).rule ??
+                  "",
+              )
+            : "",
+      )
+      .filter((rule) => rule.length > 0);
+    return rules.length > 0 ? rules : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isRuleActive(entry: unknown): boolean {
   const severity = Array.isArray(entry) ? entry[0] : entry;
   return (
     severity === SEVERITY_WARN ||
     severity === SEVERITY_ERROR ||
     severity === "warn" ||
-    severity === "error" ||
-    severity === "deny"
+    severity === "error"
   );
 }
 
 /**
- * Slice the outer JSON object before `JSON.parse` so a trailing `note:` line
- * (oven-sh/bun#47174) never breaks parsing.
+ * Parse `--print-config` JSON safely even if Bun appends a trailing `note:` line
+ * (oven-sh/bun#47174).
  */
 export function parsePrintConfigJson(
   raw: string,
@@ -192,97 +161,68 @@ export function parsePrintConfigJson(
   const end = raw.lastIndexOf("}");
   if (start === -1 || end === -1 || end < start) return null;
   try {
-    const parsed: unknown = JSON.parse(raw.slice(start, end + 1));
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      return null;
-    return parsed as Record<string, unknown>;
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as unknown;
+    return typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
-    // ignore: non-JSON stdout segment returns null for structured parse attempt
     return null;
   }
 }
 
-/**
- * Inspect `bun lint --no-script --doctor` output for unsupported/JS-hosted rule notices
- * or legacy ESLint config bleed (since `--doctor` may exit 0 per oven-sh/bun#49393).
- */
-export function inspectDoctorOutput(stdout: string, stderr: string): string[] {
-  const combined = `${stdout}\n${stderr}`;
-  const findings: string[] = [];
-  const patterns: readonly { readonly re: RegExp; readonly label: string }[] = [
-    {
-      re: /\bunsupported\b.*\brule/i,
-      label: "unsupported rule reported by --doctor",
-    },
-    {
-      re: /\bunknown\s+rule/i,
-      label: "unknown rule reported by --doctor",
-    },
-    {
-      re: /\bjs[- ]hosted\b|\bjs plugin\b/i,
-      label: "JS-hosted/plugin rule reported by --doctor",
-    },
-    {
-      re: /\blegacy\s+eslint\b|\.eslintrc/i,
-      label: "legacy ESLint config detected by --doctor",
-    },
-  ];
-  for (const line of combined.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed === "") continue;
-    for (const { re, label } of patterns) {
-      if (re.test(trimmed)) {
-        findings.push(`${label}: ${trimmed}`);
-        break;
-      }
-    }
-  }
-  return findings;
-}
-
-export function buildSanitizedEnv(
-  env: Readonly<Record<string, string | undefined>> = Bun.env,
-): Record<string, string> {
-  const homeDir = env.HOME?.trim() || homedir();
-  return {
-    PATH: env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-    HOME: homeDir,
-    TMPDIR: env.TMPDIR ?? tmpdir(),
-    LANG: env.LANG ?? "en_US.UTF-8",
-    NODE_ENV: env.NODE_ENV ?? "production",
+/** Audit `bunfig.toml` `[lint.rules]` + `[[lint.overrides]][].rules` against the native catalog. */
+export function auditBunfigLintRules(
+  bunfigText: string,
+  validRules: ReadonlySet<string>,
+): {
+  readonly unknownRules: readonly string[];
+  readonly shadowsRestrictedImports: boolean;
+} {
+  const parsed = Bun.TOML.parse(bunfigText) as {
+    readonly lint?: BunfigLintSection;
   };
+  const rootRules = Object.keys(parsed.lint?.rules ?? {});
+  const overrideRules = (parsed.lint?.overrides ?? []).flatMap((ov) =>
+    Object.keys(ov.rules ?? {}),
+  );
+  const unknownRules = [...new Set([...rootRules, ...overrideRules])].filter(
+    (rule) => !rule.endsWith("/*") && !validRules.has(rule),
+  );
+  const shadowsRestrictedImports =
+    rootRules.includes("no-restricted-imports") &&
+    overrideRules.includes("no-restricted-imports");
+  return { unknownRules, shadowsRestrictedImports };
 }
 
-export async function isExecutable(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath, constants.X_OK);
-    return true;
-  } catch {
-    // ignore: executable permission probe returns false when missing or non-executable
-    return false;
-  }
+/** Detect unsupported / JS-hosted rule warnings in `bun lint --doctor` output (oven-sh/bun#49393). */
+export function findDoctorUnsupportedLines(output: string): string[] {
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) =>
+      /\b(unsupported|js-hosted|unknown rule|not supported)\b/i.test(line),
+    );
 }
 
-export async function runLintCmd(
+async function runCmd(
   bin: string,
-  args: readonly string[],
-  options: {
-    readonly cwd?: string;
-    readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly timeoutMs?: number;
-  } = {},
+  args: ReadonlyArray<string>,
+  cwd: string,
 ): Promise<CmdResult> {
   const proc = Bun.spawn({
     cmd: [bin, ...args],
-    cwd: options.cwd ?? process.cwd(),
-    env: buildSanitizedEnv(options.env),
+    cwd,
+    env: buildSanitizedEnv(),
     stdout: "pipe",
     stderr: "pipe",
     killSignal: "SIGTERM",
-    signal: AbortSignal.timeout(options.timeoutMs ?? CMD_TIMEOUT_MS),
+    signal: AbortSignal.timeout(CMD_TIMEOUT_MS),
   });
   const [code, stdout, stderr] = await Promise.all([
     proc.exited,
+    // `Bun.readableStreamToText` is deprecated in Bun's docs in favour of `stream.text()`.
     proc.stdout.text(),
     proc.stderr.text(),
   ]);
@@ -294,73 +234,39 @@ export async function runLintCmd(
   };
 }
 
-export interface VerifyLintSurfaceOptions {
-  readonly cwd?: string;
-  readonly bin?: string | null;
-  readonly targets?: readonly string[];
-  readonly requiredRules?: readonly string[];
-  readonly runCmd?: (
-    bin: string,
-    args: readonly string[],
-  ) => Promise<CmdResult>;
-}
-
-export async function verifyLintSurface(
-  options: VerifyLintSurfaceOptions = {},
-): Promise<LintSurfaceReport> {
-  const cwd = options.cwd ?? process.cwd();
-  const targets = options.targets ?? DEFAULT_DOMAIN_TARGETS;
-  const requiredRules = options.requiredRules ?? REQUIRED_ACTIVE_RULES;
-  const warnings: string[] = [];
-  const failures: LintSurfaceFailure[] = [];
+async function main(): Promise<void> {
+  const cwd = process.cwd();
   let exitCode: number = EXIT_OK;
-
   const recordFailure = (code: LintSurfaceErrorCode, detail: string): void => {
-    failures.push({ code, detail });
+    console.error(`${code}: ${detail}`);
     if (exitCode === EXIT_OK) exitCode = ERROR_CODES[code];
   };
 
-  const resolvedBin =
-    options.bin !== undefined ? options.bin : resolveNativeBunLintBin();
-  if (
-    resolvedBin === null ||
-    (options.bin === undefined && !(await isExecutable(resolvedBin)))
-  ) {
+  const bunBin = await resolveNativeLintExecutable();
+  if (bunBin === null) {
     recordFailure(
       "ERR_OPS_BINARY_MISSING",
-      "no native `bun lint` binary found (requires Bun canary / BUN_LINT_BIN / ~/.bun-canary/bin/bun)",
+      `no executable native \`bun lint\` binary found (active Bun ${Bun.version} [${detectBunReleaseChannel(Bun.version)}]); set BUN_LINT_BIN or install $HOME/.bun-canary/bin/bun`,
     );
-    return {
-      ok: false,
-      exitCode,
-      bunBin: null,
-      catalogCount: 0,
-      warnings,
-      failures,
-      explainChecks: [],
-      configChecks: [],
-      doctor: { exitCode: EXIT_UNAVAILABLE, findings: [] },
-    };
+    process.exitCode = exitCode;
+    return;
   }
 
-  const exec =
-    options.runCmd ?? ((bin, args) => runLintCmd(bin, args, { cwd }));
-
-  // Stage 1: Validate bunfig.toml ([lint]) and config/oxlintrc*.json
-  const [rulesRes, bunfigText, oxlintText, typeAwareText] = await Promise.all([
-    exec(resolvedBin, ["lint", "--no-script", "--rules", "-f", "json"]),
+  // Stage 1: Validate bunfig.toml [lint.rules] and [[lint.overrides]][].rules against --rules -f json
+  const [rulesRes, bunfigRead] = await Promise.all([
+    runCmd(bunBin, ["lint", "--no-script", "--rules", "-f", "json"], cwd),
     Bun.file(resolve(cwd, "bunfig.toml"))
       .text()
-      .catch(() => ""),
-    Bun.file(resolve(cwd, "config/oxlintrc.json"))
-      .text()
-      .catch(() => ""),
-    Bun.file(resolve(cwd, "config/oxlintrc.type-aware.json"))
-      .text()
-      .catch(() => ""),
+      .then((text) => ({ ok: true as const, text }))
+      .catch(() => ({ ok: false as const, text: "" })),
   ]);
 
-  let catalogCount = 0;
+  if (!bunfigRead.ok) {
+    recordFailure(
+      "ERR_LINT_CONFIG_DRIFT",
+      "bunfig.toml is missing or unreadable",
+    );
+  }
   if (rulesRes.signalCode !== null) {
     recordFailure(
       "ERR_SPAWN_TIMEOUT_KILLED",
@@ -372,96 +278,61 @@ export async function verifyLintSurface(
       rulesRes.stderr.trim() || `exit=${rulesRes.code}`,
     );
   } else {
-    let catalogRaw: unknown;
-    try {
-      catalogRaw = JSON.parse(rulesRes.stdout);
-    } catch (err) {
+    const catalog = parseRuleCatalog(rulesRes.stdout);
+    if (catalog === null) {
       recordFailure(
         "ERR_LINT_CATALOG_FAILED",
-        `invalid JSON from --rules -f json: ${err instanceof Error ? err.message : String(err)}`,
+        "catalog was not valid JSON rule metadata",
       );
-      catalogRaw = [];
-    }
-    const validRules = extractCatalogRuleNames(catalogRaw);
-    catalogCount = validRules.size;
-
-    const configuredRules = new Set<string>();
-    const rootRules: string[] = [];
-    const overrideRules: string[] = [];
-
-    if (bunfigText !== "") {
-      const parsed = Bun.TOML.parse(bunfigText) as {
-        readonly lint?: BunfigLint;
-      };
-      for (const rule of Object.keys(parsed.lint?.rules ?? {})) {
-        rootRules.push(rule);
-        configuredRules.add(normalizeRuleName(rule));
-      }
-      for (const ov of parsed.lint?.overrides ?? []) {
-        for (const rule of Object.keys(ov.rules ?? {})) {
-          overrideRules.push(rule);
-          configuredRules.add(normalizeRuleName(rule));
+    } else if (bunfigRead.ok) {
+      try {
+        const { unknownRules, shadowsRestrictedImports } = auditBunfigLintRules(
+          bunfigRead.text,
+          new Set(catalog),
+        );
+        if (unknownRules.length > 0) {
+          recordFailure("ERR_LINT_UNKNOWN_RULE", unknownRules.join(", "));
         }
+        if (shadowsRestrictedImports) {
+          console.warn(
+            "WARN_LINT_OVERRIDE_SHADOW: [[lint.overrides]] redefines no-restricted-imports (replaces root paths)",
+          );
+        }
+      } catch (error) {
+        recordFailure(
+          "ERR_LINT_CONFIG_DRIFT",
+          `bunfig.toml could not be parsed: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
-    }
-
-    for (const jsonText of [oxlintText, typeAwareText]) {
-      if (jsonText === "") continue;
-      const parsed = JSON.parse(jsonText) as {
-        readonly rules?: Readonly<Record<string, unknown>>;
-      };
-      for (const rule of Object.keys(parsed.rules ?? {})) {
-        configuredRules.add(normalizeRuleName(rule));
-      }
-    }
-
-    const unknown = [...configuredRules].filter(
-      (rule) => !rule.endsWith("/*") && !validRules.has(rule),
-    );
-    if (unknown.length > 0) {
-      recordFailure("ERR_LINT_UNKNOWN_RULE", unknown.sort().join(", "));
-    }
-
-    if (
-      rootRules.includes("no-restricted-imports") &&
-      overrideRules.includes("no-restricted-imports")
-    ) {
-      warnings.push(
-        "WARN_LINT_OVERRIDE_SHADOW: [[lint.overrides]] redefines no-restricted-imports (replaces root paths)",
-      );
     }
   }
 
-  // Stage 2: Verify --explain for all required active policy rules
+  // Stage 2: Verify --explain for every required active policy rule
   const explainChecks = await Promise.all(
-    requiredRules.map(async (rule): Promise<ExplainCheckResult> => {
-      const res = await exec(resolvedBin, [
-        "lint",
-        "--no-script",
-        "--explain",
-        rule,
-      ]);
+    REQUIRED_ACTIVE_RULES.map(async (rule) => {
+      const res = await runCmd(
+        bunBin,
+        ["lint", "--no-script", "--explain", rule],
+        cwd,
+      );
       if (res.signalCode !== null) {
         recordFailure(
           "ERR_SPAWN_TIMEOUT_KILLED",
           `--explain ${rule} killed by ${res.signalCode}`,
         );
-        return { rule, exitCode: EXIT_TEMPFAIL, ok: false };
-      }
-      const ok = res.code === EXIT_OK && res.stdout.trim().length > 0;
-      if (!ok) {
+      } else if (res.code !== EXIT_OK) {
         recordFailure(
           "ERR_LINT_UNKNOWN_RULE",
           `--explain ${rule} failed (exit=${res.code})`,
         );
       }
-      return { rule, exitCode: res.code, ok };
+      return { rule, exitCode: res.code };
     }),
   );
 
-  // Stage 3: Verify --print-config resolved severities on each domain target
+  // Stage 3: Verify --print-config active severity across real domain entrypoints
   const configChecks = await Promise.all(
-    targets.map(async (target): Promise<ConfigCheckResult> => {
+    DOMAIN_TARGETS.map(async (target) => {
       const absPath = resolve(cwd, target);
       if (!(await Bun.file(absPath).exists())) {
         recordFailure(
@@ -472,99 +343,68 @@ export async function verifyLintSurface(
           target,
           exitCode: EXIT_DATAERR,
           activeRequiredRules: "MISSING",
-          missingRules: [...requiredRules],
         };
       }
-      const res = await exec(resolvedBin, [
-        "lint",
-        "--no-script",
-        "--print-config",
-        target,
-      ]);
+      const res = await runCmd(
+        bunBin,
+        ["lint", "--no-script", "--print-config", target],
+        cwd,
+      );
+      const cfg =
+        res.code === EXIT_OK ? parsePrintConfigJson(res.stdout) : null;
+      const rulesMap = (cfg?.rules ?? {}) as Record<string, unknown>;
+      const missing = REQUIRED_ACTIVE_RULES.filter(
+        (rule) => !isRuleActive(rulesMap[rule]),
+      );
       if (res.signalCode !== null) {
         recordFailure(
           "ERR_SPAWN_TIMEOUT_KILLED",
           `--print-config ${target} killed by ${res.signalCode}`,
         );
-        return {
-          target,
-          exitCode: EXIT_TEMPFAIL,
-          activeRequiredRules: "TIMEOUT",
-          missingRules: [...requiredRules],
-        };
-      }
-      const cfg =
-        res.code === EXIT_OK ? parsePrintConfigJson(res.stdout) : null;
-      const rawRules = (cfg?.rules ?? {}) as Record<string, unknown>;
-      const normalizedMap = new Map<string, unknown>();
-      for (const [k, v] of Object.entries(rawRules)) {
-        normalizedMap.set(normalizeRuleName(k), v);
-      }
-      const missingRules = requiredRules.filter(
-        (rule) => !isRuleActive(normalizedMap.get(normalizeRuleName(rule))),
-      );
-      if (res.code !== EXIT_OK || cfg === null || missingRules.length > 0) {
+      } else if (res.code !== EXIT_OK || cfg === null || missing.length > 0) {
         recordFailure(
           "ERR_LINT_CONFIG_DRIFT",
-          `${target} (exit=${res.code}, inactive=[${missingRules.join(", ")}])`,
+          `${target} (exit=${res.code}, inactive=[${missing.join(", ")}])`,
         );
       }
       return {
         target,
         exitCode: res.code,
-        activeRequiredRules: `${requiredRules.length - missingRules.length}/${requiredRules.length}`,
-        missingRules,
+        activeRequiredRules: `${REQUIRED_ACTIVE_RULES.length - missing.length}/${REQUIRED_ACTIVE_RULES.length}`,
       };
     }),
   );
 
-  // Stage 4: Run --doctor audit and inspect output (oven-sh/bun#49393)
-  const doctorRes = await exec(resolvedBin, [
-    "lint",
-    "--no-script",
-    "--doctor",
-  ]);
-  const doctorFindings = inspectDoctorOutput(
-    doctorRes.stdout,
-    doctorRes.stderr,
+  // Stage 4: Run --doctor audit and inspect output for unsupported/JS-hosted rules (#49393)
+  const doctorRes = await runCmd(
+    bunBin,
+    ["lint", "--no-script", "--doctor"],
+    cwd,
+  );
+  const doctorIssues = findDoctorUnsupportedLines(
+    `${doctorRes.stdout}\n${doctorRes.stderr}`,
   );
   if (doctorRes.signalCode !== null) {
     recordFailure(
       "ERR_SPAWN_TIMEOUT_KILLED",
       `--doctor killed by ${doctorRes.signalCode}`,
     );
-  } else if (doctorRes.code !== EXIT_OK) {
-    recordFailure("ERR_LINT_CONFIG_DRIFT", `--doctor exited ${doctorRes.code}`);
-  } else if (doctorFindings.length > 0) {
-    recordFailure("ERR_LINT_DOCTOR_UNSUPPORTED", doctorFindings.join("; "));
+  } else if (doctorRes.code !== EXIT_OK || doctorIssues.length > 0) {
+    recordFailure(
+      "ERR_LINT_CONFIG_DRIFT",
+      doctorIssues.length > 0
+        ? `--doctor reported unsupported rules: ${doctorIssues.join(" | ")}`
+        : `--doctor exited ${doctorRes.code}`,
+    );
   }
 
-  return {
-    ok: failures.length === 0,
-    exitCode,
-    bunBin: resolvedBin,
-    catalogCount,
-    warnings,
-    failures,
-    explainChecks,
-    configChecks,
-    doctor: { exitCode: doctorRes.code, findings: doctorFindings },
-  };
+  console.log(`=== Bun Lint Surface (${bunBin}) ===`);
+  console.table(configChecks);
+  console.table(explainChecks);
+  console.log(`--doctor exit=${doctorRes.code} issues=${doctorIssues.length}`);
+  process.exitCode = exitCode;
 }
 
 if (import.meta.main) {
-  const jsonMode = Bun.argv.slice(2).includes("--json");
-  const report = await verifyLintSurface();
-  if (jsonMode) {
-    console.log(JSON.stringify(report, null, 2));
-  } else {
-    console.log(
-      `lint:verify-surface: ${report.ok ? "PASS" : "FAIL"} (bin=${report.bunBin ?? "none"}, catalog=${report.catalogCount}, explain=${report.explainChecks.filter((c) => c.ok).length}/${report.explainChecks.length}, targets=${report.configChecks.length}, doctor=${report.doctor.exitCode})`,
-    );
-    for (const warning of report.warnings) console.warn(`  WARN  ${warning}`);
-    for (const failure of report.failures) {
-      console.error(`  FAIL  ${failure.code}: ${failure.detail}`);
-    }
-  }
-  process.exitCode = report.exitCode;
+  await main();
 }

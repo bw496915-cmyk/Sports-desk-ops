@@ -20,6 +20,11 @@
  */
 import { parseArgs } from "node:util";
 
+import {
+  assertRemoteBridgeWsUrl,
+  formatBridgeWsCloseError,
+  formatBridgeWsOpenError,
+} from "../lib/ws_backpressure.ts";
 import { decodeWsEventText } from "../src/lib/binary_type.ts";
 
 import {
@@ -73,7 +78,6 @@ import {
   serializeDelayDodbin,
   STREAM_PROVENANCE_MASKS,
 } from "../lib/delay_dodbin_store.ts";
-import { isF402VipFlag } from "../lib/f402_vip_flag.ts";
 
 export interface LiveStreamDelayOptions {
   readonly evaluateDelays?: boolean | undefined;
@@ -113,7 +117,7 @@ const HELP = [
   "  --enrich-book <path>   DOD6/book JSON overlay (customer_id, clv_bps, sharp_score)",
   "  --dodbin <path>        DOD6 v5.4 spine envelope (64-byte header metadata)",
   "  --lifetime-csv <path>  Bettor lifetime CSV (CLV legs / avg CLV points gate)",
-  "  --gslive-steam-index <path>  JSON map ROT → timeUntilScoreSec (GSLIVE)",
+  "  --gslive-steam-index <path>  JSON map ROT → timeUntilScoreSec (Partner 118)",
   "  --resolve-markets      Offline Kalshi series + Gamma hints on wireDraft",
   "  --kalshi-join          Live read-only Kalshi join (public GET; adds kalshiJoin to NDJSON)",
   "  --evaluate-delays      Evaluate RSK-06 live delay bitsets over sharp candidates",
@@ -285,7 +289,7 @@ async function emitSignals(
       const matchingEmissions = emissions.filter(
         (e) => e.triggerLogin.trim().toUpperCase() === login,
       );
-      const isVip = isF402VipFlag(row.vip);
+      const isVip = row.vip === "1" || row.vip === "Y";
       const hasTwin = matchingEmissions.some(
         (e) =>
           e.tier === "tier3_probe_hammer_syndicate" ||
@@ -410,6 +414,12 @@ function parseTierFilter(
   return chosen;
 }
 
+export {
+  assertRemoteBridgeWsUrl,
+  formatBridgeWsCloseError,
+  formatBridgeWsOpenError,
+};
+
 async function runBridgeWakePoll(options: {
   readonly bridgeUrl: string;
   readonly bridgeToken: string | null;
@@ -425,24 +435,38 @@ async function runBridgeWakePoll(options: {
   readonly explain: boolean;
   readonly delayOptions?: LiveStreamDelayOptions;
 }): Promise<void> {
+  const bridgeUrl = assertRemoteBridgeWsUrl(options.bridgeUrl);
   const protocols =
     options.bridgeToken === null
       ? [BRIDGE_WS_PROTOCOL]
       : [BRIDGE_WS_PROTOCOL, `bearer-${options.bridgeToken}`];
-  const socket = new WebSocket(options.bridgeUrl, protocols);
+  const socket = new WebSocket(bridgeUrl, protocols);
   socket.binaryType = "arraybuffer";
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("bridge ws open timeout")),
-      8_000,
-    );
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      socket.close();
+      reject(new Error("bridge ws open timeout"));
+    }, 8_000);
     socket.addEventListener("open", () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       resolve();
     });
-    socket.addEventListener("error", () => {
+    socket.addEventListener("error", (event) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      reject(new Error("bridge ws open failed"));
+      reject(new Error(formatBridgeWsOpenError(event)));
+    });
+    socket.addEventListener("close", (event) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(formatBridgeWsCloseError(event)));
     });
   });
   socket.send(
@@ -455,6 +479,11 @@ async function runBridgeWakePoll(options: {
   let stopping = false;
   const onSignal = (): void => {
     stopping = true;
+    try {
+      socket.close();
+    } catch {
+      // Socket may already be closed.
+    }
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
@@ -475,46 +504,47 @@ async function runBridgeWakePoll(options: {
     );
   };
 
-  await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("message", (event) => {
-      void (async () => {
-        let frame: unknown;
-        try {
-          const text = await decodeWsEventText(event.data);
-          if (text === null) return;
-          frame = JSON.parse(text);
-        } catch (err) {
-          console.warn(
-            "[live_stream_cli] ignoring malformed WebSocket JSON frame:",
-            err instanceof Error ? err.message : String(err),
-          );
-          return;
-        }
-        if (frame === null || typeof frame !== "object") return;
-        const delta = frame as F402TickerDeltaEvent;
-        if (
-          delta.kind !== F402_BET_TICKER_LIVE_CHANNEL ||
-          (delta.newTickets <= 0 && delta.changedTickets <= 0)
-        ) {
-          return;
-        }
-        try {
-          await pollAndEmit();
-          if (options.once) {
-            stopping = true;
-            socket.close();
-            resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener("message", (event) => {
+        void (async () => {
+          let frame: unknown;
+          try {
+            const text = await decodeWsEventText(event.data);
+            if (text === null) return;
+            frame = JSON.parse(text);
+          } catch {
+            return;
           }
-        } catch (error) {
-          reject(error);
-        }
-      })();
+          if (frame === null || typeof frame !== "object") return;
+          const delta = frame as F402TickerDeltaEvent;
+          if (
+            delta.kind !== F402_BET_TICKER_LIVE_CHANNEL ||
+            (delta.newTickets <= 0 && delta.changedTickets <= 0)
+          ) {
+            return;
+          }
+          try {
+            await pollAndEmit();
+            if (options.once) {
+              stopping = true;
+              socket.close();
+              resolve();
+            }
+          } catch (error) {
+            reject(error);
+          }
+        })();
+      });
+      socket.addEventListener("close", (event) => {
+        if (!stopping) reject(new Error(formatBridgeWsCloseError(event)));
+        else resolve();
+      });
     });
-    socket.addEventListener("close", () => {
-      if (!stopping) reject(new Error("bridge ws closed"));
-      else resolve();
-    });
-  });
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
 }
 
 async function main(): Promise<number> {

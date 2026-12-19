@@ -17,9 +17,8 @@ import {
   createCachedJsonReader,
   createCustomerRowFinder,
   createDevLiveWagersLoader,
+  deriveAgentCustomers,
   createR2PipelineService,
-  type CompanionDaemonDegradedReason,
-  type CompanionDaemonHealthSnapshot,
   DashboardHealthTracker,
   DashboardMarkdownCache,
   DEFAULT_R2_PUBLIC_BASE,
@@ -27,7 +26,6 @@ import {
   isDashboardAuthRequired,
   profileDocumentRow,
   type Dod6CustomerLookupHit,
-  type R2DependencyStatus,
 } from "@sportsdesk-ops/backend";
 import {
   createDashboardApi,
@@ -36,7 +34,7 @@ import {
 } from "@sportsdesk-ops/api";
 import type { AgentDetailApiResponse } from "@sportsdesk-ops/contracts";
 import type { BunRequest, Server, ServerWebSocket } from "bun";
-import { existsSync, type FSWatcher, readFileSync, watch } from "node:fs";
+import { existsSync, type FSWatcher, watch } from "node:fs";
 import { resolve } from "node:path";
 import {
   acknowledgeAlert,
@@ -46,25 +44,26 @@ import {
   retryAlert,
 } from "../lib/alerts.ts";
 import { containedAssetPath, isSafeAssetName } from "../lib/asset_path.ts";
-import { bunImageAssetSnapshot } from "../lib/bun_image_asset_snapshot.ts";
-import { IncidentArtifacts } from "../lib/incident_artifacts.ts";
-import { LoopbackAddress } from "../lib/loopback.ts";
 import {
-  listShadowIncidents,
-  readShadowStatus,
-  shadowWagersPayload,
-} from "../lib/ticker_shadow.ts";
+  buildIncidentManifest,
+  formatLedgerStatusChip,
+  readLedgerLenient,
+} from "../lib/audit-ledger.ts";
+import { bunImageAssetSnapshot } from "../lib/bun_image_asset_snapshot.ts";
 import { buildAutomationsSnapshot } from "../lib/automations_status.ts";
 import {
   benchmarkResolverLatency,
   classifyIpAddress,
   getDnsTelemetry,
+  prefetchSportsDeskEndpoints,
   SPORTSDESK_CORE_HOSTS,
-  warmSportsDeskNetwork,
 } from "../lib/bun_dns.ts";
 import type { CustomerRow } from "../lib/customer_profile.ts";
 import { createDiagnosticHandler } from "../lib/errors/policy.ts";
-import { peekCachedRankedPlayer } from "../lib/customer_rankings.ts";
+import {
+  peekCachedRankedPlayer,
+  runBatchedRanking,
+} from "../lib/customer_rankings.ts";
 import {
   createDod6V54LifetimeReader,
   type Dod6V54LifetimeReader,
@@ -78,6 +77,7 @@ import {
 } from "../lib/http_auth.ts";
 import { encodedResponse } from "../lib/http_compression.ts";
 import { readImageProvenance } from "../lib/image_provenance.ts";
+import { resolveR2ProbeTransport } from "../lib/r2_probe_fetch.ts";
 import { parseShortDesc } from "../lib/live_wagers.ts";
 import { isSentinelTickerWriter } from "@sportsdesk-ops/backend";
 import { createServeFile } from "../lib/serve_file.ts";
@@ -96,15 +96,8 @@ import {
   resolveMcpAllowedOrigins,
 } from "../lib/sportsdesk_mcp_server.ts";
 import { executeTerminalQuery } from "../lib/terminal_emulator.ts";
-import {
-  buildDashboardLaunchUrl,
-  devDashboardHelpText,
-  openUrlInBrowser,
-  parseDevDashboardCliArgs,
-  resolveDashboardPrintUrl,
-} from "../lib/dev_dashboard_cli.ts";
 import indexHtml from "../src/dashboard/index.html";
-import { buildConstantDefines, runBunBuild } from "./build.ts";
+import { runBunBuild } from "./build.ts";
 import { computeDashboardDceMatrix } from "./build_dashboard.ts";
 import { runGsliveTicketVerification } from "./verify-gslive-tickets.ts";
 
@@ -120,13 +113,10 @@ export interface DashboardServerOptions {
   readonly development?:
     boolean | DashboardServerDevelopmentOptions | undefined;
   readonly shadowDbPath?: string | undefined;
-  /** Local replay only. Replaces the delivery list and disables alert mutations. */
-  readonly tickerShadowDirectory?: string | undefined;
   readonly forceShadowFixture?: boolean | undefined;
   readonly apiOnly?: boolean | undefined;
   readonly mcpStateless?: boolean | undefined;
-  readonly companionOrigin?: string | undefined;
-  readonly cursorSecret?: string | readonly string[] | undefined;
+  readonly auditLedgerPath?: string | undefined;
 }
 
 export interface DashboardServerHandle {
@@ -299,34 +289,16 @@ export function startDashboardServer(
   options: DashboardServerOptions = {},
 ): DashboardServerHandle {
   const cwd = process.cwd();
-  // Boundary discipline: this function trusts its options. Environment and CLI
-  // resolution belongs to the dev entrypoint; Bun.serve applies its own documented
-  // defaults when a library caller omits these.
+  // Boundary discipline: startDashboardServer trusts its options. Environment
+  // and CLI resolution belongs to the dev entrypoint; Bun.serve applies its own
+  // documented defaults when a library caller omits these.
   const port = options.port;
   const hostname = options.hostname;
-  const shadow = options.tickerShadowDirectory;
-  if (shadow !== undefined) {
-    if (!shadow || !LoopbackAddress.isHostname(hostname))
-      throw new Error("ERR_SHADOW_LOOPBACK_REQUIRED");
-    // Refuse to serve an absent or unreadable ledger as an empty report.
-    readShadowStatus(shadow);
-  }
   const apiOnly = options.apiOnly === true;
-  const companionOrigin =
-    options.companionOrigin ??
-    Bun.env.SPORTSDESK_API_ORIGIN ??
-    DEFAULT_COMPANION_4020_ORIGIN;
 
   const dashboardMdPath = resolve(cwd, "dashboard.md");
   const dashboardEntryPath = resolve(cwd, "src/dashboard/index.tsx");
   const wagerTiersTomlPath = resolve(cwd, "config/wager_tiers.toml");
-
-  const startedAtNs = Bun.nanoseconds();
-  const bunVersionPath = resolve(cwd, ".bun-version");
-  const expectedBunVersion = existsSync(bunVersionPath)
-    ? readFileSync(bunVersionPath, "utf8").trim() || Bun.version
-    : Bun.version;
-  let lastCompanionDaemonHealth: CompanionDaemonHealthSnapshot | null = null;
 
   const clients = new Set<ServerWebSocket<undefined>>();
   const watchers: FSWatcher[] = [];
@@ -343,7 +315,7 @@ export function startDashboardServer(
   const alertDispatcher = new AlertDispatcher({
     sweepIntervalMs: 5000,
   });
-  if (!shadow && options.watchFiles !== false) {
+  if (options.watchFiles !== false) {
     alertDispatcher.start();
   }
 
@@ -399,7 +371,8 @@ export function startDashboardServer(
   });
   const markdownCache = new DashboardMarkdownCache(dashboardMdPath);
   const r2PipelineService = createR2PipelineService({
-    daemon4020Origin: companionOrigin,
+    daemon4020Origin:
+      Bun.env.SPORTSDESK_API_ORIGIN ?? DEFAULT_COMPANION_4020_ORIGIN,
     getAutomationsSnapshot: () => buildAutomationsSnapshot(),
   });
   const { buildLiveWagersPayload, clearCache: clearWagersCache } =
@@ -590,6 +563,20 @@ export function startDashboardServer(
         isProxyConduit: agent.isProxyConduit,
       }));
     },
+    getCustomers: async () => {
+      // Warm the same 30d rankings cache getConduits uses so peeked scores are
+      // measured, not cold-cache misses; a ranking failure just leaves nulls.
+      try {
+        await runBatchedRanking({ limitPlayers: 50 });
+      } catch {
+        // rankings enrichment is optional; feed-derived customers still resolve
+      }
+      const payload = await buildLiveWagersPayload();
+      return deriveAgentCustomers(
+        payload.wagers as unknown as ReadonlyArray<Record<string, unknown>>,
+        peekCachedRankedPlayer,
+      );
+    },
     getRecentWagers: async () => {
       const payload = await buildLiveWagersPayload();
       return payload.wagers as unknown as ReadonlyArray<
@@ -598,231 +585,7 @@ export function startDashboardServer(
     },
   });
 
-  async function probeCompanionDaemonHealthOnce(): Promise<CompanionDaemonHealthSnapshot> {
-    const targetUrl = new URL("/health", companionOrigin).toString();
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort(
-        new Error(`Companion daemon /health timed out at ${targetUrl}`),
-      );
-    }, 2_500);
-    const startedAt = performance.now();
-    let httpStatus: number | null = null;
-    try {
-      const res = await fetch(targetUrl, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
-      httpStatus = res.status;
-      const latencyMs = Math.round(performance.now() - startedAt);
-      const rawText = await res.text();
-      let parsed: unknown = null;
-      if (rawText) {
-        try {
-          parsed = JSON.parse(rawText);
-        } catch (parseErr) {
-          // signal-honesty: intentional-companion-4020-health-probe-offline
-          return {
-            online: false,
-            origin: companionOrigin,
-            httpStatus,
-            latencyMs,
-            status: "offline",
-            operationalStatus: "down",
-            dataStatus: null,
-            checks: null,
-            degradedReasons: [],
-            error: `Invalid JSON from ${targetUrl} (HTTP ${res.status}): ${
-              parseErr instanceof Error ? parseErr.message : String(parseErr)
-            }`,
-            sampledAt: new Date().toISOString(),
-          };
-        }
-      }
-      if (typeof parsed !== "object" || parsed === null) {
-        return {
-          online: false,
-          origin: companionOrigin,
-          httpStatus,
-          latencyMs,
-          status: "offline",
-          operationalStatus: "down",
-          dataStatus: null,
-          checks: null,
-          degradedReasons: [],
-          error: `Non-object response from ${targetUrl} (HTTP ${res.status})`,
-          sampledAt: new Date().toISOString(),
-        };
-      }
-      const body = parsed as Record<string, unknown>;
-      const rawReasons = Array.isArray(body.degradedReasons)
-        ? body.degradedReasons
-        : [];
-      const degradedReasons: CompanionDaemonDegradedReason[] = [];
-      for (const item of rawReasons) {
-        if (typeof item !== "object" || item === null) continue;
-        const rec = item as Record<string, unknown>;
-        const message =
-          typeof rec.message === "string" && rec.message.trim() !== ""
-            ? rec.message
-            : null;
-        if (message === null) continue;
-        degradedReasons.push({
-          message,
-          ...(typeof rec.kind === "string" ? { kind: rec.kind } : {}),
-          ...(typeof rec.severity === "string"
-            ? { severity: rec.severity }
-            : {}),
-          ...(typeof rec.action === "string" || rec.action === null
-            ? { action: rec.action }
-            : {}),
-        });
-      }
-      const rawVersion =
-        typeof body.version === "object" && body.version !== null
-          ? (body.version as Record<string, unknown>)
-          : null;
-      const rawIngress =
-        typeof body.ingress === "object" && body.ingress !== null
-          ? (body.ingress as Record<string, unknown>)
-          : null;
-      return {
-        online: true,
-        origin: companionOrigin,
-        httpStatus,
-        latencyMs,
-        status:
-          typeof body.status === "string"
-            ? body.status
-            : res.ok
-              ? "ok"
-              : "degraded",
-        operationalStatus:
-          typeof body.operationalStatus === "string"
-            ? body.operationalStatus
-            : null,
-        dataStatus:
-          typeof body.dataStatus === "string" ? body.dataStatus : null,
-        ...(typeof body.runtime === "string" ? { runtime: body.runtime } : {}),
-        ...(typeof body.uptimeSeconds === "number"
-          ? { uptimeSeconds: body.uptimeSeconds }
-          : {}),
-        ...(typeof body.nodeEnv === "string" ? { nodeEnv: body.nodeEnv } : {}),
-        ...(rawVersion !== null
-          ? {
-              version: {
-                ...(typeof rawVersion.gitSha === "string"
-                  ? { gitSha: rawVersion.gitSha }
-                  : {}),
-                ...(typeof rawVersion.buildTime === "string"
-                  ? { buildTime: rawVersion.buildTime }
-                  : {}),
-                ...(typeof rawVersion.nodeEnv === "string"
-                  ? { nodeEnv: rawVersion.nodeEnv }
-                  : {}),
-              },
-            }
-          : {}),
-        ...(rawIngress !== null
-          ? {
-              ingress: {
-                ...(typeof rawIngress.proxied === "boolean"
-                  ? { proxied: rawIngress.proxied }
-                  : {}),
-                ...(typeof rawIngress.trustProxy === "boolean"
-                  ? { trustProxy: rawIngress.trustProxy }
-                  : {}),
-              },
-            }
-          : {}),
-        checks:
-          typeof body.checks === "object" && body.checks !== null
-            ? (body.checks as Record<string, unknown>)
-            : null,
-        degradedReasons,
-        error: null,
-        sampledAt: new Date().toISOString(),
-      };
-    } catch (err) {
-      // signal-honesty: intentional-companion-4020-health-probe-offline
-      const latencyMs = Math.round(performance.now() - startedAt);
-      return {
-        online: false,
-        origin: companionOrigin,
-        httpStatus,
-        latencyMs,
-        status: "offline",
-        operationalStatus: "down",
-        dataStatus: null,
-        checks: null,
-        degradedReasons: [],
-        error: `Companion probe failed for ${targetUrl}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-        sampledAt: new Date().toISOString(),
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function probeCompanionDaemonHealth(): Promise<CompanionDaemonHealthSnapshot> {
-    const snap = await probeCompanionDaemonHealthOnce();
-    lastCompanionDaemonHealth = snap;
-    return snap;
-  }
-
-  function resolveR2HealthFromRuntime(): {
-    readonly status: R2DependencyStatus;
-    readonly lastSnapshotAgeMs: number | null;
-  } {
-    const cached = r2PipelineService.getCachedSummary();
-    if (cached !== null) {
-      const status: R2DependencyStatus = cached.hasErrorOrMissing
-        ? "error"
-        : cached.overallStatus === "fresh"
-          ? "ok"
-          : "degraded";
-      return {
-        status,
-        lastSnapshotAgeMs: cached.lastSnapshotAgeMs,
-      };
-    }
-    const pipelines =
-      lastCompanionDaemonHealth?.online &&
-      lastCompanionDaemonHealth.checks &&
-      typeof lastCompanionDaemonHealth.checks === "object" &&
-      lastCompanionDaemonHealth.checks.pipelines !== null
-        ? (lastCompanionDaemonHealth.checks.pipelines as Record<
-            string,
-            unknown
-          >)
-        : null;
-    if (pipelines !== null) {
-      const fresh = Number(pipelines.r2Fresh ?? 0);
-      const total = Number(pipelines.r2Total ?? 0);
-      const r2StaleKeys = Array.isArray(pipelines.r2StaleKeys)
-        ? pipelines.r2StaleKeys
-        : [];
-      const dataStaleKeys = Array.isArray(pipelines.dataStaleKeys)
-        ? pipelines.dataStaleKeys
-        : [];
-      const status: R2DependencyStatus =
-        total > 0 && fresh === 0
-          ? "error"
-          : fresh < total || r2StaleKeys.length > 0 || dataStaleKeys.length > 0
-            ? "degraded"
-            : "ok";
-      return { status, lastSnapshotAgeMs: null };
-    }
-    return { status: "degraded", lastSnapshotAgeMs: null };
-  }
-
   const healthTracker = new DashboardHealthTracker({
-    daemonProbeMs: 5_000,
-    expectedBunVersion,
-    startedAtNs,
     isDbConfigured: () => Boolean(Bun.env.PGUSER && Bun.env.PGPASSWORD),
     probeDb: async () => {
       const { sql } = await import("../lib/db.ts");
@@ -832,25 +595,8 @@ export function startDashboardServer(
       const { sessionCleanup } = await import("../lib/session.ts");
       return sessionCleanup();
     },
-    countActiveSessions: async () => {
-      const { sessionCountActive } = await import("../lib/session.ts");
-      return sessionCountActive();
-    },
     getAlertMetrics: () => alertDispatcher.getHealthMetrics(),
     getPort: () => serverRef?.port ?? port ?? 0,
-    getServerCounters: () => {
-      let wsBackpressureBytes = 0;
-      for (const ws of clients) {
-        wsBackpressureBytes += ws.getBufferedAmount?.() ?? 0;
-      }
-      return {
-        pendingRequests: serverRef?.pendingRequests ?? 0,
-        pendingWebSockets: serverRef?.pendingWebSockets ?? 0,
-        wsBackpressureBytes,
-      };
-    },
-    getR2Health: resolveR2HealthFromRuntime,
-    probeDaemon4020: probeCompanionDaemonHealth,
   });
 
   let cachedDceMatrixProbe: {
@@ -871,7 +617,6 @@ export function startDashboardServer(
         entrypoints: [dashboardEntryPath],
         target: "browser",
         sourcemap: "inline",
-        define: buildConstantDefines("dev"),
       });
       if (!build.success || build.outputs.length === 0) {
         console.error("Build failed:", build.logs);
@@ -919,33 +664,9 @@ export function startDashboardServer(
     return inflightLegacyBundle;
   };
 
-  const operatorRecords = (status: string) =>
-    shadow
-      ? status === "all" || status === "shadow"
-        ? listShadowIncidents(shadow)
-        : []
-      : listAlerts(status);
-  const artifacts = new IncidentArtifacts(
-    () => operatorRecords("all"),
-    shadow ? "ticker-shadow" : "alert-ledger",
-  );
   const api = createDashboardApi<ServerWebSocket<undefined>>(
     {
-      enforceAuth: async (req) => {
-        if (shadow) {
-          const origin = req.headers.get("origin");
-          if (
-            !LoopbackAddress.isHostHeader(req.headers.get("host")) ||
-            (origin !== null && !LoopbackAddress.isOrigin(origin))
-          )
-            return Response.json(
-              { error: "ERR_SHADOW_LOOPBACK_REQUIRED" },
-              { status: 403 },
-            );
-        }
-        return enforceOptionalAuth(req);
-      },
-      incidentArtifact: (req) => artifacts.handle(req),
+      enforceAuth: enforceOptionalAuth,
       auth: {
         login: (req) => handleLogin(req, serverRef!),
         logout: (req) => handleLogout(req),
@@ -960,9 +681,6 @@ export function startDashboardServer(
           ...(spec.cache === undefined ? {} : { cache: spec.cache }),
         }),
       getHealthPayload: () => healthTracker.sample(),
-      cursorSecret:
-        options.cursorSecret ??
-        (Bun.env.SPORTSDESK_CURSOR_SECRET?.trim() || undefined),
       getServerTelemetry: () => ({
         pendingRequests: serverRef?.pendingRequests ?? 0,
         pendingWebSockets: serverRef?.pendingWebSockets ?? 0,
@@ -1130,35 +848,7 @@ export function startDashboardServer(
           return rateCustomerBookRow(row, id);
         },
       },
-      execTerminal: (command, dims) =>
-        executeTerminalQuery(command, {
-          ...dims,
-          getHealthPayload: async () =>
-            (await healthTracker.sample()) as unknown as Record<
-              string,
-              unknown
-            >,
-          getStatusPayload: async () => {
-            try {
-              const res = await fetch(`${companionOrigin}/api/status`, {
-                cache: "no-store",
-                signal: AbortSignal.timeout(2_000),
-              });
-              if (!res.ok) return null;
-              const parsed: unknown = await res.json();
-              return typeof parsed === "object" &&
-                parsed !== null &&
-                !Array.isArray(parsed)
-                ? (parsed as Record<string, unknown>)
-                : null;
-            } catch {
-              // ignore: companion status probe returns null when offline (signal-honesty: intentional-terminal-status-probe-offline)
-              return null;
-            }
-          },
-          dashboardOrigin: `http://${hostname}:${serverRef?.port ?? port}`,
-          companionOrigin,
-        }),
+      execTerminal: (command, dims) => executeTerminalQuery(command, dims),
       rankings: {
         getAll: async (limit) => {
           const { runBatchedRanking } =
@@ -1176,20 +866,18 @@ export function startDashboardServer(
           return data.topSubAgents.filter((s) => s.isProxyConduit);
         },
       },
-      getLiveWagersPayload: async () =>
-        shadow ? shadowWagersPayload(shadow) : buildLiveWagersPayload(),
+      getLiveWagersPayload: () => buildLiveWagersPayload(),
       // Stable ops probe: /api/wagers -> .policy_version (from wagers.toml at request time).
       getWagersTabPolicy: () => loadWagersTabPolicyStamp(),
       getBetTickerPayload: (filters) => betTickerService.getPayload(filters),
       getR2PipelinePayload: (opts) => r2PipelineService.probeAll(opts),
       getR2PipelineHistoryPayload: (opts) => r2PipelineService.getHistory(opts),
       getR2ImageProvenancePayload: async ({ key }) => {
-        const r2PublicBase = (
-          Bun.env.SPORTSDESK_R2_PUBLIC_BASE?.trim() || DEFAULT_R2_PUBLIC_BASE
-        ).replace(/\/+$/, "");
-        const publicUrl = `${r2PublicBase}/${key}`;
+        const publicUrl = `${DEFAULT_R2_PUBLIC_BASE}/${key}`;
         const limit = 8 * 1024 * 1024;
-        const response = await fetch(publicUrl, {
+        const transport = await resolveR2ProbeTransport();
+        const response = await transport.fetch(publicUrl, {
+          method: "GET",
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) {
@@ -1229,9 +917,8 @@ export function startDashboardServer(
         return loadTomlConfig();
       },
       alerts: {
-        ...(shadow ? { tickerShadow: () => readShadowStatus(shadow) } : {}),
         sweepOnce: () => alertDispatcher.sweepOnce(),
-        list: operatorRecords,
+        list: (status) => listAlerts(status),
         ack: async (input) => acknowledgeAlert(input),
         retry: async (input) => retryAlert(input),
         getShiftSummary: (operatorId) => getShiftSummary(operatorId),
@@ -1271,19 +958,9 @@ export function startDashboardServer(
   const uiRoutes = {
     "/": indexHtml,
     "/dashboard": indexHtml,
-    "/app": indexHtml,
-    "/app/*": indexHtml,
-    "/wagers": indexHtml,
-    "/bet-ticker": indexHtml,
-    "/customers": indexHtml,
-    "/surveillance": indexHtml,
-    "/shadow": indexHtml,
-    "/terminal": indexHtml,
-    "/rankings": indexHtml,
-    "/alerts": indexHtml,
-    "/r2": indexHtml,
     // `/static/*` through the range-aware handler, not Bun's native `{ dir }` mount. The mount
-    // was chosen for its "symlink clamping", which it does not do: measured on 1.4.4, a symlink
+    // was chosen for its "symlink clamping", which it does not do: measured on 1.4.4 and re-measured
+    // on 1.4.5, a symlink
     // inside `static/` pointing at a file outside it was served with that file's content
     // (`/static/escape.txt` → 200 with the outside bytes). `containedAssetPath`, which the handler
     // uses, resolves the real path and refuses it. The same swap also replaces the directory
@@ -1381,6 +1058,9 @@ export function startDashboardServer(
     },
   };
 
+  const companionOrigin =
+    Bun.env.SPORTSDESK_API_ORIGIN ?? DEFAULT_COMPANION_4020_ORIGIN;
+
   async function serveStaticFileResponse(
     absPath: string,
     contentType: string,
@@ -1398,193 +1078,47 @@ export function startDashboardServer(
     });
   }
 
-  async function serveLocalAgentSearch(url: URL): Promise<Response> {
-    const query = (url.searchParams.get("q") ?? "").trim().toUpperCase();
-    const limitRaw = Number(url.searchParams.get("limit") ?? 20);
-    const limit = Math.min(
-      Math.max(Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 20, 1),
-      100,
-    );
-    if (query.length < 2) {
-      return Response.json(
-        {
-          success: false,
-          error: "q must be at least 2 characters",
-          minLength: 2,
-        },
-        { status: 400 },
-      );
-    }
-
-    const treeCached = await jsonReader.readCachedJson<{
-      nodes?: Record<string, { readonly l?: number; readonly t?: string }>;
-    }>(resolve(cwd, "data/agent-tree.json"));
-    if (treeCached === null) {
-      return Response.json(
-        { error: "no agent tree; run bun run build:agent-tree" },
-        { status: 404 },
-      );
-    }
-
-    const nodes = treeCached.value.nodes ?? {};
-    const matches = Object.entries(nodes)
-      .filter(([key]) => key.includes(query))
-      .sort((a, b) => {
-        const aPrefix = a[0].startsWith(query) ? 0 : 1;
-        const bPrefix = b[0].startsWith(query) ? 0 : 1;
-        if (aPrefix !== bPrefix) return aPrefix - bPrefix;
-        if (a[0].length !== b[0].length) return a[0].length - b[0].length;
-        return a[0].localeCompare(b[0]);
-      })
-      .slice(0, limit)
-      .map(([key, node]) => ({
-        key,
-        level: typeof node.l === "number" ? node.l : null,
-        agentType: node.t ?? null,
-      }));
-
-    return Response.json(
-      { success: true, query, count: matches.length, agents: matches },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  async function buildLiveBetsSummaryFallback(url: URL): Promise<Response> {
-    const rawSource = (url.searchParams.get("source") ?? "auto").trim();
-    if (rawSource !== "auto" && rawSource !== "live" && rawSource !== "file") {
-      return Response.json(
-        { success: false, error: "source must be auto, live or file" },
-        { status: 400 },
-      );
-    }
-    const [{ resolveLiveBets }, { summarizeGames }] = await Promise.all([
-      import("../src/live_bets/resolve.ts"),
-      import("../lib/live_bets.ts"),
-    ]);
-    const v2 = await resolveLiveBets(
-      {
-        source: rawSource === "live" ? "db" : "file",
-        fallback: "sample",
-      },
-      { repoRoot: cwd },
-    );
-    const summary = summarizeGames(
-      v2.games,
-      v2.pendingCount,
-      v2.summary.dataSource,
-      v2.provenance.capturedAt ?? null,
-    );
-    return Response.json(
-      {
-        success: true,
-        games: v2.games,
-        agents: v2.agents,
-        pendingCount: summary.totalPending,
-        summary,
-        scoreboard: v2.scoreboard,
-        sports: v2.sports,
-        provenance: v2.provenance,
-        generatedAt: v2.provenance.generatedAt,
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  const HOP_BY_HOP_REQUEST_HEADERS: readonly string[] = [
-    "host",
-    "connection",
-    "content-length",
-    "transfer-encoding",
-    "keep-alive",
-    "upgrade",
-    "proxy-connection",
-  ];
-
   async function proxy4020OrFallback(
     req: Request,
     url: URL,
     localFallback?: () => Promise<Response>,
-    opts?: {
-      readonly streaming?: boolean;
-      readonly connectTimeoutMs?: number;
-    },
+    opts?: { readonly streaming?: boolean },
   ): Promise<Response> {
-    if (isDashboardAuthRequired()) {
-      const denied = await enforceOptionalAuth(req);
-      if (denied) return denied;
-    }
-
-    const method = req.method.toUpperCase();
-    const headers = new Headers(req.headers);
-    for (const hopHeader of HOP_BY_HOP_REQUEST_HEADERS) {
-      headers.delete(hopHeader);
-    }
-    headers.set("accept-encoding", "identity");
-
-    const controller = new AbortController();
-    const onReqAbort = () => {
-      controller.abort(req.signal.reason);
-    };
-    if (req.signal.aborted) {
-      controller.abort(req.signal.reason);
-    } else {
-      req.signal.addEventListener("abort", onReqAbort, { once: true });
-    }
-
-    const connectTimer = setTimeout(() => {
-      controller.abort(new Error("companion :4020 connect timeout"));
-    }, opts?.connectTimeoutMs ?? 3_000);
-
-    try {
-      const upstreamUrl = `${companionOrigin}${url.pathname}${url.search}`;
-      const upstream = await fetch(upstreamUrl, {
-        method,
-        headers,
-        body: method === "GET" || method === "HEAD" ? undefined : req.body,
-        signal: controller.signal,
-        redirect: "manual",
-      });
-      clearTimeout(connectTimer);
-
-      if (upstream.status === 404 && localFallback !== undefined) {
-        void upstream.body?.cancel();
-        req.signal.removeEventListener("abort", onReqAbort);
-        return await localFallback();
+    if (req.method === "GET" || req.method === "HEAD") {
+      try {
+        const upstreamUrl = `${companionOrigin}${url.pathname}${url.search}`;
+        // SSE must outlive the 1.5s JSON probe timeout: once the signal aborts it
+        // cancels the response body, so the graph stream would cut off mid-frame.
+        const timeoutSignal =
+          opts?.streaming === true ? null : AbortSignal.timeout(1500);
+        const upstream =
+          req.method === "HEAD"
+            ? await fetch(upstreamUrl, {
+                method: "HEAD",
+                signal: timeoutSignal,
+              })
+            : await fetch(upstreamUrl, {
+                method: "GET",
+                signal: timeoutSignal,
+              });
+        if (
+          upstream.status < 500 &&
+          !(upstream.status === 404 && localFallback !== undefined)
+        ) {
+          return new Response(upstream.body, {
+            status: upstream.status,
+            headers: {
+              "Content-Type":
+                upstream.headers.get("Content-Type") ??
+                "application/octet-stream",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+      } catch {
+        // signal-honesty: intentional-companion-4020-offline-fallback
       }
-
-      const outHeaders = new Headers(upstream.headers);
-      outHeaders.delete("content-encoding");
-      outHeaders.delete("content-length");
-      outHeaders.delete("transfer-encoding");
-      outHeaders.delete("connection");
-      const isSse = (outHeaders.get("content-type") ?? "")
-        .toLowerCase()
-        .includes("text/event-stream");
-      if (!outHeaders.has("cache-control")) {
-        outHeaders.set("Cache-Control", isSse ? "no-cache" : "no-store");
-      }
-
-      if (opts?.streaming === true || isSse) {
-        return new Response(method === "HEAD" ? null : upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers: outHeaders,
-        });
-      }
-
-      const bodyBytes = method === "HEAD" ? null : await upstream.arrayBuffer();
-      req.signal.removeEventListener("abort", onReqAbort);
-      return new Response(bodyBytes, {
-        status: upstream.status,
-        statusText: upstream.statusText,
-        headers: outHeaders,
-      });
-    } catch {
-      clearTimeout(connectTimer);
-      req.signal.removeEventListener("abort", onReqAbort);
-      // signal-honesty: intentional-companion-4020-offline-fallback
     }
-
     if (localFallback) {
       return localFallback();
     }
@@ -1600,13 +1134,6 @@ export function startDashboardServer(
 
   const companionApiRoutes = {
     "/api/live-bets": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url), () =>
-        serveStaticFileResponse(
-          resolve(cwd, "data/live-bets.json"),
-          "application/json; charset=utf-8",
-        ),
-      ),
-    "/api/v1/live-bets": (req: Request) =>
       proxy4020OrFallback(req, new URL(req.url), () =>
         serveStaticFileResponse(
           resolve(cwd, "data/live-bets.json"),
@@ -1655,21 +1182,50 @@ export function startDashboardServer(
     },
     "/api/live-bets/summary": (req: Request) => {
       const url = new URL(req.url);
-      return proxy4020OrFallback(req, url, () =>
-        buildLiveBetsSummaryFallback(url),
-      );
-    },
-    "/api/live-wagers": (req: Request) => {
-      const url = new URL(req.url);
-      if (
-        (req.method === "GET" || req.method === "HEAD") &&
-        url.searchParams.has("source") &&
-        !shadow &&
-        !Bun.env.SPORTSDESK_LIVE_WAGERS_JSON
-      ) {
-        return proxy4020OrFallback(req, url, () => api.fetch(req));
-      }
-      return api.fetch(req);
+      return proxy4020OrFallback(req, url, async () => {
+        const rawSource = (url.searchParams.get("source") ?? "auto").trim();
+        if (
+          rawSource !== "auto" &&
+          rawSource !== "live" &&
+          rawSource !== "file"
+        ) {
+          return Response.json(
+            { success: false, error: "source must be auto, live or file" },
+            { status: 400 },
+          );
+        }
+        const [{ resolveLiveBets }, { summarizeGames }] = await Promise.all([
+          import("../src/live_bets/resolve.ts"),
+          import("../lib/live_bets.ts"),
+        ]);
+        const v2 = await resolveLiveBets(
+          {
+            source: rawSource === "live" ? "db" : "file",
+            fallback: "sample",
+          },
+          { repoRoot: cwd },
+        );
+        const summary = summarizeGames(
+          v2.games,
+          v2.pendingCount,
+          v2.summary.dataSource,
+          v2.provenance.capturedAt ?? null,
+        );
+        return Response.json(
+          {
+            success: true,
+            games: v2.games,
+            agents: v2.agents,
+            pendingCount: summary.totalPending,
+            summary,
+            scoreboard: v2.scoreboard,
+            sports: v2.sports,
+            provenance: v2.provenance,
+            generatedAt: v2.provenance.generatedAt,
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      });
     },
     "/api/agent-tree": (req: Request) =>
       proxy4020OrFallback(req, new URL(req.url), () =>
@@ -1678,70 +1234,6 @@ export function startDashboardServer(
           "application/json; charset=utf-8",
         ),
       ),
-    "/api/agents/search": (req: Request) => {
-      const url = new URL(req.url);
-      return proxy4020OrFallback(req, url, () => serveLocalAgentSearch(url));
-    },
-    "/api/analysis": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/analysis/filters": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/analysis/reports": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/scoreboard": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url), () =>
-        serveStaticFileResponse(
-          resolve(cwd, "data/scoreboard.json"),
-          "application/json; charset=utf-8",
-        ),
-      ),
-    "/api/sports": (req: Request) => proxy4020OrFallback(req, new URL(req.url)),
-    "/api/sports/catalog": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/game-admin": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/game-admin/board": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url), () =>
-        serveStaticFileResponse(
-          resolve(cwd, "data/game-admin-board.json"),
-          "application/json; charset=utf-8",
-        ),
-      ),
-    "/api/contests": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url), () =>
-        serveStaticFileResponse(
-          resolve(cwd, "data/contests.json"),
-          "application/json; charset=utf-8",
-        ),
-      ),
-    "/api/bridge3c/status": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/xml-odds/soa": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/f402/get-pending": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/watchlist": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/telegram/*": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-formdata": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-xml": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-customer-profile": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-customer-performance": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-transactions": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-ajax-xml": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-fantasy402-ajax": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-toml": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
-    "/api/parse-bet-ticker": (req: Request) =>
-      proxy4020OrFallback(req, new URL(req.url)),
     "/api/status": (req: Request) =>
       proxy4020OrFallback(req, new URL(req.url), async () =>
         Response.json({
@@ -1814,15 +1306,7 @@ export function startDashboardServer(
       ui: uiRoutes,
       api: api.routes,
       companion: companionApiRoutes,
-    }).filter(
-      (collision) =>
-        !(
-          COMPANION_WRAPPER_ROUTES.has(collision.key) &&
-          collision.tables.length === 2 &&
-          collision.tables[0] === "api" &&
-          collision.tables[1] === "companion"
-        ),
-    );
+    });
     if (collisions.length > 0) {
       throw new Error(
         `ERR_DASHBOARD_ROUTE_COLLISION: ${collisions
@@ -1835,13 +1319,62 @@ export function startDashboardServer(
     }
   }
 
-  const serverRoutes = (apiOnly
-    ? api.routes
-    : {
-        ...uiRoutes,
-        ...api.routes,
-        ...companionApiRoutes,
-      }) as unknown as Bun.Serve.RoutesWithUpgrade<undefined, string>;
+  const incidentManifestRoutes: Record<
+    string,
+    {
+      GET: (
+        req: BunRequest<"/api/incident/:id/manifest.json">,
+      ) => Promise<Response>;
+    }
+  > = {
+    "/api/incident/ledger-status": {
+      GET: async (req) => {
+        if (isDashboardAuthRequired()) {
+          const authRes = await requireSession(
+            req,
+            async () => new Response("OK"),
+          );
+          if (authRes.status !== 200) return authRes;
+        }
+        const { count, skipped, errors } = await readLedgerLenient(
+          options.auditLedgerPath,
+        );
+        return Response.json(
+          {
+            count,
+            skipped,
+            errors,
+            chip: formatLedgerStatusChip({ count, skipped }),
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
+      },
+    },
+    "/api/incident/:id/manifest.json": {
+      GET: async (req: BunRequest<"/api/incident/:id/manifest.json">) => {
+        if (isDashboardAuthRequired()) {
+          const authRes = await requireSession(
+            req,
+            async () => new Response("OK"),
+          );
+          if (authRes.status !== 200) return authRes;
+        }
+        const manifest = await buildIncidentManifest(
+          req.params.id,
+          options.auditLedgerPath,
+        );
+        return Response.json(manifest.body, {
+          status: manifest.status,
+          headers: { "cache-control": "no-store" },
+        });
+      },
+    },
+  };
+
+  const serverRoutes = { ...api.routes, ...incidentManifestRoutes };
+  if (!apiOnly) {
+    Object.assign(serverRoutes, uiRoutes, companionApiRoutes);
+  }
 
   const server: Server<undefined> = Bun.serve({
     ...(port === undefined ? {} : { port }),
@@ -1863,6 +1396,36 @@ export function startDashboardServer(
       }
       if (!apiOnly) {
         const path = url.pathname;
+        if (path === "/search-index.json") {
+          return serveStaticFileResponse(
+            resolve(cwd, "dist/dashboard/search-index.json"),
+            "application/json; charset=utf-8",
+          );
+        }
+        if (path === "/search-index.bin") {
+          return serveStaticFileResponse(
+            resolve(cwd, "dist/dashboard/search-index.bin"),
+            "application/octet-stream",
+          );
+        }
+        if (path === "/index.html") {
+          return serveStaticFileResponse(
+            resolve(cwd, "docs/index.html"),
+            "text/html; charset=utf-8",
+          );
+        }
+        if (path === "/openapi.json") {
+          return serveStaticFileResponse(
+            resolve(cwd, "docs/openapi.json"),
+            "application/json; charset=utf-8",
+          );
+        }
+        if (path === "/backtest-4wk-cfb-nba.json") {
+          return serveStaticFileResponse(
+            resolve(cwd, "docs/backtest-4wk-cfb-nba.json"),
+            "application/json; charset=utf-8",
+          );
+        }
         if (path === "/live-bets") {
           return proxy4020OrFallback(req, url, () =>
             serveStaticFileResponse(
@@ -1871,24 +1434,12 @@ export function startDashboardServer(
             ),
           );
         }
-        if (path === "/live-bets/summary") {
-          return proxy4020OrFallback(req, url, () =>
-            buildLiveBetsSummaryFallback(url),
-          );
-        }
         if (path === "/status" || path === "/status/") {
-          return serveStaticFileResponse(
-            resolve(cwd, "static/status.html"),
-            "text/html; charset=utf-8",
-          );
-        }
-        if (path === "/status.json") {
-          return proxy4020OrFallback(req, url, async () =>
-            Response.json({
-              ok: false,
-              daemon4020Online: false,
-              note: "Daemon :4020 offline",
-            }),
+          return proxy4020OrFallback(req, url, () =>
+            serveStaticFileResponse(
+              resolve(cwd, "static/status.html"),
+              "text/html; charset=utf-8",
+            ),
           );
         }
         if (path === "/miniapp" || path === "/miniapp/") {
@@ -1898,22 +1449,6 @@ export function startDashboardServer(
               "text/html; charset=utf-8",
             ),
           );
-        }
-        if (path === "/tracker") {
-          return proxy4020OrFallback(req, url);
-        }
-        if (
-          path === "/governance" ||
-          path === "/governance/" ||
-          path === "/governance.json"
-        ) {
-          return proxy4020OrFallback(req, url);
-        }
-        if (path === "/agent-graph.webp") {
-          return proxy4020OrFallback(req, url);
-        }
-        if (path === "/telegram/webhook") {
-          return proxy4020OrFallback(req, url);
         }
         if (
           path === "/graph" ||
@@ -1936,7 +1471,7 @@ export function startDashboardServer(
             ),
           );
         }
-        if (path === "/graph-live-feed.json") {
+        if (path === "/graph-live-feed.json" || path === "/api/graph-feed") {
           return proxy4020OrFallback(req, url, () =>
             serveStaticFileResponse(
               resolve(cwd, "docs/graph-live-feed.json"),
@@ -1964,6 +1499,42 @@ export function startDashboardServer(
               "Cache-Control": "no-store",
             },
           });
+        }
+        if (path === "/api/live-bets") {
+          return proxy4020OrFallback(req, url, () =>
+            serveStaticFileResponse(
+              resolve(cwd, "data/live-bets.json"),
+              "application/json; charset=utf-8",
+            ),
+          );
+        }
+        if (path === "/api/agent-tree") {
+          return proxy4020OrFallback(req, url, () =>
+            serveStaticFileResponse(
+              resolve(cwd, "data/agent-tree.json"),
+              "application/json; charset=utf-8",
+            ),
+          );
+        }
+        if (path === "/api/status") {
+          return proxy4020OrFallback(req, url, async () =>
+            Response.json({
+              ok: false,
+              daemon4020Online: false,
+              note: "Daemon :4020 offline",
+            }),
+          );
+        }
+        if (
+          path === "/api/v2/live-bets" ||
+          path === "/api/kpis" ||
+          path === "/api/graph/stream" ||
+          path.startsWith("/api/execution/") ||
+          path.startsWith("/api/gslive/") ||
+          path.startsWith("/api/signals/") ||
+          path.startsWith("/api/logo/")
+        ) {
+          return proxy4020OrFallback(req, url);
         }
       }
       return new Response("Not Found", { status: 404 });
@@ -2028,7 +1599,6 @@ export function startDashboardServer(
       }
 
       watchers.push(
-        // oxlint-disable-next-line typescript/no-misused-promises -- bet-adjacent wager_tiers.toml watcher left unchanged
         watch(wagerTiersTomlPath, async () => {
           try {
             const { reloadTomlConfigIfChanged } =
@@ -2068,19 +1638,169 @@ export function startDashboardServer(
   };
 }
 
-/**
- * Companion routes that deliberately wrap the in-process API under the same key:
- * the companion handler decides between the :4020 daemon and `api.fetch(req)`.
- * Every other duplicate key is a configuration bug, so it fails startup.
- */
-const COMPANION_WRAPPER_ROUTES: ReadonlySet<string> = new Set([
-  "/api/live-wagers",
-]);
+export interface DashboardServerCliOptions {
+  readonly port: number | undefined;
+  readonly hostname: string | undefined;
+  readonly apiOnly: boolean;
+  readonly noDev: boolean;
+  readonly noHmr: boolean;
+  readonly noConsole: boolean;
+  readonly mcpStateless: boolean;
+  readonly help: boolean;
+}
+
+export const DASHBOARD_USAGE = `SportsDesk dev dashboard server
+
+Usage: bun run dev [options]
+
+Options:
+  --port <n>                    Listen port (default: $PORT, then 4022)
+  --host <host>                 Bind hostname (default: $HOST, then 127.0.0.1)
+  --api-only                    Serve the API/WebSocket router without the UI
+  --no-dev, --prod              Disable development mode (HMR, console, watchers)
+  --no-hmr                      Disable HMR only
+  --no-console                  Disable the dev console only
+  --stateless, --mcp-stateless  Run the MCP handler statelessly
+  -h, --help                    Show this help
+
+Values may be written as "--port 3000" or "--port=3000".`;
 
 /**
- * Route keys owned by more than one table. The server spreads `ui`, then `api`,
- * then `companion`, so a duplicate key silently resolves to the last table; this
- * reports them instead so `startDashboardServer` can refuse to start.
+ * Parse the dev entrypoint's argv. Supports both `--flag value` and `--flag=value`
+ * for `--port`/`--host`; non-flag argv entries (runtime and script path) are ignored.
+ */
+export function parseDashboardServerArgs(
+  argv: readonly string[],
+): DashboardServerCliOptions {
+  let port: number | undefined;
+  let hostname: string | undefined;
+  let apiOnly = false;
+  let noDev = false;
+  let noHmr = false;
+  let noConsole = false;
+  let mcpStateless = false;
+  let help = false;
+
+  let index = 0;
+  while (index < argv.length) {
+    const arg = argv[index] ?? "";
+    index += 1;
+    const equals = arg.indexOf("=");
+    const flag = equals === -1 ? arg : arg.slice(0, equals);
+    const inline = equals === -1 ? null : arg.slice(equals + 1);
+
+    const readValue = (): string => {
+      if (inline !== null) {
+        if (inline.length === 0) {
+          throw new Error(`${flag} requires a non-empty value`);
+        }
+        return inline;
+      }
+      const next = argv[index];
+      if (next === undefined || next.startsWith("--")) {
+        throw new Error(`${flag} requires a value`);
+      }
+      index += 1;
+      return next;
+    };
+
+    switch (flag) {
+      case "--port": {
+        const raw = readValue();
+        if (!/^\d+$/.test(raw)) {
+          throw new Error(`--port must be an integer (got "${raw}")`);
+        }
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value < 0 || value > 65535) {
+          throw new Error(`--port must be between 0 and 65535 (got "${raw}")`);
+        }
+        port = value;
+        break;
+      }
+      case "--host":
+      case "--hostname": {
+        const value = readValue().trim();
+        if (value.length === 0) {
+          throw new Error(`${flag} requires a non-empty hostname`);
+        }
+        hostname = value;
+        break;
+      }
+      case "--api-only":
+        apiOnly = true;
+        break;
+      case "--no-dev":
+      case "--prod":
+        noDev = true;
+        break;
+      case "--no-hmr":
+        noHmr = true;
+        break;
+      case "--no-console":
+        noConsole = true;
+        break;
+      case "--stateless":
+      case "--mcp-stateless":
+        mcpStateless = true;
+        break;
+      case "-h":
+      case "--help":
+        help = true;
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    port,
+    hostname,
+    apiOnly,
+    noDev,
+    noHmr,
+    noConsole,
+    mcpStateless,
+    help,
+  };
+}
+
+/**
+ * Port fallback order from Bun's `Bun.serve` docs: `$BUN_PORT`, `$PORT`, `$NODE_PORT`,
+ * then this repo's 4022 default. Invalid values fall through instead of becoming NaN.
+ */
+export function resolveDashboardDefaultPort(
+  env: Record<string, string | undefined>,
+  execArgv: readonly string[] = [],
+): number {
+  // Bun's runtime `--port=...` never reaches Bun.argv; it is visible in
+  // process.execArgv, and Bun.serve would apply it only if we omitted `port`.
+  for (let index = 0; index < execArgv.length; index += 1) {
+    const arg = execArgv[index] ?? "";
+    const raw = arg.startsWith("--port=")
+      ? arg.slice("--port=".length)
+      : arg === "--port"
+        ? (execArgv[index + 1] ?? "")
+        : null;
+    if (raw === null) continue;
+    const value = Number(raw);
+    if (raw !== "" && /^\d+$/.test(raw) && value >= 0 && value <= 65535) {
+      return value;
+    }
+  }
+
+  for (const key of ["BUN_PORT", "PORT", "NODE_PORT"]) {
+    const raw = env[key]?.trim();
+    if (!raw || !/^\d+$/.test(raw)) continue;
+    const value = Number(raw);
+    if (Number.isInteger(value) && value >= 0 && value <= 65535) return value;
+  }
+  return 4022;
+}
+
+/**
+ * Route tables are merged with object spreads, so a duplicate exact key silently
+ * replaces the earlier handler. Surface that at the boundary instead of relying on
+ * declaration order.
  */
 export function findRouteKeyCollisions(
   tables: Readonly<Record<string, Record<string, unknown>>>,
@@ -2098,6 +1818,15 @@ export function findRouteKeyCollisions(
     .map(([key, names]) => ({ key, tables: names }));
 }
 
+/** CLI wins over `HOST`; `startDashboardServer` keeps 127.0.0.1 as the last default. */
+export function resolveDashboardHostname(
+  cli: Pick<DashboardServerCliOptions, "hostname">,
+  env: Record<string, string | undefined>,
+): string | undefined {
+  const host = cli.hostname ?? env.HOST?.trim();
+  return host === "" ? undefined : host;
+}
+
 if (import.meta.main) {
   if (typeof process !== "undefined" && typeof process.on === "function") {
     try {
@@ -2107,83 +1836,68 @@ if (import.meta.main) {
         );
       });
     } catch {
-      // ignore: memoryPressure event unsupported on this runtime (signal-honesty: intentional-unsupported-memory-pressure-event)
+      // signal-honesty: intentional-unsupported-memory-pressure-event
     }
   }
 
-  const parsedArgs = parseDevDashboardCliArgs(
-    Bun.argv.slice(2),
-    Bun.env,
-    process.execArgv,
-  );
-  if (!parsedArgs.ok) {
-    console.error(parsedArgs.error);
-    console.error("Run with '--help' for usage and flags.");
+  let cli: DashboardServerCliOptions;
+  try {
+    cli = parseDashboardServerArgs(Bun.argv);
+  } catch (error) {
+    console.error(
+      `error: ${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exit(2);
   }
-  const flags = parsedArgs.flags;
-  if (flags.help) {
-    console.log(devDashboardHelpText());
-    process.exit(0);
-  }
-  if (flags.printUrl) {
-    const resolved = resolveDashboardPrintUrl(flags);
-    if (!resolved.ok) {
-      console.error(resolved.error);
-      process.exit(2);
-    }
-    console.log(resolved.url);
+  if (cli.help) {
+    console.log(DASHBOARD_USAGE);
     process.exit(0);
   }
 
-  warmSportsDeskNetwork();
-  const handle = startDashboardServer({
-    port: flags.port,
-    hostname: flags.hostname,
-    tickerShadowDirectory: Bun.env.SPORTSDESK_TICKER_SHADOW_DIR,
-    companionOrigin: flags.companionOrigin,
-    watchFiles: !flags.noDev && !flags.noWatch,
-    apiOnly: flags.apiOnly,
-    development: flags.noDev
-      ? false
-      : {
-          hmr: !flags.noHmr,
-          console: !flags.noConsole,
-        },
-    ...(flags.mcpStateless ? { mcpStateless: true } : {}),
-  });
-
-  const launchUrl = buildDashboardLaunchUrl(handle.url, {
-    tab: flags.tab,
-    matrix: flags.matrix,
-  });
-
-  console.log(
-    `\n⚡ SportsDesk ${flags.apiOnly ? "API-Only" : "Enhanced Dashboard"} Server running!`,
-  );
-  console.log(`   ➜ Local URL:      ${handle.url.href}`);
-  if (launchUrl !== handle.url.href) {
-    console.log(`   ➜ Launch URL:     ${launchUrl}`);
+  // The CLI is the boundary: resolve env/argv once, then pass typed options.
+  const hostname = resolveDashboardHostname(cli, Bun.env) ?? "127.0.0.1";
+  const port =
+    cli.port ?? resolveDashboardDefaultPort(Bun.env, process.execArgv);
+  prefetchSportsDeskEndpoints();
+  let handle: DashboardServerHandle;
+  try {
+    handle = startDashboardServer({
+      watchFiles: !cli.noDev,
+      apiOnly: cli.apiOnly,
+      development: cli.noDev
+        ? false
+        : {
+            hmr: !cli.noHmr,
+            console: !cli.noConsole,
+          },
+      port,
+      hostname,
+      ...(cli.mcpStateless ? { mcpStateless: true } : {}),
+    });
+  } catch (error) {
+    console.error(
+      `error: failed to start the dev server: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
   }
-  console.log(`   ➜ Status Console: ${handle.url.href}status`);
-  console.log(`   ➜ Companion API:  ${flags.companionOrigin}`);
-  console.log(
-    `   ➜ Dev Overlay:    ${handle.development ? `enabled (hmr: ${!flags.noHmr}, console: ${!flags.noConsole}, watch: ${!flags.noDev && !flags.noWatch} · Bun v${Bun.version})` : "disabled"}`,
-  );
-  console.log(`   ➜ Health Probe:   ${handle.url.href}health`);
-  console.log(`   ➜ Markdown API:   ${handle.url.href}api/dashboard`);
-  console.log(`   ➜ Shadow API:     ${handle.url.href}api/shadow-pricing`);
-  console.log(`   ➜ Tiers Config:   ${handle.url.href}api/config/tiers`);
-  console.log(`   ➜ DCE Matrix:     ${handle.url.href}api/build-matrix`);
-  console.log(`   ➜ DNS Cache:      ${handle.url.href}api/dns`);
-  console.log(
-    `   ➜ WebSocket:      ws://${handle.url.host}/ws (Topics: dashboard, live-bets, syndicate-alerts, tiers-updated)\n`,
-  );
 
-  if (flags.open) {
-    const opened = openUrlInBrowser(launchUrl);
-    if (!opened.ok) {
-      console.warn(`   ⚠ ${opened.error}`);
-    }
-  }
+  console.log(
+    `\n⚡ SportsDesk ${cli.apiOnly ? "API-Only" : "Enhanced Dashboard"} Server running!`,
+  );
+  console.log(`   ➜ Local URL:    ${handle.url.href}`);
+  console.log(
+    `   ➜ Dev Overlay:  ${handle.development ? `enabled (hmr: ${!cli.noHmr}, console: ${!cli.noConsole} · Bun v${Bun.version})` : "disabled"}`,
+  );
+  const endpoint = (path: string): string => new URL(path, handle.url).href;
+  console.log(`   ➜ Health Probe: ${endpoint("health")}`);
+  console.log(`   ➜ Markdown API: ${endpoint("api/dashboard")}`);
+  console.log(`   ➜ Shadow API:   ${endpoint("api/shadow-pricing")}`);
+  console.log(`   ➜ Tiers Config: ${endpoint("api/config/tiers")}`);
+  console.log(`   ➜ DCE Matrix:   ${endpoint("api/build-matrix")}`);
+  console.log(`   ➜ DNS Cache:    ${endpoint("api/dns")}`);
+  const websocket = new URL("/ws", handle.url);
+  websocket.protocol = "ws:";
+  console.log(
+    `   ➜ WebSocket:    ${websocket.href} (Topics: dashboard, live-bets, syndicate-alerts, tiers-updated)\n`,
+  );
 }

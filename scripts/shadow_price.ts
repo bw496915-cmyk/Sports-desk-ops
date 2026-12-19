@@ -16,13 +16,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Database } from "bun:sqlite";
-import { resolveFourcRoot } from "../lib/fourc_root.ts";
 
 import {
   parseBuyPointsFromDesc,
   parseSpreadAndBuyFromShortDesc,
 } from "../lib/f402_figure_date_enricher.ts";
 import { isKeyNumberBuy } from "../lib/customer_profile.ts";
+import { resolveFourcRoot } from "../lib/fourc_root.ts";
 
 export interface ShadowPricingOptions {
   readonly dbPath?: string | undefined;
@@ -82,13 +82,33 @@ export interface RawRow {
 
 export const FALLBACK_DB_PATH = join(
   resolveFourcRoot(),
-  "probes/.snapshot/hist-mine.db",
+  "probes",
+  ".snapshot",
+  "hist-mine.db",
 );
+
+/**
+ * Resolve the shadow-pricing SQLite path. `SHADOW_PRICE_DB` wins; otherwise the
+ * snapshot lives under the canonical 4c-odds-integration probe corpus
+ * (`resolveFourcRoot` accepts `FOURC_ROOT` / `CODE_ROOT` overrides).
+ */
+export function resolveShadowPriceDbPath(
+  environment: NodeJS.ProcessEnv = Bun.env,
+): string {
+  const override = environment.SHADOW_PRICE_DB?.trim();
+  if (override) return override;
+  return join(
+    resolveFourcRoot(environment),
+    "probes",
+    ".snapshot",
+    "hist-mine.db",
+  );
+}
 
 export function runShadowPricing(
   options: Partial<ShadowPricingOptions> = {},
 ): ShadowSimulationResult {
-  const defaultDbPath = Bun.env.SHADOW_PRICE_DB ?? FALLBACK_DB_PATH;
+  const defaultDbPath = resolveShadowPriceDbPath();
   const defaultMinVolume = Number(Bun.env.SHADOW_PRICE_MIN_VOLUME ?? 15);
   const defaultElasticity = Number(Bun.env.SHADOW_PRICE_ELASTICITY ?? 0.15);
 
@@ -109,7 +129,7 @@ export function runShadowPricing(
     db.run("PRAGMA cache_size = -64000;"); // 64MB cache
     db.run("PRAGMA temp_store = MEMORY;");
   } catch {
-    // ignore: SQLite performance pragmas are optional on restricted instances
+    // Ignore pragma failures on restricted instances
   }
 
   try {
@@ -361,7 +381,7 @@ if (import.meta.main) {
     options: {
       db: {
         type: "string",
-        default: Bun.env.SHADOW_PRICE_DB ?? FALLBACK_DB_PATH,
+        default: resolveShadowPriceDbPath(),
       },
       "ladder-3": { type: "string", default: "-140" },
       "ladder-7": { type: "string", default: "-135" },

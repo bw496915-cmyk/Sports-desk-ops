@@ -9,6 +9,7 @@
  *
  * Output:
  *   docs/api-reference.md        unless `--out <path>` is given
+ *   `--out` may not be docs/bun-upstream-reference.md; that file is handwritten
  *
  * The output is a pure function of those three files: no timestamps, no network, no randomness.
  * `bun run scripts/generate_docs.ts` twice must produce byte-identical markdown.
@@ -22,11 +23,15 @@
  *   - no fabricating GS route/gateway literals leak into the docs
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { renderGSLiveDocsMarkdown } from "../lib/gslive_api_docs.ts";
-import { isRecord } from "../lib/shared_primitives.ts";
 
 /**
  * Absolute link base for the generated reference.
@@ -153,6 +158,14 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   "ui-observation": "a UI/DOM observation only",
   none: "no artifact",
 };
+
+/* -------------------------------------------------------------------------- */
+/* Small utilities                                                            */
+/* -------------------------------------------------------------------------- */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function asArray(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
@@ -433,7 +446,7 @@ function schemaType(
       .filter((entry): entry is string | number | boolean =>
         ["string", "number", "boolean"].includes(typeof entry),
       )
-      .map(String);
+      .map((entry) => String(entry));
     if (values.length > 0) result += ` — one of: ${values.join(", ")}`;
   }
   if (schema.items !== undefined && depth < 3) {
@@ -815,7 +828,7 @@ function exampleValue(
       .filter((entry): entry is string | number | boolean =>
         ["string", "number", "boolean"].includes(typeof entry),
       )
-      .map(String);
+      .map((entry) => String(entry));
     if (values.length > 0) return values.map((entry) => code(entry)).join(", ");
   }
   if (schema.items !== undefined && spec !== undefined) {
@@ -1046,7 +1059,7 @@ function renderDomains(context: RenderContext): string[] {
 
 const HEADER_EVIDENCE: Readonly<Record<string, string>> = {
   authorization:
-    "Declared for the local daemon (`daemonBearer`) and implementation-verified there (`services/sportsdesk_webview_server.ts:259-278`). The 2026-10-28 Manager HAR sent **no** Authorization header: the observed Manager session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`).",
+    "Declared for the local daemon (`daemonBearer`) and implementation-verified there (`services/sportsdesk_webview_server.ts:260-279`). The 2026-10-28 Manager HAR sent **no** Authorization header: the observed Manager session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`).",
   cookie:
     "Observed: the 2026-10-28 Manager HAR session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`). Cookie name, lifetime, renewal and scope were **not** captured.",
   "content-type":
@@ -1061,11 +1074,11 @@ const HEADER_EVIDENCE: Readonly<Record<string, string>> = {
 
 const RESPONSE_HEADER_EVIDENCE: Readonly<Record<string, string>> = {
   "content-security-policy":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:847-861`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:846-860`). Upstream cloud response headers were not captured.",
   "x-content-type-options":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:847-861`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:846-860`). Upstream cloud response headers were not captured.",
   "referrer-policy":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:847-861`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:846-860`). Upstream cloud response headers were not captured.",
 };
 
 function renderHeadersMatrix(context: RenderContext): string[] {
@@ -1174,7 +1187,7 @@ function renderHeadersMatrix(context: RenderContext): string[] {
   if (responseHeaders.size === 0) {
     lines.push("### Inbound response security headers", "");
     lines.push(
-      "No response headers are declared in the spec. The local daemon implements `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` (`services/sportsdesk_webview_server.ts:847-861`); upstream cloud response headers were not captured.",
+      "No response headers are declared in the spec. The local daemon implements `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` (`services/sportsdesk_webview_server.ts:846-860`); upstream cloud response headers were not captured.",
     );
     lines.push("");
   } else {
@@ -1208,7 +1221,7 @@ const SCHEME_NOTES: Readonly<Record<string, string>> = {
   fantasy402cookie:
     "Observed: the 2026-10-28 Manager HAR session is cookie-based and sent no Authorization header (`docs/runbooks/operational_guardrails_runbook.md:153`). The 2026-10-31 captures record an `authorization` key with a **redacted** value, so whether the current session also sends a bearer token is **unverified — check this**. No login/`Set-Cookie` exchange was captured, so the cookie name, lifetime, renewal window and scope are **unverified**. Do not assume a JWT lifetime — the earlier “~20–25 minute” claim had no source and was removed.",
   daemonbearer:
-    "Implementation-verified: the local daemon compares `Authorization: Bearer <token>` against `SPORTSDESK_ADMIN_TOKEN` in constant time (`services/sportsdesk_webview_server.ts:259-278`), protects `/api/watchlist` and `/api/telegram/*` (`services/sportsdesk_webview_server.ts:3498-3507`) and returns 503 when the token is not configured.",
+    "Implementation-verified: the local daemon compares `Authorization: Bearer <token>` against `SPORTSDESK_ADMIN_TOKEN` in constant time (`services/sportsdesk_webview_server.ts:260-279`), protects `/api/watchlist` and `/api/telegram/*` (`services/sportsdesk_webview_server.ts:3247-3256`) and returns 503 when the token is not configured.",
   bearerAuth:
     "Unverified — declared only for tier C operations; no bearer token exchange was ever captured.",
 };
@@ -1223,7 +1236,7 @@ function renderAuth(context: RenderContext): string[] {
     Object.keys(securitySchemes).length === 0
   ) {
     lines.push(
-      "The spec declares no security schemes. The only observed authenticated session is the cookie-based Manager session from the 2026-10-28 HAR (`docs/runbooks/operational_guardrails_runbook.md:153`); the local daemon's bearer check is implementation-verified (`services/sportsdesk_webview_server.ts:259-278`). Everything else is unverified.",
+      "The spec declares no security schemes. The only observed authenticated session is the cookie-based Manager session from the 2026-10-28 HAR (`docs/runbooks/operational_guardrails_runbook.md:153`); the local daemon's bearer check is implementation-verified (`services/sportsdesk_webview_server.ts:260-279`). Everything else is unverified.",
     );
     lines.push("");
   } else {
@@ -1770,7 +1783,7 @@ function assertOutput(context: RenderContext, markdown: string): void {
  * freshness gate re-runs this whole generator (write + format) and byte-compares.
  */
 function formatMarkdown(outPath: string, root: string): void {
-  const result = spawnSyncBounded([process.execPath, "fmt", outPath], {
+  const result = Bun.spawnSync([process.execPath, "fmt", outPath], {
     cwd: root,
   });
   if (result.exitCode !== 0) {
@@ -1779,6 +1792,24 @@ function formatMarkdown(outPath: string, root: string): void {
     throw new Error(
       `generate_docs: repo formatter failed on ${outPath} (exit ${result.exitCode}): ` +
         (stderr || stdout || "no output"),
+    );
+  }
+}
+
+const HANDWRITTEN_REFERENCE = join("docs", "bun-upstream-reference.md");
+
+function canonicalPath(path: string): string {
+  const absolute = resolve(path);
+  return existsSync(absolute) ? realpathSync(absolute) : absolute;
+}
+
+/** Refuse to overwrite the handwritten upstream reference. */
+export function assertGeneratorMayWrite(out: string, root: string): void {
+  const target = canonicalPath(isAbsolute(out) ? out : resolve(root, out));
+  const reference = canonicalPath(resolve(root, HANDWRITTEN_REFERENCE));
+  if (target === reference) {
+    throw new Error(
+      "generate_docs: docs/bun-upstream-reference.md is handwritten. This command writes docs/api-reference.md.",
     );
   }
 }
@@ -1807,6 +1838,7 @@ function parseArgs(argv: readonly string[], root: string): { out: string } {
       );
     }
   }
+  assertGeneratorMayWrite(out, root);
   return { out };
 }
 

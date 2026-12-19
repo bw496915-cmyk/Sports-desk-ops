@@ -34,9 +34,6 @@ fi
 # Gather configuration parameters
 DOMAIN="${1:-}"
 BOT_TOKEN="${2:-${TELEGRAM_BOT_TOKEN:-}}"
-# Public bot handle; override for a fork or a rename. The .env is upserted below so a
-# redeploy cannot leave a stale handle in front of operators.
-BOT_USERNAME="${TELEGRAM_BOT_USERNAME:-DeskByOps_bot}"
 WEBHOOK_SECRET="${3:-deskops_secure_secret_token_$(date +%s)}"
 
 if [ -z "$DOMAIN" ]; then
@@ -89,10 +86,9 @@ mkdir -p "$APP_DIR" "$APP_DIR/static"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # `scripts` ships because services/ and lib/ import it (live_positions_cron, evidence_capture,
-# capture/*, check_spec_citations); `packages` ships because the service chain imports the
-# shared wager channel/type contract helpers. tests/dashboard_credentials.test.ts bundles the
-# unit's entry points against this list and fails when an import leaves it.
-for dir in cli services lib scripts src static catalog design config schema packages; do
+# capture/*, check_spec_citations); tests/dashboard_credentials.test.ts bundles the unit's entry
+# points against this list and fails when an import leaves it.
+for dir in cli services lib scripts src static catalog validation design config schema packages; do
   mkdir -p "${APP_DIR}/${dir}"
   cp -R "${REPO_ROOT}/${dir}/." "${APP_DIR}/${dir}/" 2>/dev/null || true
 done
@@ -112,7 +108,7 @@ cp -f "${REPO_ROOT}/bun.lock" "${REPO_ROOT}/.bun-version" "${APP_DIR}/"
 # package.json and bun.lock disagree; `--production` skips devDependencies (typescript, oxlint, ...).
 # No `|| true`: a failed install must stop the deploy, not leave a service that dies on `import "zod"`.
 # Native resolution is right here (the VPS installs for itself), so no --os/--cpu/--libc. The
-# workspace packages are shipped so the service can resolve @sportsdesk-ops/contracts.
+# workspace packages/ are not shipped; Bun notes the two missing ones and skips them.
 echo -e "      Installing locked production dependencies..."
 (cd "$APP_DIR" && "$BUN_BIN" ci --production --no-env-file)
 
@@ -147,7 +143,7 @@ R2_PUBLIC_URL=\${R2_PUBLIC_URL:-https://pub-d061f943df0e4477ba7ff200721eddb1.r2.
 
 # Telegram Bot Integration
 TELEGRAM_BOT_TOKEN=\${BOT_TOKEN}
-TELEGRAM_BOT_USERNAME=${BOT_USERNAME}
+TELEGRAM_BOT_USERNAME=demodevdeskbot
 TELEGRAM_MINIAPP_URL=https://\${DOMAIN}/miniapp
 TELEGRAM_WEBHOOK_URL=https://\${DOMAIN}/telegram/webhook
 TELEGRAM_WEBHOOK_SECRET=\${WEBHOOK_SECRET}
@@ -156,15 +152,6 @@ EOF
 fi
 
 chmod 600 "$APP_DIR/.env"
-
-# Keep an existing .env's bot identity current: a rename must not leave the deployed
-# username (and the links derived from it) pointing at the old bot.
-if grep -qE '^TELEGRAM_BOT_USERNAME=' "$APP_DIR/.env"; then
-  sed -i.bak -E "s|^TELEGRAM_BOT_USERNAME=.*|TELEGRAM_BOT_USERNAME=${BOT_USERNAME}|" "$APP_DIR/.env"
-  rm -f "$APP_DIR/.env.bak"
-else
-  printf '\nTELEGRAM_BOT_USERNAME=%s\n' "$BOT_USERNAME" >> "$APP_DIR/.env"
-fi
 
 # The dashboard reads /api/* through Nginx, where the daemon cannot see a loopback peer, so it
 # needs the admin token. Generate one when the copied .env does not carry one and print it once.
@@ -336,5 +323,5 @@ echo -e "• ${BOLD}Telegram MiniApp${NC} : https://${DOMAIN}/miniapp"
 echo -e "• ${BOLD}Telegram Webhook${NC} : https://${DOMAIN}/telegram/webhook"
 echo -e "• ${BOLD}Healthcheck${NC}      : https://${DOMAIN}/health"
 echo -e "• ${BOLD}Service Logs${NC}     : journalctl -u ${SERVICE_NAME} -f"
-echo -e "• ${BOLD}Telegram Bot${NC}     : https://t.me/${BOT_USERNAME}"
+echo -e "• ${BOLD}Telegram Bot${NC}     : https://t.me/demodevdeskbot"
 echo -e "${CYAN}==============================================================================${NC}"
