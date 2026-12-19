@@ -36,6 +36,7 @@ export function resolveConfiguredRepoPath(rawRepoPath) {
         return BUNDLE_PARENT;
       }
     } catch {
+      // ignore: fall through
       // fall through
     }
   }

@@ -69,6 +69,7 @@ export function readF402TokenFile(
   try {
     return validateF402Token(readFile(path));
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -149,6 +150,7 @@ export function f402BearerResolvable(
     resolveF402BearerTokenDetailed(options);
     return true;
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }

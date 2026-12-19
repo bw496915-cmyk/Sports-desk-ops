@@ -145,6 +145,7 @@ async function readFailedAttempts(path: string): Promise<number[]> {
         },
       );
     } catch {
+      // ignore: A torn or foreign line must not stop the reader.
       // A torn or foreign line must not stop the reader.
     }
   }
@@ -189,6 +190,7 @@ async function main(): Promise<RefreshExit> {
   try {
     session = readF402Session();
   } catch {
+    // ignore: `readF402Session` is already defensive; a throw here would be a bug in that reader. Fall
     // `readF402Session` is already defensive; a throw here would be a bug in that reader. Fall
     // through with `session = null` so the decider classifies as "missing".
   }

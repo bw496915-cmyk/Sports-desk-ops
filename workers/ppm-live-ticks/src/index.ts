@@ -272,6 +272,7 @@ export default {
       try {
         await stub.resetIsolate();
       } catch {
+        // ignore: Expected: ctx.abort() terminates the old DO isolate immediately so the next call loads new code
         // Expected: ctx.abort() terminates the old DO isolate immediately so the next call loads new code
       }
       return jsonResponse({ ok: true, reset: true });
@@ -312,6 +313,7 @@ export default {
               try {
                 await stub.resetIsolate();
               } catch {
+                // ignore: Expected: ctx.abort() terminates the isolate mid-RPC.
                 // Expected: ctx.abort() terminates the isolate mid-RPC.
               }
               activeStub = env.PPM_TICKS_COLLECTOR.getByName(name);

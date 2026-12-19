@@ -42,6 +42,7 @@ function loadHierarchyTree(): AgentTree | null {
     const { tree, problems } = buildAgentTree(file);
     return problems.cycles.length === 0 ? tree : null;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

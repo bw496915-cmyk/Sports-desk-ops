@@ -106,6 +106,7 @@ export function extractIframeSessionId(
     try {
       pathname = new URL(raw).pathname;
     } catch {
+      // ignore: fail-closed fallback return (null) when the guarded operation throws
       return null;
     }
   }

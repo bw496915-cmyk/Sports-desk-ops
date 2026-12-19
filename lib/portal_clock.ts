@@ -55,6 +55,7 @@ function wallClockMs(text: string): number | null {
       PORTAL_TIME_ZONE,
     ).epochMilliseconds;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

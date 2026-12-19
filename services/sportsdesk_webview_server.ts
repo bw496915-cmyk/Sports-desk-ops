@@ -394,6 +394,7 @@ const ALLOWED_TEMP_ROOTS: readonly string[] = (() => {
   try {
     roots.add(realpathSync(tmpdir()));
   } catch {
+    // ignore: Keep nominal tmpdir when realpath is unavailable.
     // Keep nominal tmpdir when realpath is unavailable.
   }
   return [...roots];
@@ -2037,6 +2038,7 @@ export function startServer(options?: ServerOptions) {
               try {
                 controller.close();
               } catch {
+                // ignore: already closed
                 /* already closed */
               }
               return;
@@ -2061,6 +2063,7 @@ export function startServer(options?: ServerOptions) {
                     send(frame("summary", summary));
                   }
                 } catch {
+                  // ignore: A bad stat must not kill the stream; the heartbeat below still proves life.
                   // A bad stat must not kill the stream; the heartbeat below still proves life.
                 }
                 if (!closed) send(`: heartbeat ${Date.now()}\n\n`);
@@ -4156,6 +4159,7 @@ export async function readBridgeRollupState(): Promise<unknown> {
   try {
     return JSON.parse(await Bun.file(path).text()) as unknown;
   } catch {
+    // ignore: fail-closed fallback return ({ updatedAt: null, jobs: [], alerts: [] }) when the guarded operation throws
     return { updatedAt: null, jobs: [], alerts: [] };
   }
 }
@@ -4224,6 +4228,7 @@ export function isBridgeUpgrade(req: Request): boolean {
   try {
     return new URL(req.url).pathname === BRIDGE_WS_PATH;
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }
@@ -4360,6 +4365,7 @@ export const bridgeWebsocket = {
     try {
       ws.close(1011);
     } catch {
+      // ignore: The socket may already be closed.
       // The socket may already be closed.
     }
   },
@@ -4442,6 +4448,7 @@ async function connectBridgeRelay(): Promise<void> {
       try {
         kind = (JSON.parse(raw) as { kind?: unknown }).kind;
       } catch {
+        // ignore: intentionally swallowed; the guarded operation is best-effort
         return;
       }
       if (
@@ -4737,6 +4744,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
           if (found) return found;
         }
       } catch {
+        // ignore: ignore read/parse failure
         // ignore read/parse failure
       }
     }
@@ -4762,6 +4770,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         if (row !== null) return row;
       }
     } catch {
+      // ignore: signal-honesty: an unreadable profiles artifact falls through to the live artifacts
       // signal-honesty: an unreadable profiles artifact falls through to the live artifacts
     }
   }
@@ -4790,6 +4799,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
+      // ignore: signal-honesty: unreadable harvested profiles fall through to the backtest / open-wager artifacts
       // signal-honesty: unreadable harvested profiles fall through to the backtest / open-wager artifacts
     }
   }
@@ -4814,6 +4824,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
+      // ignore: signal-honesty: unreadable backtest leaderboard falls through to the open-wager capture
       // signal-honesty: unreadable backtest leaderboard falls through to the open-wager capture
     }
   }
@@ -4843,6 +4854,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
       };
     }
   } catch {
+    // ignore: signal-honesty: an unreadable capture falls through to DOD6 fallback
     // signal-honesty: an unreadable capture falls through to DOD6 fallback
   }
 
@@ -5210,6 +5222,7 @@ function recordPiiRejectionAudit(
       },
     });
   } catch {
+    // ignore: audit fs isolation
     // signal-honesty: intentional-audit-fs-isolation
   }
 }

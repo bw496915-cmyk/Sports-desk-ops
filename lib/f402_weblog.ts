@@ -351,6 +351,7 @@ function probeDecompressionStream(format: "gzip" | "zstd"): boolean {
     new DecompressionStream(format as never);
     return true;
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }

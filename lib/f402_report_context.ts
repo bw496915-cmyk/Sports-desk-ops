@@ -65,6 +65,7 @@ function originOf(baseUrl: string): string {
   try {
     return new URL(baseUrl).origin;
   } catch {
+    // ignore: fail-closed fallback return (baseUrl) when the guarded operation throws
     return baseUrl;
   }
 }

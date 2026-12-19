@@ -58,6 +58,7 @@ function objectField(value: unknown): Record<string, unknown> | null {
     try {
       raw = JSON.parse(raw);
     } catch {
+      // ignore: fail-closed fallback return (null) when the guarded operation throws
       return null;
     }
   }

@@ -482,6 +482,7 @@ async function runBridgeWakePoll(options: {
     try {
       socket.close();
     } catch {
+      // ignore: Socket may already be closed.
       // Socket may already be closed.
     }
   };
@@ -514,6 +515,7 @@ async function runBridgeWakePoll(options: {
             if (text === null) return;
             frame = JSON.parse(text);
           } catch {
+            // ignore: intentionally swallowed; the guarded operation is best-effort
             return;
           }
           if (frame === null || typeof frame !== "object") return;

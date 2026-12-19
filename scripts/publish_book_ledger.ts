@@ -291,6 +291,7 @@ function extractTicketFields(
       hints.period ? { period: hints.period } : {},
     );
   } catch {
+    // ignore: fail-closed fallback return ({ fields: { period: normalizeWagerPeriod(hints.p) when the guarded operation throws
     return {
       fields: {
         period:
@@ -729,6 +730,7 @@ export function classifyWagerMarket(
   try {
     parsed = parseBetMarket(raw);
   } catch {
+    // ignore: fail-closed fallback return (EMPTY_BREAKDOWN) when the guarded operation throws
     return EMPTY_BREAKDOWN;
   }
   const clean = cleanDescription(raw) ?? "";
@@ -1807,6 +1809,7 @@ async function loadTreeNodes(): Promise<GraphTreeNodes | null> {
       return doc.nodes ?? (doc as GraphTreeNodes);
     }
   } catch {
+    // ignore: fall through to the local mirror
     // fall through to the local mirror
   }
   const local = await readJsonIfExists(
@@ -2157,6 +2160,7 @@ async function resolveLedgerToken(): Promise<string | null> {
     const trimmed = v?.trim() ?? "";
     return trimmed === "" ? null : trimmed;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

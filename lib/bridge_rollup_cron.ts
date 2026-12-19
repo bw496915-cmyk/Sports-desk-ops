@@ -744,6 +744,7 @@ function lastJsonObject(text: string): unknown | null {
   try {
     return JSON.parse(last) as unknown;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -790,6 +791,7 @@ function defaultSpawnJob(
       try {
         proc.kill(9);
       } catch {
+        // ignore: The process may have exited between the timeout and the kill.
         // The process may have exited between the timeout and the kill.
       }
     }, job.timeoutMs);
@@ -814,6 +816,7 @@ function defaultReadArtifact(): NonNullable<
     try {
       return JSON.parse(readFileSync(job.artifactPath, "utf8")) as unknown;
     } catch {
+      // ignore: fail-closed fallback return (null) when the guarded operation throws
       return null;
     }
   };
@@ -1009,6 +1012,7 @@ function readState(path: string): BridgeCycleState | null {
   try {
     return parseState(JSON.parse(readFileSync(path, "utf8")) as unknown);
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

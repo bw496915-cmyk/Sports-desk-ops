@@ -284,6 +284,7 @@ export function connectPpmFeed(options: PpmSocketFeedOptions): {
       try {
         socket.close();
       } catch {
+        // ignore: closing an already-closed socket is not an error worth reporting
         // closing an already-closed socket is not an error worth reporting
       }
     },

@@ -259,6 +259,7 @@ export function matchBridgeWsEndpoint(rawUrl: string): BridgeWsEndpoint | null {
   try {
     url = assertRemoteBridgeWsUrl(rawUrl);
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
   const sanitizedUrl = sanitizeWsUrl(url.href);

@@ -213,6 +213,7 @@ export function parseBinaryAttachmentTopic(message: string): string | null {
       return parsed[0];
     }
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
   return null;
@@ -355,6 +356,7 @@ export class PpmLiveTicksCollector {
       try {
         this.socket.close();
       } catch {
+        // ignore: already closed
         // already closed
       }
       this.socket = null;

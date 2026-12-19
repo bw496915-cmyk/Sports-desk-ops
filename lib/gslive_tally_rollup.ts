@@ -714,6 +714,7 @@ export async function buildGsliveTallyRollup(
           ? (parsed as Record<string, unknown>)
           : {};
       } catch {
+        // ignore: fail-closed fallback return ({}) when the guarded operation throws
         return {};
       }
     })();
@@ -1083,6 +1084,7 @@ export async function buildGsliveTallyRollup(
       if (toEpochSec === null && toMatch !== null)
         toEpochSec = Number(toMatch[1]);
     } catch {
+      // ignore: window stays null
       /* window stays null */
     }
   }

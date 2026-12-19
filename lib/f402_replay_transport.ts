@@ -174,6 +174,7 @@ export async function createF402ReplayTransport(
       try {
         await remintAfterUnauthorized();
       } catch {
+        // ignore: fail-closed fallback return (response) when the guarded operation throws
         return response;
       }
       response = await fetchOnce(url, init);

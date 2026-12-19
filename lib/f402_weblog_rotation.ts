@@ -57,6 +57,7 @@ export function readWeblogCaptureRotation(path: string): WeblogCaptureRotation {
       }
     }
   } catch {
+    // ignore: Missing or corrupt file: fall through to a fresh rotation.
     // Missing or corrupt file: fall through to a fresh rotation.
   }
   return defaultWeblogCaptureRotation();

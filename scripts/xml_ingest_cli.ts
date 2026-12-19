@@ -231,6 +231,7 @@ export async function probeDaemonEndpoint(
     const body = JSON.parse(text) as Record<string, unknown>;
     if (typeof body["error"] === "string") reason = body["error"];
   } catch {
+    // ignore: Non-JSON body: the status alone is the reason.
     // Non-JSON body: the status alone is the reason.
   }
   return new EndpointProbe({
@@ -418,6 +419,7 @@ export async function taxonomyCommand(
       nextGenerationU32 = ((current.generation_u32 ?? 0) >>> 0) + 1;
     }
   } catch {
+    // ignore: Absent manifest: first publish, generation 1, If-None-Match: *.
     // Absent manifest: first publish, generation 1, If-None-Match: *.
   }
 

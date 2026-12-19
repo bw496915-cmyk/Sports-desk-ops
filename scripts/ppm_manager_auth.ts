@@ -42,6 +42,7 @@ function hasUnsafeDecodedCookie(value: string): boolean {
   try {
     decoded = decodeURIComponent(value);
   } catch {
+    // ignore: Keep raw string for control-char check below.
     // Keep raw string for control-char check below.
   }
   return hasControlChars(decoded) || decoded.includes(";");

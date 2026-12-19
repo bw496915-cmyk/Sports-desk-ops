@@ -129,6 +129,7 @@ function normalizeStoredCookieHeader(raw: string): string {
       .map(([name, value]) => `${name}=${value}`)
       .join("; ");
   } catch {
+    // ignore: fail-closed fallback return ("") when the guarded operation throws
     return "";
   }
 }
@@ -195,6 +196,7 @@ export async function resolveManagerSession(
         };
       }
     } catch {
+      // ignore: Fall through to the GSID-only keychain entry.
       // Fall through to the GSID-only keychain entry.
     }
     try {

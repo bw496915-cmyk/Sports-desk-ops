@@ -569,6 +569,7 @@ export function startDashboardServer(
       try {
         await runBatchedRanking({ limitPlayers: 50 });
       } catch {
+        // ignore: rankings enrichment is optional; feed-derived customers still resolve
         // rankings enrichment is optional; feed-derived customers still resolve
       }
       const payload = await buildLiveWagersPayload();
@@ -1116,6 +1117,7 @@ export function startDashboardServer(
           });
         }
       } catch {
+        // ignore: companion 4020 offline fallback
         // signal-honesty: intentional-companion-4020-offline-fallback
       }
     }
@@ -1836,6 +1838,7 @@ if (import.meta.main) {
         );
       });
     } catch {
+      // ignore: unsupported memory pressure event
       // signal-honesty: intentional-unsupported-memory-pressure-event
     }
   }

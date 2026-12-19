@@ -556,6 +556,7 @@ export function createPpmDeltaPoller(opts: {
     try {
       fetchSession.close();
     } catch {
+      // ignore: already closed
       // already closed
     }
     fetchSession = null;
@@ -817,6 +818,7 @@ export function createPpmDeltaPoller(opts: {
       try {
         ws.close(1000, "poller-done");
       } catch {
+        // ignore: already closed
         // already closed
       }
       ws = null;

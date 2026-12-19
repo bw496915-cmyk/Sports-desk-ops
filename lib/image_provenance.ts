@@ -161,6 +161,7 @@ function inflateMaybe(bytes: Uint8Array): string | null {
   try {
     return utf8Decode(inflateSync(bytes));
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

@@ -1609,6 +1609,7 @@ function compareLeaf(op: string, actual: unknown, expected: unknown): boolean {
       try {
         return new RegExp(expected).test(actual);
       } catch {
+        // ignore: Unreachable for a parsed pack (the regex is compiled at validation); fail closed.
         // Unreachable for a parsed pack (the regex is compiled at validation); fail closed.
         return false;
       }

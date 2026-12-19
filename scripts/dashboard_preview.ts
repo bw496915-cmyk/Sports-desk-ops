@@ -80,6 +80,7 @@ const server = Bun.serve({
       try {
         ws.close(1011);
       } catch {
+        // ignore: Socket may already be closed.
         // Socket may already be closed.
       }
     },
@@ -98,6 +99,7 @@ const server = Bun.serve({
           );
         }
       } catch {
+        // ignore: Ignore malformed preview client frames.
         // Ignore malformed preview client frames.
       }
     },

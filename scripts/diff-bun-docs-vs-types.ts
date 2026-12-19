@@ -153,6 +153,7 @@ export const TARGETS: readonly TargetSpec[] = [
           Object.getOwnPropertyNames(proto).filter((k) => k !== "constructor"),
         );
       } catch {
+        // ignore: fail-closed fallback return (new Set()) when the guarded operation throws
         return new Set();
       }
     },
@@ -210,6 +211,7 @@ export const TARGETS: readonly TargetSpec[] = [
           probe.close();
         }
       } catch {
+        // ignore: fail-closed fallback return (new Set()) when the guarded operation throws
         return new Set();
       }
     },
@@ -231,6 +233,7 @@ export const TARGETS: readonly TargetSpec[] = [
           tcp.stop(true);
           accepted.add(candidate);
         } catch {
+          // ignore: Rejected by TCP SocketHandler.binaryType.
           // Rejected by TCP SocketHandler.binaryType.
         }
       }

@@ -62,6 +62,7 @@ function parseCsrfCookie(req: Request): string {
   try {
     return new CookieMap(raw).get(CSRF_COOKIE_NAME) ?? "";
   } catch {
+    // ignore: fail-closed fallback return ("") when the guarded operation throws
     return "";
   }
 }
@@ -72,6 +73,7 @@ function safeDecode(value: string): string | null {
     if (HAS_CONTROL_CHAR.test(decoded) || decoded.includes(";")) return null;
     return decoded;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

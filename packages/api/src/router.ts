@@ -1051,6 +1051,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
             dryRun = body.dryRun;
           }
         } catch {
+          // ignore: empty json body allowed
           // signal-honesty: intentional-empty-json-body-allowed
         }
         const summary = await deps.runGsliveTicketVerify({ dryRun });
@@ -1083,6 +1084,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
             notes?: string;
           };
         } catch {
+          // ignore: empty json body allowed
           // signal-honesty: intentional-empty-json-body-allowed
         }
         const ok = await deps.alerts.ack({
@@ -1108,6 +1110,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
         try {
           body = (await req.json()) as { operatorId?: string };
         } catch {
+          // ignore: empty json body allowed
           // signal-honesty: intentional-empty-json-body-allowed
         }
         const newDeliveryId = await deps.alerts.retry({

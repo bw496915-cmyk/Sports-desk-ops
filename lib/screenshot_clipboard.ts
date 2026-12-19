@@ -370,6 +370,7 @@ export async function readScreenshotManifest(
     const parsed = parseScreenshotManifest(await file.json());
     return parsed ?? emptyScreenshotManifest();
   } catch {
+    // ignore: A corrupt manifest must not block a capture; it is rewritten from the new entry.
     // A corrupt manifest must not block a capture; it is rewritten from the new entry.
     return emptyScreenshotManifest();
   }

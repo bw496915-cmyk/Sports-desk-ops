@@ -393,6 +393,7 @@ export function appendAuditHistory(
         const key = historyKey(parsed);
         if (key !== null) seen.add(key);
       } catch {
+        // ignore: A corrupt line is ignored; it must not block new audit records.
         // A corrupt line is ignored; it must not block new audit records.
       }
     }
@@ -674,6 +675,7 @@ async function livePass(plan: RefreshPlan): Promise<void> {
           timeline,
         });
       } catch {
+        // ignore: Unparseable bet logs are already counted as parse errors; no partial record.
         // Unparseable bet logs are already counted as parse errors; no partial record.
       }
     }

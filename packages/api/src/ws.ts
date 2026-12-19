@@ -157,6 +157,7 @@ export function createDashboardWebSocketHandler<TWs extends WsLike>(
       try {
         ws.close?.(1011);
       } catch {
+        // ignore: The socket may already be closed.
         // The socket may already be closed.
       }
     },

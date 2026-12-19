@@ -129,6 +129,7 @@ export function runShadowPricing(
     db.run("PRAGMA cache_size = -64000;"); // 64MB cache
     db.run("PRAGMA temp_store = MEMORY;");
   } catch {
+    // ignore: Ignore pragma failures on restricted instances
     // Ignore pragma failures on restricted instances
   }
 

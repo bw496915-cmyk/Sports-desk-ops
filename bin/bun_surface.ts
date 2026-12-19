@@ -464,6 +464,7 @@ async function typesVersion(): Promise<string | null> {
     const pkg = (await file.json()) as { version?: string };
     return pkg.version ?? null;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

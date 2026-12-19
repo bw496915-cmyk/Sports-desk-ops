@@ -101,6 +101,7 @@ export function parseBunReferenceUrl(raw: string): BunReferenceSymbol | null {
       try {
         decoded = decodeURIComponent(seg);
       } catch {
+        // ignore: fail-closed fallback return (true) when the guarded operation throws
         return true;
       }
       return (
@@ -519,6 +520,7 @@ export function resolveBunSymbolReferenceUrl(symbol: string): BunUrl | null {
     try {
       return bunReferenceUrl(normalizedPath);
     } catch {
+      // ignore: fail-closed fallback return (parsedRef.canonicalUrl) when the guarded operation throws
       return parsedRef.canonicalUrl;
     }
   }
@@ -532,6 +534,7 @@ export function resolveBunSymbolReferenceUrl(symbol: string): BunUrl | null {
     try {
       return bunReferenceUrl(directPath);
     } catch {
+      // ignore: fail-closed fallback return (null) when the guarded operation throws
       return null;
     }
   }
@@ -625,6 +628,7 @@ export function canonicalBunUrl(raw: string): BunUrl | null {
   try {
     url = new URL(withScheme);
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
@@ -660,6 +664,7 @@ export function sanitizeBunUrl(raw: string): BunUrl | null {
     if (!isBunPath(pathname)) return null;
     return `${BUN_ORIGIN}${pathname}${query}${url.hash}`;
   } catch {
+    // ignore: fail-closed fallback return (canonical) when the guarded operation throws
     return canonical;
   }
 }

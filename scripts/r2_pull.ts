@@ -194,6 +194,7 @@ function flattenR2KeySafe(key: string): string {
   try {
     return flattenR2Key(key);
   } catch {
+    // ignore: fail-closed fallback return ("(invalid key)") when the guarded operation throws
     return "(invalid key)";
   }
 }

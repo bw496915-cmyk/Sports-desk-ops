@@ -93,6 +93,7 @@ export async function isExecutable(path: string): Promise<boolean> {
     await access(path, constants.X_OK);
     return true;
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }
@@ -136,6 +137,7 @@ export function parseRuleCatalog(raw: string): readonly string[] | null {
       .filter((rule) => rule.length > 0);
     return rules.length > 0 ? rules : null;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -168,6 +170,7 @@ export function parsePrintConfigJson(
       ? (parsed as Record<string, unknown>)
       : null;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

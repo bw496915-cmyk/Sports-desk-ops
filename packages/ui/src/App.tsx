@@ -190,6 +190,7 @@ export function deriveChurnSimulationUrl(
     }
     return new URL("/dashboard", health.origin).toString();
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -814,6 +815,7 @@ export function App(): React.ReactElement {
         setLiveBetsSnapshot(parsed);
       }
     } catch {
+      // ignore: Optional enrichment strip: ignore when endpoint unavailable
       // Optional enrichment strip: ignore when endpoint unavailable
     }
   };
@@ -1028,6 +1030,7 @@ export function App(): React.ReactElement {
     try {
       return localStorage.getItem("kpisCollapsed") === "1";
     } catch {
+      // ignore: fail-closed fallback return (false) when the guarded operation throws
       return false;
     }
   });
@@ -1659,6 +1662,7 @@ export function App(): React.ReactElement {
             }),
           );
         } catch {
+          // ignore: ignore ws subscribe on closing
           // signal-honesty: intentional-ignore-ws-subscribe-on-closing
         }
       } else {
@@ -3138,7 +3142,9 @@ export function App(): React.ReactElement {
               setBannerDismissed(true);
               try {
                 sessionStorage.setItem("portalBannerDismissed", "1");
-              } catch {}
+              } catch {
+                // ignore: intentionally empty catch; the guarded cleanup is best-effort
+              }
             }}
             kpisCollapsed={kpisCollapsed}
             onToggleKpis={() => {
@@ -3146,7 +3152,9 @@ export function App(): React.ReactElement {
               setKpisCollapsed(next);
               try {
                 localStorage.setItem("kpisCollapsed", next ? "1" : "0");
-              } catch {}
+              } catch {
+                // ignore: intentionally empty catch; the guarded cleanup is best-effort
+              }
             }}
             cohortsReport={cohortsReport}
             cohortsStatus={cohortsStatus}

@@ -697,6 +697,7 @@ export function parseReportPlayerAnalysisEnvelope(
         return { LIST: parsed as ReportPlayerAnalysisRowRaw[] };
       }
     } catch {
+      // ignore: fall through
       // fall through
     }
   }
@@ -2016,6 +2017,7 @@ async function mintBearerViaAuthenticateCustomer(
     cachedMintedBearer = { token: code, expMs };
     return `Bearer ${code}`;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -2054,6 +2056,7 @@ async function buildManagerFormHeaders(
           return headers;
         }
       } catch {
+        // ignore: fall through to authenticateCustomer mint
         // fall through to authenticateCustomer mint
       }
     }

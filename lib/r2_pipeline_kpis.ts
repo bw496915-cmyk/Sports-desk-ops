@@ -106,6 +106,7 @@ async function readJsonBody(
     if (!response.ok) return null;
     return (await response.json()) as unknown;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }

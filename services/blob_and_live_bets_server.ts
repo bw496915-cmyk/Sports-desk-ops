@@ -218,6 +218,7 @@ export async function readResponsePrefix(
     try {
       await reader.cancel();
     } catch {
+      // ignore: The stream may already be closed; there is nothing left to release.
       // The stream may already be closed; there is nothing left to release.
     }
     reader.releaseLock();
@@ -290,6 +291,7 @@ function verifyTicket(
   try {
     provided = Buffer.from(mac, "base64url");
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
   if (
@@ -302,6 +304,7 @@ function verifyTicket(
   try {
     parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
   const result = ticketPayloadSchema.safeParse(parsed);
@@ -490,6 +493,7 @@ export function createBlobLiveBetsServer(options: BlobLiveBetsOptions): {
       sink.enqueue({ kind, payload: `${prefix}${serializedEvent}` });
       sink.flush();
     } catch {
+      // ignore: Telemetry is loss-tolerant and must never block WebSocket or HTTP publishing.
       // Telemetry is loss-tolerant and must never block WebSocket or HTTP publishing.
     }
   };
@@ -847,6 +851,7 @@ export function createBlobLiveBetsServer(options: BlobLiveBetsOptions): {
         try {
           ws.close(1011);
         } catch {
+          // ignore: The socket may already be closed.
           // The socket may already be closed.
         }
       },

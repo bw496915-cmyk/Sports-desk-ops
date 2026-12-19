@@ -197,6 +197,7 @@ function formatCdtTimestamp(date: Date): string {
   try {
     return deskTimestampOf(date.getTime(), { zoneName: true });
   } catch {
+    // ignore: fail-closed fallback return (date.toISOString()) when the guarded operation throws
     return date.toISOString();
   }
 }
@@ -782,6 +783,7 @@ function readPositionCache(filePath: string): PositionCache {
       return parsed as PositionCache;
     }
   } catch {
+    // ignore: Missing or corrupt cache: start cold and let the next successful poll fill it.
     // Missing or corrupt cache: start cold and let the next successful poll fill it.
   }
   return { schemaVersion: 1, wallets: {} };
@@ -805,6 +807,7 @@ async function readGsliveWagersSidecar(): Promise<WagersLiveEvent | null> {
     );
     return null;
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -915,6 +918,7 @@ export async function writeGraphLiveFeedOnce(
       };
       return typeof prior.dataMode === "string" ? prior.dataMode : null;
     } catch {
+      // ignore: fail-closed fallback return (null) when the guarded operation throws
       return null;
     }
   })();

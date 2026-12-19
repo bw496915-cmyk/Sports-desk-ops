@@ -77,6 +77,7 @@ async function readJournal(
   try {
     mtimeMs = statSync(path).mtimeMs;
   } catch {
+    // ignore: fail-closed fallback return ({ mtimeMs: null, lines: [] }) when the guarded operation throws
     return { mtimeMs: null, lines: [] };
   }
   let text = "";

@@ -55,6 +55,7 @@ function decodeCookieValue(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
+    // ignore: fail-closed fallback return (value) when the guarded operation throws
     return value;
   }
 }
@@ -85,6 +86,7 @@ function cookieValue(req: Request, name: string): string | undefined {
       const value = cookies.get(name);
       if (value !== null && value !== undefined) return value;
     } catch {
+      // ignore: A malformed Cookie header falls through to the tolerant parser.
       // A malformed Cookie header falls through to the tolerant parser.
     }
   }

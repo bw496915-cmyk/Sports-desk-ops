@@ -81,6 +81,7 @@ function modeIsPrivate(path: string): boolean {
   try {
     return (statSync(path).mode & 0o077) === 0;
   } catch {
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }
@@ -145,6 +146,7 @@ export function readF402Session(
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
   return parseF402SessionValue(parsed, options?.now ?? Date.now());
@@ -174,6 +176,7 @@ export function writeF402Session(
     try {
       unlinkSync(temp);
     } catch {
+      // ignore: Nothing to clean up; surface the original failure below.
       // Nothing to clean up; surface the original failure below.
     }
     throw error;

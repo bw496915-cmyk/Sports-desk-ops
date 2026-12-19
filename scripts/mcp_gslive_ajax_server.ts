@@ -473,6 +473,7 @@ export function createGsliveAjaxSseResponse(
         try {
           controller.close();
         } catch {
+          // ignore: already closed
           // already closed
         }
         return;
@@ -491,6 +492,7 @@ export function createGsliveAjaxSseResponse(
         try {
           controller.close();
         } catch {
+          // ignore: already closed
           // already closed
         }
         return;
@@ -502,6 +504,7 @@ export function createGsliveAjaxSseResponse(
         try {
           controller.close();
         } catch {
+          // ignore: already closed
           // already closed
         }
       };
