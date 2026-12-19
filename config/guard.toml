@@ -1,0 +1,76 @@
+# Guard configuration: the single declarative source for streams, SLAs and the type registry.
+#
+# Validated once at the boundary by lib/guard/config.ts. The registry is derived internally:
+#   table key "stream.wagers" -> id "sportsdesk.stream.wagers"
+#                             -> MIME "application/vnd.sportsdesk.stream.wagers+json"
+#                             -> UTI "com.sportsdesk.stream.wagers"
+# so Content-Type, JSON Schema $id and the Apple declaration cannot drift apart.
+#
+# registryUpdatedAt is a TOML offset date-time. Bun parses it as a Temporal.Instant; the loader
+# converts it to an ISO string so nothing downstream handles a Temporal object.
+
+[meta]
+evaluatedAtTz = "UTC"
+ageUnit = "min"
+registryUpdatedAt = 2026-11-28T00:00:00Z
+
+[[streams]]
+name = "wagers"
+source = "f402"
+slaMin = 60
+emptyOk = false
+
+[[streams]]
+name = "ticker"
+source = "f402-bet-ticker"
+slaMin = 90
+emptyOk = false
+
+[[streams]]
+name = "gslive"
+source = "gslive-tally"
+slaMin = 60
+emptyOk = false
+emptyState = "empty" # rowCount == 0 is a classified empty window, never silently "ok"
+
+# ---- type registry: canonical id -> MIME -> JSON Schema $id -> Apple UTI ----
+
+[types.pointer]
+id = "sportsdesk.pointer"
+mime = "application/vnd.sportsdesk.pointer+json"
+schema = "https://schemas.sportsdesk.com/pointer/v1"
+uti = "com.sportsdesk.pointer"
+conforms = "public.json"
+description = "SportsDesk freshness pointer"
+
+[types.stream]
+id = "sportsdesk.stream"
+mime = "application/vnd.sportsdesk.stream+json"
+schema = "https://schemas.sportsdesk.com/stream/v1"
+uti = "com.sportsdesk.stream"
+conforms = "public.json"
+description = "SportsDesk stream descriptor"
+
+[types."stream.wagers"]
+id = "sportsdesk.stream.wagers"
+mime = "application/vnd.sportsdesk.stream.wagers+json"
+schema = "https://schemas.sportsdesk.com/stream-wagers/v1"
+uti = "com.sportsdesk.stream.wagers"
+conforms = "com.sportsdesk.stream"
+description = "SportsDesk wagers stream descriptor"
+
+[types.manifest]
+id = "sportsdesk.manifest"
+mime = "application/vnd.sportsdesk.manifest+json"
+schema = "https://schemas.sportsdesk.com/manifest/v1"
+uti = "com.sportsdesk.manifest"
+conforms = "public.json"
+description = "SportsDesk manifest"
+
+[types.capture-health]
+id = "sportsdesk.capture-health"
+mime = "application/vnd.sportsdesk.capture-health+json"
+schema = "https://schemas.sportsdesk.com/capture-health/v1"
+uti = "com.sportsdesk.capture-health"
+conforms = "public.json"
+description = "SportsDesk capture health snapshot"

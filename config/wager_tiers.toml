@@ -188,6 +188,10 @@ velocityWindowSeconds = 60 # rationale: rolling window for burst detection
 velocityBurstCount = 8 # rationale: 8/min ≈ top 0.5% of retail + all steam
 maxWagerPerTicketUsd = 25000 # rationale: hard cap; above this → manual review regardless of tier
 maxWagerPerMinuteUsd = 50000 # rationale: 2× ticket cap; prevents split-ticket evasion
+capEnforcementMode = "ALERT_AND_AUDIT_ONLY" # 2026-12-17 remediation: alert+audit only, no hard block yet
+cumulativeCustomerSoftAlertUsd = 100000 # configurable soft-alert threshold; advisory, never blocks
+cumulativeEventSoftAlertUsd = 250000 # configurable soft-alert threshold; advisory, never blocks
+perMinuteCombinedView = true # show separate FANTASY_402 / PARTNER_118 buckets plus combined view
 correlationWindowSeconds = 900 # rationale: 15 min = typical syndicate coordination window
 staleLineSeconds = 45 # rationale: feed SLA is 30s; 45s = feed failure signal
 minSampleSizeForClv = 25 # rationale: below 25 wagers, CLV is noise not signal
@@ -246,6 +250,9 @@ whitelist = [
   "surveillance.velocityBurstCount",
   "surveillance.maxWagerPerTicketUsd",
   "surveillance.maxWagerPerMinuteUsd",
+  "surveillance.capEnforcementMode",
+  "surveillance.cumulativeCustomerSoftAlertUsd",
+  "surveillance.cumulativeEventSoftAlertUsd",
   "tiers.ORIGINATOR_HIGH_RISK.maxStakeUsd",
   "tiers.STEAM_MOVE.maxStakeUsd",
   "tiers.LATENCY_ARB.maxStakeUsd",
