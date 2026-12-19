@@ -186,26 +186,53 @@ function readHeaderBuffer(absolute: string): ArrayBuffer | null {
   }
 }
 
-/** Read the whole file exactly once into one owned allocation (no `ArrayBuffer.slice` copy). */
-function readFileBufferOwned(absolute: string): ArrayBuffer {
-  const stat = statSync(absolute).size;
+/**
+ * Read only the required byte prefix (`prefixBytes <= expectedFileBytes`) into one owned
+ * allocation — skipping the ~86.5 MiB unread tail of sections `18..87` while still asserting the
+ * full file size did not change during the read.
+ */
+function readFilePrefixOwned(
+  absolute: string,
+  expectedFileBytes: number,
+  prefixBytes: number,
+): ArrayBuffer {
+  const bytesToRead = Math.min(
+    expectedFileBytes,
+    Math.max(DOD_HEADER_BYTE_LENGTH, prefixBytes),
+  );
   const fd = openSync(absolute, "r");
   try {
-    const bytes = new Uint8Array(stat);
-    const read = readSync(fd, bytes, 0, stat, 0);
-    if (read !== stat) {
-      throw new Error(`DOD6 spine truncated read: ${read} < ${stat}`);
+    const bytes = new Uint8Array(bytesToRead);
+    const read = readSync(fd, bytes, 0, bytesToRead, 0);
+    if (read !== bytesToRead) {
+      throw new Error(`DOD6 spine truncated read: ${read} < ${bytesToRead}`);
     }
     const sizeAfter = fstatSync(fd).size;
-    if (sizeAfter !== stat) {
+    if (sizeAfter !== expectedFileBytes) {
       throw new Error(
-        `DOD6 spine size changed during read: ${stat} -> ${sizeAfter}`,
+        `DOD6 spine size changed during read: ${expectedFileBytes} -> ${sizeAfter}`,
       );
     }
     return assertOwnedWholeBuffer(bytes, "DOD6 spine");
   } finally {
     closeSync(fd);
   }
+}
+
+function requiredPrefixBytes(
+  header: Uint32Array,
+  specs: ReadonlyArray<readonly [sectionIndex: number, wordCount: number]>,
+  fileBytes: number,
+): number {
+  let maxEnd = DOD_HEADER_BYTE_LENGTH;
+  for (const [secIdx, wordCount] of specs) {
+    const offset = sectionOffset(header, secIdx);
+    const end = offset + wordCount * WORD_BYTES;
+    if (Number.isInteger(end) && end > maxEnd && end <= fileBytes) {
+      maxEnd = end;
+    }
+  }
+  return maxEnd;
 }
 
 function metaFromHeader(
@@ -254,9 +281,9 @@ function rowToLookup(
 ): Dod6LifetimeLookup {
   const clvLegs = columns.clvLegsCount[rowIndex]!;
   const avgLh = columns.avgClvLineHundredths[rowIndex]!;
-  const avgClvPoints =
-    avgLh !== NULL_CLV_SENTINEL && clvLegs > 0 ? avgLh / 100 : null;
-  const clvBps = avgClvPoints !== null ? Math.round(avgClvPoints * 100) : null;
+  const hasClv = avgLh !== NULL_CLV_SENTINEL && clvLegs > 0;
+  const avgClvPoints = hasClv ? avgLh / 100 : null;
+  const clvBps = hasClv ? avgLh : null;
   const roiBps = columns.roiBasisPoints[rowIndex]!;
   const netCentWord = rowIndex * 2;
   const netCents =
@@ -282,10 +309,9 @@ function fillLookup(
 ): void {
   const clvLegs = columns.clvLegsCount[rowIndex]!;
   const avgLh = columns.avgClvLineHundredths[rowIndex]!;
-  const avgClvPoints =
-    avgLh !== NULL_CLV_SENTINEL && clvLegs > 0 ? avgLh / 100 : null;
+  const hasClv = avgLh !== NULL_CLV_SENTINEL && clvLegs > 0;
   const netCentWord = rowIndex * 2;
-  target.clvBps = avgClvPoints !== null ? Math.round(avgClvPoints * 100) : null;
+  target.clvBps = hasClv ? avgLh : null;
   target.sharpScore = roiBasisPointsToSharpScore(
     columns.roiBasisPoints[rowIndex]!,
   );
@@ -294,7 +320,7 @@ function fillLookup(
       (columns.netProfitWords[netCentWord]! >>> 0)) /
     100;
   target.clvLegs = clvLegs;
-  target.avgClvPoints = avgClvPoints;
+  target.avgClvPoints = hasClv ? avgLh / 100 : null;
   target.sharpCandidateGatePassed = clvLegs >= SHARP_CAND_MIN_CLV_LEGS_V54;
   target.source = "lifetime_csv";
   target.handleKind = "binary";
@@ -498,7 +524,23 @@ export function summarizeDod6V54SpineTotals(
   if (meta.totalFileBytes !== fileBytes) return null;
 
   assertLittleEndianHost();
-  const buffer = readFileBufferOwned(absolute);
+  const rows = meta.rowCapacity;
+  const totalsPrefix = requiredPrefixBytes(
+    header,
+    [
+      [SEC.lifetimeStakedCents, rows * 2],
+      [SEC.settledStakedCents, rows * 2],
+      [SEC.lifetimeNetProfitCents, rows * 2],
+      [SEC.lifetimeBetsCount, rows],
+      [SEC.settledBetsCount, rows],
+      [SEC.openBetsCount, rows],
+      [SEC.winsCount, rows],
+      [SEC.lossesCount, rows],
+      [SEC.pushesCount, rows],
+    ],
+    fileBytes,
+  );
+  const buffer = readFilePrefixOwned(absolute, fileBytes, totalsPrefix);
   const fileHeader = new Uint32Array(buffer, 0, DOD_HEADER_UINT32_SLOTS);
   if (
     fileHeader[0] !== DOD_BINARY_MAGIC ||
@@ -510,7 +552,6 @@ export function summarizeDod6V54SpineTotals(
       `DOD6 spine changed between header validation and read: ${absolute}`,
     );
   }
-  const rows = meta.rowCapacity;
 
   const lifetimeStakedWords = mountView(
     buffer,
@@ -633,9 +674,24 @@ export async function createDod6V54LifetimeReader(
   const fileBytes = statSync(absolute).size;
   if (meta.totalFileBytes !== fileBytes) return null;
 
-  const buffer = readFileBufferOwned(absolute);
+  const rows = meta.rowCapacity;
+  const readerPrefix = requiredPrefixBytes(
+    header,
+    [
+      [SEC.radixHeadRowCol, RADIX_SLOT_COUNT],
+      [SEC.loginKey64Col, rows * 2],
+      [SEC.nextInRadixBucketCol, rows],
+      [SEC.lifetimeNetProfitCents, rows * 2],
+      [SEC.roiBasisPoints, rows],
+      [SEC.clvLegsCount, rows],
+      [SEC.avgClvLineHundredths, rows],
+      [SEC.packedHandleCol, rows],
+    ],
+    fileBytes,
+  );
+  const buffer = readFilePrefixOwned(absolute, fileBytes, readerPrefix);
   const fileHeader = new Uint32Array(buffer, 0, DOD_HEADER_UINT32_SLOTS);
-  // A file replaced between the header read and the full read would mount the wrong header.
+  // A file replaced between the header read and the prefix read would mount the wrong header.
   if (
     fileHeader[0] !== DOD_BINARY_MAGIC ||
     fileHeader[1] !== DOD_BINARY_VERSION ||
@@ -646,7 +702,6 @@ export async function createDod6V54LifetimeReader(
       `DOD6 spine changed between header validation and read: ${absolute}`,
     );
   }
-  const rows = meta.rowCapacity;
   const columns = mountLifetimeColumns(buffer, fileHeader, rows);
   validatePackedHandles(columns, rows);
 

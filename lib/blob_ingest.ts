@@ -21,6 +21,7 @@ import {
   type Sha256Hex,
 } from "../design/domain-branded-types.ts";
 import { auditRunId, type AuditRunId } from "./audit_run_id.ts";
+import { preserveResponseBlob } from "./http/typed_body.ts";
 import {
   groupF402PendingRowsByTicket,
   type F402CustomerReportPendingRow,
@@ -121,12 +122,7 @@ export async function toBlob(
   fallbackMimeType = "application/octet-stream",
 ): Promise<Blob> {
   if (source instanceof Response) {
-    const headerType = source.headers.get("content-type")?.trim();
-    const rawBlob = await source.blob();
-    if (rawBlob.type) return rawBlob;
-    return new Blob([await rawBlob.bytes()], {
-      type: headerType || fallbackMimeType,
-    });
+    return preserveResponseBlob(source, fallbackMimeType);
   }
   if (source instanceof Blob) {
     if (source.type) return source;

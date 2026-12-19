@@ -68,6 +68,9 @@ async function walk(
   root: string,
   extensions: readonly string[],
 ): Promise<string[]> {
+  // `dot: true` keeps the fallback at parity with `git ls-files`, which lists dotfiles and
+  // `.config`-style directories. Without it the same tree scanned outside a work tree silently
+  // drops them (measured 2026-12-05), so a fixture root and a checkout disagree.
   const glob = new Bun.Glob(`**/*.{${extensions.join(",")}}`);
-  return Array.fromAsync(glob.scan({ cwd: root, onlyFiles: true }));
+  return Array.fromAsync(glob.scan({ cwd: root, onlyFiles: true, dot: true }));
 }
