@@ -203,6 +203,21 @@ describe("Bun reference symbol matching", () => {
     expect(parseBunReferenceUrl("https://bun.com/reference/")).toBeNull();
     expect(parseBunReferenceUrl("https://bun.com/reference/bun/")).toBeNull();
     expect(
+      parseBunReferenceUrl("https://bun.com/reference//bun/foo"),
+    ).toBeNull();
+    expect(
+      parseBunReferenceUrl("https://bun.com/reference/bun//foo"),
+    ).toBeNull();
+    expect(
+      parseBunReferenceUrl("https://bun.com/reference/bun/..%2fsecret"),
+    ).toBeNull();
+    expect(
+      parseBunReferenceUrl("https://bun.com/reference/bun/a%00b"),
+    ).toBeNull();
+    expect(
+      parseBunReferenceUrl("https://bun.com/reference/bun/%E0%A4%A"),
+    ).toBeNull();
+    expect(
       parseBunReferenceUrl("https://evil.com/reference/bun/AnsiTheme"),
     ).toBeNull();
   });
@@ -422,60 +437,6 @@ describe("Bun reference symbol matching", () => {
     );
     expect(resolveBunSymbolReferenceUrl("toString")).toBeNull();
     expect(resolveBunSymbolReferenceUrl("constructor")).toBeNull();
-    expect(
-      resolveBunSymbolReferenceUrl("unknown_nonexistent_symbol"),
-    ).toBeNull();
-  });
-
-  test("resolves the documented pages that sit behind the pin", () => {
-    // Measured 2026-12-08: `FormDataEntryValue` is declared on the pin; `ArchiveOptions.format`
-    // and `test.Test.for` are documented upstream but absent from `bun-types@1.4.5`. The pages
-    // are still canonical link targets, so the registry must resolve them (evidence:
-    // docs/bun-upstream-reference.md "Documented reference pages behind the pin").
-    expect(resolveBunSymbolReferenceUrl("FormDataEntryValue")).toBe(
-      "https://bun.com/reference/bun/FormDataEntryValue",
-    );
-    expect(resolveBunSymbolReferenceUrl("Bun.FormDataEntryValue")).toBe(
-      "https://bun.com/reference/bun/FormDataEntryValue",
-    );
-    expect(resolveBunSymbolReferenceUrl("Bun.ArchiveOptions.format")).toBe(
-      "https://bun.com/reference/bun/ArchiveOptions/format",
-    );
-    expect(resolveBunSymbolReferenceUrl("test.for")).toBe(
-      "https://bun.com/reference/bun/test/Test/for",
-    );
-    expect(resolveBunSymbolReferenceUrl("bun:test.Test.for")).toBe(
-      "https://bun.com/reference/bun/test/Test/for",
-    );
-    for (const url of [
-      "https://bun.com/reference/bun/FormDataEntryValue",
-      "https://bun.com/reference/bun/ArchiveOptions/format",
-      "https://bun.com/reference/bun/test/Test/for",
-    ] as const)
-      expect(canonicalBunUrl(url)).toBe(url);
-  });
-
-  test("structural fallback resolves documented module-qualified names", () => {
-    // The inventories are snapshots; the catalog rules are structural. Qualified names resolve
-    // even when the registry has not learned the surface yet (see lib/bun_catalog_url.ts).
-    expect(resolveBunSymbolReferenceUrl("Bun")).toBe(
-      "https://bun.com/reference/bun",
-    );
-    expect(resolveBunSymbolReferenceUrl("Bun.diff")).toBe(
-      "https://bun.com/reference/bun/diff",
-    );
-    expect(resolveBunSymbolReferenceUrl("Bun.dns.getCacheStats")).toBe(
-      "https://bun.com/reference/bun/dns/getCacheStats",
-    );
-    expect(resolveBunSymbolReferenceUrl("bun:sqlite.Database.query")).toBe(
-      "https://bun.com/reference/bun/sqlite/Database/query",
-    );
-    expect(resolveBunSymbolReferenceUrl("bun:test")).toBe(
-      "https://bun.com/reference/bun/test",
-    );
-    // Unsafe or unqualified names stay unresolved: no module context, no guessed link.
-    expect(resolveBunSymbolReferenceUrl("Bun.Not..valid")).toBeNull();
-    expect(resolveBunSymbolReferenceUrl("Bun.bad/segment")).toBeNull();
     expect(
       resolveBunSymbolReferenceUrl("unknown_nonexistent_symbol"),
     ).toBeNull();

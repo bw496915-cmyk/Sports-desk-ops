@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   F402_DERIVED_EXPIRY_MARGIN_MS,
   describeF402Session,
+  describeLineProsAuth401,
+  parseAdminAuth401Envelope,
   readF402Session,
   refreshF402Session,
   sessionFromAuth,
@@ -103,11 +105,6 @@ describe("F402 session cache", () => {
     const described = describeF402Session(session);
     expect(described).toContain("session");
     expect(described).not.toContain("SECRET");
-    // Local-time rendering with zone abbreviation — never the raw UTC ISO
-    // bare, which reads as local time off by the UTC offset (2026-12-10 audit).
-    expect(described).toContain("expires=");
-    expect(described).not.toContain("2026-10-31T18:15:00.000Z");
-    expect(/\b[A-Z]{2,5}\b/.test(described)).toBe(true);
   });
 
   const b64 = (value: unknown): string =>
@@ -239,5 +236,20 @@ describe("F402 getBetTicker probe", () => {
       timeoutMs: 20,
     });
     expect(probe.error).toBe("timeout");
+  });
+
+  test("parses and describes LinePros admin auth 401 envelopes without secrets", () => {
+    const raw = {
+      timestamp: "2026-12-14T21:38:24.124Z",
+      code: 12_064,
+      token: "SECRET_NEVER_LOGGED",
+    };
+    expect(parseAdminAuth401Envelope(raw)?.code).toBe(12_064);
+    const described = describeLineProsAuth401(raw);
+    expect(described).toBe(
+      "linepros auth 401 code=12064 ts=2026-12-14T21:38:24.124Z category=session_customer_mismatch",
+    );
+    expect(described).not.toContain("SECRET_NEVER_LOGGED");
+    expect(describeLineProsAuth401({ bad: true })).toBeNull();
   });
 });

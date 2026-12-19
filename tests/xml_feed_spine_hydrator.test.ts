@@ -16,19 +16,6 @@ import {
   publishXmlIngestSnapshotToR2,
   type XmlIngestR2ManifestPut,
 } from "../src/lib/xml_ingest_r2_publish.ts";
-import { traceId } from "../lib/trace_id.ts";
-
-const TRACE = traceId("0190a6e4-3c5b-7d2e-9f10-123456789abc");
-
-/** Archive writes always succeed as fresh creates; nothing is read back. */
-const freshArchive = {
-  async writeImmutable(): Promise<"written"> {
-    return "written";
-  },
-  async readBytes(): Promise<Uint8Array> {
-    throw new Error("unexpected read: every key was a fresh create");
-  },
-};
 import { packSubSportComboKey15 } from "../src/lib/portal_taxonomy_normalizer.ts";
 
 // The sample feed carries decimal lines only; a moneyline price belongs in a price
@@ -95,6 +82,26 @@ describe("xml ingest preflight", () => {
       caught = err instanceof Error ? err : new Error(String(err));
     }
     expect(caught?.message).toMatch(/ERR_XML_PARSE_FAILED/);
+    expect(caught?.message).not.toMatch(/ERR_XML_ENTITY_BOMB/);
+  });
+
+  test("maps a pathologically deep tree to ERR_XML_LIMIT, not an entity bomb", () => {
+    // 1.4.5: 20_000 nested elements parse; 25_000 throws RangeError
+    // "Maximum call stack size exceeded", which also matches the entity-bomb
+    // "call stack" pattern. RangeError is classified first.
+    const depth = 25_000;
+    const parts = ["<r>"];
+    for (let i = 0; i < depth; i++) parts.push("<a>");
+    for (let i = 0; i < depth; i++) parts.push("</a>");
+    parts.push("</r>");
+    const deep = new TextEncoder().encode(parts.join(""));
+    let caught: Error | undefined;
+    try {
+      parseXmlCompactDocument(deep);
+    } catch (err) {
+      caught = err instanceof Error ? err : new Error(String(err));
+    }
+    expect(caught?.message).toMatch(/ERR_XML_LIMIT/);
     expect(caught?.message).not.toMatch(/ERR_XML_ENTITY_BOMB/);
   });
 });
@@ -289,6 +296,38 @@ describe("xml feed spine hydrator", () => {
     );
   });
 
+  test("projects BookDesk selection lines into SoA rows", () => {
+    const rss = `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:odds="urn:odds">
+  <channel>
+    <item>
+      <odds:event id="evt-1" sport="BASKETBALL" league="NBA">
+        <odds:market key="spread">
+          <odds:selection side="home" line="-2.5" rot="502"/>
+          <odds:selection side="away" line="2.5" rot="501"/>
+        </odds:market>
+        <odds:market key="moneyline">
+          <odds:selection side="home" price="-135"/>
+        </odds:market>
+      </odds:event>
+    </item>
+  </channel>
+</rss>`;
+    const store = createXmlOddsFeedColumnStore(8);
+    const written = hydrateXmlOddsFeedIntoSoA(
+      new TextEncoder().encode(rss),
+      store,
+      resolveSampleTaxonomy,
+    );
+    expect(written).toBe(2);
+    expect(store.count).toBe(2);
+    expect(store.lineHundredthsI32Col[0]).toBe(-250);
+    expect(store.lineHundredthsI32Col[1]).toBe(250);
+    expect(store.malformedLineCount).toBe(0);
+    expect(store.eventId32Col[0]).not.toBe(0);
+    expect(store.eventId32Col[0]).not.toBe(store.eventId32Col[1]);
+  });
+
   test("throws ERR_XML_FEED_ROOT_MISSING when there is no feed root", () => {
     const store = createXmlOddsFeedColumnStore(8);
     expect(() =>
@@ -372,14 +411,13 @@ describe("xml ingest R2 publish", () => {
       body: string;
     }> = [];
     const client = {
-      ...freshArchive,
-      async writeImmutable(key: string, data: string | Uint8Array) {
+      async write(key: string, data: string | Uint8Array) {
         writes.push({
           key,
           body:
             typeof data === "string" ? data : new TextDecoder().decode(data),
         });
-        return "written" as const;
+        return data;
       },
       async fetch(key: string, init: XmlIngestR2ManifestPut) {
         manifestPuts.push({
@@ -395,8 +433,6 @@ describe("xml ingest R2 publish", () => {
       client,
       prevManifestETag: '"etag-1"',
       nextGenerationU32: 9,
-      prevGenerationKey: null,
-      traceId: TRACE,
       watermarkCursor: "cursor-9",
       dataWindowMaxEpochMs: 1_700_000_000_000,
       canonicalXmlBytes,
@@ -443,7 +479,9 @@ describe("xml ingest R2 publish", () => {
 
   test("throws ERR_R2_MANIFEST_CAS_REJECTED on a 412 CAS response", async () => {
     const client = {
-      ...freshArchive,
+      async write() {
+        return 0;
+      },
       async fetch() {
         return new Response("precondition failed", { status: 412 });
       },
@@ -453,8 +491,6 @@ describe("xml ingest R2 publish", () => {
         client,
         prevManifestETag: '"stale"',
         nextGenerationU32: 1,
-        prevGenerationKey: null,
-        traceId: TRACE,
         watermarkCursor: "c",
         dataWindowMaxEpochMs: 1,
         canonicalXmlBytes: new TextEncoder().encode(CANONICAL_XML),
@@ -467,10 +503,9 @@ describe("xml ingest R2 publish", () => {
     let writes = 0;
     let fetches = 0;
     const client = {
-      ...freshArchive,
-      async writeImmutable() {
+      async write() {
         writes += 1;
-        return "written" as const;
+        return 0;
       },
       async fetch() {
         fetches += 1;
@@ -481,8 +516,6 @@ describe("xml ingest R2 publish", () => {
       client,
       prevManifestETag: '"etag-1"',
       nextGenerationU32: 9,
-      prevGenerationKey: null,
-      traceId: TRACE,
       watermarkCursor: "cursor-9",
       dataWindowMaxEpochMs: 1_700_000_000_000,
       canonicalXmlBytes: new TextEncoder().encode(CANONICAL_XML),

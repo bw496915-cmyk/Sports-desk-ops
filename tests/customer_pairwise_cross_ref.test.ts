@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { R2PreconditionFailedError } from "../lib/r2_s3_client.ts";
 import {
   R2_BUCKET,
@@ -314,7 +316,7 @@ describe("src/lib/customer_pairwise_cross_ref primitives & contiguous SoA layout
         -115,
         125_075n,
         tsMs,
-        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
         1,
         0,
         9,
@@ -354,7 +356,7 @@ describe("src/lib/customer_pairwise_cross_ref primitives & contiguous SoA layout
     const dst = new PairwiseWagerColumnStore(8);
     const hydrated = hydratePairwiseColumnStoreFromSoAChunk(
       chunk,
-      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
       dst,
     );
     expect(hydrated).toBe(1);
@@ -587,7 +589,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
         -110,
         50_000n,
         t,
-        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
         1,
         0,
         2,
@@ -601,7 +603,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
         -110,
         50_000n,
         t + 850,
-        SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+        SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
         1,
         0,
         2,
@@ -618,7 +620,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       50_000n,
       baseMs + 50_000,
-      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
       1,
       0,
       11,
@@ -632,7 +634,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       50_000n,
       baseMs + 50_600,
-      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
       1,
       0,
       11,
@@ -820,7 +822,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       10_000n,
       baseMs + 5_000,
-      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
       0,
     );
     store.appendLeg(
@@ -832,7 +834,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
       -110,
       10_000n,
       baseMs + 5_500,
-      SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
       0,
     );
 
@@ -849,7 +851,7 @@ describe("evaluateColumnarPairwiseCrossRef follower deduplication & dual-regime"
     expect(onlyF402.pregameApiBotFollowsAtoB).toBe(1);
 
     const onlyGsLive = evaluateColumnarPairwiseCrossRef(store, "A1", "B1", {
-      bridgeFilter: SOURCE_BRIDGE_IDS.GS_SKIN_BRIDGE_3C,
+      bridgeFilter: SOURCE_BRIDGE_IDS.PARTNER_118_BRIDGE_3C,
     });
     expect(onlyGsLive.sharedEventsCount).toBe(1);
     expect(onlyGsLive.liveBotFollowsAtoB).toBe(1);
@@ -863,7 +865,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     for (const badArgv of [
       ["C001", "C002", "--input", "live.json"],
       ["C001", "C002", "--input=foo.bin"],
-      ["C001", "C002", "--file", "/fixtures/wagers.json"],
+      ["C001", "C002", "--file", "/tmp/wagers.json"],
       ["C001", "C002", "tests/fixtures/fraud/live-wagers.json"],
       ["C001", "C002", "scratch/wagers.sqlite"],
       ["C001", "C002", "scratch/spine.dodbin"],
@@ -1321,6 +1323,77 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect((tokenErr as { exitCode?: number }).exitCode).toBe(77);
   });
 
+  test("publishWagersByStateSnapshotToR2 surfaces stale legacy-summary freshness without blocking a fresh live-ticker data window", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const nowMs = Date.parse("2026-11-25T15:55:00.000Z");
+    const summaryDir = mkdtempSync(join(tmpdir(), "wagers-publish-freshness-"));
+    const summaryPath = join(summaryDir, "summary.json");
+    writeFileSync(
+      summaryPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        source: {
+          kind: "live-ajax.php",
+          path: null,
+          dateFilterBy: "betTime",
+        },
+        window: {
+          observedStart: "2026-11-17T19:40:43.000Z",
+          observedEnd: "2026-11-22T03:26:04.000Z",
+          spanHours: 103.8,
+          snapshotLagMinutes: null,
+        },
+        identity: null,
+        totals: null,
+        states: [],
+        quality: null,
+        moneyScope: null,
+        notes: [],
+      }),
+    );
+
+    try {
+      const result = await publishWagersByStateSnapshotToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        nowMs,
+        summaryPath,
+        dryRun: true,
+        liveTickerDoc: {
+          observedAt: "2026-11-25T15:49:59.967Z",
+          LIST: [
+            {
+              WagerNumber: 1001,
+              CustomerID: "C001",
+              AmountWagered: 500,
+              InsertDateTime: "2026-11-25T15:49:59.967Z",
+              TicketWriter: "Internet",
+              ShortDesc: "S.Basketball #547 Pistons +12 -110 - For Game",
+            },
+          ],
+        },
+      });
+
+      expect(result.dryRun).toBe(true);
+      expect(result.freshness).toEqual({
+        dataWindowSource: "live-ticker",
+        dataWindowAgeMinutes: 5,
+        dataWindowStale: false,
+        legacySummary: {
+          observedEnd: "2026-11-22T03:26:04.000Z",
+          ageMinutes: 5069,
+          stale: true,
+        },
+      });
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain(
+        "published legacy summary will carry staleness.stale=true",
+      );
+    } finally {
+      rmSync(summaryDir, { recursive: true, force: true });
+    }
+  });
+
   test("bun x --no-install sportsdesk-fraud cross-ref enforces --help, ERR_OPS_LOCAL_JSON_FORBIDDEN (exit 78), and preflight gates", () => {
     const helpProc = Bun.spawnSync(
       [
@@ -1709,7 +1782,6 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     ).toThrow("ERR_PAIRWISE_SELF_COMPARISON");
 
     // #341: executePairwiseCrossRefFromR2 validates SoA header before allocating PairwiseWagerColumnStore
-    // (#349: the manifest root must be the chunk's real sha256 or the merkle gate fires first)
     const malformedChunk = new Uint8Array(16);
     const dv = new DataView(malformedChunk.buffer);
     dv.setUint32(0, 0x534f4157, true);
@@ -1724,9 +1796,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
             if (key === WAGERS_BY_STATE_MANIFEST_KEY) {
               return JSON.stringify({
                 generation_u32: 1,
-                merkle_root_sha256: new Bun.CryptoHasher("sha256")
-                  .update(malformedChunk)
-                  .digest("hex"),
+                merkle_root_sha256: "a".repeat(64),
                 watermark_cursor: "wm-1",
                 data_window_max_epoch_ms: 1_763_400_000_000,
                 r2_published_at_epoch_ms: 1_763_400_000_000,

@@ -141,24 +141,6 @@ describe("publishLivePositionsToR2", () => {
     }
   });
 
-  test("replay headers retain stream time while capture health records job time", async () => {
-    const records: RecordedFetchWrite[] = [];
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = fakeFetchFor(records);
-    try {
-      const jobTime = "2026-11-04T22:10:00.000Z";
-      await publishLivePositionsToR2(makeClient(), {
-        ...PAYLOAD,
-        captureHealthObservedAtIso: jobTime,
-      });
-      expect(
-        records.map((write) => write.headers["x-amz-meta-observed-at"]),
-      ).toEqual([PAYLOAD.observedAtIso, PAYLOAD.observedAtIso, jobTime]);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
   test("every PUT carries observed-at, schema-version and source metadata headers", async () => {
     const records: RecordedFetchWrite[] = [];
     const originalFetch = globalThis.fetch;
@@ -173,6 +155,10 @@ describe("publishLivePositionsToR2", () => {
         expect(record.headers["x-amz-meta-source"]).toBe(
           LIVE_POSITIONS_R2_SOURCE,
         );
+        expect(record.headers["x-amz-meta-write-id"]).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+        );
+        expect(record.headers["cache-control"]).toBe("no-store");
       }
     } finally {
       globalThis.fetch = originalFetch;

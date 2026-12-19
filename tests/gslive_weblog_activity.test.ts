@@ -3,12 +3,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   // ast-grep-ignore: node-fs-read-write-file -- the loader under test is sync; fixtures must be too.
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { SYNTHETIC_WATCHLIST_PATH } from "./helpers/synthetic_watchlist.ts";
 import { dirname, join, resolve } from "node:path";
 
 import {
@@ -25,6 +25,18 @@ import {
   type GsliveWeblogReport,
   type GsliveWeblogWatchlistAccount,
 } from "../lib/gslive_weblog_activity.ts";
+import { validateAndAuditBetTimeline } from "../lib/gslive_bet_event_log.ts";
+import {
+  appendAuditHistory,
+  planRefresh,
+  type WeblogAuditRecord,
+} from "../scripts/gslive_weblog_refresh.ts";
+import {
+  isWindowComplete,
+  loadCursor,
+  planBackfillWindows,
+  saveCursor,
+} from "../scripts/gslive_weblog_backfill.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const FIXTURE_PATH = resolve(
@@ -291,6 +303,25 @@ describe("buildGsliveWeblogArtifact", () => {
       }),
     ).toThrow(/fromIso must be <= window.toIso/);
   });
+
+  test("forwards eventState and expectedWagerState into the audit flags", () => {
+    const bets = fixtureBets();
+    const first = bets[0];
+    expect(first).toBeDefined();
+    bets[0] = {
+      ...first!,
+      eventState: "blocked",
+      expectedWagerState: "placed_only",
+    };
+    const artifact = buildFixtureArtifact({ bets });
+    const codes = new Set(
+      artifact.accounts.flatMap((account) =>
+        account.flags.map((flag) => flag.code),
+      ),
+    );
+    expect(codes.has("ACCEPTED_WHILE_BLOCKED")).toBe(true);
+    expect(codes.has("WAGER_STATE_MISMATCH")).toBe(true);
+  });
 });
 
 describe("loadGsliveWeblogActivity", () => {
@@ -503,8 +534,6 @@ describe("scripts/gslive_weblog_refresh.ts --dry-run", () => {
           GSID_COOKIE: "",
           GSLIVE_SESSION_FILE: "/nonexistent/gslive-session",
           XDG_CONFIG_HOME: "/nonexistent-xdg",
-          // Issue #304: the roster is configured, not a source literal.
-          GSLIVE_WATCHLIST_PATH: SYNTHETIC_WATCHLIST_PATH,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -524,5 +553,104 @@ describe("scripts/gslive_weblog_refresh.ts --dry-run", () => {
     expect(stdout).toContain(outPath);
     expect(stdout).not.toMatch(/GSID=/);
     expect(existsSync(outPath)).toBe(false);
+  });
+
+  test("honors --date-filter-by, --date-ymd, and --no-history in the plan", () => {
+    const planned = planRefresh(
+      [
+        "--date-filter-by",
+        "betTime",
+        "--date-ymd",
+        "2026-11-01",
+        "--no-history",
+      ],
+      new Date(0),
+    );
+    expect(planned.plan.dateFilterBy).toBe("betTime");
+    expect(planned.plan.dateYmd).toBe("2026-11-01");
+    expect(planned.plan.historyPath).toBeNull();
+    expect(() =>
+      planRefresh(["--date-filter-by", "nope"], new Date(0)),
+    ).toThrow(/date-filter-by/);
+    expect(() =>
+      planRefresh(["--date-ymd", "2026/11/01"], new Date(0)),
+    ).toThrow(/date-ymd/);
+  });
+
+  test("plans newest-first desk-day backfill windows", () => {
+    const windows = planBackfillWindows({ days: 3, toDateYmd: "2026-11-25" });
+    expect(windows.map((window) => window.dateYmd)).toEqual([
+      "2026-11-25",
+      "2026-11-24",
+      "2026-11-23",
+    ]);
+    for (const window of windows) {
+      expect(window.toEpochSec - window.fromEpochSec).toBe(86_399);
+    }
+    expect(() => planBackfillWindows({ days: 0 })).toThrow(/days/);
+  });
+
+  test("resumes from a cursor and re-runs only when the artifact is missing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gslive-backfill-cursor-"));
+    try {
+      const windows = planBackfillWindows({
+        days: 1,
+        toDateYmd: "2026-11-25",
+      });
+      const artifact = join(dir, "2026-11-25", "latest.json");
+      mkdirSync(dirname(artifact), { recursive: true });
+      writeFileSync(artifact, "{}\n", "utf8");
+      const cursorPath = join(dir, "cursor.json");
+      await saveCursor(cursorPath, {
+        schemaVersion: 1,
+        updatedAt: FIXED_NOW.toISOString(),
+        windows: {
+          "2026-11-25": {
+            status: "complete",
+            exitCode: 0,
+            finishedAt: FIXED_NOW.toISOString(),
+            artifact,
+          },
+        },
+      });
+      const loaded = await loadCursor(cursorPath);
+      expect(isWindowComplete(loaded, windows[0]!)).toBe(true);
+      rmSync(artifact, { force: true });
+      expect(isWindowComplete(loaded, windows[0]!)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("appends normalized audit history once per bet/event/placement", () => {
+    const bet = fixture.bets[0]!;
+    const timeline = validateAndAuditBetTimeline({
+      betId: bet.betId,
+      betLog: bet.betLog,
+      eventLog: bet.eventLog ?? [],
+      ...(bet.eventState === undefined ? {} : { eventState: bet.eventState }),
+    });
+    const record: WeblogAuditRecord = {
+      schemaVersion: 1,
+      kind: "gslive-weblog-audit",
+      auditedAt: FIXED_NOW.toISOString(),
+      window: WINDOW,
+      account: bet.customerLogin,
+      betId: bet.betId,
+      eventId: "207059651",
+      eventState: bet.eventState ?? null,
+      expectedWagerState: null,
+      prescreenReasons: [],
+      timeline,
+    };
+    const dir = mkdtempSync(join(tmpdir(), "gslive-audit-history-"));
+    try {
+      const path = join(dir, "audit-history.ndjson");
+      expect(appendAuditHistory(path, [record])).toBe(1);
+      expect(appendAuditHistory(path, [record])).toBe(0);
+      expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

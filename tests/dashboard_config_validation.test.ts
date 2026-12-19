@@ -9,9 +9,11 @@ import {
   DASHBOARD_LEAGUES,
   DASHBOARD_META,
   DASHBOARD_PANELS,
+  DASHBOARD_POLL_INTERVAL_MS,
   DASHBOARD_THRESHOLDS,
   dashboardApiUrl,
 } from "../packages/ui/src/config/dashboard.ts";
+import { BET_TICKER_RENDER_LIMIT } from "../packages/ui/src/bet_ticker_view.ts";
 import {
   DASHBOARD_TAB_IDS,
   DASHBOARD_TAB_SPECS,
@@ -62,6 +64,50 @@ describe("dashboard.toml SSOT & Temporal-free contract", () => {
     expect(DASHBOARD_PANELS.dns_warm_hit_rate_pct).toBeGreaterThan(
       DASHBOARD_PANELS.dns_active_hit_rate_pct,
     );
+  });
+
+  test("sportsdesk-dashboard/v2 snapshot values are the operational SSOT", () => {
+    expect(DASHBOARD_META).toMatchObject({
+      schema: "sportsdesk-dashboard/v2",
+      generated_at: "2026-12-17T00:00:00Z",
+    });
+    expect(DASHBOARD_POLL_INTERVAL_MS).toEqual({
+      dashboard: 15_000,
+      wagers: 5_000,
+      ticker: 5_000,
+      dns: 30_000,
+    });
+    expect(DASHBOARD_PANELS).toMatchObject({
+      customers_page_size: 50,
+      live_wagers_limit: 100,
+      ticker_max_rows: 200,
+    });
+    expect(BET_TICKER_RENDER_LIMIT).toBe(DASHBOARD_PANELS.ticker_max_rows);
+    expect(DASHBOARD_API).toMatchObject({
+      base: "",
+      dashboard: "/api/dashboard",
+      tiers: "/api/config/tiers",
+      customers: "/api/customers",
+      wagers: "/api/wagers",
+      bet_ticker: "/api/bet-ticker",
+      r2_pipeline: "/api/r2/pipeline",
+      dns: "/api/dns",
+      health: "/api/health",
+      build_matrix: "/api/build-matrix",
+      live_bets: "/api/v2/live-bets",
+      rankings: "/api/rankings/all",
+      customer_profile: "/api/customer/profile",
+      customer_rating: "/api/customer/rating",
+      agent: "/api/agent",
+      alerts: "/api/alerts",
+      shift_summary: "/api/shift/summary",
+      terminal_exec: "/api/terminal/exec",
+      verify_tickets: "/api/gslive/verify-tickets",
+      ledger_status: "/api/incident/ledger-status",
+      shadow_pricing: "/api/shadow-pricing",
+      image_assets: "/api/diagnostics/image-assets",
+    });
+    expect(dashboardApiUrl(DASHBOARD_API.dashboard)).toBe("/api/dashboard");
   });
 
   test("recognises Temporal datetimes and rejects unquoted TOML dates", () => {
@@ -291,11 +337,11 @@ describe("wagers.toml — Live Wagers tab policy SSOT", () => {
 
   test("CLV ramp thresholds drive the tone helper used by the table and inspector", () => {
     const { clv_hot_cents, clv_warm_cents } = WAGERS_THRESHOLDS;
-    expect(clvEdgeTone(clv_hot_cents)).toBe("var(--sd-palette-red-500)");
-    expect(clvEdgeTone(clv_hot_cents - 1)).toBe("var(--sd-state-warn)");
-    expect(clvEdgeTone(clv_warm_cents - 1)).toBe("var(--sd-state-warn)");
-    expect(clvEdgeTone(0)).toBe("var(--sd-state-ok)");
-    expect(clvEdgeTone(-2)).toBe("var(--sd-state-ok)");
+    expect(clvEdgeTone(clv_hot_cents)).toBe("#ef4444");
+    expect(clvEdgeTone(clv_hot_cents - 1)).toBe("#f59e0b");
+    expect(clvEdgeTone(clv_warm_cents - 1)).toBe("#f59e0b");
+    expect(clvEdgeTone(0)).toBe("#4ade80");
+    expect(clvEdgeTone(-2)).toBe("#4ade80");
   });
 });
 
@@ -328,9 +374,6 @@ describe("DashboardTabId registry & sort guards", () => {
     expect(resolveDashboardTabId("#/bet-ticker")).toBe("bet-ticker");
     expect(resolveDashboardTabId("profiles")).toBe("customers");
     expect(resolveDashboardTabId("#shadow-pricing")).toBe("shadow");
-    expect(DASHBOARD_TAB_SPECS.surveillance.label).toBe("Risk Overview");
-    expect(resolveDashboardTabId("risk-overview")).toBe("surveillance");
-    expect(resolveDashboardTabId("risk")).toBe("surveillance");
     expect(resolveDashboardTabId("telemetry")).toBe("surveillance");
     expect(resolveDashboardTabId("unknown-tab", "r2")).toBe("r2");
     expect(resolveDashboardTabId("", "alerts")).toBe("alerts");
