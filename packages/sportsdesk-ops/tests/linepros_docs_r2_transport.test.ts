@@ -255,15 +255,27 @@ describe("LinePros memory transport and dry run", () => {
   });
 
   test("ingests end-to-end against the memory transport", async () => {
-    const manager = REQUIRED_MANAGER_ANCHORS.map(
-      (id) => `<div id="${id}"><h2>${id}</h2><p>body ${id}</p></div>`,
-    ).join("");
+    const manager = [...REQUIRED_MANAGER_ANCHORS, "page-141", "page-452"]
+      .map((id) => `<div id="${id}"><h2>${id}</h2><p>body ${id}</p></div>`)
+      .join("");
     const routes: Record<string, string> = {
       "https://docs.linepros.com/books/manager-tools-users-guide.html": manager,
       "https://docs.linepros.com/books/pam-manual-v2.html":
-        '<div id="page-464"><h1>PAM</h1></div>',
+        '<div id="page-464"><h1>PAM</h1></div><div id="page-466"><h2>Cool-off</h2></div>',
       "https://docs.linepros.com/books/create-an-issue.html":
         '<div id="page-1"><h1>Issue</h1></div>',
+      "https://docs.linepros.com/books/api-error-codes.html":
+        '<div id="page-34"><h1>API Error Codes</h1></div>',
+      "https://docs.linepros.com/books/web-pam-integration-espanol.html":
+        '<div id="page-37"><h1>UA</h1></div><div id="page-39"><h1>Iframe</h1></div><div id="page-40"><h1>PostMessage</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-english.html":
+        '<div id="page-7"><h1>Android UA</h1></div><div id="page-13"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-espanol.html":
+        '<div id="page-19"><h1>Android UA ES</h1></div><div id="page-22"><h1>Session ES</h1></div>',
+      "https://docs.linepros.com/books/gs-wrapper.html":
+        '<div id="page-278"><h1>Devices</h1></div><div id="page-279"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/authenticating-an-admin-user.html":
+        '<div id="page-26"><h1>Admin Auth</h1></div>',
     };
     const fetchImpl = (async (input: string | URL | Request) => {
       const url =
@@ -292,8 +304,8 @@ describe("LinePros memory transport and dry run", () => {
       },
       fetchImpl,
     });
-    expect(manifest.totalBooks).toBe(3);
-    expect(manifest.totalSections).toBe(13);
+    expect(manifest.totalBooks).toBe(9);
+    expect(manifest.totalSections).toBe(27);
     expect(manifest.generationU32).toBe(1);
     expect(state.chunks.size).toBe(manifest.chunkKeys.length);
     expect(state.manifestBytes).not.toBeNull();
@@ -343,9 +355,9 @@ describe("LinePros ingest CLI", () => {
 });
 
 describe("skip-if-unchanged", () => {
-  const manager = REQUIRED_MANAGER_ANCHORS.map(
-    (id) => `<div id="${id}"><h2>${id}</h2><p>body</p></div>`,
-  ).join("");
+  const manager = [...REQUIRED_MANAGER_ANCHORS, "page-141", "page-452"]
+    .map((id) => `<div id="${id}"><h2>${id}</h2><p>body</p></div>`)
+    .join("");
 
   test("adapter readManifest returns null for a missing key and the body when present", async () => {
     const s3 = new FakeS3();
@@ -367,9 +379,21 @@ describe("skip-if-unchanged", () => {
     const routes: Record<string, string> = {
       "https://docs.linepros.com/books/manager-tools-users-guide.html": manager,
       "https://docs.linepros.com/books/pam-manual-v2.html":
-        '<div id="page-464"><h1>PAM</h1></div>',
+        '<div id="page-464"><h1>PAM</h1></div><div id="page-466"><h2>Cool-off</h2></div>',
       "https://docs.linepros.com/books/create-an-issue.html":
         '<div id="page-1"><h1>Issue</h1></div>',
+      "https://docs.linepros.com/books/api-error-codes.html":
+        '<div id="page-34"><h1>API Error Codes</h1></div>',
+      "https://docs.linepros.com/books/web-pam-integration-espanol.html":
+        '<div id="page-37"><h1>UA</h1></div><div id="page-39"><h1>Iframe</h1></div><div id="page-40"><h1>PostMessage</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-english.html":
+        '<div id="page-7"><h1>Android UA</h1></div><div id="page-13"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-espanol.html":
+        '<div id="page-19"><h1>Android UA ES</h1></div><div id="page-22"><h1>Session ES</h1></div>',
+      "https://docs.linepros.com/books/gs-wrapper.html":
+        '<div id="page-278"><h1>Devices</h1></div><div id="page-279"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/authenticating-an-admin-user.html":
+        '<div id="page-26"><h1>Admin Auth</h1></div>',
     };
     const fetchImpl = (async (input: string | URL | Request) => {
       const url =
@@ -427,16 +451,28 @@ describe("skip identity covers provenance and manifest shape", () => {
     resolve(import.meta.dir, "../../../design/linepros.sources.toml"),
     "utf8",
   );
-  const manager = REQUIRED_MANAGER_ANCHORS.map(
-    (id) => `<div id="${id}"><h2>${id}</h2><p>body</p></div>`,
-  ).join("");
+  const manager = [...REQUIRED_MANAGER_ANCHORS, "page-141", "page-452"]
+    .map((id) => `<div id="${id}"><h2>${id}</h2><p>body</p></div>`)
+    .join("");
   const routes: Record<string, string> = {
     "https://docs.linepros.com/": "",
     "https://docs.linepros.com/books/manager-tools-users-guide.html": manager,
     "https://docs.linepros.com/books/pam-manual-v2.html":
-      '<div id="page-464"><h1>PAM</h1></div>',
+      '<div id="page-464"><h1>PAM</h1></div><div id="page-466"><h2>Cool-off</h2></div>',
     "https://docs.linepros.com/books/create-an-issue.html":
       '<div id="page-1"><h1>Issue</h1></div>',
+    "https://docs.linepros.com/books/api-error-codes.html":
+      '<div id="page-34"><h1>API Error Codes</h1></div>',
+    "https://docs.linepros.com/books/web-pam-integration-espanol.html":
+      '<div id="page-37"><h1>UA</h1></div><div id="page-39"><h1>Iframe</h1></div><div id="page-40"><h1>PostMessage</h1></div>',
+    "https://docs.linepros.com/books/android-pam-integration-english.html":
+      '<div id="page-7"><h1>Android UA</h1></div><div id="page-13"><h1>Session</h1></div>',
+    "https://docs.linepros.com/books/android-pam-integration-espanol.html":
+      '<div id="page-19"><h1>Android UA ES</h1></div><div id="page-22"><h1>Session ES</h1></div>',
+    "https://docs.linepros.com/books/gs-wrapper.html":
+      '<div id="page-278"><h1>Devices</h1></div><div id="page-279"><h1>Session</h1></div>',
+    "https://docs.linepros.com/books/authenticating-an-admin-user.html":
+      '<div id="page-26"><h1>Admin Auth</h1></div>',
   };
   const fetchImpl = (async (input: string | URL | Request) => {
     const url =

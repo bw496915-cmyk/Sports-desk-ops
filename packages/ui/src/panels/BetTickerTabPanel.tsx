@@ -5,27 +5,19 @@ import {
   betTickerRowsToTsv,
   nextBetTickerSort,
   sortBetTickerRows,
+  ticketWriterColumnsForRow,
   type BetTickerSortField,
   type BetTickerSortSpec,
 } from "../bet_ticker_view.ts";
 import { sanitizeCaptureText } from "../capture_text.ts";
 import { copyText } from "../clipboard.ts";
 import { styles } from "../dashboard_styles.ts";
+import { wagerTypeCodeMeta } from "@sportsdesk-ops/contracts";
+
 import { DASHBOARD_FRESHNESS } from "../config/dashboard.ts";
 import { formatProvenanceBadge } from "../hydration.ts";
 import { getLocalAgentHref, getLocalCustomerHref } from "../links.ts";
 import type { BetTickerApiResponse } from "../types.ts";
-import {
-  flexColumn,
-  flexRow,
-  monoText,
-  plainLink,
-  scrollX,
-  textTone,
-  textWeight,
-  tint,
-} from "../style_primitives.ts";
-import { UI_COPY } from "../presentation_copy.ts";
 
 export interface BetTickerTabPanelProps {
   readonly data: BetTickerApiResponse | null;
@@ -46,6 +38,36 @@ const SORT_BUTTON: React.CSSProperties = {
   font: "inherit",
   cursor: "pointer",
 };
+
+const VISUALLY_HIDDEN: React.CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+  border: 0,
+};
+
+/**
+ * Announcement text for a wager-type filter change. Returns an empty string
+ * when the filter did not change, so poll-driven rerenders stay silent.
+ */
+export function wagerTypeFilterAnnouncement(
+  previousFilter: string,
+  nextFilter: string,
+  codename?: string,
+): string {
+  if (previousFilter === nextFilter) return "";
+  if (nextFilter === "ALL") {
+    return "Wager type filter cleared. Showing all wager types.";
+  }
+  return `Filtering Bet-Ticker stream by wager type ${nextFilter}${
+    codename ? ` (${codename})` : ""
+  }.`;
+}
 
 function formatUsd(cents: number): string {
   const usd = cents / 100;
@@ -82,6 +104,12 @@ export function BetTickerTabPanel({
     direction: "desc",
   });
   const [showAll, setShowAll] = useState<boolean>(false);
+  const [wagerTypeSort, setWagerTypeSort] = useState<{
+    readonly field: "code" | "count" | "volume";
+    readonly direction: "asc" | "desc";
+  } | null>({ field: "count", direction: "desc" });
+  const [wagerTypeAnnouncement, setWagerTypeAnnouncement] =
+    useState<string>("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
@@ -163,9 +191,69 @@ export function BetTickerTabPanel({
   const bridge = data?.bridge3aR2;
   const pending = data?.pendingGames;
   const health = data?.captureHealth;
+  const wagerTypeBuckets = data?.localFeed.byWagerType ?? [];
+  const wagerTypeTicketCount = wagerTypeBuckets.reduce(
+    (sum, bucket) => sum + bucket.count,
+    0,
+  );
+  const wagerTypeVolumeCents = wagerTypeBuckets.reduce(
+    (sum, bucket) => sum + bucket.volumeCents,
+    0,
+  );
+  const bridgeState = bridge?.available ? "ok" : (bridge?.state ?? "missing");
+  const showWagerTypeBridgeColumn = bridgeState === "ok";
+  const selectWagerType = (
+    code: string,
+    codename: string,
+    active: boolean,
+  ): void => {
+    const nextFilter = active ? "ALL" : code;
+    setTypeFilter(nextFilter);
+    setWagerTypeAnnouncement(
+      wagerTypeFilterAnnouncement(typeFilter, nextFilter, codename),
+    );
+  };
+  const sortedWagerTypeBuckets = [...wagerTypeBuckets].sort((a, b) => {
+    if (wagerTypeSort === null) return 0;
+    const direction = wagerTypeSort.direction === "asc" ? 1 : -1;
+    if (wagerTypeSort.field === "count") {
+      return direction * (a.count - b.count);
+    }
+    if (wagerTypeSort.field === "volume") {
+      return direction * (a.volumeCents - b.volumeCents);
+    }
+    return direction * a.wagerType.localeCompare(b.wagerType);
+  });
+  const wagerTypeBridgeTotals = Object.values(bridge?.byWagerType ?? {}).reduce(
+    (totals, match) => ({
+      tickets: totals.tickets + match.tickets,
+      legs: totals.legs + match.legs,
+    }),
+    { tickets: 0, legs: 0 },
+  );
+  const toggleWagerTypeSort = (field: "code" | "count" | "volume"): void => {
+    setWagerTypeSort((prev) => {
+      if (prev?.field === field) {
+        return { field, direction: prev.direction === "asc" ? "desc" : "asc" };
+      }
+      return { field, direction: field === "code" ? "asc" : "desc" };
+    });
+  };
+  const wagerTypeAriaSort = (
+    field: "code" | "count" | "volume",
+  ): "ascending" | "descending" | "none" => {
+    if (wagerTypeSort?.field !== field) return "none";
+    return wagerTypeSort.direction === "asc" ? "ascending" : "descending";
+  };
+  const wagerTypeSortIndicator = (
+    field: "code" | "count" | "volume",
+  ): string => {
+    if (wagerTypeSort?.field !== field) return "";
+    return wagerTypeSort.direction === "asc" ? " ▲" : " ▼";
+  };
 
   return (
-    <div style={flexColumn("18px")}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
       {/* Signal Honesty Provenance Banner */}
       <div
         style={{
@@ -176,13 +264,20 @@ export function BetTickerTabPanel({
           gap: "10px",
           padding: "10px 14px",
           borderRadius: "8px",
-          backgroundColor: tint("--sd-border-subtle", 85),
-          border: `1px solid ${provenanceBadge?.border ?? "var(--sd-palette-slate-700)"}`,
+          backgroundColor: "rgba(30, 41, 59, 0.85)",
+          border: `1px solid ${provenanceBadge?.border ?? "#334155"}`,
           fontSize: "12px",
         }}
       >
-        <div style={flexRow("10px", { wrap: true, center: true })}>
-          <span style={textTone("--sd-palette-slate-50", undefined, 700)}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontWeight: 700, color: "#f8fafc" }}>
             📡 Bet-Ticker (`getBetTicker`) + Bridge 3a Telemetry
           </span>
           {provenanceBadge && (
@@ -201,36 +296,29 @@ export function BetTickerTabPanel({
             </span>
           )}
           {data?.provenance.sourcePath && (
-            <span style={monoText("--sd-text-muted")}>
+            <span style={{ color: "#94a3b8", fontFamily: "monospace" }}>
               {data.provenance.sourcePath}
             </span>
           )}
           {health?.available && (
-            <span style={textTone("--sd-text-muted")}>
+            <span style={{ color: "#94a3b8" }}>
               Capture:{" "}
-              <strong style={textTone("--sd-palette-slate-200")}>
-                {health.status}
-              </strong>{" "}
-              ({formatRelativeAge(health.ageSeconds)})
+              <strong style={{ color: "#e2e8f0" }}>{health.status}</strong> (
+              {formatRelativeAge(health.ageSeconds)})
             </span>
           )}
         </div>
-        <div style={flexRow("8px", { center: true })}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
           <a
             href="/live-bets"
             target="_blank"
             rel="noreferrer"
             style={{
               ...styles.actionBtn,
-              backgroundColor: "var(--sd-palette-slate-800)",
-              border: `1px solid ${tint("--sd-state-accent", 45)}`,
               padding: "5px 10px",
               fontSize: "12px",
               textDecoration: "none",
-              color: "var(--sd-state-accent)",
-              display: "inline-flex",
-              alignItems: "center",
-              whiteSpace: "nowrap",
+              color: "#38bdf8",
             }}
             title="Open Standalone Pending Scoreboard (/live-bets)"
           >
@@ -252,9 +340,9 @@ export function BetTickerTabPanel({
           style={{
             padding: "10px 14px",
             borderRadius: "8px",
-            border: "1px solid var(--sd-palette-red-500)",
-            backgroundColor: tint("--sd-palette-red-500", 14),
-            color: "var(--sd-palette-red-300)",
+            border: "1px solid #ef4444",
+            backgroundColor: "rgba(239, 68, 68, 0.14)",
+            color: "#fca5a5",
             fontSize: "12px",
           }}
         >
@@ -282,9 +370,7 @@ export function BetTickerTabPanel({
 
         <div style={styles.kpiCard}>
           <div style={styles.kpiLabel}>Sentinel ALERT Mirror Twins</div>
-          <div
-            style={{ ...styles.kpiVal, color: "var(--sd-palette-amber-400)" }}
-          >
+          <div style={{ ...styles.kpiVal, color: "#fbbf24" }}>
             {data?.localFeed.sentinelNoiseCount ?? 0} excluded
           </div>
           <div style={styles.kpiSub}>
@@ -295,7 +381,7 @@ export function BetTickerTabPanel({
 
         <div style={styles.kpiCard}>
           <div style={styles.kpiLabel}>Pending Slate (Report/Pending)</div>
-          <div style={{ ...styles.kpiVal, color: "var(--sd-state-accent)" }}>
+          <div style={{ ...styles.kpiVal, color: "#38bdf8" }}>
             {pending?.available
               ? `${pending.pendingCount} wagers (${pending.gameCount} rows)`
               : "Unavailable"}
@@ -314,10 +400,10 @@ export function BetTickerTabPanel({
               ...styles.kpiVal,
               color:
                 bridge?.state === "fresh"
-                  ? "var(--sd-state-ok)"
+                  ? "#4ade80"
                   : bridge?.state === "stale"
-                    ? "var(--sd-state-warn)"
-                    : "var(--sd-palette-red-400)",
+                    ? "#f59e0b"
+                    : "#f87171",
             }}
           >
             {bridge?.available
@@ -333,7 +419,7 @@ export function BetTickerTabPanel({
                   href={bridge.publicUrl}
                   target="_blank"
                   rel="noreferrer"
-                  style={textTone("--sd-state-accent")}
+                  style={{ color: "#38bdf8" }}
                 >
                   latest.json ↗
                 </a>
@@ -394,7 +480,7 @@ export function BetTickerTabPanel({
                     style={{
                       cursor: "pointer",
                       backgroundColor: active
-                        ? tint("--sd-state-accent", 14)
+                        ? "rgba(56, 189, 248, 0.14)"
                         : undefined,
                     }}
                   >
@@ -402,9 +488,7 @@ export function BetTickerTabPanel({
                       <span
                         style={{
                           fontWeight: 700,
-                          color: bucket.isSentinelNoise
-                            ? "var(--sd-palette-amber-400)"
-                            : "var(--sd-text-primary)",
+                          color: bucket.isSentinelNoise ? "#fbbf24" : "#f1f5f9",
                         }}
                       >
                         {sanitizeCaptureText(bucket.writer)}
@@ -414,7 +498,7 @@ export function BetTickerTabPanel({
                           style={{
                             marginLeft: "6px",
                             fontSize: "10px",
-                            color: "var(--sd-palette-amber-400)",
+                            color: "#fbbf24",
                           }}
                         >
                           (Sentinel Noise)
@@ -439,64 +523,313 @@ export function BetTickerTabPanel({
           </table>
         </div>
 
-        <div style={styles.tableCard}>
+        <div style={styles.tableCard} data-wager-type-demux="true">
           <div style={styles.tableHeader}>
-            <h3 style={styles.tableTitle}>🎯 Wager Type Demux (`WagerType`)</h3>
-            <span style={styles.kpiSub}>Raw codes preserved per contract</span>
+            <h3
+              id="wager-type-demux-heading"
+              data-wager-type-demux-heading="true"
+              style={styles.tableTitle}
+            >
+              🎯 Wager Type Demux (<code>WagerType</code>)
+            </h3>
+            <span style={styles.kpiSub} data-wager-type-demux-status="true">
+              {wagerTypeBuckets.length} raw code
+              {wagerTypeBuckets.length === 1 ? "" : "s"} ·{" "}
+              {wagerTypeTicketCount.toLocaleString()} local tix · Raw codes
+              preserved per contract · click a code to filter
+            </span>
+            <span
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              data-wager-type-announcement="true"
+              style={VISUALLY_HIDDEN}
+            >
+              {wagerTypeAnnouncement}
+            </span>
           </div>
-          <table style={styles.table}>
+          {!showWagerTypeBridgeColumn && (
+            <div className="sd-bridge-banner" data-bridge-banner="true">
+              R2 Bridge 3a unavailable ({bridgeState}) — wager-type totals shown
+              from the local feed.
+            </div>
+          )}
+          <table
+            style={styles.table}
+            aria-labelledby="wager-type-demux-heading"
+          >
+            <caption style={VISUALLY_HIDDEN}>
+              Wager type breakdown by raw WagerType code, with local ticket
+              counts and canonical volume
+              {showWagerTypeBridgeColumn
+                ? ", and matching R2 Bridge 3a totals"
+                : ""}
+              . Activate a wager-type code to filter the Bet-Ticker stream.
+            </caption>
             <thead>
               <tr>
-                <th scope="col" style={styles.th}>
-                  Code
+                <th
+                  scope="col"
+                  style={styles.th}
+                  aria-sort={wagerTypeAriaSort("code")}
+                >
+                  <button
+                    type="button"
+                    style={SORT_BUTTON}
+                    data-wager-type-sort="code"
+                    title="Sort by wager-type code"
+                    onClick={() => toggleWagerTypeSort("code")}
+                  >
+                    Code{wagerTypeSortIndicator("code")}
+                  </button>
                 </th>
-                <th scope="col" style={styles.th}>
-                  Local Tix
+                <th
+                  scope="col"
+                  style={styles.th}
+                  aria-sort={wagerTypeAriaSort("count")}
+                >
+                  <button
+                    type="button"
+                    style={SORT_BUTTON}
+                    data-wager-type-sort="count"
+                    title="Sort by local ticket count"
+                    onClick={() => toggleWagerTypeSort("count")}
+                  >
+                    Local Tix{wagerTypeSortIndicator("count")}
+                  </button>
                 </th>
-                <th scope="col" style={styles.th}>
-                  Canonical Vol
+                <th
+                  scope="col"
+                  style={styles.th}
+                  aria-sort={wagerTypeAriaSort("volume")}
+                >
+                  <button
+                    type="button"
+                    style={SORT_BUTTON}
+                    data-wager-type-sort="volume"
+                    title="Sort by canonical volume"
+                    onClick={() => toggleWagerTypeSort("volume")}
+                  >
+                    Canonical Vol{wagerTypeSortIndicator("volume")}
+                  </button>
                 </th>
-                <th scope="col" style={styles.th}>
-                  R2 Bridge 3a
-                </th>
+                {showWagerTypeBridgeColumn && (
+                  <th scope="col" style={styles.th}>
+                    R2 Bridge 3a
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
-              {(data?.localFeed.byWagerType ?? []).map((wt) => {
+              {sortedWagerTypeBuckets.map((wt) => {
                 const r2Match = bridge?.byWagerType?.[wt.wagerType];
                 const active = typeFilter === wt.wagerType;
+                const codeMeta = wagerTypeCodeMeta(wt.wagerType);
+                const codename = codeMeta.known ? codeMeta.codename : wt.label;
+                const showAlias = codeMeta.alias !== codename;
+                const alias = showAlias ? codeMeta.alias : null;
+                const countPercent =
+                  wagerTypeTicketCount > 0
+                    ? Math.round((wt.count / wagerTypeTicketCount) * 1000) / 10
+                    : 0;
+                const volumePercent =
+                  wagerTypeVolumeCents > 0
+                    ? Math.round(
+                        (wt.volumeCents / wagerTypeVolumeCents) * 1000,
+                      ) / 10
+                    : 0;
                 return (
                   <tr
                     key={wt.wagerType}
-                    onClick={() => setTypeFilter(active ? "ALL" : wt.wagerType)}
+                    data-wager-type-row={wt.wagerType}
+                    data-wager-type-active={active ? "true" : undefined}
                     style={{
-                      cursor: "pointer",
                       backgroundColor: active
-                        ? tint("--sd-state-accent", 14)
+                        ? "rgba(56, 189, 248, 0.14)"
                         : undefined,
                     }}
                   >
                     <td style={styles.td}>
-                      <code
-                        style={textTone("--sd-state-accent", undefined, 700)}
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "2px",
+                          minWidth: 0,
+                        }}
                       >
-                        {wt.wagerType}
-                      </code>{" "}
-                      <span style={textTone("--sd-text-muted", "11px")}>
-                        {wt.label}
+                        <button
+                          type="button"
+                          className="sd-demux-filter-button"
+                          data-wager-type-filter={wt.wagerType}
+                          aria-pressed={active}
+                          aria-label={`Filter by wager type ${wt.wagerType} ${codename}${
+                            alias ? `, alias ${alias}` : ""
+                          }, shortcode ${codeMeta.shortcode}`}
+                          onClick={() =>
+                            selectWagerType(wt.wagerType, codename, active)
+                          }
+                          style={{
+                            background: "none",
+                            border: "none",
+                            padding: 0,
+                            margin: 0,
+                            cursor: "pointer",
+                            color: "inherit",
+                            font: "inherit",
+                            textAlign: "left",
+                          }}
+                        >
+                          <code style={{ color: "#38bdf8", fontWeight: 700 }}>
+                            {wt.wagerType}
+                          </code>
+                        </button>
+                        <span
+                          data-wager-type-meta={wt.wagerType}
+                          style={{
+                            color: "#94a3b8",
+                            fontSize: "11px",
+                            lineHeight: 1.35,
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          <span
+                            data-wager-type-codename={wt.wagerType}
+                            style={{ color: "#e2e8f0", fontWeight: 600 }}
+                          >
+                            {codename}
+                          </span>
+                          {alias && (
+                            <>
+                              {" · "}
+                              <span data-wager-type-alias={wt.wagerType}>
+                                {alias}
+                              </span>
+                            </>
+                          )}
+                          {" · "}
+                          <span data-wager-type-shortcode={wt.wagerType}>
+                            <code>{codeMeta.shortcode}</code>
+                          </span>
+                        </span>
+                      </div>
+                    </td>
+                    <td style={styles.td}>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span data-wager-type-count={wt.wagerType}>
+                          {wt.count.toLocaleString()}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          data-wager-type-share="count"
+                          style={{
+                            display: "inline-block",
+                            width: "36px",
+                            height: "5px",
+                            borderRadius: "999px",
+                            backgroundColor: "rgba(148, 163, 184, 0.18)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: "block",
+                              height: "100%",
+                              width: `${Math.min(100, Math.max(4, countPercent))}%`,
+                              borderRadius: "999px",
+                              backgroundColor: active ? "#38bdf8" : "#64748b",
+                            }}
+                          />
+                        </span>
+                        <span
+                          data-share-percent="count"
+                          style={{ color: "#94a3b8", fontSize: "11px" }}
+                        >
+                          {countPercent.toFixed(1)}%
+                        </span>
                       </span>
                     </td>
-                    <td style={styles.td}>{wt.count}</td>
-                    <td style={styles.td}>{formatUsd(wt.volumeCents)}</td>
                     <td style={styles.td}>
-                      {r2Match
-                        ? `${r2Match.tickets} tix (${r2Match.legs} legs)`
-                        : "—"}
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span data-wager-type-volume={wt.wagerType}>
+                          {formatUsd(wt.volumeCents)}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          data-wager-type-share="volume"
+                          style={{
+                            display: "inline-block",
+                            width: "36px",
+                            height: "5px",
+                            borderRadius: "999px",
+                            backgroundColor: "rgba(148, 163, 184, 0.18)",
+                            overflow: "hidden",
+                          }}
+                        >
+                          <span
+                            style={{
+                              display: "block",
+                              height: "100%",
+                              width: `${Math.min(100, Math.max(4, volumePercent))}%`,
+                              borderRadius: "999px",
+                              backgroundColor: active ? "#38bdf8" : "#64748b",
+                            }}
+                          />
+                        </span>
+                        <span
+                          data-share-percent="volume"
+                          style={{ color: "#94a3b8", fontSize: "11px" }}
+                        >
+                          {volumePercent.toFixed(1)}%
+                        </span>
+                      </span>
                     </td>
+                    {showWagerTypeBridgeColumn && (
+                      <td style={styles.td}>
+                        {r2Match
+                          ? `${r2Match.tickets.toLocaleString()} tix (${r2Match.legs.toLocaleString()} legs)`
+                          : "No match"}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr data-wager-type-total="true">
+                <th scope="row" style={styles.th}>
+                  Total
+                </th>
+                <td style={styles.td}>
+                  <strong>{wagerTypeTicketCount.toLocaleString()}</strong>
+                </td>
+                <td style={styles.td}>
+                  <strong>{formatUsd(wagerTypeVolumeCents)}</strong>
+                </td>
+                {showWagerTypeBridgeColumn && (
+                  <td style={styles.td}>
+                    <strong>
+                      {wagerTypeBridgeTotals.tickets.toLocaleString()} tix (
+                      {wagerTypeBridgeTotals.legs.toLocaleString()} legs)
+                    </strong>
+                  </td>
+                )}
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
@@ -513,7 +846,14 @@ export function BetTickerTabPanel({
             aria-label="Filter Bet-Ticker rows"
           />
         </div>
-        <div style={flexRow("8px", { wrap: true, center: true })}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            flexWrap: "wrap",
+          }}
+        >
           <button
             type="button"
             style={styles.filterPill(
@@ -521,6 +861,9 @@ export function BetTickerTabPanel({
             )}
             onClick={() => {
               setWriterFilter("ALL");
+              setWagerTypeAnnouncement(
+                wagerTypeFilterAnnouncement(typeFilter, "ALL"),
+              );
               setTypeFilter("ALL");
             }}
           >
@@ -542,9 +885,9 @@ export function BetTickerTabPanel({
                 fontSize: "11px",
                 padding: "3px 8px",
                 borderRadius: "999px",
-                backgroundColor: tint("--sd-border-subtle", 90),
-                border: "1px solid var(--sd-palette-slate-700)",
-                color: "var(--sd-text-secondary)",
+                backgroundColor: "rgba(30, 41, 59, 0.9)",
+                border: "1px solid #334155",
+                color: "#cbd5e1",
               }}
             >
               {rule}: <b>{count}</b>
@@ -564,14 +907,21 @@ export function BetTickerTabPanel({
                 marginLeft: "8px",
                 fontSize: "11px",
                 fontWeight: 400,
-                color: "var(--sd-palette-slate-500)",
+                color: "#64748b",
               }}
             >
               Showing {visibleTickets.length} of {sortedTickets.length} filtered
               · {data?.localFeed.rawRowCount ?? 0} captured
             </span>
           </h3>
-          <div style={flexRow("8px", { wrap: true, center: true })}>
+          <div
+            style={{
+              display: "flex",
+              gap: "8px",
+              alignItems: "center",
+              flexWrap: "wrap",
+            }}
+          >
             <span style={styles.kpiSub}>
               autoExecute: false · Sentinel `ALERT`/`BLOCKED` stakes excluded
               from book volume
@@ -587,12 +937,9 @@ export function BetTickerTabPanel({
                 borderRadius: "6px",
                 fontSize: "11px",
                 fontWeight: 600,
-                backgroundColor: tint("--sd-palette-green-500", 12),
-                border: `1px solid ${tint("--sd-palette-green-500", 38)}`,
-                color:
-                  sortedTickets.length === 0
-                    ? "var(--sd-palette-slate-600)"
-                    : "var(--sd-state-ok)",
+                backgroundColor: "rgba(34, 197, 94, 0.12)",
+                border: "1px solid rgba(34, 197, 94, 0.38)",
+                color: sortedTickets.length === 0 ? "#475569" : "#4ade80",
                 cursor: sortedTickets.length === 0 ? "default" : "pointer",
               }}
             >
@@ -604,7 +951,7 @@ export function BetTickerTabPanel({
             </button>
           </div>
         </div>
-        <div style={scrollX()}>
+        <div style={{ overflowX: "auto" }}>
           <table style={styles.table}>
             <thead>
               <tr>
@@ -626,9 +973,23 @@ export function BetTickerTabPanel({
                 <th
                   scope="col"
                   style={styles.th}
-                  title="Channel family from the captured TicketWriter"
+                  title="Raw TicketWriter from the Manager Source column"
+                >
+                  Source
+                </th>
+                <th
+                  scope="col"
+                  style={styles.th}
+                  title="Exact SSOT channel code from TicketWriter (writerChannelOf); — when unknown"
                 >
                   Channel
+                </th>
+                <th
+                  scope="col"
+                  style={styles.th}
+                  title="Writer family from TicketWriter (writerGroupOf): GSLIVE, GS Builder, Internet, ALERT, BLOCKED or Other"
+                >
+                  Writer
                 </th>
                 <th
                   scope="col"
@@ -692,11 +1053,11 @@ export function BetTickerTabPanel({
               {tickets.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={10}
+                    colSpan={12}
                     style={{
                       ...styles.td,
                       textAlign: "center",
-                      color: "var(--sd-text-muted)",
+                      color: "#94a3b8",
                       padding: "24px",
                     }}
                   >
@@ -707,17 +1068,12 @@ export function BetTickerTabPanel({
                 visibleTickets.map((t) => (
                   <tr key={`${t.ticketId}-${t.ticketWriter}`}>
                     <td style={styles.td}>
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          fontFamily: "var(--sd-font-mono)",
-                        }}
-                      >
+                      <div style={{ fontWeight: 700, fontFamily: "monospace" }}>
                         #{t.ticketId}
                       </div>
                       <div style={styles.custSub}>{t.insertedAt ?? "—"}</div>
                     </td>
-                    <td style={styles.td} data-bet-ticker-channel={t.ticketId}>
+                    <td style={styles.td} data-bet-ticker-source={t.ticketId}>
                       <span
                         style={{
                           padding: "2px 6px",
@@ -725,11 +1081,9 @@ export function BetTickerTabPanel({
                           fontSize: "11px",
                           fontWeight: 700,
                           backgroundColor: t.isSentinelNoise
-                            ? tint("--sd-state-warn", 16)
-                            : tint("--sd-state-accent", 15),
-                          color: t.isSentinelNoise
-                            ? "var(--sd-palette-amber-400)"
-                            : "var(--sd-state-accent)",
+                            ? "rgba(245, 158, 11, 0.16)"
+                            : "rgba(56, 189, 248, 0.15)",
+                          color: t.isSentinelNoise ? "#fbbf24" : "#38bdf8",
                         }}
                       >
                         {sanitizeCaptureText(t.ticketWriter)}
@@ -739,7 +1093,7 @@ export function BetTickerTabPanel({
                           style={{
                             marginLeft: "4px",
                             fontSize: "10px",
-                            color: "var(--sd-palette-red-400)",
+                            color: "#f87171",
                             fontWeight: 700,
                           }}
                         >
@@ -747,14 +1101,28 @@ export function BetTickerTabPanel({
                         </span>
                       )}
                     </td>
+                    <td style={styles.td} data-bet-ticker-channel={t.ticketId}>
+                      <code style={{ fontSize: "11px", color: "#cbd5e1" }}>
+                        {ticketWriterColumnsForRow(t).channel ?? "—"}
+                      </code>
+                    </td>
+                    <td style={styles.td} data-bet-ticker-writer={t.ticketId}>
+                      {ticketWriterColumnsForRow(t).writerLabel}
+                    </td>
                     <td style={styles.td} data-bet-ticker-type={t.ticketId}>
-                      <code style={textTone("--sd-text-secondary", "11px")}>
+                      <code style={{ fontSize: "11px", color: "#cbd5e1" }}>
                         {t.wagerType}
                       </code>
                       <div style={styles.custSub}>{t.wagerTypeLabel}</div>
                     </td>
                     <td style={styles.td}>
-                      <div style={flexRow("6px", { center: true })}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
                         <a
                           href={getLocalCustomerHref(t.customerId)}
                           onClick={(e) => {
@@ -772,7 +1140,11 @@ export function BetTickerTabPanel({
                           href={`https://fantasy402.com/manager.html?customer=${encodeURIComponent(t.customerId)}`}
                           target="_blank"
                           rel="noreferrer"
-                          style={plainLink("--sd-palette-slate-500", "11px")}
+                          style={{
+                            color: "#64748b",
+                            textDecoration: "none",
+                            fontSize: "11px",
+                          }}
                           title="External Fantasy402 Portal (requires portal login)"
                         >
                           ↗
@@ -788,15 +1160,19 @@ export function BetTickerTabPanel({
                             onSelectAgent(t.agentId);
                           }
                         }}
-                        style={plainLink("--sd-state-accent", undefined, 600)}
-                        title={UI_COPY.agentInspectorLinkTitle}
+                        style={{
+                          color: "#38bdf8",
+                          fontWeight: 600,
+                          textDecoration: "none",
+                        }}
+                        title="Open SportsDesk Agent Inspector"
                       >
                         {t.agentId}
                       </a>
                       <div style={styles.custSub}>M: {t.masterAgent}</div>
                     </td>
                     <td style={styles.td} data-bet-ticker-sport={t.ticketId}>
-                      <div style={textWeight(600)}>{t.sport || "—"}</div>
+                      <div style={{ fontWeight: 600 }}>{t.sport || "—"}</div>
                       <div style={styles.custSub}>{t.legCount}L</div>
                     </td>
                     <td
@@ -810,14 +1186,21 @@ export function BetTickerTabPanel({
                     <td style={styles.td}>
                       <div>{formatUsd(t.amountWageredCents)}</div>
                       {t.volumeDiffers && (
-                        <div style={textTone("--sd-palette-amber-400", "11px")}>
+                        <div style={{ fontSize: "11px", color: "#fbbf24" }}>
                           Vol: {formatUsd(t.volumeAmountCents)}
                         </div>
                       )}
                     </td>
                     <td style={styles.td}>{formatUsd(t.toWinAmountCents)}</td>
                     <td style={styles.td}>
-                      <div style={flexRow("4px", { wrap: true, center: true })}>
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "4px",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                        }}
+                      >
                         {t.alertFlags.map((flag) => (
                           <span
                             key={flag}
@@ -827,12 +1210,12 @@ export function BetTickerTabPanel({
                               borderRadius: "4px",
                               backgroundColor:
                                 flag === "ALERT_SENTINEL_TWIN"
-                                  ? tint("--sd-state-warn", 20)
-                                  : tint("--sd-palette-red-500", 16),
+                                  ? "rgba(245, 158, 11, 0.2)"
+                                  : "rgba(239, 68, 68, 0.16)",
                               color:
                                 flag === "ALERT_SENTINEL_TWIN"
-                                  ? "var(--sd-palette-amber-400)"
-                                  : "var(--sd-palette-red-300)",
+                                  ? "#fbbf24"
+                                  : "#fca5a5",
                             }}
                           >
                             {flag}
@@ -866,9 +1249,9 @@ export function BetTickerTabPanel({
               gap: "10px",
               flexWrap: "wrap",
               padding: "8px 14px",
-              borderTop: "1px solid var(--sd-palette-slate-800)",
+              borderTop: "1px solid #1e293b",
               fontSize: "11px",
-              color: "var(--sd-text-muted)",
+              color: "#94a3b8",
             }}
           >
             <span>

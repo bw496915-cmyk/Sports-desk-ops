@@ -54,17 +54,6 @@ import type {
   WagerSortField,
   WagersWireContractSummary,
 } from "../types.ts";
-import {
-  flexColumn,
-  flexRow,
-  monoText,
-  plainLink,
-  textSize,
-  textTone,
-  textWeight,
-  tint,
-} from "../style_primitives.ts";
-import { UI_COPY } from "../presentation_copy.ts";
 
 export interface LiveWagersTabPanelProps {
   readonly wagers?: readonly LiveWager[] | undefined;
@@ -211,12 +200,6 @@ function describeEmptyWagers(
       return `${provenance.label} returned no wagers (${endpoint}).`;
   }
 }
-
-const SORTABLE_TH: React.CSSProperties = {
-  ...styles.th,
-  cursor: "pointer",
-  userSelect: "none",
-};
 
 export function LiveWagersTabPanel({
   wagers = [],
@@ -535,15 +518,15 @@ export function LiveWagersTabPanel({
     .slice(0, WAGERS_THRESHOLDS.slice_leader_limit);
 
   return (
-    <div style={flexColumn("20px")}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
       {wagersError ? (
         <div
           style={{
             padding: "10px 14px",
             borderRadius: "8px",
-            backgroundColor: tint("--sd-palette-red-500", 14),
-            border: `1px solid ${tint("--sd-palette-red-500", 40)}`,
-            color: "var(--sd-palette-red-300)",
+            backgroundColor: "rgba(239, 68, 68, 0.14)",
+            border: "1px solid rgba(239, 68, 68, 0.4)",
+            color: "#fca5a5",
             fontSize: "12px",
             display: "flex",
             justifyContent: "space-between",
@@ -575,7 +558,7 @@ export function LiveWagersTabPanel({
         </div>
         <div style={styles.kpiCard}>
           <div style={styles.kpiLabel}>Flagged Steam / Originator</div>
-          <div style={{ ...styles.kpiVal, color: "var(--sd-palette-red-400)" }}>
+          <div style={{ ...styles.kpiVal, color: "#f87171" }}>
             {criticalSteamCount} Alerts
           </div>
           <div style={styles.kpiSub}>Key Numbers 3 & 7 / Syndicate Hooks</div>
@@ -628,15 +611,15 @@ export function LiveWagersTabPanel({
           const headlineColor =
             meanTicket !== null
               ? meanTicket > 0
-                ? "var(--sd-state-ok)"
-                : "var(--sd-palette-red-400)"
+                ? "#4ade80"
+                : "#f87171"
               : meanBook !== null
                 ? meanBook > 0
-                  ? "var(--sd-state-ok)"
+                  ? "#4ade80"
                   : meanBook < 0
-                    ? "var(--sd-palette-red-400)"
-                    : "var(--sd-palette-slate-200)"
-                : "var(--sd-text-muted)";
+                    ? "#f87171"
+                    : "#e2e8f0"
+                : "#94a3b8";
           return (
             <div style={styles.kpiCard} data-wagers-clv-kpi="true">
               <div style={styles.kpiLabel}>CLV Telemetry</div>
@@ -654,57 +637,128 @@ export function LiveWagersTabPanel({
         })()}
         <div style={styles.kpiCard}>
           <div style={styles.kpiLabel}>Operator Guardrails</div>
-          <div style={{ ...styles.kpiVal, color: "var(--sd-state-ok)" }}>
+          <div style={{ ...styles.kpiVal, color: "#4ade80" }}>
             autoExecute: false
           </div>
           <div style={styles.kpiSub}>Production Safety Invariant Active</div>
         </div>
       </div>
 
-      {liveBetsSnapshot ? (
-        <div
-          data-live-bets-v2-strip="true"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "10px",
-            marginBottom: "12px",
-            padding: "8px 12px",
-            borderRadius: "8px",
-            backgroundColor: tint("--sd-surface-chip", 72),
-            border: `1px solid ${tint("--sd-state-accent", 25)}`,
-            fontSize: "12px",
-            color: "var(--sd-text-secondary)",
-          }}
-        >
-          <span>
-            <b style={textTone("--sd-state-accent")}>
-              Live Pending Bets Book (/api/v2/live-bets):
-            </b>{" "}
-            {liveBetsSnapshot.totalGames} games ·{" "}
-            {liveBetsSnapshot.totalPending} pending · Handle{" "}
-            <b>
-              $
-              {Math.round(
-                liveBetsSnapshot.totalWageredCents / 100,
-              ).toLocaleString()}
-            </b>{" "}
-            · To Win{" "}
-            <b>
-              $
-              {Math.round(
-                liveBetsSnapshot.totalToWinCents / 100,
-              ).toLocaleString()}
-            </b>
-          </span>
-          <span style={monoText("--sd-text-muted")}>
-            source={liveBetsSnapshot.dataSource}
-            {liveBetsSnapshot.fallbackUsed ? " (sample fallback)" : ""}
-          </span>
-        </div>
-      ) : null}
+      {liveBetsSnapshot
+        ? (() => {
+            const pendingWagers =
+              liveBetsSnapshot.pendingWagerCount ??
+              liveBetsSnapshot.totalPending ??
+              0;
+            const handleUsd = liveBetsSnapshot.totalWageredCents / 100;
+            const toWinUsd = liveBetsSnapshot.totalToWinCents / 100;
+            const averageWagerUsd =
+              pendingWagers > 0 ? handleUsd / pendingWagers : null;
+            const toWinMultiple =
+              liveBetsSnapshot.totalWageredCents > 0
+                ? liveBetsSnapshot.totalToWinCents /
+                  liveBetsSnapshot.totalWageredCents
+                : null;
+            const capturedAt =
+              liveBetsSnapshot.capturedAt ?? liveBetsSnapshot.generatedAt;
+            const capturedLabel =
+              capturedAt !== null && !Number.isNaN(Date.parse(capturedAt))
+                ? new Date(capturedAt).toLocaleString()
+                : "captured time unknown";
+            const usd = (value: number) =>
+              "$" +
+              value.toLocaleString("en-US", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
+            return (
+              <div
+                data-live-bets-v2-strip="true"
+                style={{
+                  marginBottom: "12px",
+                  padding: "8px 12px",
+                  borderRadius: "8px",
+                  backgroundColor: "rgba(15, 23, 42, 0.72)",
+                  border: "1px solid rgba(56, 189, 248, 0.25)",
+                  fontSize: "12px",
+                  color: "#cbd5e1",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                  }}
+                >
+                  <span>
+                    <b style={{ color: "#38bdf8" }}>
+                      Live Pending Bets Book (/api/v2/live-bets):
+                    </b>{" "}
+                    {pendingWagers.toLocaleString()} pending wagers · Handle{" "}
+                    <b>${Math.round(handleUsd).toLocaleString()}</b> · To Win{" "}
+                    <b>${Math.round(toWinUsd).toLocaleString()}</b>
+                  </span>
+                  <span style={{ color: "#94a3b8", fontFamily: "monospace" }}>
+                    source={liveBetsSnapshot.dataSource}
+                    {liveBetsSnapshot.fallbackUsed ? " (sample fallback)" : ""}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "8px 16px",
+                    alignItems: "baseline",
+                    marginTop: "6px",
+                    color: "#94a3b8",
+                  }}
+                >
+                  <span data-live-bets-v2-metric="avg-wager">
+                    Avg wager{" "}
+                    <b style={{ color: "#e2e8f0" }}>
+                      {averageWagerUsd === null ? "—" : usd(averageWagerUsd)}
+                    </b>
+                  </span>
+                  <span data-live-bets-v2-metric="to-win-multiple">
+                    To-win ÷ handle{" "}
+                    <b style={{ color: "#e2e8f0" }}>
+                      {toWinMultiple === null
+                        ? "—"
+                        : `${toWinMultiple.toFixed(2)}×`}
+                    </b>
+                  </span>
+                  <span data-live-bets-v2-metric="captured">
+                    Captured <b style={{ color: "#e2e8f0" }}>{capturedLabel}</b>
+                  </span>
+                  {liveBetsSnapshot.fallbackUsed ? (
+                    <span style={{ color: "#fbbf24", fontWeight: 700 }}>
+                      ⚠ sample fallback — not live
+                    </span>
+                  ) : null}
+                  <span
+                    style={{ marginLeft: "auto", display: "flex", gap: "8px" }}
+                  >
+                    <a
+                      href="/live-bets"
+                      style={{ color: "#38bdf8", fontWeight: 600 }}
+                    >
+                      Open live book ↗
+                    </a>
+                    <a
+                      href="/api/v2/live-bets"
+                      style={{ color: "#38bdf8", fontWeight: 600 }}
+                    >
+                      API JSON
+                    </a>
+                  </span>
+                </div>
+              </div>
+            );
+          })()
+        : null}
 
       {/* Filter and Search Bar */}
       <div style={styles.filterBar}>
@@ -843,10 +897,10 @@ export function LiveWagersTabPanel({
                 borderRadius: "8px",
                 cursor: "pointer",
                 backgroundColor: active
-                  ? tint("--sd-state-accent", 14)
-                  : tint("--sd-surface-chip", 75),
-                border: `1px solid ${active ? tint("--sd-state-accent", 55) : tint("--sd-text-muted", 25)}`,
-                color: "var(--sd-palette-slate-200)",
+                  ? "rgba(56, 189, 248, 0.14)"
+                  : "rgba(15, 23, 42, 0.75)",
+                border: `1px solid ${active ? "rgba(56, 189, 248, 0.55)" : "rgba(148, 163, 184, 0.25)"}`,
+                color: "#e2e8f0",
               }}
             >
               <div
@@ -857,30 +911,22 @@ export function LiveWagersTabPanel({
                   gap: "8px",
                 }}
               >
-                <span style={textSize("12px", 700)}>
+                <span style={{ fontWeight: 700, fontSize: "12px" }}>
                   {profile.channel === "gslive" ? "🔴" : "🧩"} {profile.label}
                 </span>
-                <span style={textTone("--sd-text-muted", "11px")}>
+                <span style={{ fontSize: "11px", color: "#94a3b8" }}>
                   {profile.tickets} ticket{profile.tickets === 1 ? "" : "s"}
                 </span>
               </div>
               <div
-                style={{
-                  fontSize: "11px",
-                  color: "var(--sd-text-secondary)",
-                  marginTop: "4px",
-                }}
+                style={{ fontSize: "11px", color: "#cbd5e1", marginTop: "4px" }}
               >
                 ${profile.riskUsd.toLocaleString()} risk · $
                 {profile.toWinUsd.toLocaleString()} to-win · avg $
                 {profile.avgTicketUsd.toLocaleString()}
               </div>
               <div
-                style={{
-                  fontSize: "11px",
-                  color: "var(--sd-text-muted)",
-                  marginTop: "2px",
-                }}
+                style={{ fontSize: "11px", color: "#94a3b8", marginTop: "2px" }}
               >
                 {profile.liveTickets} live-marked · top{" "}
                 {profile.topCustomerId ?? "—"}
@@ -896,13 +942,13 @@ export function LiveWagersTabPanel({
             flex: "1 1 180px",
             padding: "10px 12px",
             borderRadius: "8px",
-            backgroundColor: tint("--sd-surface-chip", 55),
-            border: `1px solid ${tint("--sd-text-muted", 18)}`,
+            backgroundColor: "rgba(15, 23, 42, 0.55)",
+            border: "1px solid rgba(148, 163, 184, 0.18)",
             fontSize: "11px",
-            color: "var(--sd-text-muted)",
+            color: "#94a3b8",
           }}
         >
-          <div style={textTone("--sd-text-secondary", undefined, 700)}>
+          <div style={{ fontWeight: 700, color: "#cbd5e1" }}>
             Other channels
           </div>
           <div style={{ marginTop: "4px" }}>
@@ -934,8 +980,8 @@ export function LiveWagersTabPanel({
           style={{
             padding: "10px 14px",
             borderRadius: "8px",
-            backgroundColor: tint("--sd-surface-chip", 75),
-            border: `1px solid ${tint("--sd-state-accent", 25)}`,
+            backgroundColor: "rgba(15, 23, 42, 0.75)",
+            border: "1px solid rgba(56, 189, 248, 0.25)",
             display: "flex",
             flexWrap: "wrap",
             alignItems: "center",
@@ -943,10 +989,10 @@ export function LiveWagersTabPanel({
             gap: "10px",
           }}
         >
-          <div style={textTone("--sd-palette-slate-200", "12px", 700)}>
+          <div style={{ fontSize: "12px", fontWeight: 700, color: "#e2e8f0" }}>
             🎯 Active Slice Edge Leaderboard (Who&apos;s Beating the Line):
           </div>
-          <div style={flexRow("8px", { wrap: true })}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
             {topSliceBeaters.map((c, idx) => {
               const avgClv = c.wagers > 0 ? c.clvSum / c.wagers : 0;
               return (
@@ -977,7 +1023,7 @@ export function LiveWagersTabPanel({
       {/* Live Wagers Table Card */}
       <div style={styles.tableCard}>
         <div style={styles.tableHeader}>
-          <div style={flexRow("10px", { center: true })}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <h3 style={styles.tableTitle}>
               ⚡ Live Incoming Wagers & Real-Time Action Directives
             </h3>
@@ -1002,9 +1048,9 @@ export function LiveWagersTabPanel({
                 fontWeight: 700,
                 padding: "2px 8px",
                 borderRadius: "999px",
-                color: "var(--sd-state-info)",
-                backgroundColor: tint("--sd-palette-indigo-500", 14),
-                border: `1px solid ${tint("--sd-palette-indigo-400", 40)}`,
+                color: "#a5b4fc",
+                backgroundColor: "rgba(99, 102, 241, 0.14)",
+                border: "1px solid rgba(129, 140, 248, 0.4)",
               }}
             >
               📄 {WAGERS_TABLE.policy_tag}
@@ -1018,9 +1064,9 @@ export function LiveWagersTabPanel({
                   fontWeight: 700,
                   padding: "2px 8px",
                   borderRadius: "999px",
-                  color: "var(--sd-text-muted)",
-                  backgroundColor: tint("--sd-text-muted", 12),
-                  border: `1px solid ${tint("--sd-text-muted", 35)}`,
+                  color: "#94a3b8",
+                  backgroundColor: "rgba(148, 163, 184, 0.12)",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
                   whiteSpace: "nowrap",
                 }}
               >
@@ -1028,7 +1074,7 @@ export function LiveWagersTabPanel({
               </span>
             ) : null}
           </div>
-          <div style={flexRow("10px", { center: true })}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span
               data-wagers-stream={wagerStreamState}
               title="WebSocket push on capture changes; the table also refetches every 10s while this tab is open"
@@ -1036,10 +1082,10 @@ export function LiveWagersTabPanel({
                 fontSize: "10px",
                 fontWeight: 700,
                 color: paused
-                  ? "var(--sd-state-warn)"
+                  ? "#f59e0b"
                   : wagerStreamState === "fallback"
-                    ? "var(--sd-text-muted)"
-                    : "var(--sd-state-ok)",
+                    ? "#94a3b8"
+                    : "#4ade80",
                 whiteSpace: "nowrap",
               }}
             >
@@ -1053,21 +1099,19 @@ export function LiveWagersTabPanel({
                 : ""}
               {paused && pendingNew > 0 ? ` · ${pendingNew} new` : ""}
               {!paused ? (
-                <span
-                  style={textTone("--sd-palette-slate-500", undefined, 500)}
-                >
+                <span style={{ color: "#64748b", fontWeight: 500 }}>
                   {" "}
                   · auto 10s
                 </span>
               ) : null}
               {freshVisibleCount > 0 ? (
-                <span style={textTone("--sd-state-ok", undefined, 700)}>
+                <span style={{ color: "#4ade80", fontWeight: 700 }}>
                   {" "}
                   · +{freshVisibleCount} new
                 </span>
               ) : null}
             </span>
-            <span style={textTone("--sd-palette-slate-500", "11px")}>
+            <span style={{ fontSize: "11px", color: "#64748b" }}>
               {provenanceBadge.detail} · showing {visibleWagers.length}/
               {filteredWagers.length} · autoExecute: false invariant active
             </span>
@@ -1095,9 +1139,9 @@ export function LiveWagersTabPanel({
                   fontSize: "11px",
                   ...(paused
                     ? {
-                        backgroundColor: tint("--sd-state-warn", 16),
-                        color: "var(--sd-palette-amber-400)",
-                        border: `1px solid ${tint("--sd-state-warn", 50)}`,
+                        backgroundColor: "rgba(245, 158, 11, 0.16)",
+                        color: "#fbbf24",
+                        border: "1px solid rgba(245, 158, 11, 0.5)",
                       }
                     : {}),
                 }}
@@ -1127,7 +1171,11 @@ export function LiveWagersTabPanel({
             <thead>
               <tr>
                 <th
-                  style={SORTABLE_TH}
+                  style={{
+                    ...styles.th,
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
                   onClick={() => onWagerSort("timestamp")}
                   title="Sort by Timestamp"
                 >
@@ -1177,7 +1225,11 @@ export function LiveWagersTabPanel({
                   Market Selection
                 </th>
                 <th
-                  style={SORTABLE_TH}
+                  style={{
+                    ...styles.th,
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
                   onClick={() => onWagerSort("riskUsd")}
                   title="Sort by Risk Amount"
                 >
@@ -1189,7 +1241,11 @@ export function LiveWagersTabPanel({
                     : ""}
                 </th>
                 <th
-                  style={SORTABLE_TH}
+                  style={{
+                    ...styles.th,
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
                   onClick={() => onWagerSort("clvCents")}
                   title="Sort by CLV Edge"
                 >
@@ -1201,7 +1257,11 @@ export function LiveWagersTabPanel({
                     : ""}
                 </th>
                 <th
-                  style={SORTABLE_TH}
+                  style={{
+                    ...styles.th,
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
                   onClick={() => onWagerSort("alertTier")}
                   title="Sort by Alert Severity"
                 >
@@ -1223,18 +1283,25 @@ export function LiveWagersTabPanel({
                   style={{
                     ...styles.wagerRow(selectedWager?.ticketId === w.ticketId),
                     ...(newTicketIds?.has(w.ticketId) === true
-                      ? { backgroundColor: tint("--sd-state-ok", 10) }
+                      ? { backgroundColor: "rgba(74, 222, 128, 0.10)" }
                       : {}),
                   }}
                   onClick={() => onSelectWager(w)}
                 >
                   <td style={styles.td}>
-                    <div style={flexRow("6px", { center: true })}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
                       <span
                         style={{
-                          fontFamily: "var(--sd-font-mono)",
+                          fontFamily:
+                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
                           fontWeight: 700,
-                          color: "var(--sd-state-accent)",
+                          color: "#38bdf8",
                         }}
                       >
                         #{w.ticketId}
@@ -1246,7 +1313,7 @@ export function LiveWagersTabPanel({
                           border: "none",
                           cursor: "pointer",
                           fontSize: "11px",
-                          color: "var(--sd-text-muted)",
+                          color: "#94a3b8",
                           padding: "0 2px",
                         }}
                         title="Copy Ticket ID"
@@ -1260,7 +1327,7 @@ export function LiveWagersTabPanel({
                       {newTicketIds?.has(w.ticketId) === true ? (
                         <span
                           style={{
-                            color: "var(--sd-state-ok)",
+                            color: "#4ade80",
                             fontWeight: 800,
                             fontSize: "9px",
                             letterSpacing: "0.06em",
@@ -1281,7 +1348,13 @@ export function LiveWagersTabPanel({
                     {writerGroupLabel(writerGroupOf(w.ticketWriter ?? ""))}
                   </td>
                   <td style={styles.td}>
-                    <div style={flexRow("6px", { center: true })}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
                       <span
                         style={{
                           ...styles.custLink,
@@ -1299,7 +1372,11 @@ export function LiveWagersTabPanel({
                         href={`https://fantasy402.com/manager.html?customer=${w.customerId}`}
                         target="_blank"
                         rel="noreferrer"
-                        style={plainLink("--sd-text-muted", "11px")}
+                        style={{
+                          color: "#94a3b8",
+                          textDecoration: "none",
+                          fontSize: "11px",
+                        }}
                         onClick={(e) => e.stopPropagation()}
                         title="Open in Fantasy402 Manager Portal"
                       >
@@ -1311,7 +1388,11 @@ export function LiveWagersTabPanel({
                     <div>
                       <a
                         href={getLocalAgentHref(w.agentId)}
-                        style={plainLink("--sd-state-accent", undefined, 600)}
+                        style={{
+                          color: "#38bdf8",
+                          textDecoration: "none",
+                          fontWeight: 600,
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (
@@ -1324,7 +1405,7 @@ export function LiveWagersTabPanel({
                             onSelectAgent(w.agentId);
                           }
                         }}
-                        title={UI_COPY.agentInspectorLinkTitle}
+                        title="Open SportsDesk Agent Inspector"
                       >
                         {w.agentId} ↗
                       </a>
@@ -1332,15 +1413,15 @@ export function LiveWagersTabPanel({
                     <div style={styles.custSub}>Master: {w.masterAgent}</div>
                   </td>
                   <td style={styles.td}>
-                    <div style={textWeight(600)}>{w.sport || "—"}</div>
+                    <div style={{ fontWeight: 600 }}>{w.sport || "—"}</div>
                   </td>
                   {showSubSportColumn ? (
                     <td style={styles.td}>
-                      <div style={textWeight(600)}>{w.subSport ?? "—"}</div>
+                      <div style={{ fontWeight: 600 }}>{w.subSport ?? "—"}</div>
                     </td>
                   ) : null}
                   <td style={styles.td}>
-                    <div style={textWeight(600)}>{w.betType}</div>
+                    <div style={{ fontWeight: 600 }}>{w.betType}</div>
                     {w.ticketWriter ? (
                       <div style={styles.custSub}>
                         via {sanitizeCaptureText(w.ticketWriter)}
@@ -1348,15 +1429,15 @@ export function LiveWagersTabPanel({
                     ) : null}
                   </td>
                   <td style={styles.td} data-wager-event={w.ticketId}>
-                    <div style={textWeight(600)}>{w.event}</div>
+                    <div style={{ fontWeight: 600 }}>{w.event}</div>
                   </td>
                   <td style={styles.td} data-wager-market={w.ticketId}>
-                    <div style={textTone("--sd-state-warn", undefined, 700)}>
+                    <div style={{ color: "#f59e0b", fontWeight: 700 }}>
                       {formatWagerSelection(w)}
                     </div>
                   </td>
                   <td style={styles.td}>
-                    <div style={textWeight(600)}>
+                    <div style={{ fontWeight: 600 }}>
                       ${w.riskUsd.toLocaleString()}
                       {w.riskUsd >= HIGH_RISK_WAGER_USD ? (
                         <span
@@ -1368,9 +1449,9 @@ export function LiveWagersTabPanel({
                             fontSize: "9px",
                             fontWeight: 800,
                             letterSpacing: "0.04em",
-                            color: "var(--sd-palette-red-300)",
-                            backgroundColor: tint("--sd-palette-red-500", 16),
-                            border: `1px solid ${tint("--sd-risk-exposure", 45)}`,
+                            color: "#fca5a5",
+                            backgroundColor: "rgba(239, 68, 68, 0.16)",
+                            border: "1px solid rgba(248, 113, 113, 0.45)",
                             verticalAlign: "middle",
                             whiteSpace: "nowrap",
                             display: "inline-block",
@@ -1404,10 +1485,10 @@ export function LiveWagersTabPanel({
                           fontSize: "11px",
                           color:
                             w.customerClvBps > 0
-                              ? "var(--sd-state-ok)"
+                              ? "#4ade80"
                               : w.customerClvBps < 0
-                                ? "var(--sd-palette-red-400)"
-                                : "var(--sd-text-muted)",
+                                ? "#f87171"
+                                : "#94a3b8",
                           marginTop: "2px",
                         }}
                         title="Customer book-level CLV (bps), distinct from ticket closing-line delta"
@@ -1431,19 +1512,20 @@ export function LiveWagersTabPanel({
                         fontSize: "11px",
                         color:
                           w.alertTier === "CRITICAL" || w.alertTier === "STEAM"
-                            ? "var(--sd-palette-red-400)"
-                            : "var(--sd-state-ok)",
+                            ? "#f87171"
+                            : "#4ade80",
                         fontWeight: 600,
                       }}
                     >
                       {w.operatorDirective}
                     </div>
                     <div style={styles.custSub}>
-                      Cap: ${w.maxRecommendedStake.toLocaleString()}
+                      Tier review threshold: $
+                      {w.maxRecommendedStake.toLocaleString()}
                     </div>
                   </td>
                   <td style={styles.td}>
-                    <div style={flexRow("6px")}>
+                    <div style={{ display: "flex", gap: "6px" }}>
                       <button
                         type="button"
                         style={{
@@ -1469,7 +1551,7 @@ export function LiveWagersTabPanel({
                           padding: "4px 8px",
                           fontSize: "11px",
                           textDecoration: "none",
-                          color: "var(--sd-palette-slate-900)",
+                          color: "#0f172a",
                         }}
                         onClick={(e) => e.stopPropagation()}
                         title="Open Customer in Portal"
@@ -1488,7 +1570,7 @@ export function LiveWagersTabPanel({
                     style={{
                       ...styles.td,
                       textAlign: "center",
-                      color: "var(--sd-text-muted)",
+                      color: "#94a3b8",
                     }}
                   >
                     {describeEmptyWagers(activeWagers.length, activeProvenance)}

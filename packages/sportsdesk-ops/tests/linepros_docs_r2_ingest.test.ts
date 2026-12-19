@@ -39,10 +39,12 @@ const ALL_ELEVEN_ANCHORS = [
 
 describe("LinePros full documentation library & 11-anchor R2 ingestion", () => {
   test("ingests library root, all 3 explicit books, discovered books, and all 11 Manager Tools anchors", async () => {
-    const managerGuideHtml = ALL_ELEVEN_ANCHORS.map(
-      (id) =>
-        `<div id="${id}"><h2>Section ${id}</h2><p>Docs for ${id}</p></div>`,
-    ).join("\n");
+    const managerGuideHtml = [...ALL_ELEVEN_ANCHORS, "page-141", "page-452"]
+      .map(
+        (id) =>
+          `<div id="${id}"><h2>Section ${id}</h2><p>Docs for ${id}</p></div>`,
+      )
+      .join("\n");
 
     const routes: Record<string, string> = {
       "https://docs.linepros.com/": `
@@ -54,9 +56,21 @@ describe("LinePros full documentation library & 11-anchor R2 ingestion", () => {
       "https://docs.linepros.com/books/manager-tools-users-guide.html":
         managerGuideHtml,
       "https://docs.linepros.com/books/pam-manual-v2.html":
-        '<div id="chapter-1"><h1>PAM V2</h1></div>',
+        '<div id="chapter-1"><h1>PAM V2</h1></div><div id="page-466"><h2>Cool-off</h2></div>',
       "https://docs.linepros.com/books/create-an-issue.html":
         '<div id="page-1"><h1>Create an Issue</h1></div>',
+      "https://docs.linepros.com/books/api-error-codes.html":
+        '<div id="page-34"><h1>API Error Codes</h1></div>',
+      "https://docs.linepros.com/books/web-pam-integration-espanol.html":
+        '<div id="page-37"><h1>UA</h1></div><div id="page-39"><h1>Iframe</h1></div><div id="page-40"><h1>PostMessage</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-english.html":
+        '<div id="page-7"><h1>Android UA</h1></div><div id="page-13"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/android-pam-integration-espanol.html":
+        '<div id="page-19"><h1>Android UA ES</h1></div><div id="page-22"><h1>Session ES</h1></div>',
+      "https://docs.linepros.com/books/gs-wrapper.html":
+        '<div id="page-278"><h1>Devices</h1></div><div id="page-279"><h1>Session</h1></div>',
+      "https://docs.linepros.com/books/authenticating-an-admin-user.html":
+        '<div id="page-26"><h1>Admin Auth</h1></div>',
       "https://docs.linepros.com/books/api-webhook-guide.html":
         '<div id="page-10"><h1>Webhooks</h1></div>',
     };
@@ -95,8 +109,8 @@ describe("LinePros full documentation library & 11-anchor R2 ingestion", () => {
       fetchImpl: mockFetch,
     });
 
-    expect(manifest.totalBooks).toBe(4); // 3 explicit + 1 discovered from docs.linepros.com/
-    expect(manifest.totalSections).toBe(14);
+    expect(manifest.totalBooks).toBe(10); // 9 explicit + 1 discovered from docs.linepros.com/
+    expect(manifest.totalSections).toBe(28);
     expect(manifest.unavailableBooks).toEqual([]);
     expect(uploadedChunks.size).toBe(1);
     const sourceBytes = readFileSync(
@@ -180,10 +194,12 @@ function fullConfig(discover: boolean) {
 }
 
 function managerHtml(bodySize = 40): string {
-  return REQUIRED_MANAGER_ANCHORS.map(
-    (id) =>
-      `<div id="${id}"><h2>Section ${id}</h2><p>${"x".repeat(bodySize)}</p></div>`,
-  ).join("\n");
+  return [...REQUIRED_MANAGER_ANCHORS, "page-141", "page-452"]
+    .map(
+      (id) =>
+        `<div id="${id}"><h2>Section ${id}</h2><p>${"x".repeat(bodySize)}</p></div>`,
+    )
+    .join("\n");
 }
 
 function routesFor(
@@ -192,8 +208,21 @@ function routesFor(
 ): Record<string, string | { status: number }> {
   const routes: Record<string, string | { status: number }> = {
     [MANAGER_BOOK_URL]: managerMarkup,
-    [PAM_BOOK_URL]: '<div id="page-464"><h1>PAM V2</h1></div>',
+    [PAM_BOOK_URL]:
+      '<div id="page-464"><h1>PAM V2</h1></div><div id="page-466"><h2>Cool-off</h2></div>',
     [ISSUE_BOOK_URL]: '<div id="page-1"><h1>Create an Issue</h1></div>',
+    "https://docs.linepros.com/books/api-error-codes.html":
+      '<div id="page-34"><h1>API Error Codes</h1></div>',
+    "https://docs.linepros.com/books/web-pam-integration-espanol.html":
+      '<div id="page-37"><h1>UA</h1></div><div id="page-39"><h1>Iframe</h1></div><div id="page-40"><h1>PostMessage</h1></div>',
+    "https://docs.linepros.com/books/android-pam-integration-english.html":
+      '<div id="page-7"><h1>Android UA</h1></div><div id="page-13"><h1>Session</h1></div>',
+    "https://docs.linepros.com/books/android-pam-integration-espanol.html":
+      '<div id="page-19"><h1>Android UA ES</h1></div><div id="page-22"><h1>Session ES</h1></div>',
+    "https://docs.linepros.com/books/gs-wrapper.html":
+      '<div id="page-278"><h1>Devices</h1></div><div id="page-279"><h1>Session</h1></div>',
+    "https://docs.linepros.com/books/authenticating-an-admin-user.html":
+      '<div id="page-26"><h1>Admin Auth</h1></div>',
   };
   if (config.meta.discover_additional_books)
     routes["https://docs.linepros.com/"] = "";
@@ -255,7 +284,7 @@ const BASE_OPTS = {
 describe("LinePros manifest contract", () => {
   test("validates the bundled manifest and all 11 required anchors", () => {
     const config = fullConfig(false);
-    expect(validateManifestToml(config).anchor).toHaveLength(11);
+    expect(validateManifestToml(config).anchor).toHaveLength(25);
     expect(() => validateManifestToml(config)).not.toThrow();
     expect(REQUIRED_MANAGER_ANCHORS).toHaveLength(11);
 
@@ -345,12 +374,10 @@ describe("LinePros ingestion resilience", () => {
   test("tolerates broken optional discovered books and records them", async () => {
     const config = fullConfig(true);
     const routes: Record<string, string | { status: number }> = {
+      ...routesFor(config),
       "https://docs.linepros.com/":
         '<a href="/books/broken-book.html">Broken</a>' +
         '<a href="/books/manager-tools-users-guide.html">Manager</a>',
-      [MANAGER_BOOK_URL]: managerHtml(),
-      [PAM_BOOK_URL]: '<div id="page-464"><h1>PAM V2</h1></div>',
-      [ISSUE_BOOK_URL]: '<div id="page-1"><h1>Create an Issue</h1></div>',
       "https://docs.linepros.com/books/broken-book.html": { status: 500 },
     };
     const { transport } = transportHarness();
@@ -361,8 +388,8 @@ describe("LinePros ingestion resilience", () => {
       minDiscoveredBooks: 1,
       fetchImpl: mockFetchFor(routes),
     });
-    expect(manifest.totalBooks).toBe(3);
-    expect(manifest.totalSections).toBe(13);
+    expect(manifest.totalBooks).toBe(9);
+    expect(manifest.totalSections).toBe(27);
     expect(manifest.unavailableBooks).toHaveLength(1);
     expect(manifest.unavailableBooks[0]).toMatchObject({
       slug: "broken-book",
@@ -537,7 +564,7 @@ describe("transient docs responses", () => {
       fetchImpl,
     });
     expect(managerCalls).toBe(2);
-    expect(manifest.totalSections).toBe(13);
+    expect(manifest.totalSections).toBe(27);
     expect(manifest.unavailableBooks).toEqual([]);
   });
 });
@@ -564,15 +591,15 @@ describe("degraded library index", () => {
 
   test("retries once when the index page comes back reduced, then publishes the full set", async () => {
     const config = fullConfig(true);
-    const routes: Record<string, string> = {
+    const routes: Record<string, string | { status: number }> = {
+      ...routesFor(config),
       [ROOT_URL]: fullRoot,
-      [MANAGER_BOOK_URL]: managerHtml(),
-      [PAM_BOOK_URL]: '<div id="page-464"><h1>PAM</h1></div>',
-      [ISSUE_BOOK_URL]: '<div id="page-1"><h1>Issue</h1></div>',
     };
     for (const slug of EXTRA_SLUGS) {
-      routes["https://docs.linepros.com/books/" + slug + ".html"] =
-        '<div id="page-1"><h1>' + slug + "</h1></div>";
+      const key = "https://docs.linepros.com/books/" + slug + ".html";
+      if (routes[key] === undefined) {
+        routes[key] = '<div id="page-1"><h1>' + slug + "</h1></div>";
+      }
     }
     let rootCalls = 0;
     const base = mockFetchFor(routes);
@@ -608,8 +635,8 @@ describe("degraded library index", () => {
       fetchImpl,
     });
     expect(rootCalls).toBe(2);
-    expect(manifest.totalBooks).toBe(11);
-    expect(manifest.totalSections).toBe(21);
+    expect(manifest.totalBooks).toBe(13);
+    expect(manifest.totalSections).toBe(31);
     expect(manifest.unavailableBooks).toEqual([]);
   });
 
@@ -777,10 +804,8 @@ describe("library root retry and transient policy", () => {
     return [
       cfg,
       {
+        ...routesFor(cfg),
         [ROOT_URL]: rootWithFourLinks,
-        [MANAGER_BOOK_URL]: managerHtml(),
-        [PAM_BOOK_URL]: '<div id="page-464"><h1>PAM</h1></div>',
-        [ISSUE_BOOK_URL]: '<div id="page-1"><h1>Issue</h1></div>',
         [EXTRA_URL]: '<div id="page-1"><h1>Extra</h1></div>',
       } as Record<string, string | { status: number }>,
     ] as const;
@@ -817,7 +842,7 @@ describe("library root retry and transient policy", () => {
       fetchImpl,
     });
     expect(rootCalls).toBe(2);
-    expect(manifest.totalBooks).toBe(4);
+    expect(manifest.totalBooks).toBe(10);
     expect(manifest.unavailableBooks).toEqual([]);
   });
 
@@ -881,7 +906,7 @@ describe("library root retry and transient policy", () => {
       fetchImpl,
     });
     expect(flakyCalls).toBe(2);
-    expect(manifest.totalBooks).toBe(4);
+    expect(manifest.totalBooks).toBe(10);
     expect(manifest.unavailableBooks).toEqual([]);
   });
 
@@ -917,7 +942,7 @@ describe("library root retry and transient policy", () => {
       fetchImpl,
     });
     expect(missingCalls).toBe(1);
-    expect(manifest.totalBooks).toBe(3);
+    expect(manifest.totalBooks).toBe(9);
     expect(manifest.unavailableBooks).toHaveLength(1);
   });
 });
@@ -956,8 +981,8 @@ describe("allowDiscoveryFailure policy", () => {
       fetchImpl,
     });
     expect(rootCalls).toBe(2);
-    expect(manifest.totalBooks).toBe(3);
-    expect(manifest.totalSections).toBe(13);
+    expect(manifest.totalBooks).toBe(9);
+    expect(manifest.totalSections).toBe(27);
     expect(manifest.libraryRootSha256).toBeNull();
     expect(manifest.unavailableBooks).toEqual([]);
   });
@@ -992,8 +1017,8 @@ describe("allowDiscoveryFailure policy", () => {
       allowDiscoveryFailure: true,
       fetchImpl: mockFetchFor(routes),
     });
-    expect(manifest.totalBooks).toBe(3);
-    expect(manifest.totalSections).toBe(13);
+    expect(manifest.totalBooks).toBe(9);
+    expect(manifest.totalSections).toBe(27);
     expect(manifest.libraryRootSha256).toBeNull();
   });
 });
