@@ -75,7 +75,8 @@ Options:
   --promote-dir <dir>     Write value-free CaptureStore records for 2xx read-only probes
   --dry-run               Print what would be sent; make no requests
   --no-preflight          Skip the DNS/TLS preflight
-  --include-unconfirmed   Include unconfirmed ops (PendingDelete, Get_LeagueLines2)
+  --include-unconfirmed   Include unconfirmed ops (Get_LeagueLines/2, Get_SportsLeagues, verifyLeagues) and mutations
+  --include-deferred      Include deferred reads that need a real subject (PendingDelete modal lookup)
   -h, --help              This text
 
 Examples:
@@ -143,6 +144,7 @@ async function main(): Promise<number> {
   const opsArg = flagValue(parsed, "--ops", "");
   const forceJsonBody = hasFlag(parsed, "--json-body");
   const includeUnconfirmed = hasFlag(parsed, "--include-unconfirmed");
+  const includeDeferred = hasFlag(parsed, "--include-deferred");
   const dryRun = hasFlag(parsed, "--dry-run");
 
   if (harPath === "") {
@@ -188,7 +190,9 @@ async function main(): Promise<number> {
         ? "all"
         : "report";
 
-  const selected = selectProbeOps(includeUnconfirmed, suite);
+  const selected = selectProbeOps(includeUnconfirmed, suite, {
+    includeDeferred,
+  });
   const wanted =
     opsArg === ""
       ? null

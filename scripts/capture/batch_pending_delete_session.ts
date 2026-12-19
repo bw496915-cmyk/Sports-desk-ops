@@ -27,7 +27,7 @@ import { probeUrl } from "../../lib/f402_probe.ts";
 import { acquireProfileLock } from "../../lib/f402_profile_lock.ts";
 import { preflight, warmCaptureNetwork } from "../../lib/preflight.ts";
 import {
-  buildDnsPrefetchExpression,
+  warmPortalOrigin,
   buildReportCustomerContextExpression,
   reportCustomerContextUrl,
 } from "../../lib/f402_report_context.ts";
@@ -146,7 +146,12 @@ export async function runBatchPendingDeleteSession(options?: {
   console.error(
     `capture:batch-pending-delete: signed in on ${backend}; dns prefetch ${warmed.host}:${warmed.port}; ${targets.length} tickets in ${grouped.size} customer group(s)`,
   );
-  await view.evaluate(buildDnsPrefetchExpression(base));
+  const warmup = await warmPortalOrigin(view, base);
+  console.error(
+    `capture:batch-pending-delete: in-page warm-up ${warmup.injected.length > 0 ? warmup.injected.join("+") : "already present"}${warmup.error !== null ? ` (error: ${warmup.error})` : ""}${
+      warmup.injected.length > 0 ? ` on ${warmup.origin}` : ""
+    }`,
+  );
 
   let groupIndex = 0;
   for (const [customerId, group] of grouped) {

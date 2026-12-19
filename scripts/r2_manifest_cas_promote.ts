@@ -92,6 +92,7 @@ export async function promoteManifest(
       method: "PUT",
       headers: precondition,
       body,
+      proxy: false,
     });
   } catch (cause) {
     throw new ManifestCasError(

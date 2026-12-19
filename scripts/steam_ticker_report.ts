@@ -9,10 +9,17 @@ import { DETERMINISTIC_RULES, toRuleTicket } from "../cli/rules.ts";
 import { normalizeTicket } from "../lib/live_ticket_view.ts";
 import { toLiveWager, type LiveWager } from "../lib/live_wagers.ts";
 import {
+  buildAgentTree,
+  readAgentTreeFile,
+  rootAgentKeyOf,
+  type AgentTree,
+} from "../lib/agent_tree.ts";
+import {
   evaluateWagersForBursts,
   type RawWagerInput,
 } from "../lib/syndicate_burst_guard.ts";
 import { portalWallClockIso } from "../lib/gslive_manager_deeplink_sidecar.ts";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 function parseArgs(argv: string[]) {
@@ -27,19 +34,40 @@ function parseArgs(argv: string[]) {
   return { path: resolve(import.meta.dir, "..", path), json, windows };
 }
 
-function mapRow(row: Record<string, unknown>): RawWagerInput {
+function loadHierarchyTree(): AgentTree | null {
+  try {
+    const path = resolve(import.meta.dir, "../data/agent-tree.json");
+    const file = readAgentTreeFile(JSON.parse(readFileSync(path, "utf8")));
+    if (file === null) return null;
+    const { tree, problems } = buildAgentTree(file);
+    return problems.cycles.length === 0 ? tree : null;
+  } catch {
+    return null;
+  }
+}
+
+function mapRow(
+  row: Record<string, unknown>,
+  resolveMaster: (agentKey: string) => string | null,
+): RawWagerInput {
   const desc = String(row.ShortDesc ?? "").trim();
   const gameMatch = desc.match(/#(\d+)/);
   const isoRaw = String(row.InsertDateTime ?? "");
   const iso =
     portalWallClockIso(isoRaw) ??
     new Date(isoRaw.replace(" ", "T") + "-06:00").toISOString();
-  const masterAgent = String(row.AgentLogin ?? "").trim();
+  const agentId = String(row.AgentID ?? "").trim();
+  // Walk the hierarchy (agent-tree parent links) to its root; AgentLogin is a lookup key,
+  // never the master. Try the portal's login key first, then raw AgentID for padded variants.
+  const masterAgent =
+    resolveMaster(String(row.AgentLogin ?? "").trim()) ??
+    resolveMaster(agentId) ??
+    undefined;
   return {
     login: String(row.Login ?? row.CustomerID ?? "").trim(),
-    agentId: String(row.AgentID ?? "").trim(),
+    agentId,
     // exactOptionalPropertyTypes: an absent login is an omitted key, not `undefined`.
-    ...(masterAgent === "" ? {} : { masterAgent }),
+    ...(masterAgent === undefined ? {} : { masterAgent }),
     amountWageredCents: Math.round(Number(row.AmountWagered ?? 0) * 100),
     toWinCents: Math.round(Number(row.ToWinAmount ?? 0) * 100),
     insertDateTimeIso: iso,
@@ -72,7 +100,13 @@ const doc = (await Bun.file(path).json()) as {
   source?: string;
 };
 const list = doc.LIST ?? [];
-const rawInputs = list.map(mapRow);
+const hierarchyTree = loadHierarchyTree();
+const resolveMaster = (agentKey: string): string | null => {
+  if (hierarchyTree === null || agentKey === "") return null;
+  const root = rootAgentKeyOf(hierarchyTree, agentKey);
+  return root === null ? null : String(root);
+};
+const rawInputs = list.map((row) => mapRow(row, resolveMaster));
 const liveWagers = list.map((r) => toLiveWager(r as never));
 
 const span = (() => {

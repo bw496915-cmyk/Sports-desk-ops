@@ -22,7 +22,7 @@ import {
   reportCustomerContextUrl,
 } from "../../lib/f402_report_context.ts";
 import { preflight, warmCaptureNetwork } from "../../lib/preflight.ts";
-import { buildDnsPrefetchExpression } from "../../lib/f402_report_context.ts";
+import { warmPortalOrigin } from "../../lib/f402_report_context.ts";
 import { resolveAgentId } from "./f402_probe.ts";
 import { loginF402 } from "./f402_login.ts";
 import { ManagedWebView } from "./webview.ts";
@@ -105,7 +105,7 @@ export async function main(): Promise<number> {
   if (agentId === "" && outcome.agentId !== "") agentId = outcome.agentId;
 
   await Bun.sleep(250);
-  await view.evaluate(buildDnsPrefetchExpression(base));
+  await warmPortalOrigin(view, base);
   await view.navigate(reportCustomerContextUrl(base, customer));
   await view.waitForLoad();
   await view.evaluate(buildReportCustomerContextExpression(customer));

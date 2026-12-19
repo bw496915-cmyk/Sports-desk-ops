@@ -4,6 +4,9 @@ import { GSID_SECRET } from "./fetch-bet-tally.ts";
 import {
   deleteGsliveSecret,
   gsliveSecretStatus,
+  normalizeGanchrowInput,
+  normalizeGsidInput,
+  setGsliveCookieHeader,
   setGsliveSecret,
   type SecretStore,
 } from "./secrets_gslive.ts";
@@ -113,5 +116,56 @@ describe("secrets:gslive keychain helper", () => {
       },
     };
     expect((await gsliveSecretStatus(store)).present).toBe(false);
+  });
+
+  test("normalizes raw values and full Cookie headers through Bun.CookieMap", async () => {
+    expect(normalizeGsidInput("  raw-gsid  ")).toBe("raw-gsid");
+    expect(normalizeGsidInput("GSID=header-gsid; _ga=GA1.2.3")).toBe(
+      "header-gsid",
+    );
+    expect(normalizeGanchrowInput("  raw-gate  ")).toBe("raw-gate");
+    expect(
+      normalizeGanchrowInput("ganchrowSessionId=header-gate; GSID=header-gsid"),
+    ).toBe("header-gate");
+    expect(
+      normalizeGanchrowInput("x-gs-session=header-xgate; GSID=header-gsid"),
+    ).toBe("header-xgate");
+    expect(() => normalizeGsidInput("_ga=GA1.2.3")).toThrow(/GSID/);
+    expect(() => normalizeGanchrowInput("GSID=header-gsid")).toThrow(
+      /ganchrowSessionId/,
+    );
+
+    const store = memoryStore();
+    expect(await setGsliveSecret("GSID=header-gsid; _ga=GA1.2.3", store)).toBe(
+      "stored",
+    );
+    expect(store.value).toBe("header-gsid");
+  });
+
+  test("stores the full Cookie header under the canonical full-header secret", async () => {
+    const values = new Map<string, string>();
+    const store: SecretStore = {
+      async get(options) {
+        return values.get(`${options.service}/${options.name}`) ?? null;
+      },
+      async set(options) {
+        values.set(`${options.service}/${options.name}`, options.value);
+      },
+      async delete(options) {
+        return values.delete(`${options.service}/${options.name}`);
+      },
+    };
+    expect(
+      await setGsliveCookieHeader(
+        "GSID=header-gsid; _ga=GA1.2.3; cf_clearance=clearance",
+        store,
+      ),
+    ).toBe("stored");
+    expect(values.get("com.bookdeskops.sportsdesk/GSID_COOKIE")).toBe(
+      "GSID=header-gsid; _ga=GA1.2.3; cf_clearance=clearance",
+    );
+    expect(await setGsliveCookieHeader("raw-gsid-only", store)).toBe(
+      "not-cookie-header",
+    );
   });
 });

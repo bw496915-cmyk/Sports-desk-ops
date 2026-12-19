@@ -23,10 +23,13 @@ import {
 } from "../../lib/manager_session.ts";
 import { probeGsliveSession } from "../../lib/gslive_session_health.ts";
 import {
+  USERS_REPORT_BOTS_TOKEN,
   USERS_REPORT_KIND,
   UsersReportError,
   buildUsersReportUrl,
   captureUsersReport,
+  normalizeUsersReportAgentParam,
+  normalizeUsersReportPlayerParam,
 } from "../../lib/gslive_users_report.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -39,7 +42,10 @@ function usage(): string {
     "  --from <epochSec>   Window start (required)",
     "  --to <epochSec>     Window end (required)",
     "  --partner-id <n>    Partner id (default 118)",
-    "  --out <path>        Artifact path (default Scratch/security/review-captures/users-report-<from>-<to>.redacted.json)",
+    "  --bots              Filter to suspected bots only (sets player=*BOTS*)",
+    "  --player <csv>      Filter by player login(s) or *BOTS*",
+    "  --agent <name>      Filter by agent login",
+    "  --out <path>        Artifact path (default Scratch/security/review-captures/users-report-<from>-<to>[-bots].redacted.json)",
     "  --allow-empty       Write a valid zero-row report instead of failing",
     "  --dry-run           Print the plan; no session read, no network, no writes",
     "  -h, --help          This text",
@@ -56,6 +62,9 @@ interface Options {
   from: number | null;
   to: number | null;
   partnerId: number;
+  bots: boolean;
+  player: string | null;
+  agent: string | null;
   out: string | null;
   allowEmpty: boolean;
   dryRun: boolean;
@@ -66,6 +75,9 @@ function parseArgs(argv: readonly string[]): Options | "help" {
     from: null,
     to: null,
     partnerId: 118,
+    bots: false,
+    player: null,
+    agent: null,
     out: null,
     allowEmpty: false,
     dryRun: false,
@@ -73,6 +85,10 @@ function parseArgs(argv: readonly string[]): Options | "help" {
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]!;
     if (token === "-h" || token === "--help") return "help";
+    if (token === "--bots") {
+      options.bots = true;
+      continue;
+    }
     if (token === "--allow-empty") {
       options.allowEmpty = true;
       continue;
@@ -108,6 +124,10 @@ function parseArgs(argv: readonly string[]): Options | "help" {
         );
       }
       options.partnerId = parsed;
+    } else if (token === "--player") {
+      options.player = value;
+    } else if (token === "--agent") {
+      options.agent = value;
     } else if (token === "--out") {
       options.out = value;
     } else {
@@ -132,13 +152,23 @@ async function main(): Promise<number> {
     console.log(usage());
     return 0;
   }
+  const playerTokens: string[] = [];
+  if (parsed.bots) playerTokens.push(USERS_REPORT_BOTS_TOKEN);
+  if (parsed.player !== null) playerTokens.push(parsed.player);
+  const player = normalizeUsersReportPlayerParam(
+    playerTokens.length > 0 ? playerTokens : undefined,
+  );
+  const agent = normalizeUsersReportAgentParam(parsed.agent ?? undefined);
+  const botsSuffix = parsed.bots ? "-bots" : "";
   const out =
     parsed.out ??
-    `Scratch/security/review-captures/users-report-${parsed.from}-${parsed.to}.redacted.json`;
+    `Scratch/security/review-captures/users-report-${parsed.from}-${parsed.to}${botsSuffix}.redacted.json`;
   const url = buildUsersReportUrl({
     fromEpochSec: parsed.from!,
     toEpochSec: parsed.to!,
     partnerId: parsed.partnerId,
+    ...(player === undefined ? {} : { player }),
+    ...(agent === undefined ? {} : { agent }),
   });
   if (parsed.dryRun) {
     console.error(
@@ -148,6 +178,8 @@ async function main(): Promise<number> {
           url,
           kind: USERS_REPORT_KIND,
           partnerId: parsed.partnerId,
+          ...(player === undefined ? {} : { player }),
+          ...(agent === undefined ? {} : { agent }),
           out,
           redaction: "string cells -> sha256:<16>; raw body not stored",
         },
@@ -181,6 +213,8 @@ async function main(): Promise<number> {
     fromEpochSec: parsed.from!,
     toEpochSec: parsed.to!,
     partnerId: parsed.partnerId,
+    ...(player === undefined ? {} : { player }),
+    ...(agent === undefined ? {} : { agent }),
     cookieHeader: session.cookieHeader,
     sessionSource: session.source,
     sessionGate: sessionGateFromEnv(Bun.env),
