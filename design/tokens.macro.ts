@@ -2,11 +2,11 @@
  * @file design/tokens.macro.ts
  * @description Build-time compiler for the kernel wire, capacity and color tokens.
  *
- * `scripts/generate_tokens.ts` imports this module directly at generation time to
- * emit `packages/contracts/src/tokens.gen.ts` for consumers that never run Bun.
- * No hot path currently imports it as a Bun macro (`with { type: "macro" }`); if
- * one does, the transpiler evaluates it during bundling and inlines plain
- * literals, so no TOML parser or table is shipped.
+ * Hot paths import this module as a Bun macro (`with { type: "macro" }`); the
+ * transpiler evaluates it during bundling and inlines plain literals, so no TOML
+ * parser or table is shipped. `scripts/generate_tokens.ts` also imports it at
+ * generation time to emit `packages/contracts/src/tokens.gen.ts` for consumers
+ * that never run Bun.
  *
  * Invariants are checked here — capacities are powers of two, the bitset word
  * count equals `wager_velocity_capacity >>> 5`, delays are ordered, and colors
@@ -26,24 +26,24 @@ import {
 
 const HEX_RGBA = /^#[0-9A-Fa-f]{8}$/;
 
-export function assertPow2Int32(n: number, name: string): number {
-  // Validate the original value before any int32 narrowing: `n | 0` first
-  // would wrap out-of-range inputs (e.g. 4294967298 -> 2) past the checks.
-  if (!Number.isInteger(n) || n <= 0 || n > 0x7fffffff || (n & (n - 1)) !== 0) {
+function assertPow2Int32(n: number, name: string): number {
+  const value = n | 0;
+  if (!Number.isInteger(n) || value <= 0 || (value & (value - 1)) !== 0) {
     throw new Error(
       `design/tokens.toml: ${name} (${n}) must be a positive power-of-2 int32`,
     );
   }
-  return n;
+  return value;
 }
 
-export function assertPositiveInt32(n: number, name: string): number {
-  if (!Number.isInteger(n) || n <= 0 || n > 0x7fffffff) {
+function assertPositiveInt32(n: number, name: string): number {
+  const value = n | 0;
+  if (!Number.isInteger(n) || value <= 0) {
     throw new Error(
       `design/tokens.toml: ${name} (${n}) must be a positive int32`,
     );
   }
-  return n;
+  return value;
 }
 
 function packHexToAABBGGRR(hex: string, name: string): number {

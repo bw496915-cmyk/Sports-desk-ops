@@ -1,4 +1,4 @@
-# Compiled via import attribute: with { type: "toml" }
+# Compiled via dual import attributes: with { type: "toml" } + with { type: "text" }
 
 [meta]
 schema_version = 1
@@ -27,12 +27,61 @@ url = "https://docs.linepros.com/books/create-an-issue.html"
 domain = "OPS"
 required = true
 
+[[book]]
+slug = "api-error-codes"
+title = "LinePros API Error Codes"
+url = "https://docs.linepros.com/books/api-error-codes.html"
+domain = "OPS"
+required = false
+
+[[book]]
+slug = "web-pam-integration-espanol"
+title = "Web PAM Integration (ES)"
+url = "https://docs.linepros.com/books/web-pam-integration-espanol.html"
+domain = "GSLIVE"
+required = false
+
+[[book]]
+slug = "android-pam-integration-english"
+title = "Android PAM Integration (EN)"
+url = "https://docs.linepros.com/books/android-pam-integration-english.html"
+domain = "GSLIVE"
+required = false
+
+[[book]]
+slug = "android-pam-integration-espanol"
+title = "Android PAM Integration (ES)"
+url = "https://docs.linepros.com/books/android-pam-integration-espanol.html"
+domain = "GSLIVE"
+required = false
+
+[[book]]
+slug = "gs-wrapper"
+title = "GS Wrapper"
+url = "https://docs.linepros.com/books/gs-wrapper.html"
+domain = "GSLIVE"
+required = false
+
+[[book]]
+slug = "authenticating-an-admin-user"
+title = "Authenticating an Admin User"
+url = "https://docs.linepros.com/books/authenticating-an-admin-user.html"
+domain = "OPS"
+required = false
+
 [[anchor]]
 book_slug = "manager-tools-users-guide"
 anchor_id = "chapter-33"
 label = "Player profiles and limits"
 role = "player_profiles_and_limits"
 subsystem = "gslive_profile_edit"
+
+[[anchor]]
+book_slug = "manager-tools-users-guide"
+anchor_id = "page-141"
+label = "Suspected bot blocking and bet delay windows"
+role = "bot_delay_and_blocking"
+subsystem = "rsk06_delay_recommender"
 
 [[anchor]]
 book_slug = "manager-tools-users-guide"
@@ -78,6 +127,13 @@ subsystem = "fantasy402_ticker_watch"
 
 [[anchor]]
 book_slug = "manager-tools-users-guide"
+anchor_id = "page-452"
+label = "Report filter dimensions"
+role = "report_filter_dimensions"
+subsystem = "f402_weblog"
+
+[[anchor]]
+book_slug = "manager-tools-users-guide"
 anchor_id = "page-453"
 label = "Player reports"
 role = "player_reports"
@@ -103,3 +159,87 @@ anchor_id = "page-456"
 label = "Weekly player reports"
 role = "weekly_player_reports"
 subsystem = "gslive_tally"
+
+[[anchor]]
+book_slug = "pam-manual-v2"
+anchor_id = "page-466"
+label = "Wager cool-off, read-only status, and odds bounds"
+role = "account_cool_off_and_bounds"
+subsystem = "f402_agent_policy"
+
+[[anchor]]
+book_slug = "api-error-codes"
+anchor_id = "page-34"
+label = "Geo, security code, and session mismatch error codes"
+role = "api_error_codes"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "web-pam-integration-espanol"
+anchor_id = "page-37"
+label = "Retail userAgent query token"
+role = "web_pam_user_agent_token"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "web-pam-integration-espanol"
+anchor_id = "page-39"
+label = "Retail iframe integration"
+role = "web_pam_iframe_integration"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "web-pam-integration-espanol"
+anchor_id = "page-40"
+label = "Session-ended postMessage handling"
+role = "web_pam_session_ended"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "android-pam-integration-english"
+anchor_id = "page-7"
+label = "Android WebView userAgent setup"
+role = "android_webview_user_agent"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "android-pam-integration-english"
+anchor_id = "page-13"
+label = "Android wagering session binding"
+role = "android_webview_session_binding"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "android-pam-integration-espanol"
+anchor_id = "page-19"
+label = "Android WebView userAgent setup (ES)"
+role = "android_webview_user_agent_es"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "android-pam-integration-espanol"
+anchor_id = "page-22"
+label = "Android wagering session binding (ES)"
+role = "android_webview_session_binding_es"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "gs-wrapper"
+anchor_id = "page-278"
+label = "Responsive device framing"
+role = "wrapper_device_framing"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "gs-wrapper"
+anchor_id = "page-279"
+label = "Iframe session handshake"
+role = "wrapper_iframe_session"
+subsystem = "linepros_signals"
+
+[[anchor]]
+book_slug = "authenticating-an-admin-user"
+anchor_id = "page-26"
+label = "Admin auth 401 envelope"
+role = "admin_auth_401_envelope"
+subsystem = "linepros_signals"
