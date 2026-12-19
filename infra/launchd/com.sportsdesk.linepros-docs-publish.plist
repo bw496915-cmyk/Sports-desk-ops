@@ -39,6 +39,8 @@
       <string>run</string>
       <string>scripts/linepros_docs_ingest_cli.ts</string>
       <string>ingest</string>
+      <string>--min-discovered-books</string>
+      <string>16</string>
     </array>
 
     <key>WorkingDirectory</key>
