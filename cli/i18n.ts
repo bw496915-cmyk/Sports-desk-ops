@@ -196,7 +196,14 @@ export const ENGLISH_LABEL_KEYS: Readonly<Record<string, string>> = {
 } as const;
 
 /** The genuine `#` column header has no L-key; the CLI renders the literal. */
-const NO_KEY_LABELS = new Set(["#", "Stake", "Legs", "Writer", "Pregame"]);
+const NO_KEY_LABELS = new Set([
+  "#",
+  "Stake",
+  "Legs",
+  "Channel",
+  "Writer",
+  "Pregame",
+]);
 
 /**
  * Render a canonical English label in the requested language.
