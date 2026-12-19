@@ -45,6 +45,8 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   ".gitignore": "Git ignore rules read implicitly by git and Bun tooling.",
   ".mailmap":
     "Author identity canonicalization read implicitly by git shortlog/log and GitHub.",
+  ".mcp.json":
+    "Stdio MCP server registry read by Cursor and agent hosts (repo-local MCP endpoints).",
   ".rgignore":
     "Ripgrep ignore rules read implicitly by ripgrep and the agent tooling.",
   "AGENTS.md":
@@ -52,6 +54,8 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   "CONTRIBUTING.md":
     "GitHub-discovered contributor guide covering upstream Bun PR verification.",
   LICENSE: "Repository license text (MIT).",
+  apple:
+    "macOS UTI declarations (UTExportedTypeDeclarations.plist) for SportsDesk stream/manifest file types.",
   "README.md": "GitHub-discovered repository orientation and runbook index.",
   "ROOT_LAYOUT.md":
     "Human-readable root layout map and Bun CLI flag semantics reference linked from README.md.",
@@ -60,11 +64,13 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   "bun.lock": "Bun text lockfile read implicitly by bun install and bun ci.",
   "bunfig.toml":
     "Project Bun configuration ([fmt], [install], [lint], [run], [console], [test]) read implicitly by Bun.",
+  "bun.yaml":
+    "Rot color encoder palette read by src/lib/rot_color_encoder.ts (validate:rot-yaml).",
   catalog: "Fantasy402 sport navigation catalog and diff engine.",
   cli: "First-party sportsdesk_*_cli.ts CLI entrypoints.",
   client: "Browser-side security-seams preload overlay and portal auth script.",
   config:
-    "Runtime capture/slab configs, fail-on-growth CI hygiene baselines, and native lint suppressions.",
+    "Runtime capture/slab configs and fail-on-growth CI ratchet baselines (knip, floating-promises, hygiene).",
   "dashboard.md":
     "Live surveillance dashboard template read directly from checkout root by bin/dx, backend, and UI panels.",
   data: "Committed agent-tree, registry, contest, and profile snapshot datasets.",
@@ -73,6 +79,8 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   docs: "Evidence portal, operational runbooks, architecture docs, and artifacts.lock.json.",
   "dsh-plugin":
     "DSH Discover plugin (dsh-plugin-sportsdesk-ops) indexed in market/index.json and read by mcp_desk_server.",
+  "dsh-plugin-market-roi":
+    "DSH Discover market-ROI plugin (verify-load.mjs contract-tested, cordis patch).",
   "dsh-plugin-security":
     "DSH Discover plugin (dsh-plugin-sportsdesk-security) indexed in market/index.json and contract-tested.",
   "dsh-plugin-sidebar":
