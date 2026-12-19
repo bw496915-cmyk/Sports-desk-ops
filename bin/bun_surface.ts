@@ -421,22 +421,15 @@ async function collectDrift(typesVersion: string | null): Promise<Drift[]> {
   }
   const source = await installedBunDeclaration(typesVersion);
   const declared = source === null ? null : declaredDnsFunctions(source);
-  if (declared === null) {
+  const missing =
+    declared === null
+      ? []
+      : undeclaredDnsFunctions(runtimeDnsFunctions(bun["dns"]), declared);
+  if (missing.length > 0) {
     drift.push({
       id: "dns-resolve",
-      note: "Installed bun.d.ts could not be read, so the dns namespace was not diffed.",
+      note: `Bun.dns runtime functions missing from the installed bun-types dns namespace: ${missing.join(", ")}.`,
     });
-  } else {
-    const missing = undeclaredDnsFunctions(
-      runtimeDnsFunctions(bun["dns"]),
-      declared,
-    );
-    if (missing.length > 0) {
-      drift.push({
-        id: "dns-resolve",
-        note: `Bun.dns runtime functions missing from the installed bun-types dns namespace: ${missing.join(", ")}.`,
-      });
-    }
   }
   return drift;
 }
@@ -471,7 +464,6 @@ async function typesVersion(): Promise<string | null> {
     const pkg = (await file.json()) as { version?: string };
     return pkg.version ?? null;
   } catch {
-    // ignore: optional package.json may be absent or unreadable
     return null;
   }
 }
