@@ -531,7 +531,7 @@ Warming through `this.fetchSession.fetch()` establishes the TCP connection and T
 
 ## 8. Low-Level Socket Networking & IPC Specification (`Bun.listen`, `Bun.connect`, `Bun.udpSocket`, `Bun.JSONL`)
 
-For high-throughput downline ticker streams, sub-millisecond line surveillance, and local process inter-communication (MCP stdio / Unix domain sockets), SportsDesk standardizes on Bun's low-level C++ socket interfaces rather than Node's `net`/`dgram` abstractions. Verified against **Bun v1.4.4 (revision `1.4.4+38afee6c8`)**.
+For high-throughput downline ticker streams, sub-millisecond line surveillance, and local process inter-communication (MCP stdio / Unix domain sockets), SportsDesk standardizes on Bun's low-level C++ socket interfaces rather than Node's `net`/`dgram` abstractions. Verified against **Bun v1.4.5 (revision `1.4.5+a7733435c`)**.
 
 ### 8.1 TCP & Unix Domain Socket Listener (`Bun.listen`)
 
@@ -618,6 +618,7 @@ if (!sent) {
 - **Backpressure Contract**: `socket.send()` returns `false` when the datagram cannot fit in the OS socket buffer. `socket.sendMany()` returns a count smaller than the input packet array when saturated. In both conditions, `drain(socket)` fires when the kernel buffer is ready for more packets.
 - **ICMP Error Resilience**: Unlike legacy runtimes where sending a datagram to an unreachable port caused the kernel to silently close the socket, Bun surfaces ICMP errors (`ECONNREFUSED`, host unreachable, TTL exceeded) through the `error` callback while keeping the socket open for subsequent sends.
 - **Truncated Datagram Detection**: The `data` callback receives a fifth `flags` argument containing `{ truncated: boolean }`. This allows telemetry engines to differentiate partial packet reads from intact payloads when datagrams exceed the socket receive buffer.
+- **Oversize Frame Policy**: the live-bets UDP mirror (`services/blob_and_live_bets_server.ts`) carries a compact `channel:payload` line under the 1,372-byte budget. An event that serializes larger is dropped whole and counted in `/health` as `udpTelemetry.oversizedDropped`; it is never sliced, because a truncated JSON prefix is not a valid frame. The WebSocket/HTTP publish that produced it is unaffected.
 
 ### 8.4 Zero-Copy ASCII JSONL Stream Parsing (`Bun.JSONL`)
 
