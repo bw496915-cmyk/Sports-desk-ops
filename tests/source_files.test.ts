@@ -62,6 +62,19 @@ describe("listSourceFiles", () => {
     ]);
   });
 
+  test("the non-git walk lists dotfiles, matching git ls-files", async () => {
+    const root = await fixture({
+      "lib/a.ts": "",
+      ".hidden.ts": "",
+      ".config/cli.ts": "",
+    });
+    expect(await listSourceFiles(root, ["ts"])).toEqual([
+      ".config/cli.ts",
+      ".hidden.ts",
+      "lib/a.ts",
+    ]);
+  });
+
   test("byte-pinned oracle bundles and node_modules are always skipped", async () => {
     const root = await fixture({
       "lib/a.js": "",

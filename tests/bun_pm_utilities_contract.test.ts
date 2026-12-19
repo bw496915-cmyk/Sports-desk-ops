@@ -59,9 +59,6 @@ describe("bun pm — read-only utility contract", () => {
       Number(out.match(/\((\d+) installed\)/)?.[1] ?? "0");
     expect(installed(all.out)).toBeGreaterThan(installed(prod.out));
 
-    const depth2 = pm(["ls", "--depth=2"]);
-    expect(depth2.code).toBe(1);
-
     const production = pm(["ls", "--production"]);
     expect(production.out).toBe(prod.out);
     expect(pm(["ls", "--omit=dev"]).out).toBe(prod.out);

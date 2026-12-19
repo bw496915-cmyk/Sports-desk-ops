@@ -13,7 +13,7 @@
           "headers": [],
           "content": {
             "mimeType": "application/json",
-            "text": "{\"GENERAL\":[],\"PLAYERS\":[{\"Password\":\"leak\"}],\"EXTRA\":true}"
+            "text": "{\"GENERAL\":[],\"PLAYERS\":[{\"Password\":\"REDACTED_PASSWORD\"}],\"EXTRA\":true}"
           }
         }
       }

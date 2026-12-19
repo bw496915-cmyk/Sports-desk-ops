@@ -10,6 +10,13 @@ describe("spawnsBunTest", () => {
     // Runtime flags before the subcommand must not hide the test run.
     expect(spawnsBunTest(["bun", "--bun", "run", "test"])).toBe(true);
     expect(spawnsBunTest(["bun", "--no-env-file", "test"])).toBe(true);
+    // A flag's value is not the subcommand.
+    expect(spawnsBunTest(["bun", "--console-depth", "5", "run", "test"])).toBe(
+      true,
+    );
+    expect(
+      spawnsBunTest(["bun", "run", "--filter", "@sportsdesk-ops/ui", "test"]),
+    ).toBe(true);
   });
 
   test("does not claim non-test tasks", () => {

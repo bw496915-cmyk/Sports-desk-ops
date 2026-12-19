@@ -299,6 +299,23 @@ describe("normalization", () => {
     expect(rows[0]?.priceAmerican).toBe(100);
     expect(rows[0]?.riskUsd).toBe(1); // wagered 100 is cents
   });
+
+  test("a capture timestamped in the future is skew, not a fresh 0-minute age", () => {
+    const review = buildCustomerWagerReview(
+      loaded({
+        pendingCapture: {
+          rows: 1,
+          customers: 1,
+          riskUsd: 100,
+          toWinUsd: 100,
+          capturedAt: "2026-11-16T20:00:00.000Z", // ahead of generatedAt
+          acceptEqualsGame: 0,
+        },
+      }),
+    );
+    expect(review.pending.capture.ageMinutes).toBeNull();
+    expect(review.limitations.join(" ")).toContain("clock skew");
+  });
 });
 
 /* -------------------------------------------------------------------------- */

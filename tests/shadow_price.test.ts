@@ -5,7 +5,14 @@
 
 import { describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
-import { runShadowPricing } from "../scripts/shadow_price.ts";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  resolveShadowPriceDbPath,
+  runShadowPricing,
+} from "../scripts/shadow_price.ts";
+import { loadShadowPricingArena } from "../lib/shadow_pricing_engine.ts";
 
 describe("Shadow-Pricing Harness", () => {
   it("accurately simulates counterfactual payouts and retail elasticity", () => {
@@ -122,6 +129,67 @@ describe("Shadow-Pricing Harness", () => {
 
       if (prevElast !== undefined) Bun.env.SHADOW_PRICE_ELASTICITY = prevElast;
       else delete Bun.env.SHADOW_PRICE_ELASTICITY;
+    }
+  });
+});
+
+describe("Shadow-Pricing path resolution", () => {
+  it("prefers SHADOW_PRICE_DB and otherwise resolves the canonical 4c snapshot", () => {
+    expect(
+      resolveShadowPriceDbPath({ SHADOW_PRICE_DB: " /tmp/custom-shadow.db " }),
+    ).toBe("/tmp/custom-shadow.db");
+
+    const root = mkdtempSync(join(tmpdir(), "sd-shadow-path-"));
+    try {
+      const codeRoot = join(root, "code");
+      const canonical = join(codeRoot, "4c-odds-integration");
+      mkdirSync(canonical, { recursive: true });
+      expect(
+        resolveShadowPriceDbPath({
+          HOME: root,
+          CODE_ROOT: codeRoot,
+          SHADOW_PRICE_DB: undefined,
+        }),
+      ).toBe(join(canonical, "probes", ".snapshot", "hist-mine.db"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("loads a live_db arena through SHADOW_PRICE_DB (no fixture fallback)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sd-shadow-live-"));
+    const snapshotDir = join(root, "probes", ".snapshot");
+    mkdirSync(snapshotDir, { recursive: true });
+    const dbPath = join(snapshotDir, "hist-mine.db");
+    const db = new Database(dbPath);
+    db.run(`
+      CREATE TABLE account (account_id INTEGER PRIMARY KEY, account_key TEXT NOT NULL);
+      CREATE TABLE bet (bet_id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, stake REAL NOT NULL);
+      CREATE TABLE bet_leg (
+        bet_leg_id INTEGER PRIMARY KEY,
+        bet_id INTEGER NOT NULL,
+        price_taken_american INTEGER NOT NULL,
+        raw_description TEXT NOT NULL,
+        result TEXT NOT NULL
+      );
+    `);
+    db.run("INSERT INTO account VALUES (1, 'GP301')");
+    db.run("INSERT INTO bet VALUES (1, 1, 1200)");
+    db.run(
+      "INSERT INTO bet_leg VALUES (1, 1, -120, 'Football #112 TeamA  3 -120 - buying ½ For Game', 'won')",
+    );
+    db.close();
+
+    const prevDb = Bun.env.SHADOW_PRICE_DB;
+    Bun.env.SHADOW_PRICE_DB = dbPath;
+    try {
+      const arena = await loadShadowPricingArena();
+      expect(arena.provenance).toBe("live_db");
+      expect(arena.sourceLabel).toBe("hist-mine.db");
+    } finally {
+      if (prevDb !== undefined) Bun.env.SHADOW_PRICE_DB = prevDb;
+      else delete Bun.env.SHADOW_PRICE_DB;
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

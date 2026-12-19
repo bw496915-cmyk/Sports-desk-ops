@@ -22,15 +22,17 @@ import {
 describe("f402 probe plan", () => {
   test("excludes the unconfirmed mutation by default and selects manager-boot / all suites", () => {
     const ops = selectProbeOps(false);
+    // `PendingDelete` is a confirmed read but needs a real ticket, so it is `deferred` and stays out
+    // of a blanket sweep. Excluded by default: 3 mutations, 9 unconfirmed reads (5 guessed manager
+    // forms + 4 source-extracted customer reads), 1 deferred modal lookup. The axes stay distinct —
+    // `readOnly` is the write contract, `unconfirmed` the evidence flag, `deferred` the subject
+    // requirement.
     expect(ops.map((op) => op.operation)).not.toContain("PendingDelete");
-    // Excluded by default: the 4 mutations (`readOnly:false`) plus the 4 source-extracted
-    // customer reads (`readOnly:true, unconfirmed:true`). The two axes are distinct: `readOnly`
-    // is the write-contract flag, `unconfirmed` is the evidence flag.
-    const unconfirmed = PROBE_OPS.filter(
-      (op) => !op.readOnly || op.unconfirmed === true,
+    const excludedByDefault = PROBE_OPS.filter(
+      (op) => !op.readOnly || op.unconfirmed === true || op.deferred === true,
     ).length;
-    expect(unconfirmed).toBe(8);
-    expect(ops).toHaveLength(PROBE_OPS.length - unconfirmed);
+    expect(excludedByDefault).toBe(13);
+    expect(ops).toHaveLength(PROBE_OPS.length - 13);
     expect(selectProbeOps(true)).toHaveLength(PROBE_OPS.length);
 
     // A source-extracted read is readOnly but NOT "read-only confirmed" until a capture exists.
@@ -47,18 +49,13 @@ describe("f402 probe plan", () => {
         false,
       );
     }
-    // The mutation set the docs admit to is unchanged.
+    // PendingDelete left the mutation set when report.js:8578 resolved it as a read.
     expect(
       PROBE_OPS.filter((op) => !op.readOnly)
         .map((op) => op.operation)
         .sort(),
     ).toEqual(
-      [
-        "PendingDelete",
-        "renewToken",
-        "updateReportConfigCustomerAdmin",
-        "write",
-      ].sort(),
+      ["renewToken", "updateReportConfigCustomerAdmin", "write"].sort(),
     );
 
     const bootOps = selectProbeOps(false, "manager-boot");
@@ -76,8 +73,22 @@ describe("f402 probe plan", () => {
     ]);
 
     const allReadOnly = selectProbeOps(false, "all");
-    // 25 read-only report/module ops + 8 unique manager-boot ops (getListAgenstByAgent is shared) = 33
-    expect(allReadOnly).toHaveLength(37);
+    // Report/module reads + manager-boot reads, minus mutations, unconfirmed extras and the
+    // deferred modal lookup.
+    expect(allReadOnly).toHaveLength(32);
+  });
+
+  test("deferred reads are opt-in without dragging in unconfirmed ops", () => {
+    const withDeferred = selectProbeOps(false, "report", {
+      includeDeferred: true,
+    });
+    expect(withDeferred.map((op) => op.operation)).toContain("PendingDelete");
+    expect(withDeferred.every((op) => op.readOnly)).toBe(true);
+    expect(withDeferred.map((op) => op.operation)).not.toContain(
+      "Get_LeagueLines",
+    );
+    expect(withDeferred).toHaveLength(selectProbeOps(false).length + 1);
+    expect(selectProbeOps(true)).toHaveLength(PROBE_OPS.length);
   });
 
   test("builds URLs from the observed route prefix", () => {

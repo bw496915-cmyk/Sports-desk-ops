@@ -86,6 +86,51 @@ describe("Enhanced Dashboard Builder & Shadow-Pricing Suite", () => {
           `${process.platform}/${process.arch}`,
         );
 
+        const searchManifestArt = manifest.artifacts.find(
+          (a) => a.fileName === "search-index.json",
+        );
+        const searchBinaryArt = manifest.artifacts.find(
+          (a) => a.fileName === "search-index.bin",
+        );
+        expect(searchManifestArt).toBeDefined();
+        expect(searchBinaryArt).toBeDefined();
+        expect(manifest.searchIndex.rowCount).toBeGreaterThan(100);
+        expect(manifest.searchIndex.symbolCount).toBeGreaterThan(0);
+
+        const searchManifest = (await Bun.file(
+          join(outdir, "search-index.json"),
+        ).json()) as {
+          rowCount: number;
+          bunTypesVersion: string;
+          bunRevision: string;
+          searchFolded: readonly string[];
+          blobUrls: readonly string[];
+          binary: { byteLength: number; sha256: string };
+        };
+        expect(searchManifest.rowCount).toBe(manifest.searchIndex.rowCount);
+        expect(searchManifest.bunTypesVersion).toBe(
+          manifest.searchIndex.bunTypesVersion,
+        );
+        expect(searchManifest.searchFolded).toHaveLength(
+          searchManifest.rowCount,
+        );
+        expect(searchManifest.blobUrls).toHaveLength(searchManifest.rowCount);
+        expect(
+          searchManifest.blobUrls.every((url) =>
+            url.startsWith(
+              `https://github.com/oven-sh/bun/blob/${searchManifest.bunRevision}/`,
+            ),
+          ),
+        ).toBe(true);
+
+        const searchBinary = new Uint8Array(
+          await Bun.file(join(outdir, "search-index.bin")).arrayBuffer(),
+        );
+        expect(searchBinary.byteLength).toBe(searchManifest.binary.byteLength);
+        expect(searchManifest.binary.sha256).toBe(
+          new Bun.CryptoHasher("sha256").update(searchBinary).digest("hex"),
+        );
+
         // Build-time constants are inlined into the client bundle (Bun.build define).
         const jsBundled = await Bun.file(join(outdir, jsArt!.fileName)).text();
         expect(jsBundled).toContain(manifest.builtAt);

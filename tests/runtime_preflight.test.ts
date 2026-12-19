@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   assertCloudflareTokenIsolation,
+  PREFLIGHT_SECRET_ENV_NAMES,
   runRuntimePreflightAudit,
 } from "../src/telemetry/runtime-preflight.ts";
 import type { DnsCacheTelemetry } from "../lib/bun_dns.ts";
@@ -82,5 +83,13 @@ describe("runRuntimePreflightAudit", () => {
     expect(() => runRuntimePreflightAudit({ dnsTelemetry: zeroDns })).toThrow(
       "ERR_CF_TOKEN_BLEED_10000",
     );
+  });
+});
+
+describe("runtime preflight redaction canary secret list", () => {
+  test("includes F402_BEARER_TOKEN alongside F402_AUTH_JWT", () => {
+    expect(PREFLIGHT_SECRET_ENV_NAMES).toContain("F402_AUTH_JWT");
+    expect(PREFLIGHT_SECRET_ENV_NAMES).toContain("F402_BEARER_TOKEN");
+    expect(PREFLIGHT_SECRET_ENV_NAMES).toContain("TELEGRAM_BOT_TOKEN");
   });
 });

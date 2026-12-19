@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BatchedRankingResult } from "../scripts/batch_rank_all_players.ts";
+import type { BatchedRankingResult } from "../lib/customer_rankings.ts";
 import {
   buildDownlineTrunkReport,
   formatDownlineTrunksAnsi,
@@ -9,6 +9,7 @@ import {
 describe("downline trunks", () => {
   const mini: BatchedRankingResult = {
     generatedAtIso: "2026-11-15T00:00:00Z",
+    runId: "test-run-id",
     windowStart: "2026-10-16",
     windowEnd: "2026-11-15",
     totalWagersScanned: 1000,
@@ -23,6 +24,7 @@ describe("downline trunks", () => {
     topSubAgents: [
       {
         agentId: "VIP01",
+        agentKey: "VIP01",
         masterAgent: "TRACKTHIS",
         totalHandleUsd: 700_000,
         totalWagers: 500,
@@ -34,6 +36,7 @@ describe("downline trunks", () => {
       },
       {
         agentId: "RET01",
+        agentKey: "RET01",
         masterAgent: "NOLAPPH",
         totalHandleUsd: 200_000,
         totalWagers: 300,
@@ -49,6 +52,7 @@ describe("downline trunks", () => {
         rank: 1,
         customerId: "GP301",
         agentId: "VIP01",
+        agentKey: "VIP01",
         masterAgent: "TRACKTHIS",
         totalWagers: 100,
         handleUsd: 50_000,
@@ -74,6 +78,7 @@ describe("downline trunks", () => {
         rank: 2,
         customerId: "BRT106",
         agentId: "RET01",
+        agentKey: "RET01",
         masterAgent: "NOLAPPH",
         totalWagers: 80,
         handleUsd: 8_000,

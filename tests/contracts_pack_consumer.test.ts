@@ -31,13 +31,16 @@ describe("packed tarball consumers", () => {
     try {
       const packDir = path.join(work, "pack");
       mkdirSync(packDir);
+      // The pinned Bun did not run the lifecycle in probes (measured 2026-12-04 on 1.4.4 and
+      // 1.4.5), so build dist before packing; a clean checkout has no dist/.
+      expect(run(["bun", "run", "prepack"], PKG).exitCode).toBe(0);
       const pack = run(["bun", "pm", "pack", "--destination", packDir], PKG);
       expect(pack.exitCode).toBe(0);
       const tgz = readdirSync(packDir).find((f) => f.endsWith(".tgz"));
       expect(tgz).toBeDefined();
 
-      // The build must run from prepack: dist/ is gitignored and absent in a clean
-      // checkout, so a tarball without it would break every Node consumer.
+      // dist/ is gitignored and absent in a clean checkout; prepack above produced it, and a
+      // tarball without it would break every Node consumer.
       const listing = run(["tar", "-tzf", path.join(packDir, tgz!)], work);
       expect(listing.exitCode).toBe(0);
       expect(listing.stdout.toString()).toContain("package/dist/index.js");

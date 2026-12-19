@@ -1,0 +1,27 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`market_id_bitset renders resolved market snapshot 1`] = `
+[
+  {
+    "mc_id": 3,
+    "mc_name": "GAME_PROPS",
+    "ppm_market_id": 2239,
+    "ppm_name": "80 Minute Result",
+    "short_name": "80_MIN_RESULT",
+  },
+  {
+    "mc_id": 3,
+    "mc_name": "GAME_PROPS",
+    "ppm_market_id": 208,
+    "ppm_name": "Total Shots on Target",
+    "short_name": "TOTAL_SHOTS_TARGET",
+  },
+  {
+    "mc_id": 4,
+    "mc_name": "PLAYER_PROPS",
+    "ppm_market_id": 905,
+    "ppm_name": "Offensive Player Of The Year",
+    "short_name": "OPOTY",
+  },
+]
+`;

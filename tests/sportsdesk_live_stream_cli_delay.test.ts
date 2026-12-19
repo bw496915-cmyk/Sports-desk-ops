@@ -10,6 +10,11 @@ import {
   STREAM_PROVENANCE_MASKS,
   DODBIN_MAGIC,
 } from "../lib/delay_dodbin_store.ts";
+import {
+  assertRemoteBridgeWsUrl,
+  formatBridgeWsCloseError,
+  formatBridgeWsOpenError,
+} from "../scripts/sportsdesk-live-stream-cli.ts";
 
 describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => {
   test("evaluates sharp live stream candidates into disjoint delay tiers and VIP shield", () => {
@@ -152,5 +157,71 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
     expect(dispatchedCalls.length).toBe(1);
     expect(dispatchedCalls[0]!.body).toContain("GX195");
     expect(dispatchedCalls[0]!.body).toContain("12");
+  });
+
+  test("formatBridgeWsOpenError surfaces error.code and sanitized message without leaking URL secrets", () => {
+    const withCodeAndToken = {
+      message:
+        "WebSocket connection to 'wss://user:pass@desk.example:8443/api/live-bets?ticket=SECRET#frag' failed: Failed to connect",
+      error: { code: "ECONNREFUSED" },
+    } as unknown as Event;
+    expect(formatBridgeWsOpenError(withCodeAndToken)).toBe(
+      "bridge ws open failed (ECONNREFUSED): WebSocket connection to 'wss://desk.example:8443/api/live-bets' failed: Failed to connect",
+    );
+
+    const statusOnly = {
+      message:
+        "WebSocket connection to 'ws://127.0.0.1:9999/api/live-bets?token=xyz' failed: Expected 101 status code: 403",
+      error: {},
+    } as unknown as Event;
+    expect(formatBridgeWsOpenError(statusOnly)).toBe(
+      "bridge ws open failed: WebSocket connection to 'ws://127.0.0.1:9999/api/live-bets' failed: Expected 101 status code: 403",
+    );
+
+    const codeOnly = { error: { code: "ENOTFOUND" } } as unknown as Event;
+    expect(formatBridgeWsOpenError(codeOnly)).toBe(
+      "bridge ws open failed (ENOTFOUND)",
+    );
+
+    expect(formatBridgeWsOpenError(new Event("error"))).toBe(
+      "bridge ws open failed",
+    );
+
+    const httpsAndControls = {
+      message:
+        "redirect \x1b[31mhttps://u:p/s@proxy.internal:8443/hop?k=SECRET#f\x1b[0m\r\nforged",
+      error: { code: "ERR_TLS_CERT_ALTNAME_INVALID\n" },
+    } as unknown as Event;
+    expect(formatBridgeWsOpenError(httpsAndControls)).toBe(
+      "bridge ws open failed (ERR_TLS_CERT_ALTNAME_INVALID): redirect https://proxy.internal:8443/hop forged",
+    );
+
+    expect(
+      formatBridgeWsCloseError(
+        new CloseEvent("close", {
+          code: 1006,
+          wasClean: false,
+          reason: "drop\x1b[2J ws://a:b@host/x?t=SECRET\n",
+        }),
+      ),
+    ).toBe("bridge ws closed (code=1006, wasClean=false): drop ws://host/x");
+    expect(
+      formatBridgeWsCloseError(
+        new CloseEvent("close", { code: 1005, wasClean: true }),
+      ),
+    ).toBe("bridge ws closed (code=1005, wasClean=true)");
+
+    expect(
+      assertRemoteBridgeWsUrl("wss://desk.example/api/live-bets").protocol,
+    ).toBe("wss:");
+    expect(() => assertRemoteBridgeWsUrl("ws+unix:///tmp/a.sock:/")).toThrow(
+      "ws: or wss:",
+    );
+    expect(() => assertRemoteBridgeWsUrl("wss+unix:///tmp/a.sock:/")).toThrow(
+      "ws: or wss:",
+    );
+    expect(() => assertRemoteBridgeWsUrl("http://127.0.0.1:4020")).toThrow(
+      "ws: or wss:",
+    );
   });
 });

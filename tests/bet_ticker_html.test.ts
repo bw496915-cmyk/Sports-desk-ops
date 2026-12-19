@@ -44,6 +44,8 @@ describe("HTML bet ticker", () => {
     const ticket = by["767465259"];
     expect(ticket).toBeDefined();
     expect(ticket!.source).toBe("GSLIVE");
+    expect(ticket!.channel).toBe("GSLIVE");
+    expect(ticket!.writer).toBe("gslive");
     expect(ticket!.ticketStructure).toBe("Straight");
     expect(ticket!.wagerTypeLabel).toBe("Straight");
     expect(ticket!.timeOnly).toBe("9:55:08 PM");

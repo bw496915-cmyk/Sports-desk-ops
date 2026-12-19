@@ -525,6 +525,37 @@ describe("sport and subsport projection", () => {
     expect(normalized?.wagers[0]?.subSport).toBe("NBA");
   });
 
+  test("normalizeLiveWagersResponse carries 4C participant identity", () => {
+    const normalized = normalizeLiveWagersResponse({
+      wagers: [
+        {
+          ticketId: "W-2",
+          sport: "basketball",
+          subSport: "ncaab",
+          event: "LSU vs Arizona State",
+          betType: "Total",
+        },
+      ],
+      provenance: {
+        kind: "capture",
+        label: "Local Capture",
+        sourcePath: "data/live-wagers.json",
+        observedAt: new Date().toISOString(),
+      },
+    });
+    const row = normalized?.wagers[0];
+    expect(row?.awayTeam).toMatchObject({
+      fullName: "LSU",
+      shortName: "LSU",
+      slug: "lsu",
+    });
+    expect(row?.homeTeam).toMatchObject({
+      fullName: "Arizona State",
+      shortName: "AS",
+      slug: "arizona-state",
+    });
+  });
+
   test("preserves book on /api/customers, clvSummary & customerClvBps on /api/wagers, rating & v2 summary", () => {
     const custResp = normalizeCustomersCohortResponse({
       cohorts: {
@@ -607,17 +638,21 @@ describe("sport and subsport projection", () => {
       summary: {
         totalGames: 3,
         totalPending: 8,
-        totalWagered: 500000,
-        totalToWin: 450000,
+        totalWagered: 503506230,
+        totalToWin: 714405226,
       },
       provenance: {
         capturedAt: null,
         generatedAt: "2026-11-18T00:00:00Z",
       },
     });
-    expect(v2?.totalGames).toBe(3);
+    expect(v2?.pendingWagerCount).toBe(8);
     expect(v2?.totalPending).toBe(8);
+    // The v2 summary totals are integer cents (sums of LiveBetGame.wagered/toWin).
+    expect(v2?.totalWageredCents).toBe(503506230);
+    expect(v2?.totalToWinCents).toBe(714405226);
     expect(v2?.fallbackUsed).toBe(true);
+    expect(v2).not.toHaveProperty("totalGames");
   });
 
   test("deriveLiveFormulaCohortKpiCards computes dynamic CLV, key-number, hook/syndicate & BILLY666 counts with zero hardcoded values", () => {
