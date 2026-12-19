@@ -15,16 +15,9 @@
 import type { TrackerState } from "../lib/tracker_dashboard.ts";
 import { writeAuditEntry } from "../lib/audit_log.ts";
 import crypto from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  relative,
-  resolve,
-} from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import {
   LIVE_FILTER,
   SPORT_CATEGORIES,
@@ -108,13 +101,9 @@ import {
 } from "../lib/desk_kpis.ts";
 import { buildDeskEnhancedHealth } from "../lib/desk_enhanced_health.ts";
 import { probeR2PipelineKpis } from "../lib/r2_pipeline_kpis.ts";
-import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import { probeCanonicalManifestKpis } from "../lib/r2_canonical_manifests.ts";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import { ReportingSchedulerService } from "./reporting_scheduler_service.ts";
-import {
-  startConsoleLiveRuntimes,
-  type ConsoleLiveRuntimeStatus,
-} from "./console_live_runtimes.ts";
 import {
   describeSource,
   resolveSecretEnv,
@@ -189,7 +178,6 @@ import {
   type RawHierarchyTree,
 } from "../lib/hierarchy_view.ts";
 import { encodedResponse, negotiateEncoding } from "../lib/http_compression.ts";
-import { createServeFile } from "../lib/serve_file.ts";
 import { imageErrorCode, type ImageErrorCode } from "../lib/image_errors.ts";
 import {
   contentTypeFor,
@@ -203,37 +191,28 @@ import {
   WS_BACKPRESSURE_OPTIONS,
 } from "../lib/ws_backpressure.ts";
 import {
-  asTransportBridgeBitMask32,
-  TRANSPORT_BRIDGE_SPECIFICATION_TABLE,
-} from "../lib/bridge_and_channel_router.ts";
-import {
-  WagerTelemetryHub,
-  type WagerTickBroadcastResult,
-  type WagerTickInput,
-} from "../lib/wager_telemetry_hub.ts";
-import {
   createDeskLiveReads,
   parseLiveSourceMode,
   type LivePendingServerOptions,
   type LiveRefreshOptions,
   type LiveTickerServerOptions,
 } from "../lib/desk_live_reads.ts";
-import { LoopbackAddress } from "../lib/loopback.ts";
 
-/*
- * Peer trust policy: `LoopbackAddress.isPeer` (`lib/loopback.ts`) is the only loopback check.
- *
- * It is fail-closed. The exact list is `127.0.0.1`, `::1` and `::ffff:127.0.0.1`, plus validated
- * `127.0.0.0/8` and IPv4-mapped forms; a missing address, `""`, `"::"`, `0.0.0.0`, a malformed
- * octet or an unrecognised string is NOT local. Treating "no address" as local would make every
- * PII route public on any listener that cannot see its client (a unix socket behind Nginx, or a
- * synthetic `fetch()` with no peer), so the gate falls through to the admin token instead.
- * Peer addresses are exact socket facts: no trimming, no brackets, no hostnames. Header-derived
- * hosts are never passed here; they use `LoopbackAddress.isHostname` / `isHostHeader` instead.
- *
- * The one ingress decision that is not a loopback fact, whether a proxied peer is trusted at all,
- * stays in `peerIsTrusted` below and in `Ingress`.
- */
+/** `null` when the request comes from the same machine; otherwise the admin gate applies. */
+export function isLoopbackAddress(address: string | null | undefined): boolean {
+  if (address === null || address === undefined) return true; // no peer address: see Ingress
+  const normalized = address
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (normalized === "" || normalized === "localhost") return true;
+  if (normalized === "::1" || normalized === "::") return true;
+  if (normalized === "0:0:0:0:0:0:0:1") return true;
+  if (normalized.startsWith("::ffff:")) {
+    return isLoopbackAddress(normalized.slice("::ffff:".length));
+  }
+  return normalized.startsWith("127.");
+}
 
 /**
  * How this process accepts connections, because that decides what a peer address can mean.
@@ -258,7 +237,7 @@ export function peerIsTrusted(
   ingress: Ingress,
 ): boolean {
   if (ingress.proxied) return ingress.trustProxy;
-  return LoopbackAddress.isPeer(address);
+  return isLoopbackAddress(address);
 }
 
 /**
@@ -313,42 +292,14 @@ const repoRoot = resolve(
  * The version is the path plus the file's mtime/size: two files can share a timestamp, and a
  * rewritten artifact must not reuse the previous body.
  */
-/** Serve one known file through the slice-based range handler. */
-async function serveFileRange(
-  req: Request,
-  path: string,
-  contentType: string,
-  headers: Record<string, string>,
-): Promise<Response> {
-  const root = dirname(path);
-  const url = new URL(req.url);
-  url.pathname = `/${basename(path)}`;
-  return createServeFile({
-    root,
-    cacheControl:
-      headers["Cache-Control"] ??
-      headers["cache-control"] ??
-      "public, max-age=60",
-    types: { [extname(path).toLowerCase()]: contentType },
-    headers,
-    disposition: "none",
-  })(req, url);
-}
-
 async function fileResponse(
   req: Request,
   path: string,
   contentType: string,
   headers: Record<string, string>,
 ): Promise<Response> {
-  // A Range request is answered by the slice-based handler in lib/serve_file.ts: it owns
-  // single/multipart ranges, If-Range and 416, and buffering a compressed body would otherwise
-  // turn the range into a full 200.
-  if (req.headers.get("range") !== null) {
-    return serveFileRange(req, path, contentType, headers);
-  }
-  // A client that accepts no encoding gets the file streamed by Bun. Only the compressed path
-  // needs the bytes in memory.
+  // A client that accepts no encoding gets the file streamed by Bun, which keeps byte ranges and
+  // does no work in this process. Only the compressed path needs the bytes in memory.
   if (negotiateEncoding(req.headers.get("accept-encoding")) === null) {
     const file = Bun.file(path);
     if (!(await file.exists())) {
@@ -361,26 +312,9 @@ async function fileResponse(
         { status: 404, headers },
       );
     }
-    const lastModified = file.lastModified;
-    const responseHeaders = {
-      ...headers,
-      "Content-Type": contentType,
-      "Last-Modified": new Date(lastModified).toUTCString(),
-    };
-    // A Range request is a partial fetch, not a revalidation; let Bun answer it.
-    if (req.headers.get("range") === null) {
-      const ifModifiedSince = req.headers.get("if-modified-since");
-      if (ifModifiedSince !== null) {
-        const since = Date.parse(ifModifiedSince);
-        if (
-          Number.isFinite(since) &&
-          Math.floor(lastModified / 1_000) <= Math.floor(since / 1_000)
-        ) {
-          return new Response(null, { status: 304, headers: responseHeaders });
-        }
-      }
-    }
-    return new Response(file, { headers: responseHeaders });
+    return new Response(file, {
+      headers: { ...headers, "Content-Type": contentType },
+    });
   }
 
   const bytes = await readFileBytes(path);
@@ -402,19 +336,10 @@ async function fileResponse(
   });
 }
 
-/** Bun.serve's own TLS option (cert/key/CA and ALPNProtocols), passed through verbatim. */
-type ServeTlsOptions = Parameters<typeof Bun.serve>[0] extends {
-  readonly tls?: infer T;
-}
-  ? T
-  : never;
-
 export interface ServerOptions {
   readonly port?: number;
   readonly hostname?: string;
   readonly unix?: string;
-  /** Opt in to a TLS listener; omit for the existing plain-HTTP/unix behavior. */
-  readonly tls?: ServeTlsOptions;
   readonly development?: boolean | { readonly hmr?: boolean };
   /** Where `bet-ticker.json` and `live-wagers.json` live; defaults to the repo's `data/`. */
   readonly wagerListDir?: string;
@@ -465,11 +390,11 @@ export const LIVE_BETS_V1_DEPRECATION_HEADER =
   "/api/v2/live-bets; sunset=2027-05-10";
 
 const ALLOWED_TEMP_ROOTS: readonly string[] = (() => {
-  const roots = new Set([tmpdir(), ["", "tmp"].join("/"), "/private/tmp"]);
+  const roots = new Set<string>([tmpdir(), "/tmp", "/private/tmp"]);
   try {
     roots.add(realpathSync(tmpdir()));
   } catch {
-    // ignore: keep nominal tmpdir when realpath is unavailable
+    // Keep nominal tmpdir when realpath is unavailable.
   }
   return [...roots];
 })();
@@ -865,126 +790,6 @@ export function resolveAllowedOrigins(
   return allowedOrigins;
 }
 
-/** The runtime's own truthy-flag vocabulary, mirrored from the console runtimes. */
-function envFlag(value: string | undefined): boolean {
-  if (value === undefined) return false;
-  return ["1", "true", "on", "yes"].includes(value.trim().toLowerCase());
-}
-
-interface PackageMeta {
-  readonly name?: string;
-  readonly version?: string;
-}
-
-/** Read once per call; an unreadable manifest falls back instead of failing the server. */
-function readPackageMeta(): PackageMeta {
-  try {
-    const parsed: unknown = JSON.parse(
-      readFileSync(resolve(import.meta.dir, "../package.json"), "utf8"),
-    );
-    if (typeof parsed === "object" && parsed !== null) {
-      const name =
-        "name" in parsed && typeof parsed.name === "string"
-          ? parsed.name
-          : undefined;
-      const version =
-        "version" in parsed && typeof parsed.version === "string"
-          ? parsed.version
-          : undefined;
-      return {
-        ...(name === undefined ? {} : { name }),
-        ...(version === undefined ? {} : { version }),
-      };
-    }
-  } catch {
-    // ignore: missing or unreadable package.json must not stop the server
-  }
-  return {};
-}
-
-/**
- * The static route table. Bun caches these Response objects for the server's
- * lifetime; update them with `server.reload({ routes })`, never by mutating them.
- */
-function readStaticBytes(path: string): Uint8Array | null {
-  try {
-    return new Uint8Array(readFileSync(path));
-  } catch {
-    return null; // ignore: optional static asset may not exist on disk
-  }
-}
-
-type StaticRouteValue = {
-  readonly OPTIONS: (req: Request) => Response;
-  readonly GET: Response;
-};
-
-function buildStaticRoutes(
-  meta: PackageMeta,
-  repoRoot: string,
-  preflight: (req: Request) => Response,
-): Record<string, StaticRouteValue> {
-  const routes: Record<string, StaticRouteValue> = {
-    "/healthz": {
-      OPTIONS: preflight,
-      GET: new Response("ok\n", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
-      }),
-    },
-    "/api/version": {
-      OPTIONS: preflight,
-      GET: Response.json({
-        name: meta.name ?? "sportsdesk-ops",
-        version: meta.version ?? "unknown",
-        bun: Bun.version,
-        env: Bun.env.NODE_ENV ?? "development",
-      }),
-    },
-    "/ready": {
-      OPTIONS: preflight,
-      GET: new Response("Ready\n", {
-        headers: {
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store",
-          "x-ready": "1",
-        },
-      }),
-    },
-    "/api/config": {
-      OPTIONS: preflight,
-      GET: Response.json({
-        env: Bun.env.NODE_ENV ?? "development",
-        runtime: `bun ${Bun.version}`,
-        features: {
-          wagerTelemetry: envFlag(Bun.env.SPORTSDESK_WAGER_TELEMETRY),
-          thresholdAlerts: envFlag(Bun.env.SPORTSDESK_THRESHOLD_ALERTS),
-        },
-      }),
-    },
-  };
-
-  // Small, frequently viewed page: buffer it once and let Bun's static route cache
-  // it for the process lifetime (ETag + If-None-Match 304 included). A missing file
-  // falls back to the fetch/file route instead of failing startup.
-  const statusHtml = readStaticBytes(resolve(repoRoot, "static/status.html"));
-  if (statusHtml !== null) {
-    const headers = {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-cache",
-    } as const;
-    routes["/status"] = {
-      OPTIONS: preflight,
-      GET: new Response(statusHtml.slice(), { headers }),
-    };
-    routes["/status/"] = {
-      OPTIONS: preflight,
-      GET: new Response(statusHtml.slice(), { headers }),
-    };
-  }
-
-  return routes;
-}
-
 export function startServer(options?: ServerOptions) {
   const telegramService = new SportsDeskTelegramService();
   const scheduler = new ReportingSchedulerService(telegramService);
@@ -1316,57 +1121,12 @@ export function startServer(options?: ServerOptions) {
     };
   }
 
-  // Static route metadata: read once at startup, then served from memory.
-  const packageMeta = readPackageMeta();
-
-  // The console live runtimes start after Bun.serve; the status route reads this
-  // request-time view so it can report which channels are running.
-  let consoleLiveStatusReader: (() => ConsoleLiveRuntimeStatus) | null = null;
-
-  const preflightResponse = (req: Request): Response =>
-    new Response(null, { status: 204, headers: corsHeadersFor(req) });
-
-  const healthRoute = async (req: Request): Promise<Response> => {
-    if (req.method === "OPTIONS") return preflightResponse(req);
-    // The error-boundary test triggers a non-Error through this route; the guard
-    // used to live in `fetch`, which routes bypass.
-    if (new URL(req.url).searchParams.get("trigger_error") === "non_error") {
-      throw "Synthetic non-Error thrown in handler";
-    }
-    const nodeEnv = Bun.env.NODE_ENV || "development";
-    const health = await buildDeskEnhancedHealth({
-      port: server.port ?? Number(Bun.env.PORT ?? 4020),
-      hostname: server.hostname ?? "127.0.0.1",
-      url: server.url ? server.url.toString() : "unix://socket",
-      uptimeSeconds: Math.floor(process.uptime()),
-      runtime: `Bun v${Bun.version} (${process.arch}-${process.platform})`,
-      ingress,
-      nodeEnv,
-      readGsliveHealth: () => gsliveSessionMonitor.read(false),
-    });
-    return Response.json(health, {
-      status: health.httpStatus,
-      headers: corsHeadersFor(req),
-    });
-  };
-  // The full route table: static routes plus the async health probe. Reload must
-  // rebuild this whole table, not just the static subset, or `/health` would 404.
-  const buildRoutes = (meta: PackageMeta) => ({
-    ...buildStaticRoutes(meta, repoRoot, preflightResponse),
-    "/health": healthRoute,
-  });
-
   const serveConfig = {
-    ...(options?.tls === undefined ? {} : { tls: options.tls }),
     development: isDevelopment ? { hmr: false } : false,
     // Bodies here are small JSON documents and one 1 MiB form probe. Without a cap a chunked
     // request is buffered in full by `req.json()` / `arrayBuffer()` (measured: a 6 MiB POST to
     // /api/telegram/alert was accepted), which is a memory DoS on an unauthenticated port.
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-
-    // Static route: zero-allocation dispatch for a liveness probe that, unlike
-    // /health, does not run the KPI/auth probes.
-    routes: buildRoutes(packageMeta),
 
     async fetch(req) {
       const url = new URL(req.url);
@@ -1462,7 +1222,7 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseXmlDocument: parse } =
+          const { parseFantasy402AjaxXml: parse } =
             await import("../lib/customer_profile.ts");
           return Response.json(parse(xml), { headers: cors });
         } catch (err) {
@@ -1483,8 +1243,8 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const m = await import("../lib/customer_profile.ts");
-          return Response.json(m.parseXmlDocument(xml), { headers: cors });
+          const { parseAjaxXml } = await import("../lib/customer_profile.ts");
+          return Response.json(parseAjaxXml(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
@@ -1503,9 +1263,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseXmlDocument } =
+          const { parseTransactionsXml } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseXmlDocument(xml), { headers: cors });
+          return Response.json(parseTransactionsXml(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
@@ -1527,9 +1287,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseXmlDocument } =
+          const { parseCustomerPerformanceXml } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseXmlDocument(xml), {
+          return Response.json(parseCustomerPerformanceXml(xml), {
             headers: cors,
           });
         } catch (err) {
@@ -1948,21 +1708,23 @@ export function startServer(options?: ServerOptions) {
         );
       }
 
-      // Admin: refresh the cached static routes from the current manifest.
-      if (pathname === "/api/admin/reload-static" && req.method === "POST") {
-        const rejected = adminRejection(req);
-        if (rejected !== null) {
-          return Response.json(
-            { success: false, ...rejected },
-            { status: rejected.status, headers: cors },
-          );
-        }
-        const refreshed = readPackageMeta();
-        server.reload({ routes: buildRoutes(refreshed) });
-        return Response.json(
-          { success: true, version: refreshed.version ?? "unknown" },
-          { headers: cors },
-        );
+      // 6. Health & Telemetry Probe
+      if (pathname === "/health") {
+        const nodeEnv = Bun.env.NODE_ENV || "development";
+        const health = await buildDeskEnhancedHealth({
+          port: server.port ?? Number(Bun.env.PORT ?? 4020),
+          hostname: server.hostname ?? "127.0.0.1",
+          url: server.url ? server.url.toString() : "unix://socket",
+          uptimeSeconds: Math.floor(process.uptime()),
+          runtime: `Bun v${Bun.version} (${process.arch}-${process.platform})`,
+          ingress,
+          nodeEnv,
+          readGsliveHealth: () => gsliveSessionMonitor.read(false),
+        });
+        return Response.json(health, {
+          status: health.httpStatus,
+          headers: cors,
+        });
       }
 
       if (
@@ -1999,20 +1761,6 @@ export function startServer(options?: ServerOptions) {
             status: ok ? "serving" : "degraded",
             checks,
             live: deskLive.statusBlock(),
-            consoleLive:
-              consoleLiveStatusReader === null
-                ? null
-                : consoleLiveStatusReader(),
-            server: {
-              pendingRequests: server.pendingRequests,
-              pendingWebSockets: server.pendingWebSockets,
-              subscriberCounts: Object.fromEntries(
-                BRIDGE_WS_TOPICS.map((topic) => [
-                  topic,
-                  server.subscriberCount(topic),
-                ]),
-              ),
-            },
             health: {
               // process.cpuUsage() is cumulative CPU time since start, not utilisation; the old
               // `cpu` label invited reading it as load.
@@ -2289,7 +2037,7 @@ export function startServer(options?: ServerOptions) {
               try {
                 controller.close();
               } catch {
-                // ignore: SSE stream controller may already be closed
+                /* already closed */
               }
               return;
             }
@@ -2312,8 +2060,8 @@ export function startServer(options?: ServerOptions) {
                     if (closed) return;
                     send(frame("summary", summary));
                   }
-                } catch (err) {
-                  console.warn("[webview] SSE refresh failed:", err);
+                } catch {
+                  // A bad stat must not kill the stream; the heartbeat below still proves life.
                 }
                 if (!closed) send(`: heartbeat ${Date.now()}\n\n`);
               })();
@@ -4056,24 +3804,18 @@ export function startServer(options?: ServerOptions) {
             ? err
             : "An unexpected error occurred";
 
-      // An unreadable execution ledger fails closed as a named 503, not an anonymous 500. Matched
-      // by name so this stays below the line-pinned citations (no new import above them).
-      const ledgerDown =
-        err instanceof Error && err.name === "ExecutionLedgerUnreadableError";
       return Response.json(
         {
           success: false,
-          error: ledgerDown
-            ? "EXECUTION_LEDGER_UNREADABLE"
-            : "Internal Server Error",
+          error: "Internal Server Error",
           message,
         },
-        { status: ledgerDown ? 503 : 500, headers: baseHeaders },
+        { status: 500, headers: baseHeaders },
       );
     },
-  } satisfies BridgeServeConfig;
+  } satisfies Parameters<typeof Bun.serve>[0];
 
-  const server: Bun.Server<BridgeSocketData> = Bun.serve<BridgeSocketData>({
+  const server: Bun.Server<undefined> = Bun.serve({
     ...serveConfig,
     // The dashboard's live bridge upgrades a guarded route that is already in DAEMON_ROUTES.
     fetch: withBridgeUpgrade(
@@ -4098,21 +3840,6 @@ export function startServer(options?: ServerOptions) {
   });
   attachBridgeHub(server);
   attachMcpServerStop(server, serveConfig);
-  // Both channels are off unless their env flag is set (services/console_live_runtimes.ts).
-  const liveRuntime = startConsoleLiveRuntimes({
-    cwd: repoRoot,
-    publishTick: publishWagerTick,
-    bridgeLagMs: () => {
-      const lastIso = lastRelayFrameIso(bridgeRelayMachine.state);
-      return lastIso === null ? null : Date.now() - Date.parse(lastIso);
-    },
-  });
-  consoleLiveStatusReader = () => liveRuntime.statusBlock();
-  const stopWithConsoleLive = server.stop.bind(server);
-  server.stop = (closeActiveConnections?: boolean) => {
-    liveRuntime.stop();
-    return stopWithConsoleLive(closeActiveConnections);
-  };
   return server;
 }
 
@@ -4125,7 +3852,11 @@ export function startBridgeSchedules(): () => void {
   const scheduler = new ReportingSchedulerService();
   const stop = scheduler.startBridgeSchedules();
   console.log(
-    "[Bridge Cron] schedules active (America/Chicago): 3a/3b/3c every 15m, weblog hourly at :07, agent-tree hourly at :11 (requires F402_BEARER_TOKEN), customer-profiles every 6h at :27 (requires enriched_customers_full.json)",
+    formatOpsLogLine(
+      "INFO",
+      "bridge-cron",
+      "schedules active (America/Chicago): 3a/3b/3c every 15m, weblog :07, agent-tree :11, customer-profiles 6h :27",
+    ),
   );
   return stop;
 }
@@ -4134,517 +3865,20 @@ export function startBridgeSchedules(): () => void {
 /* XML odds SoA snapshot (public R2)                                          */
 /* -------------------------------------------------------------------------- */
 
-const XML_ODDS_SOA_FETCH_TIMEOUT_MS = 5_000;
-/** Provenance label for rows parsed from the canonical published chunk. */
-const XML_ODDS_SOA_BASIS = "r2-xml-ingest";
-/** A manifest is a pointer; anything larger is not the artifact this route publishes. */
-export const MAX_XML_ODDS_MANIFEST_BYTES = 1024 * 1024;
-/** The canonical chunk holds one `<event/>` per row; 32 MiB is ~ a full 1M-row arena. */
-export const MAX_XML_ODDS_CHUNK_BYTES = 32 * 1024 * 1024;
-
-/** Route body for `GET /api/xml-odds/soa`: the published SoA columns plus their provenance. */
-export interface XmlOddsSoaPayload {
-  readonly rowCount: number;
-  readonly eventId32: readonly number[];
-  readonly comboKey15: readonly number[];
-  /** Hundredths for a known line, the legacy 0 sentinel for an unknown one. */
-  readonly lineHundredths: readonly number[];
-  /**
-   * Dense bitset words (1 = that row's line unit is unknown), `ceil(rowCount/32)` entries.
-   * A boolean-per-row array is what the data-handling ratchet forbids on this path.
-   */
-  readonly lineUnknownFlags: readonly number[];
-  /** Rows with an unknown line; equals the popcount of `lineUnknownFlags`. */
-  readonly lineUnknownCount: number;
-  readonly watermarkCursor: string;
-  readonly generatedAt: string;
-  readonly basis: string;
-}
-
-export type XmlOddsSoaOutcome =
-  | {
-      readonly available: true;
-      readonly payload: XmlOddsSoaPayload;
-      /** Manifest ETag, for a later `If-None-Match` revalidation. */
-      readonly etag?: string | null;
-    }
-  | {
-      readonly available: false;
-      readonly reason: string;
-      /** The manifest answered 304: the caller's cached snapshot is still current. */
-      readonly notModified?: boolean;
-    };
-
-export interface XmlOddsSoaHttpResult {
-  readonly status: 200 | 502;
-  readonly body: Record<string, unknown>;
-}
-
-/** Injectable for tests (a mocked R2 read); the default is Bun's `fetch`. */
-export type XmlOddsSoaFetcher = (
-  url: string,
-  init: {
-    readonly method: "GET";
-    readonly signal: AbortSignal;
-    readonly headers?: Readonly<Record<string, string>>;
-  },
-) => Promise<Response>;
-
-type XmlOddsComboKeyPacker = (
-  subSport6: number,
-  wagerType3: number,
-  period4: number,
-  marketKind2: number,
-) => number;
-
-function xmlOddsSoaUnavailable(reason: string): XmlOddsSoaOutcome {
-  return { available: false, reason };
-}
-
-function isXmlOddsSoaRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** An attribute read as an integer: canonical attributes are decimal strings. */
-function xmlOddsSoaInteger(value: unknown): number | null {
-  if (typeof value === "number") {
-    return Number.isInteger(value) ? value : null;
-  }
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isInteger(parsed) ? parsed : null;
-  }
-  return null;
-}
-
-function xmlOddsSoaEpochMs(value: unknown): number | null {
-  const ms = xmlOddsSoaInteger(value);
-  return ms !== null && ms > 0 ? ms : null;
-}
-
-/** A manifest `chunk_key` must stay a relative key under the public base. */
-function xmlOddsSoaChunkKey(chunkKey: unknown): string | null {
-  if (typeof chunkKey !== "string") return null;
-  const key = chunkKey.trim().replace(/^\/+/, "");
-  if (key === "" || key.includes("..")) return null;
-  return /^[A-Za-z0-9._/-]+$/.test(key) ? key : null;
-}
-
-/**
- * Reads one public-R2 object under a byte cap.
- *
- * The route must not parse an unbounded body: the declared `content-length` is checked
- * first, then the bytes actually read, and only a within-cap body is decoded to text.
- */
-async function fetchXmlOddsSoaText(
-  fetchImpl: XmlOddsSoaFetcher,
-  url: string,
-  label: string,
-  timeoutMs: number,
-  maxBytes: number,
-  headers: Readonly<Record<string, string>> = {},
-): Promise<
-  | { readonly ok: true; readonly text: string; readonly etag: string | null }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-      readonly notModified?: boolean;
-    }
-> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: "GET",
-      signal: AbortSignal.timeout(timeoutMs),
-      ...(Object.keys(headers).length === 0 ? {} : { headers }),
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `R2 ${label} fetch failed: ${message}` };
-  }
-  // Bun's fetch does not cache; a conditional GET is the caller's decision. A 304 has no body.
-  if (response.status === 304) {
-    return { ok: false, reason: `R2 ${label} not modified`, notModified: true };
-  }
-  if (!response.ok) {
-    return {
-      ok: false,
-      reason: `R2 ${label} unavailable: HTTP ${response.status}`,
-    };
-  }
-  const declaredRaw = response.headers.get("content-length");
-  if (declaredRaw !== null && declaredRaw.trim() !== "") {
-    const declared = Number(declaredRaw);
-    if (Number.isFinite(declared) && declared >= 0 && declared > maxBytes) {
-      return {
-        ok: false,
-        reason: `R2 ${label} content-length ${declared} exceeds the ${maxBytes}-byte cap`,
-      };
-    }
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `R2 ${label} body read failed: ${message}` };
-  }
-  if (bytes.byteLength > maxBytes) {
-    return {
-      ok: false,
-      reason: `R2 ${label} body ${bytes.byteLength} bytes exceeds the ${maxBytes}-byte cap`,
-    };
-  }
-  try {
-    return {
-      ok: true,
-      text: new TextDecoder().decode(bytes),
-      etag: response.headers.get("etag"),
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `R2 ${label} body decode failed: ${message}` };
-  }
-}
-
-interface ParsedXmlOddsSoaChunk {
-  readonly rowCount: number;
-  readonly eventId32: number[];
-  readonly comboKey15: number[];
-  readonly lineHundredths: number[];
-  readonly lineUnknownFlags: Uint32Array;
-  readonly lineUnknownCount: number;
-  readonly watermarkCursor: string;
-}
-
-type XmlOddsSoaChunkResult =
-  | { readonly ok: true; readonly chunk: ParsedXmlOddsSoaChunk }
-  | { readonly ok: false; readonly reason: string };
-
-/**
- * Parse the canonical `sportsdeskXmlFeed` chunk. Every malformed attribute is a reason, not a
- * zeroed row: a bad chunk must not read as a healthy empty feed.
- */
-function parseXmlOddsSoaChunk(
-  xmlText: string,
-  packComboKey: XmlOddsComboKeyPacker,
-): XmlOddsSoaChunkResult {
-  let document: unknown;
-  try {
-    document = Bun.XML.parse(xmlText);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, reason: `R2 chunk is not valid XML: ${message}` };
-  }
-  const root = isXmlOddsSoaRecord(document)
-    ? document["sportsdeskXmlFeed"]
-    : undefined;
-  if (!isXmlOddsSoaRecord(root)) {
-    return {
-      ok: false,
-      reason: "R2 chunk has no <sportsdeskXmlFeed> root element",
-    };
-  }
-  const watermarkRaw = root["@watermarkCursor"];
-  const watermarkCursor =
-    typeof watermarkRaw === "string" ? watermarkRaw.trim() : "";
-  if (watermarkCursor === "") {
-    return { ok: false, reason: "R2 chunk root has no @watermarkCursor" };
-  }
-  const rowCount = xmlOddsSoaInteger(root["@rowCount"]);
-  if (rowCount === null || rowCount < 0) {
-    return {
-      ok: false,
-      reason: "R2 chunk root has no non-negative integer @rowCount",
-    };
-  }
-  // Absent on a chunk written before the unknown-line contract: then it is all-known.
-  const rootLineUnknownRaw = root["@lineUnknownCount"];
-  const rootLineUnknownCount =
-    rootLineUnknownRaw === undefined
-      ? null
-      : xmlOddsSoaInteger(rootLineUnknownRaw);
-  if (
-    rootLineUnknownRaw !== undefined &&
-    (rootLineUnknownCount === null || rootLineUnknownCount < 0)
-  ) {
-    return {
-      ok: false,
-      reason: "R2 chunk root @lineUnknownCount is not a non-negative integer",
-    };
-  }
-  const rawEvents = root["event"];
-  const events: unknown[] = Array.isArray(rawEvents)
-    ? rawEvents
-    : rawEvents === undefined
-      ? []
-      : [rawEvents];
-  if (rowCount !== events.length) {
-    return {
-      ok: false,
-      reason: `R2 chunk @rowCount ${rowCount} does not match ${events.length} <event> rows`,
-    };
-  }
-
-  const eventId32: number[] = [];
-  const comboKey15: number[] = [];
-  const lineHundredths: number[] = [];
-  const lineUnknownFlags = new Uint32Array(Math.ceil(events.length / 32));
-  let lineUnknownCount = 0;
-  for (let index = 0; index < events.length; index += 1) {
-    const event = events[index];
-    if (!isXmlOddsSoaRecord(event)) {
-      return { ok: false, reason: `R2 chunk event ${index} is not an element` };
-    }
-    const eventId = xmlOddsSoaInteger(event["@id"]);
-    if (eventId === null || eventId < 0 || eventId > 0xffff_ffff) {
-      return {
-        ok: false,
-        reason: `R2 chunk event ${index} @id is not a uint32`,
-      };
-    }
-    const subSport6 = xmlOddsSoaInteger(event["@subSportCode6"]);
-    const wagerType3 = xmlOddsSoaInteger(event["@wagerTypeCode3"]);
-    const period4 = xmlOddsSoaInteger(event["@periodCode4"]);
-    const marketKind2 = xmlOddsSoaInteger(event["@marketKindCode2"]);
-    if (
-      subSport6 === null ||
-      wagerType3 === null ||
-      period4 === null ||
-      marketKind2 === null
-    ) {
-      return {
-        ok: false,
-        reason: `R2 chunk event ${index} has a malformed taxonomy code`,
-      };
-    }
-    let packed: number;
-    try {
-      packed = packComboKey(subSport6, wagerType3, period4, marketKind2);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        ok: false,
-        reason: `R2 chunk event ${index} taxonomy code out of range: ${message}`,
-      };
-    }
-    const lineUnknownRaw = event["@lineUnknown"];
-    const lineKnown = lineUnknownRaw === undefined;
-    let line = 0;
-    if (lineKnown) {
-      const parsedLine = xmlOddsSoaInteger(event["@lineHundredths"]);
-      if (parsedLine === null) {
-        return {
-          ok: false,
-          reason: `R2 chunk event ${index} @lineHundredths is not an integer`,
-        };
-      }
-      line = parsedLine;
-    } else {
-      // The canonical serializer omits the value for an unknown unit and writes the flag.
-      if (lineUnknownRaw !== "1" && lineUnknownRaw !== 1) {
-        return {
-          ok: false,
-          reason: `R2 chunk event ${index} @lineUnknown is not "1"`,
-        };
-      }
-      if (event["@lineHundredths"] !== undefined) {
-        return {
-          ok: false,
-          reason: `R2 chunk event ${index} has both @lineUnknown and @lineHundredths`,
-        };
-      }
-      lineUnknownCount += 1;
-      const wordIndex = index >>> 5;
-      lineUnknownFlags[wordIndex] =
-        (lineUnknownFlags[wordIndex] ?? 0) | (1 << (index & 31));
-    }
-    eventId32.push(eventId);
-    comboKey15.push(packed);
-    lineHundredths.push(line);
-  }
-  if (
-    rootLineUnknownCount !== null &&
-    rootLineUnknownCount !== lineUnknownCount
-  ) {
-    return {
-      ok: false,
-      reason: `R2 chunk @lineUnknownCount ${rootLineUnknownCount} does not match ${lineUnknownCount} unknown <event> rows`,
-    };
-  }
-  if (rootLineUnknownCount === null && lineUnknownCount > 0) {
-    return {
-      ok: false,
-      reason: `R2 chunk has ${lineUnknownCount} @lineUnknown rows but no root @lineUnknownCount`,
-    };
-  }
-  return {
-    ok: true,
-    chunk: {
-      rowCount,
-      eventId32,
-      comboKey15,
-      lineHundredths,
-      lineUnknownFlags,
-      lineUnknownCount,
-      watermarkCursor,
-    },
-  };
-}
-
-/**
- * Read the canonical XML-ingest snapshot from public R2.
- *
- * Reuses the credential-free public-R2 read path `/api/kpis` uses: the manifest pointer and its
- * content-addressed chunk are both plain `R2_PUBLIC_BASE` GETs under byte caps (the canonical keys
- * come from `BRIDGE_R2_SINK_SPECS`). A missing artifact, an oversized body, a malformed chunk and a
- * manifest/chunk disagreement all return `available: false` with the measured reason.
- *
- * Lines are tri-state (task-7 contract): a row either carries `@lineHundredths` (known decimal) or
- * `@lineUnknown="1"` with no value (unit unconfirmed). The root `@lineUnknownCount` and the
- * manifest `line_unknown_count` are cross-checked against the rows actually flagged.
- */
-export async function readXmlOddsSoaFromR2(
-  options: {
-    readonly fetchImpl?: XmlOddsSoaFetcher;
-    readonly publicBase?: string;
-    readonly timeoutMs?: number;
-    /** Conditional read: a 304 answers `notModified` instead of parsing the chunk. */
-    readonly ifNoneMatch?: string | null;
-  } = {},
-): Promise<XmlOddsSoaOutcome> {
-  const [
-    { R2_PUBLIC_BASE },
-    { BRIDGE_R2_SINK_SPECS },
-    { packSubSportComboKey15 },
-  ] = await Promise.all([
-    import("../lib/r2_staleness.ts"),
-    import("../lib/r2_manifest_cas.ts"),
-    import("../src/lib/portal_taxonomy_normalizer.ts"),
-  ]);
-  const publicBase = (options.publicBase ?? R2_PUBLIC_BASE).replace(/\/+$/, "");
-  const fetchImpl: XmlOddsSoaFetcher =
-    options.fetchImpl ?? ((url, init) => fetch(url, init));
-  const timeoutMs = options.timeoutMs ?? XML_ODDS_SOA_FETCH_TIMEOUT_MS;
-  const manifestKey = BRIDGE_R2_SINK_SPECS["xml-ingest"].manifestKey;
-
-  const manifestText = await fetchXmlOddsSoaText(
-    fetchImpl,
-    `${publicBase}/${manifestKey}`,
-    `manifest ${manifestKey}`,
-    timeoutMs,
-    MAX_XML_ODDS_MANIFEST_BYTES,
-    options.ifNoneMatch ? { "If-None-Match": options.ifNoneMatch } : {},
-  );
-  if (!manifestText.ok) {
-    if (manifestText.notModified === true) {
-      return {
-        available: false,
-        reason: manifestText.reason,
-        notModified: true,
-      };
-    }
-    return xmlOddsSoaUnavailable(manifestText.reason);
-  }
-  const manifestEtag = manifestText.etag;
-
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(manifestText.text);
-  } catch {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest ${manifestKey} is not valid JSON`,
-    );
-  }
-  if (!isXmlOddsSoaRecord(manifest)) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest ${manifestKey} is not a JSON object`,
-    );
-  }
-
-  const chunkKey = xmlOddsSoaChunkKey(manifest["chunk_key"]);
-  if (chunkKey === null) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest ${manifestKey} has no relative chunk_key`,
-    );
-  }
-  const generatedAtMs =
-    xmlOddsSoaEpochMs(manifest["r2_published_at_epoch_ms"]) ??
-    xmlOddsSoaEpochMs(manifest["data_window_max_epoch_ms"]);
-  if (generatedAtMs === null) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest ${manifestKey} has no publish timestamp`,
-    );
-  }
-
-  const chunkText = await fetchXmlOddsSoaText(
-    fetchImpl,
-    `${publicBase}/${chunkKey}`,
-    `chunk ${chunkKey}`,
-    timeoutMs,
-    MAX_XML_ODDS_CHUNK_BYTES,
-  );
-  if (!chunkText.ok) return xmlOddsSoaUnavailable(chunkText.reason);
-
-  const parsed = parseXmlOddsSoaChunk(chunkText.text, packSubSportComboKey15);
-  if (!parsed.ok) return xmlOddsSoaUnavailable(parsed.reason);
-
-  const manifestRowCount = xmlOddsSoaInteger(manifest["row_count"]);
-  if (manifestRowCount !== null && manifestRowCount !== parsed.chunk.rowCount) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest row_count ${manifestRowCount} does not match chunk @rowCount ${parsed.chunk.rowCount}`,
-    );
-  }
-  const manifestLineUnknownRaw = manifest["line_unknown_count"];
-  const manifestLineUnknownCount =
-    manifestLineUnknownRaw === undefined
-      ? null
-      : xmlOddsSoaInteger(manifestLineUnknownRaw);
-  if (
-    manifestLineUnknownRaw !== undefined &&
-    (manifestLineUnknownCount === null || manifestLineUnknownCount < 0)
-  ) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest ${manifestKey} has a non-integer line_unknown_count`,
-    );
-  }
-  if (
-    manifestLineUnknownCount !== null &&
-    manifestLineUnknownCount !== parsed.chunk.lineUnknownCount
-  ) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest line_unknown_count ${manifestLineUnknownCount} does not match ${parsed.chunk.lineUnknownCount} unknown rows in chunk`,
-    );
-  }
-  const manifestWatermark =
-    typeof manifest["watermark_cursor"] === "string"
-      ? manifest["watermark_cursor"].trim()
-      : "";
-  if (
-    manifestWatermark !== "" &&
-    manifestWatermark !== parsed.chunk.watermarkCursor
-  ) {
-    return xmlOddsSoaUnavailable(
-      `R2 manifest watermark_cursor ${manifestWatermark} does not match chunk @watermarkCursor ${parsed.chunk.watermarkCursor}`,
-    );
-  }
-
-  return {
-    available: true,
-    payload: {
-      rowCount: parsed.chunk.rowCount,
-      eventId32: parsed.chunk.eventId32,
-      comboKey15: parsed.chunk.comboKey15,
-      lineHundredths: parsed.chunk.lineHundredths,
-      lineUnknownFlags: Array.from(parsed.chunk.lineUnknownFlags),
-      lineUnknownCount: parsed.chunk.lineUnknownCount,
-      watermarkCursor: parsed.chunk.watermarkCursor,
-      generatedAt: new Date(generatedAtMs).toISOString(),
-      basis: XML_ODDS_SOA_BASIS,
-    },
-    etag: manifestEtag,
-  };
-}
+export {
+  MAX_XML_ODDS_CHUNK_BYTES,
+  MAX_XML_ODDS_MANIFEST_BYTES,
+  readXmlOddsSoaFromR2,
+  type XmlOddsSoaFetcher,
+  type XmlOddsSoaOutcome,
+  type XmlOddsSoaPayload,
+} from "../src/lib/xml_odds_soa_read.ts";
+import {
+  readXmlOddsSoaFromR2,
+  type XmlOddsSoaFetcher,
+  type XmlOddsSoaHttpResult,
+  type XmlOddsSoaOutcome,
+} from "../src/lib/xml_odds_soa_read.ts";
 
 /* -------------------------------------------------------------------------- */
 /* XML odds SoA snapshot cache                                                */
@@ -4875,7 +4109,7 @@ if (import.meta.main)
     );
     const shutdown = async (): Promise<void> => {
       stopBridgeCron();
-      void server.stop(true);
+      await server.stop(true);
       process.exit(0);
     };
     const onSignal = (): void => {
@@ -4921,11 +4155,7 @@ export async function readBridgeRollupState(): Promise<unknown> {
   const path = resolveBridgeRollupStatePath();
   try {
     return JSON.parse(await Bun.file(path).text()) as unknown;
-  } catch (err) {
-    console.warn(
-      "[webview_server] failed to read bridge rollup state:",
-      err instanceof Error ? err.message : String(err),
-    );
+  } catch {
     return { updatedAt: null, jobs: [], alerts: [] };
   }
 }
@@ -4953,9 +4183,6 @@ export const BRIDGE_WS_TOPICS = [
 /** Offered first by the dashboard; the server echoes it so the browser accepts the upgrade. */
 export const BRIDGE_WS_PROTOCOL = "sportsdesk.bridge.v1";
 
-/** Opt-in subprotocol for binary wager ticks; without it a socket only ever receives text. */
-export const TELEMETRY_WS_PROTOCOL = "sportsdesk.telemetry.v1";
-
 /** Browsers cannot set headers on a WebSocket, so the bearer rides in the subprotocol list. */
 const BRIDGE_WS_TOKEN_PREFIX = "bearer-";
 
@@ -4964,146 +4191,30 @@ const BRIDGE_WS_PATH = "/api/live-bets";
 
 const BRIDGE_WS_CHANNEL_RE = /^[a-z0-9-]{1,32}$/;
 
-export type BridgeSocketData = { readonly telemetry: boolean };
-
-type BridgeServeConfig = Parameters<typeof Bun.serve<BridgeSocketData>>[0];
-
 type BridgeSocket = {
-  readonly data?: BridgeSocketData | undefined;
   readonly subscriptions: readonly string[];
   subscribe: (channel: string) => void;
   unsubscribe: (channel: string) => void;
-  send: (
-    frame: string | Uint8Array | ArrayBuffer,
-    compress?: boolean,
-  ) => number;
-  pause: () => void;
-  resume: () => void;
+  send: (frame: string) => number;
   close: (code?: number, reason?: string) => void;
 };
 
 type BridgeProtocols = {
   readonly token: string | null;
   readonly echo: string | null;
-  readonly telemetry: boolean;
 };
 
-const wagerTelemetryHub = new WagerTelemetryHub();
-/** Bridge bits a socket subscribed to; absent for sockets that did not opt into telemetry. */
-const telemetryMasks = new WeakMap<BridgeSocket, number>();
-
-/** Topic -> transport bridge bit, from the same table that defines the topics. */
-const TOPIC_BRIDGE_BITS: ReadonlyMap<string, number> = new Map(
-  Object.values(TRANSPORT_BRIDGE_SPECIFICATION_TABLE).map(
-    (specification): [string, number] => [
-      specification.webSocketSubscriptionTopic,
-      1 << specification.bridgeOrdinal4,
-    ],
-  ),
-);
-
-import { createStateMachine, defineStateGraph } from "../lib/state_machine.ts";
-
-export const BRIDGE_RELAY_STATES = [
-  "detached",
-  "attached_idle",
-  "acquiring_ticket",
-  "connecting_ws",
-  "connected",
-  "backoff",
-] as const;
-export type BridgeRelayStateKind = (typeof BRIDGE_RELAY_STATES)[number];
-
-export const BRIDGE_RELAY_GRAPH = defineStateGraph(
-  "BridgeWsRelay",
-  BRIDGE_RELAY_STATES,
-  {
-    detached: ["attached_idle", "detached"],
-    attached_idle: ["acquiring_ticket", "attached_idle", "detached"],
-    acquiring_ticket: ["connecting_ws", "backoff", "detached"],
-    connecting_ws: ["connected", "backoff", "detached"],
-    connected: ["connected", "backoff", "detached"],
-    backoff: ["acquiring_ticket", "detached"],
-  },
-);
-
-type BridgeRelaySnapshot =
-  | { readonly kind: "detached" }
-  | {
-      readonly kind: "attached_idle";
-      readonly hub: Bun.Server<BridgeSocketData>;
-    }
-  | {
-      readonly kind: "acquiring_ticket";
-      readonly hub: Bun.Server<BridgeSocketData>;
-      readonly backoffMs: number;
-      readonly lastFrameAtIso: string | null;
-    }
-  | {
-      readonly kind: "connecting_ws";
-      readonly hub: Bun.Server<BridgeSocketData>;
-      readonly socket: WebSocket;
-      readonly backoffMs: number;
-      readonly lastFrameAtIso: string | null;
-    }
-  | {
-      readonly kind: "connected";
-      readonly hub: Bun.Server<BridgeSocketData>;
-      readonly socket: WebSocket;
-      readonly lastFrameAtIso: string | null;
-    }
-  | {
-      readonly kind: "backoff";
-      readonly hub: Bun.Server<BridgeSocketData>;
-      readonly timer: ReturnType<typeof setTimeout>;
-      readonly backoffMs: number;
-      readonly lastFrameAtIso: string | null;
-    };
-
-const bridgeRelayMachine = createStateMachine<BridgeRelaySnapshot>({
-  graph: BRIDGE_RELAY_GRAPH,
-  initial: { kind: "detached" },
-});
-
-function activeBridgeHub(
-  snap: BridgeRelaySnapshot,
-): Bun.Server<BridgeSocketData> | null {
-  return snap.kind === "detached" ? null : snap.hub;
-}
-
-function isBridgeRelayStarted(snap: BridgeRelaySnapshot): boolean {
-  return (
-    snap.kind === "acquiring_ticket" ||
-    snap.kind === "connecting_ws" ||
-    snap.kind === "connected" ||
-    snap.kind === "backoff"
-  );
-}
-
-function lastRelayFrameIso(snap: BridgeRelaySnapshot): string | null {
-  switch (snap.kind) {
-    case "detached":
-    case "attached_idle":
-      return null;
-    case "acquiring_ticket":
-    case "connecting_ws":
-    case "connected":
-    case "backoff":
-      return snap.lastFrameAtIso;
-  }
-}
+let bridgeHub: Bun.Server<undefined> | null = null;
+let bridgeRelaySocket: WebSocket | null = null;
+let bridgeRelayTimer: ReturnType<typeof setTimeout> | null = null;
+let bridgeRelayBackoffMs = 1_000;
+let bridgeRelayStarted = false;
+/** When the gateway last delivered a publishable frame; read by the automation panel. */
+let bridgeRelayLastFrameAtIso: string | null = null;
 
 /** Give the upgrade path the live server instance; `startServer` calls this after `Bun.serve`. */
-export function attachBridgeHub(server: Bun.Server<BridgeSocketData>): void {
-  const current = bridgeRelayMachine.state;
-  if (current.kind !== "detached" && current.hub === server) return;
-  if (current.kind !== "detached") {
-    stopBridgeHub();
-  }
-  bridgeRelayMachine.transition(
-    { kind: "attached_idle", hub: server },
-    "attach",
-  );
+export function attachBridgeHub(server: Bun.Server<undefined>): void {
+  bridgeHub = server;
 }
 
 /** Whether this request is the dashboard's WebSocket upgrade for the reused guarded route. */
@@ -5113,7 +4224,6 @@ export function isBridgeUpgrade(req: Request): boolean {
   try {
     return new URL(req.url).pathname === BRIDGE_WS_PATH;
   } catch {
-    // ignore: malformed request URL cannot match the bridge path
     return false;
   }
 }
@@ -5131,7 +4241,6 @@ export function bridgeProtocols(req: Request): BridgeProtocols {
     token:
       bearer === undefined ? null : bearer.slice(BRIDGE_WS_TOKEN_PREFIX.length),
     echo: offered.includes(BRIDGE_WS_PROTOCOL) ? BRIDGE_WS_PROTOCOL : null,
-    telemetry: offered.includes(TELEMETRY_WS_PROTOCOL),
   };
 }
 
@@ -5165,7 +4274,7 @@ export function withBridgeUpgrade(
 ): (req: Request) => Promise<Response | undefined> {
   return async (req) => {
     if (!isBridgeUpgrade(req)) return inner(req);
-    const server = activeBridgeHub(bridgeRelayMachine.state);
+    const server = bridgeHub;
     if (server === null) return bridgeRefusal(503, "hub_not_ready");
     const rejected = bridgeUpgradeRejection(
       req,
@@ -5174,35 +4283,17 @@ export function withBridgeUpgrade(
     );
     if (rejected !== null)
       return bridgeRefusal(rejected.status, rejected.error);
-    const protocols = bridgeProtocols(req);
-    const upgraded = server.upgrade(req, {
-      data: { telemetry: protocols.telemetry },
-      ...(protocols.echo === null
-        ? {}
-        : { headers: { "Sec-WebSocket-Protocol": protocols.echo } }),
-    });
+    const { echo } = bridgeProtocols(req);
+    const upgraded = server.upgrade(
+      req,
+      echo === null ? {} : { headers: { "Sec-WebSocket-Protocol": echo } },
+    );
     return upgraded ? undefined : bridgeRefusal(426, "upgrade_failed");
   };
 }
 
 function bridgeSend(socket: BridgeSocket, payload: unknown): void {
   sendFrameOrClose(socket, JSON.stringify(payload));
-}
-
-/**
- * Keep the hub mask equal to the channels the socket actually subscribed to. A socket that did
- * not offer `TELEMETRY_WS_PROTOCOL` is absent from the map and never enters the hub.
- */
-function updateTelemetryMask(
-  socket: BridgeSocket,
-  bit: number,
-  subscribed: boolean,
-): void {
-  const current = telemetryMasks.get(socket);
-  if (current === undefined) return;
-  const next = subscribed ? current | bit : current & ~bit;
-  telemetryMasks.set(socket, next);
-  wagerTelemetryHub.add(socket, asTransportBridgeBitMask32(next));
 }
 
 /**
@@ -5214,11 +4305,7 @@ export const bridgeWebsocket = {
   // Relayed rollups go out through `bridgeHub.publish`, which drops frames for a stalled tab
   // while the socket stays open; the cap closes it so the page reconnects and resubscribes.
   ...WS_BACKPRESSURE_OPTIONS,
-  open(ws: BridgeSocket): void {
-    if (ws.data?.telemetry === true) {
-      telemetryMasks.set(ws, 0);
-      wagerTelemetryHub.add(ws, asTransportBridgeBitMask32(0));
-    }
+  open(): void {
     startBridgeRelay();
   },
   message(ws: BridgeSocket, raw: string | Buffer): void {
@@ -5247,8 +4334,6 @@ export const bridgeWebsocket = {
     }
     if (msg.type === "SUBSCRIBE") {
       ws.subscribe(msg.channel);
-      const bridgeBit = TOPIC_BRIDGE_BITS.get(msg.channel) ?? 0;
-      if (bridgeBit !== 0) updateTelemetryMask(ws, bridgeBit, true);
       bridgeSend(ws, {
         type: "SUBSCRIBED",
         channel: msg.channel,
@@ -5262,8 +4347,6 @@ export const bridgeWebsocket = {
       return;
     }
     ws.unsubscribe(msg.channel);
-    const bridgeBit = TOPIC_BRIDGE_BITS.get(msg.channel) ?? 0;
-    if (bridgeBit !== 0) updateTelemetryMask(ws, bridgeBit, false);
     bridgeSend(ws, {
       type: "UNSUBSCRIBED",
       channel: msg.channel,
@@ -5271,64 +4354,38 @@ export const bridgeWebsocket = {
       subscriptions: ws.subscriptions,
     });
   },
-  close(ws: BridgeSocket): void {
-    wagerTelemetryHub.remove(ws);
-    telemetryMasks.delete(ws);
-  },
+  close(): void {},
   error(error: Error, ws: BridgeSocket): void {
     console.error("[bridge] websocket handler failed:", error);
     try {
       ws.close(1011);
     } catch {
-      // ignore: bridge websocket may already be closed
+      // The socket may already be closed.
     }
   },
 };
 
-/**
- * Publish one wager tick to telemetry-capable bridge sockets whose subscriptions include the
- * frame's bridge. Text-only bridge clients are unaffected: they never enter the hub.
- */
-export function publishWagerTick(
-  input: WagerTickInput,
-): WagerTickBroadcastResult {
-  return wagerTelemetryHub.broadcastTick(input);
-}
-
 /** Connect once to the blob gateway and republish its bridge frames onto the local hub. */
 function startBridgeRelay(): void {
-  const snap = bridgeRelayMachine.state;
-  if (snap.kind !== "attached_idle") return;
-  bridgeRelayMachine.transition(
-    {
-      kind: "acquiring_ticket",
-      hub: snap.hub,
-      backoffMs: 1_000,
-      lastFrameAtIso: null,
-    },
-    "start_relay",
-  );
-  void connectBridgeRelay(bridgeRelayMachine.generation);
+  if (bridgeRelayStarted) return;
+  bridgeRelayStarted = true;
+  void connectBridgeRelay();
 }
 
-async function connectBridgeRelay(expectedGen: number): Promise<void> {
-  const initial = bridgeRelayMachine.state;
-  if (
-    !bridgeRelayMachine.isCurrent(expectedGen) ||
-    initial.kind !== "acquiring_ticket"
-  ) {
+async function connectBridgeRelay(): Promise<void> {
+  const server = bridgeHub;
+  if (server === null) {
+    scheduleBridgeRelay();
     return;
   }
   try {
     const { resolveBlobApiToken, resolveBlobGatewayUrl } =
       await import("../lib/blob_upload.ts");
-    if (!bridgeRelayMachine.isCurrent(expectedGen)) return;
-
     const gateway = resolveBlobGatewayUrl();
     const gatewayParsed = URL.parse(gateway);
     if (gatewayParsed === null) {
       console.warn("[bridge] relay gateway url is invalid");
-      scheduleBridgeRelayFrom(expectedGen);
+      scheduleBridgeRelay();
       return;
     }
     if (
@@ -5338,13 +4395,12 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
       console.warn(
         `[bridge] relay gateway url must use http: or https: (got ${gatewayParsed.protocol})`,
       );
-      scheduleBridgeRelayFrom(expectedGen);
+      scheduleBridgeRelay();
       return;
     }
     const token = await resolveBlobApiToken();
-    if (!bridgeRelayMachine.isCurrent(expectedGen)) return;
     if (token === "") {
-      scheduleBridgeRelayFrom(expectedGen);
+      scheduleBridgeRelay();
       return;
     }
     const ticketResponse = await fetch(`${gateway}/api/v1/ws-tickets`, {
@@ -5352,68 +4408,27 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(3_000),
     });
-    if (!bridgeRelayMachine.isCurrent(expectedGen)) return;
     if (!ticketResponse.ok) {
-      scheduleBridgeRelayFrom(expectedGen);
+      scheduleBridgeRelay();
       return;
     }
     const { ticket } = (await ticketResponse.json()) as { ticket?: unknown };
-    if (!bridgeRelayMachine.isCurrent(expectedGen)) return;
     if (typeof ticket !== "string" || ticket === "") {
-      scheduleBridgeRelayFrom(expectedGen);
+      scheduleBridgeRelay();
       return;
     }
-
-    const current = bridgeRelayMachine.state;
-    if (current.kind !== "acquiring_ticket") return;
-
     const url = new URL(`${gateway}/ws/live-bets`);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ticket", ticket);
     const socket = new WebSocket(url);
-    bridgeRelayMachine.transition(
-      {
-        kind: "connecting_ws",
-        hub: current.hub,
-        socket,
-        backoffMs: current.backoffMs,
-        lastFrameAtIso: current.lastFrameAtIso,
-      },
-      "dial_ws",
-    );
-    const connectingGen = bridgeRelayMachine.generation;
-
+    bridgeRelaySocket = socket;
     socket.addEventListener("open", () => {
-      const snap = bridgeRelayMachine.state;
-      if (
-        !bridgeRelayMachine.isCurrent(connectingGen) ||
-        snap.kind !== "connecting_ws" ||
-        snap.socket !== socket
-      ) {
-        try {
-          socket.close();
-        } catch {
-          // ignore: superseded relay socket may already be closed
-        }
-        return;
-      }
-      bridgeRelayMachine.transition(
-        {
-          kind: "connected",
-          hub: snap.hub,
-          socket,
-          lastFrameAtIso: snap.lastFrameAtIso,
-        },
-        "ws_open",
-      );
+      bridgeRelayBackoffMs = 1_000;
       for (const topic of BRIDGE_WS_TOPICS) {
         socket.send(JSON.stringify({ type: "SUBSCRIBE", channel: topic }));
       }
     });
-
     socket.addEventListener("message", (event) => {
-      const snap = bridgeRelayMachine.state;
-      if (snap.kind !== "connected" || snap.socket !== socket) return;
       if (typeof event.data !== "string") {
         // The gateway only sends text frames; a binary one is a protocol change worth seeing.
         console.warn(
@@ -5422,15 +4437,11 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
         return;
       }
       const raw = event.data;
-      if (raw === "") return;
+      if (raw === "" || bridgeHub === null) return;
       let kind: unknown;
       try {
         kind = (JSON.parse(raw) as { kind?: unknown }).kind;
-      } catch (err) {
-        console.warn(
-          "[webview_server] ignoring malformed bridge relay message:",
-          err instanceof Error ? err.message : String(err),
-        );
+      } catch {
         return;
       }
       if (
@@ -5439,43 +4450,21 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
       ) {
         return;
       }
-      const frameIso = new Date().toISOString();
-      bridgeRelayMachine.transition(
-        {
-          kind: "connected",
-          hub: snap.hub,
-          socket: snap.socket,
-          lastFrameAtIso: frameIso,
-        },
-        "frame_relayed",
-      );
-      snap.hub.publish(kind, raw);
+      bridgeRelayLastFrameAtIso = new Date().toISOString();
+      bridgeHub.publish(kind, raw);
     });
-
     socket.addEventListener("error", (event) => {
-      const snap = bridgeRelayMachine.state;
-      if (
-        (snap.kind !== "connecting_ws" && snap.kind !== "connected") ||
-        snap.socket !== socket
-      ) {
-        return;
-      }
-      // Lazy import keeps line numbers above pinned spec citations stable.
+      if (bridgeRelaySocket !== socket) return;
+      // Lazy import keeps line numbers above line 3789 stable for pinned spec citations.
       void import("../lib/ws_backpressure.ts")
         .then(({ formatBridgeWsOpenError }) => {
           console.warn(`[bridge] relay ${formatBridgeWsOpenError(event)}`);
         })
         .catch(() => {});
     });
-
     socket.addEventListener("close", (event) => {
-      const snap = bridgeRelayMachine.state;
-      if (
-        (snap.kind !== "connecting_ws" && snap.kind !== "connected") ||
-        snap.socket !== socket
-      ) {
-        return;
-      }
+      if (bridgeRelaySocket !== socket) return;
+      bridgeRelaySocket = null;
       if (event.code !== 1000) {
         void import("../lib/ws_backpressure.ts")
           .then(({ formatBridgeWsCloseError }) => {
@@ -5483,83 +4472,42 @@ async function connectBridgeRelay(expectedGen: number): Promise<void> {
           })
           .catch(() => {});
       }
-      scheduleBridgeRelayFrom(bridgeRelayMachine.generation);
+      scheduleBridgeRelay();
     });
   } catch {
-    if (bridgeRelayMachine.isCurrent(expectedGen)) {
-      scheduleBridgeRelayFrom(expectedGen);
-    }
+    scheduleBridgeRelay();
   }
 }
 
-function scheduleBridgeRelayFrom(expectedGen: number): void {
-  if (!bridgeRelayMachine.isCurrent(expectedGen)) return;
-  const snap = bridgeRelayMachine.state;
-  if (
-    snap.kind !== "acquiring_ticket" &&
-    snap.kind !== "connecting_ws" &&
-    snap.kind !== "connected"
-  ) {
-    return;
-  }
-  const delay = snap.kind === "connected" ? 1_000 : snap.backoffMs;
-  const nextBackoffMs = Math.min(delay * 2, 30_000);
-  let backoffGen = 0;
-  const timer = setTimeout(() => {
-    const active = bridgeRelayMachine.state;
-    if (
-      !bridgeRelayMachine.isCurrent(backoffGen) ||
-      active.kind !== "backoff"
-    ) {
-      return;
-    }
-    bridgeRelayMachine.transition(
-      {
-        kind: "acquiring_ticket",
-        hub: active.hub,
-        backoffMs: active.backoffMs,
-        lastFrameAtIso: active.lastFrameAtIso,
-      },
-      "backoff_elapsed",
-    );
-    void connectBridgeRelay(bridgeRelayMachine.generation);
+function scheduleBridgeRelay(): void {
+  if (bridgeRelayTimer !== null) return;
+  const delay = bridgeRelayBackoffMs;
+  bridgeRelayBackoffMs = Math.min(bridgeRelayBackoffMs * 2, 30_000);
+  bridgeRelayTimer = setTimeout(() => {
+    bridgeRelayTimer = null;
+    void connectBridgeRelay();
   }, delay);
   // The relay retries in the background; it must not keep the process alive.
-  timer.unref?.();
-  bridgeRelayMachine.transition(
-    {
-      kind: "backoff",
-      hub: snap.hub,
-      timer,
-      backoffMs: nextBackoffMs,
-      lastFrameAtIso: snap.lastFrameAtIso,
-    },
-    "schedule_backoff",
-  );
-  backoffGen = bridgeRelayMachine.generation;
+  bridgeRelayTimer.unref?.();
 }
 
 /** Stop the relay and detach the hub; tests and shutdown use this. */
 export function stopBridgeHub(): void {
-  const snap = bridgeRelayMachine.state;
-  if (snap.kind === "backoff") {
-    clearTimeout(snap.timer);
+  bridgeRelayStarted = false;
+  bridgeRelayBackoffMs = 1_000;
+  bridgeRelayLastFrameAtIso = null;
+  if (bridgeRelayTimer !== null) {
+    clearTimeout(bridgeRelayTimer);
+    bridgeRelayTimer = null;
   }
-  const socket =
-    snap.kind === "connecting_ws" || snap.kind === "connected"
-      ? snap.socket
-      : null;
-  bridgeRelayMachine.transition({ kind: "detached" }, "stop_hub");
-  try {
-    socket?.close();
-  } catch {
-    // ignore: relay socket may already be closed
-  }
+  const socket = bridgeRelaySocket;
+  bridgeRelaySocket = null;
+  bridgeHub = null;
+  socket?.close();
 }
 
 export interface BridgeRelayStatus {
   readonly status: "connected" | "disconnected" | "no_token" | "unavailable";
-  readonly phase?: BridgeRelayStateKind;
   readonly started: boolean;
   readonly lastFrameAtIso: string | null;
   readonly lastFrameAgeSeconds: number | null;
@@ -5595,13 +4543,10 @@ export async function getBridgeRelayStatus(
   } catch {
     gatewayHost = null;
   }
-  const snap = bridgeRelayMachine.state;
-  const lastFrameIso = lastRelayFrameIso(snap);
   const base = {
-    phase: snap.kind,
-    started: isBridgeRelayStarted(snap),
-    lastFrameAtIso: lastFrameIso,
-    lastFrameAgeSeconds: frameAgeSeconds(lastFrameIso, now),
+    started: bridgeRelayStarted,
+    lastFrameAtIso: bridgeRelayLastFrameAtIso,
+    lastFrameAgeSeconds: frameAgeSeconds(bridgeRelayLastFrameAtIso, now),
     topics: [...BRIDGE_WS_TOPICS],
     gatewayHost,
   } as const;
@@ -5611,8 +4556,8 @@ export async function getBridgeRelayStatus(
   } catch {
     return { ...base, status: "unavailable" };
   }
-  const open =
-    snap.kind === "connected" && snap.socket.readyState === WebSocket.OPEN;
+  const socket = bridgeRelaySocket;
+  const open = socket !== null && socket.readyState === WebSocket.OPEN;
   const status: BridgeRelayStatus["status"] =
     token.trim() === "" ? "no_token" : open ? "connected" : "disconnected";
   return { ...base, status };
@@ -5791,11 +4736,8 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
           );
           if (found) return found;
         }
-      } catch (err) {
-        console.warn(
-          "[webview_server] enriched customer artifact read/parse fallback:",
-          err instanceof Error ? err.message : String(err),
-        );
+      } catch {
+        // ignore read/parse failure
       }
     }
   }
@@ -5820,7 +4762,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         if (row !== null) return row;
       }
     } catch {
-      // ignore: unreadable profiles artifact falls through to live artifacts (signal-honesty)
+      // signal-honesty: an unreadable profiles artifact falls through to the live artifacts
     }
   }
 
@@ -5848,7 +4790,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
-      // ignore: unreadable harvested profiles fall through to backtest/open-wager artifacts (signal-honesty)
+      // signal-honesty: unreadable harvested profiles fall through to the backtest / open-wager artifacts
     }
   }
 
@@ -5872,7 +4814,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
         }
       }
     } catch {
-      // ignore: unreadable backtest leaderboard falls through to open-wager capture (signal-honesty)
+      // signal-honesty: unreadable backtest leaderboard falls through to the open-wager capture
     }
   }
 
@@ -5901,7 +4843,7 @@ async function findCustomerRow(id: string): Promise<CustomerBookRow | null> {
       };
     }
   } catch {
-    // ignore: unreadable live-wagers capture falls through to DOD6 fallback (signal-honesty)
+    // signal-honesty: an unreadable capture falls through to DOD6 fallback
   }
 
   // 5. Fallback: DOD6 lifetime binary spine (`data/sportsdesk_unified_baseline_v54.dodbin`).
@@ -6031,7 +4973,6 @@ async function serveContainedAsset(
   const textMime = ASSET_TEXT_MIMES[ext];
   if (
     textMime !== undefined &&
-    req.headers.get("range") === null &&
     negotiateEncoding(req.headers.get("accept-encoding")) !== null
   ) {
     const raw = await readFileBytes(contained);
@@ -6092,9 +5033,9 @@ async function buildLogoMetaResponse(
   );
 }
 
-function peerGames<T extends LiveBetGame, TWs>(
+function peerGames<T extends LiveBetGame>(
   req: Request,
-  server: Bun.Server<TWs>,
+  server: Bun.Server<undefined>,
   ingress: Ingress,
   games: readonly T[],
 ): readonly T[] {
@@ -6104,11 +5045,11 @@ function peerGames<T extends LiveBetGame, TWs>(
   );
 }
 
-function respondLiveBetsV2<TWs>(
+function respondLiveBetsV2(
   req: Request,
   resolved: import("../src/contracts/live_bets.v2.ts").LiveBetsV2Response,
   cors: Record<string, string>,
-  server: Bun.Server<TWs>,
+  server: Bun.Server<undefined>,
   ingress: Ingress,
 ): Response {
   const trustedPeer = peerIsTrusted(server.requestIP(req)?.address, ingress);
@@ -6187,8 +5128,8 @@ function getOrCreateWebviewMcpHandler(
   return created;
 }
 
-function attachMcpServerStop<TWs>(
-  server: Bun.Server<TWs>,
+function attachMcpServerStop(
+  server: Bun.Server<undefined>,
   owner: object,
 ): void {
   const originalStop = server.stop.bind(server);
@@ -6215,11 +5156,6 @@ function withMcpEndpoint(
   return async (req: Request) => {
     const url = new URL(req.url);
     const pathname = url.pathname;
-    if (pathname === "/.well-known/mcp.json") {
-      const { SportsdeskMcpDiscovery } =
-        await import("../lib/sportsdesk_mcp_server.ts");
-      return SportsdeskMcpDiscovery.respond(req);
-    }
     if (
       pathname === "/mcp" &&
       url.searchParams.get("trigger_error") !== "non_error"
@@ -6274,6 +5210,6 @@ function recordPiiRejectionAudit(
       },
     });
   } catch {
-    // ignore: audit log write isolated from HTTP response path (signal-honesty: intentional-audit-fs-isolation)
+    // signal-honesty: intentional-audit-fs-isolation
   }
 }

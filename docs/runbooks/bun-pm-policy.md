@@ -403,7 +403,7 @@ Root `dependencies` / `devDependencies` use **exact** versions (no `^` on pinned
 
 No registry is configured in the repository. Everything resolves through the user-level `~/.npmrc` default (`https://registry.npmjs.org/`), which is all this workspace needs: it publishes nothing, and its DSH plugin bundles install from git commits, not npm.
 
-The previous setup — a committed `.npmrc` routing `@tennis-hq` to `http://127.0.0.1:50851/`, a matching root `publishConfig`, and an env-injected auth token — was removed 2026-11-14. It never worked: the registry was down when committed (acf8140), the token was never present, the scope had no dependents, and the package name was later reverted to unscoped `sportsdesk-ops`, so `publishConfig.access: restricted` also produced `unable to restrict access to unscoped package`. `tests/bun_config_policy.test.ts` now rejects any committed loopback registry or `_authToken` instead of pinning that dead route.
+The previous setup — a committed `.npmrc` routing `@tennis-hq` to `http://127.0.0.1:50851/`, a matching root `publishConfig`, and a `TENNIS_NPM_TOKEN` — was removed 2026-11-14. It never worked: the registry was down when committed (acf8140), the token was never present, the scope had no dependents, and the package name was later reverted to unscoped `sportsdesk-ops`, so `publishConfig.access: restricted` also produced `unable to restrict access to unscoped package`. `tests/bun_config_policy.test.ts` now rejects any committed loopback registry or `_authToken` instead of pinning that dead route.
 
 If a private registry is ever needed, configure it **outside** the repo. Bun recommends `bunfig.toml`; `.npmrc` works too. Both were verified against a fake registry on 2026-11-14 (`tests/bun_registry_config.test.ts` records the routing and the Authorization header each form sends):
 
@@ -562,6 +562,23 @@ What CI and tests enforce without a maintainer machine bunfig.
 | no committed loopback registry or token                | `.npmrc` (if present) and root `publishConfig` reject `127.0.0.1` / `localhost` and `_authToken`                                                |
 | path `link:` specs use `./` or `../`                   | No bare `link:name` in the root or any `packages/*/package.json` dependency group                                                               |
 
+### `tests/build_hardening.test.ts` and `tests/peer_resolution.test.ts`
+
+`bun run test:hardening`; `verify-changed` runs it before `test:changed`.
+
+| Test                      | Asserts                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| compiled strict control   | a non-strict binary runs `new Function`                                                                                                                                                    |
+| compiled strict exec-argv | `--compile-exec-argv=--disallow-code-generation-from-strings=strict` blocks `new Function`, `vm.runInNewContext`, and a non-literal dynamic import; a statically bundled import still runs |
+| build-script form         | no `package.json` build script uses the direct flag; `points:shadow-price:build/analyze` use the exec-argv form                                                                            |
+| express peer, root 4      | root express 4.20.0 satisfies `peer4` and leaves sdk's nested express 5.3.0                                                                                                                |
+| express peer, root 5      | `collectPeerProblems` names `peer4@1.0.0 -> express@5.3.0 outside "^4.20.0"`                                                                                                               |
+| frozen `--verbose`        | a completed lockfile emits no peer warning; the static walk is the gate                                                                                                                    |
+
+### `scripts/bun-1.4.5-delta-probe.sh`
+
+Hermetic and registry-free; scheduled by `.github/workflows/bun-probes.yml` after the 1.4.4 probe. Run it with **`bun run probe:bun:pm-delta`**. Seventeen probes: compiled strict exec-argv vs the direct flag, root express 4/5 layout, the static peer gate vs frozen `--verbose`, `bunx --env-file` resolution after `--cwd`, workspace `!(...)` extglob, `link:./dir` symlink vs bare `link:name`, `bun pm ls --depth` only 0, `bun pm diff --json` supply-chain/Trojan Source notes + path filtering, `bun pm cache rm`/`prune --dry-run`, `bun pm --help` CLI surface, `bun pm hash` vs `hash-print` on text `bun.lock`, `bun pm why` + `licenses --prod --json`, `bun pm trust --all --dry-run` (direct vs transitive `file:`), and `bun pm pkg` CRUD.
+
 ### `tests/pm_policy_workspaces.test.ts`
 
 Each case builds a temp monorepo, runs **`bun install`** with empty global config (`HOME` = temp), then asserts `resolveWorkspaces()` equals Bun’s lock:
@@ -611,7 +628,7 @@ node_modules/
 
 `pm:doctor` **`installed tree`** checks for `node_modules/.bun`. **`bun pm cache rm`** wipes cache **and** `links/` — every project using `globalStore` needs reinstall ([global cache](https://bun.com/docs/pm/global-cache)). Preview cache eviction safely first with **`bun pm cache rm --dry-run`** or **`bun pm cache prune --max-age <days> --dry-run`** (default `30` days; trims stale entries without wiping active `links/`).
 
-**Native linting on this repo:** linting uses Bun canary's native `bun lint` (reading `config/oxlintrc*.json` via `bunfig.toml` `[lint].config`), so there is no npm `oxlint` devDependency in `package.json` or `bun.lock`. macOS dev and Linux CI validate the same lockfile for all remaining optional native dependencies ([optionalDependencies](https://bun.com/docs/pm/cli/install#platform-specific-dependencies)).
+**Oxlint on this repo:** devDependency `oxlint` pulls one native `@oxlint/binding-*` matching the host OS/CPU/libc; other bindings stay in `bun.lock` but are not installed ([optionalDependencies](https://bun.com/docs/pm/cli/install#platform-specific-dependencies)). macOS dev and Linux CI both validate the same lockfile.
 
 ## Hand-editing manifests
 
@@ -656,9 +673,10 @@ When moving off **1.4.5** ( deliberate repo event):
 
 1. Update `.bun-version`, `engines.bun`, `packageManager`, `@types/bun` together.
 2. **`./bin/dx bun --strict`** and **`bun run probe:bun`** vs `tests/bun_baseline.json`.
-3. **`bun-deps install`** (refresh lock under new resolver).
-4. Full **`bun run ci:local --install`** and **`bun run pm:doctor`**.
-5. Re-read [bun-upstream-reference.md](../bun-upstream-reference.md) upstream pins section.
+3. **`bun run test:hardening`** and **`bun run probe:bun:pm-delta`**.
+4. **`bun-deps install`** (refresh lock under new resolver).
+5. Full **`bun run ci:local --install`** and **`bun run pm:doctor`**.
+6. Re-read [bun-upstream-reference.md](../bun-upstream-reference.md) upstream pins section.
 
 ## VPS / production deploy (non-parity)
 
@@ -680,9 +698,9 @@ Measured 2026-11-23 on 1.4.5 (`a7733435c`). The 1.4.4-canary build behaves diffe
 
 | Topic                   | Docs/plan often say                                                                  | Measured here                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Compiled strict mode    | `bun build --compile --disallow-code-generation-from-strings=strict` embeds the gate | **Silently ignored** on 1.4.5, as is the `Bun.build` option; only `--compile-exec-argv=--disallow-code-generation-from-strings=strict` blocks                                                                                                                                                                                                                                                                                                               |
-| Peer layout             | root express@4 unifies every consumer                                                | A root declaration wins only for **peers**. A dependent's own express@5 stays nested; expect two copies                                                                                                                                                                                                                                                                                                                                                     |
-| Peer CI signal          | `bun install --frozen-lockfile --verbose` warns about out-of-range peers             | A frozen install does not re-resolve, so it stays silent. Use `collectPeerProblems` (`tests/peer_satisfaction.test.ts`)                                                                                                                                                                                                                                                                                                                                     |
+| Compiled strict mode    | `bun build --compile --disallow-code-generation-from-strings=strict` embeds the gate | **Silently ignored** on 1.4.5, as is the `Bun.build` option; only `--compile-exec-argv=--disallow-code-generation-from-strings=strict` blocks. Guard: `tests/build_hardening.test.ts`                                                                                                                                                                                                                                                                       |
+| Peer layout             | root express@4 unifies every consumer                                                | A root declaration wins only for **peers**. A dependent's own express@5 stays nested; expect two copies. Guard: `tests/peer_resolution.test.ts`                                                                                                                                                                                                                                                                                                             |
+| Peer CI signal          | `bun install --frozen-lockfile --verbose` warns about out-of-range peers             | A frozen install does not re-resolve, so it stays silent. Use `collectPeerProblems` (`tests/peer_satisfaction.test.ts`, `peer_resolution.test.ts`)                                                                                                                                                                                                                                                                                                          |
 | `bunx --env-file`       | path is relative to the invocation directory                                         | Resolved **after** `--cwd`: `--env-file app/env --cwd app` looks for `app/app/env` and is silently ignored. Use an absolute or target-relative path                                                                                                                                                                                                                                                                                                         |
 | `bun pm ls --depth`     | depth accepts a tree depth                                                           | Only **0** (the default); `--depth=2` exits 1. Names only, not `@scope/`; outside a project only `-g` works                                                                                                                                                                                                                                                                                                                                                 |
 | `bun update --depth 0`  | leaves transitive versions pinned                                                    | Only 0 is accepted; direct ranges churn; updating a direct dependency can re-resolve its own subtree. Not a transitive freeze                                                                                                                                                                                                                                                                                                                               |
@@ -694,8 +712,8 @@ Measured 2026-11-23 on 1.4.5 (`a7733435c`). The 1.4.4-canary build behaves diffe
 | `bun pm diff`           | pre-upgrade package diff ([pm/cli/pm#diff](https://bun.com/docs/pm/cli/pm#diff))     | Live on 1.4.5: `--json` returns `{ from, to, files, notes, totals }` and flags new `postinstall`, Node built-ins (`child_process`, etc.), `eval()`/`fetch()`/`process.env`, `+x` files, ANSI escapes, and `U+202E` Trojan Source bidi controls; path filters excluding `package.json` omit manifest notes; under `NO_COLOR=1`/piped `--json`, `formattingOnly` stays `0` even with `--minify`, and plain identical-dir diff still prints a 0-changed header |
 | `bun pm hash-print`     | prints the hash stored in the current lockfile                                       | On text `bun.lock` (v2), exits `0` and prints all zeros (`0000000000000000-...`) while `bun pm hash` computes the real 4-part digest; use `bun pm hash` for text lockfiles                                                                                                                                                                                                                                                                                  |
 | `bun pm trust --dry`    | previews untrusted lifecycle scripts without executing or saving                     | Direct `file:` deps exit `0` and preview scripts without running them or editing `package.json`; transitive `file:` deps exit `1` (`cannot trust by name`); `bun pm default-trusted` lists `368` npm packages on `1.4.5`                                                                                                                                                                                                                                    |
-| `bun pm why` / `pkg`    | inspect dependency chains, prod licenses, and `package.json` fields                  | Offline `bun pm why <pkg>` traces `file:` chains; `bun pm licenses --prod --json` excludes `devDependencies`; `bun pm pkg get\|set\|delete\|fix` round-trips cleanly.                                                                                                                                                                                                                                                                                       |
-| `bun pm cache` dry-run  | cache eviction preview (`rm` / `prune`)                                              | Both `bun pm cache rm --dry-run` and `bun pm cache prune --max-age <days> --dry-run` (default `30`) exit `0` without deleting cached files.                                                                                                                                                                                                                                                                                                                 |
+| `bun pm why` / `pkg`    | inspect dependency chains, prod licenses, and `package.json` fields                  | Offline `bun pm why <pkg>` traces `file:` chains; `bun pm licenses --prod --json` excludes `devDependencies`; `bun pm pkg get\|set\|delete\|fix` round-trips cleanly. Guard: `scripts/bun-1.4.5-delta-probe.sh`                                                                                                                                                                                                                                             |
+| `bun pm cache` dry-run  | cache eviction preview (`rm` / `prune`)                                              | Both `bun pm cache rm --dry-run` and `bun pm cache prune --max-age <days> --dry-run` (default `30`) exit `0` without deleting cached files. Guard: `scripts/bun-1.4.5-delta-probe.sh`                                                                                                                                                                                                                                                                       |
 | `bun pm` CLI vs `pm.md` | subcommands match `pm/cli/pm.md` headings                                            | `1.4.5` `bun pm --help` also exposes `bun pm scan`, `bun pm why <pkg>`, and `bun pm view` (directing to `bun info`), which lack top-level sections in `pm.md`; `bun pm <subcmd> --help` prints parent `bun pm` usage                                                                                                                                                                                                                                        |
 | npm-isms                | flags with no Bun equivalent will fail                                               | `--no-package-lock` / `--network-timeout 100000` are ignored with the value; unknown-to-all flags (typos) fail; `--ignore-scripts=false` fails; `--production=true` is accepted despite the docs                                                                                                                                                                                                                                                            |
 
@@ -703,35 +721,3 @@ The age gate is a delay, not a guarantee: it only affects new resolution, and th
 check can extend the wait. The compiled-binary strict flag closes code-from-strings, not package
 contents; a cache pack is as trusted as the cache directory, so never restore a pack from an
 untrusted PR or fork.
-
-## Workspace Publishing (`bun publish --filter` vs `bun --filter ... publish`)
-
-Root `package.json` stays `"private": true`; `@sportsdesk-ops/contracts` is the sole publishable (`"private": false`) workspace under `@sportsdesk-ops/*`.
-
-| Command                                    | Behavior                                                                                                                                                                | Policy                                                                     |
-| :----------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------- |
-| `bun publish --filter "@sportsdesk-ops/*"` | Invokes Bun's native topological publisher (flags **after** `publish`). Automatically skips `"private": true` packages (including root) and already-published versions. | **Canonical.** Always use for CI dry-runs and releases.                    |
-| `bun --filter "@sportsdesk-ops/*" publish` | Runs each workspace's `"publish"` lifecycle script (flags **before** `publish`).                                                                                        | **Forbidden in release CI.** Bypasses native topological publish ordering. |
-
-### Prerelease Tagging & Dry-Run Gate
-
-Bun enforces npm 11 parity and rejects prerelease versions (e.g., `*-next`) unless `--tag` or `publishConfig.tag` is set:
-
-```sh
-# Read-only CI probe (safe on Bun >= 1.4.4)
-bun publish --filter "@sportsdesk-ops/contracts" --tag next --dry-run
-
-# Idempotent release invocation (stops on first failure; re-run resumes cleanly)
-bun publish --filter "@sportsdesk-ops/contracts" --tag next --tolerate-republish --ignore-scripts
-```
-
-Never add `publishConfig.tag` to root `package.json`; declare it only on publishable workspace packages. Also note:
-
-- **Initial publish always sets `latest`:** Even with `--tag next`, the first-ever publish of a new package also assigns `latest`.
-- **No provenance / CA overrides:** Never set `NPM_CONFIG_PROVENANCE=true`, `publishConfig.provenance: true`, `--provenance`, `--trust`, or CA-override flags in workflows (enforced by Contract #37 in `tests/pm_state.test.ts`).
-
-## `packageExtensions` Governance
-
-- **Location:** Root `package.json` only (never in `bunfig.toml`, whose `[install]` remains restricted to `exact = true`; `ignoreScripts` is deliberately not set because it also suppresses pack/publish lifecycle — see the `bunfig.toml` comment).
-- **Scope:** Use `packageExtensions` to patch missing transitive `dependencies`, `optionalDependencies`, `peerDependencies`, or `peerDependenciesMeta` on third-party packages (range keys such as `pkg@1` are supported).
-- **Lockfile Parity:** Any `packageExtensions` edit changes resolution. Regenerate `bun.lock` on the pinned `.bun-version` so CI's `bun install --frozen-lockfile && git diff --exit-code bun.lock` gate stays green.

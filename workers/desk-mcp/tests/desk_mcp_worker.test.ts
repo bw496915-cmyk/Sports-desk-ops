@@ -15,9 +15,8 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -43,13 +42,16 @@ const WRANGLER = resolve(REPO_ROOT, "node_modules", ".bin", "wrangler");
 const CONFIG = resolve(WORKER_DIR, "wrangler.jsonc");
 const TOKEN = "desk-mcp-workerd-parity-token";
 
-// The repo-local bin/wrangler wrapper always exists post-install; only a real
-// wrangler package (root node_modules) or a global install can actually boot
-// workerd, so gate on those instead of the wrapper symlink.
+// Existence is not availability: node_modules/.bin/wrangler is this repo's shim and
+// refuses to serve when the upstream CLI is not installed.
 const wranglerAvailable =
-  existsSync(
-    resolve(REPO_ROOT, "node_modules", "wrangler", "bin", "wrangler.js"),
-  ) || existsSync(join(homedir(), ".bun", "bin", "wrangler"));
+  existsSync(WRANGLER) &&
+  Bun.spawnSync({
+    cmd: [WRANGLER, "--version"],
+    env: workerEnv(),
+    stdout: "ignore",
+    stderr: "ignore",
+  }).exitCode === 0;
 
 interface ConnectedClient {
   readonly client: Client;
@@ -357,5 +359,37 @@ describe.skipIf(!wranglerAvailable)("desk-mcp worker (workerd)", () => {
     expect(response.status).toBe(404);
     const body = (await response.json()) as Record<string, unknown>;
     expect(body.error).toBe("Not Found");
+  });
+});
+
+describe("desk-mcp wrangler.jsonc production guardrails", () => {
+  test("enforces custom domain, zero workers.dev/preview_urls, and full observability with query redaction", () => {
+    const raw = readFileSync(CONFIG, "utf8");
+    const cfg = Bun.JSONC.parse(raw) as Record<string, unknown>;
+    expect(cfg.name).toBe("desk-mcp");
+    expect(cfg.main).toBe("dist/worker.js");
+    expect(cfg.no_bundle).toBe(true);
+    expect(cfg.compatibility_flags).toEqual(["nodejs_compat"]);
+    expect(cfg.workers_dev).toBe(false);
+    expect(cfg.preview_urls).toBe(false);
+    expect(cfg.routes).toEqual([
+      { pattern: "desk-mcp.bookdeskops.com", custom_domain: true },
+    ]);
+
+    const obs = cfg.observability as Record<string, unknown>;
+    expect(obs.enabled).toBe(true);
+    expect(obs.redact_query_string).toBe(true);
+    expect(obs.head_sampling_rate).toBe(1);
+    expect(obs.logs).toEqual({
+      enabled: true,
+      head_sampling_rate: 1,
+      invocation_logs: true,
+      persist: true,
+    });
+    expect(obs.traces).toEqual({
+      enabled: true,
+      head_sampling_rate: 0.05,
+      persist: true,
+    });
   });
 });
