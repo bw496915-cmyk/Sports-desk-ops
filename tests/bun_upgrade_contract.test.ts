@@ -141,8 +141,8 @@ describe("bun upgrade", () => {
     for (const args of [["upgrade"], ["upgrade", "--stable"]] as const) {
       const result = run(copy, args, choice);
       expect(result.code, args.join(" ")).toBe(0);
-      expect(result.err, args.join(" ")).toMatch(
-        /already on the latest version of Bun \(which is v\d+\.\d+\.\d+\)|Upgraded\./,
+      expect(result.err, args.join(" ")).toContain(
+        "already on the latest version of Bun (which is v1.4.5)",
       );
     }
     expect(run(copy, ["upgrade", "1.4.5"], choice).err).toContain(rejected);

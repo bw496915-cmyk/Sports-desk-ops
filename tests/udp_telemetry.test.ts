@@ -486,13 +486,18 @@ describe("UDP telemetry publisher, fan-out, multicast, and receiver loopback", (
       );
       expect(deliveries[1]?.frame.payload).toBe('f402-pending:{"tickets":7}');
 
+      // Oversized events are dropped whole, never sent as a truncated JSON prefix.
+      gateway.publish("f402-ticker", { rows: "x".repeat(3_000) });
+      await Bun.sleep(50);
+      expect(deliveries).toHaveLength(2);
+
       const healthRes = await fetch(
         `http://127.0.0.1:${gateway.server.port}/health`,
       );
-      const health = (await healthRes.json()) as {
-        udpTelemetry?: { sentPackets?: number };
-      };
-      expect(health.udpTelemetry?.sentPackets).toBe(2);
+      const health: unknown = await healthRes.json();
+      expect(health).toMatchObject({
+        udpTelemetry: { sentPackets: 2, oversizedDropped: 1 },
+      });
     } finally {
       gateway.close(true);
     }

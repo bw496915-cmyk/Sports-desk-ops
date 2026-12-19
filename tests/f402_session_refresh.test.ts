@@ -15,14 +15,11 @@ import {
   DEFAULT_REFRESH_TTL_MINUTES,
   REFRESH_EXIT,
   buildMintCommand,
-  classifyMintStderr,
-  computeRefreshBackoff,
+  decideBackoff,
   decideRefresh,
   hasEnvLoginCredentials,
   journalLine,
-  REFRESH_BACKOFF_SCHEDULE_MS,
   tokenWindowFromSession,
-  type RefreshFailureTick,
   type RefreshOutcome,
 } from "../lib/f402_session_refresh.ts";
 
@@ -186,180 +183,6 @@ describe("journalLine", () => {
   });
 });
 
-describe("computeRefreshBackoff", () => {
-  const BASE = 1_000_000;
-  const tick = (
-    overrides: Partial<RefreshFailureTick> = {},
-  ): RefreshFailureTick => ({
-    ok: true,
-    attempted: true,
-    observedAtMs: BASE,
-    ...overrides,
-  });
-
-  test("a fresh history has no backoff", () => {
-    const state = computeRefreshBackoff([], BASE + 60_000);
-    expect(state.failures).toBe(0);
-    expect(state.skip).toBe(false);
-    expect(state.nextAttemptAtMs).toBeNull();
-  });
-
-  test("the first failure retries on the next tick", () => {
-    const state = computeRefreshBackoff([tick({ ok: false })], BASE + 60_000);
-    expect(state.failures).toBe(1);
-    expect(state.skip).toBe(false);
-    expect(state.nextAttemptAtMs).toBe(BASE);
-  });
-
-  test("the second failure waits 30 minutes", () => {
-    const state = computeRefreshBackoff(
-      [tick({ ok: false }), tick({ ok: false, observedAtMs: BASE + 300_000 })],
-      BASE + 360_000,
-    );
-    expect(state.failures).toBe(2);
-    expect(state.skip).toBe(true);
-    expect(state.nextAttemptAtMs).toBe(BASE + 300_000 + 30 * 60_000);
-    expect(
-      computeRefreshBackoff(
-        [
-          tick({ ok: false }),
-          tick({ ok: false, observedAtMs: BASE + 300_000 }),
-        ],
-        BASE + 300_000 + 31 * 60_000,
-      ).skip,
-    ).toBe(false);
-  });
-
-  test("the schedule caps at six hours", () => {
-    const failures = Array.from({ length: 10 }, (_, i) =>
-      tick({ ok: false, observedAtMs: BASE + i * 300_000 }),
-    );
-    const state = computeRefreshBackoff(failures, BASE + 60_000);
-    expect(state.failures).toBe(10);
-    expect(state.nextAttemptAtMs).toBe(
-      BASE + 9 * 300_000 + REFRESH_BACKOFF_SCHEDULE_MS[4]!,
-    );
-  });
-
-  test("backoff ticks neither extend nor reset the streak", () => {
-    const state = computeRefreshBackoff(
-      [
-        tick({ ok: false, observedAtMs: BASE }),
-        tick({
-          ok: false,
-          attempted: false,
-          observedAtMs: BASE + 60_000,
-        }),
-        tick({ ok: false, observedAtMs: BASE + 120_000 }),
-      ],
-      BASE + 180_000,
-    );
-    expect(state.failures).toBe(2);
-    expect(state.skip).toBe(true);
-  });
-
-  test("a success resets the streak", () => {
-    const state = computeRefreshBackoff(
-      [tick({ ok: false }), tick({ ok: true, observedAtMs: BASE + 60_000 })],
-      BASE + 120_000,
-    );
-    expect(state.failures).toBe(0);
-    expect(state.skip).toBe(false);
-  });
-
-  test("a rejected attempt jumps straight to the 30-minute rung", () => {
-    const state = computeRefreshBackoff(
-      [tick({ ok: false, mintFailure: "auth-rejected" })],
-      BASE + 60_000,
-    );
-    expect(state.failures).toBe(1);
-    expect(state.skip).toBe(true);
-    expect(state.nextAttemptAtMs).toBe(BASE + 30 * 60_000);
-  });
-});
-
-describe("classifyMintStderr", () => {
-  test("reduces the failure to a fixed vocabulary without echoing text", () => {
-    expect(classifyMintStderr("")).toBe("unknown");
-    expect(classifyMintStderr("unrelated failure")).toBe("unknown");
-    expect(
-      classifyMintStderr(
-        "navigation to https://www.fantasy402.com/ failed: Error: Chrome process closed the pipe",
-      ),
-    ).toBe("chrome-unavailable");
-    expect(
-      classifyMintStderr(
-        "error: Chrome not found at /Applications/Google Chrome.app",
-      ),
-    ).toBe("chrome-unavailable");
-    expect(classifyMintStderr("HTTP 403 <html>Just a moment...</html>")).toBe(
-      "auth-rejected",
-    );
-    expect(classifyMintStderr("fetch failed: ETIMEDOUT")).toBe("timeout");
-    expect(
-      classifyMintStderr(
-        "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.",
-      ),
-    ).toBe("credentials-unavailable");
-    expect(classifyMintStderr("Location: /redirectlogin.php?x=1")).toBe(
-      "redirected-to-login",
-    );
-    expect(classifyMintStderr("net::ERR_CONNECTION_RESET")).toBe(
-      "navigation-failed",
-    );
-  });
-});
-
-describe("journalLine refresh method", () => {
-  test("records the method and the renew fallback error", () => {
-    const decision = {
-      shouldRefresh: true,
-      reason: "expiring-soon",
-      msUntilExpiry: 60_000,
-    } as const;
-    const renewed = JSON.parse(
-      journalLine({
-        observedAtMs: NOW,
-        decision,
-        attempted: true,
-        ok: true,
-        mintDurationMs: 0,
-        method: "renew-token",
-      }).trim(),
-    ) as Record<string, unknown>;
-    expect(renewed.method).toBe("renew-token");
-
-    const fallback = JSON.parse(
-      journalLine({
-        observedAtMs: NOW,
-        decision,
-        attempted: true,
-        ok: false,
-        mintDurationMs: 900,
-        method: "login",
-        renewError: "http-error",
-        error: "exit-nonzero",
-      }).trim(),
-    ) as Record<string, unknown>;
-    expect(fallback.method).toBe("login");
-    expect(fallback.renewError).toBe("http-error");
-
-    const mintFailed = JSON.parse(
-      journalLine({
-        observedAtMs: NOW,
-        decision,
-        attempted: true,
-        ok: false,
-        mintDurationMs: 38_000,
-        method: "login",
-        mintFailure: "chrome-unavailable",
-        error: "exit-nonzero",
-      }).trim(),
-    ) as Record<string, unknown>;
-    expect(mintFailed.mintFailure).toBe("chrome-unavailable");
-  });
-});
-
 describe("constants", () => {
   test("DEFAULT_REFRESH_GRACE_MS is 5 minutes", () => {
     expect(DEFAULT_REFRESH_GRACE_MS).toBe(5 * 60 * 1000);
@@ -466,5 +289,48 @@ describe("tokenWindowFromSession", () => {
   test("returns null for a missing session or header", () => {
     expect(tokenWindowFromSession(null)).toBeNull();
     expect(tokenWindowFromSession(sessionExpiringAt(NOW))).toBeNull();
+  });
+});
+
+describe("decideBackoff", () => {
+  const now = Date.parse("2026-11-28T22:00:00Z");
+
+  test("no failures means eligible", () => {
+    expect(decideBackoff([], now)).toEqual({
+      eligible: true,
+      consecutiveFailures: 0,
+      waitMs: 0,
+      nextEligibleAtMs: null,
+    });
+  });
+
+  test("waits 15 minutes after the first failure, doubling to a 3 hour cap", () => {
+    const one = decideBackoff([now - 5 * 60_000], now);
+    expect(one.eligible).toBe(false);
+    expect(one.waitMs).toBe(15 * 60_000);
+    expect(decideBackoff([now - 16 * 60_000], now).eligible).toBe(true);
+
+    const three = decideBackoff(
+      [now - 61 * 60_000, now - 50 * 60_000, now - 40 * 60_000],
+      now,
+    );
+    expect(three.waitMs).toBe(60 * 60_000);
+    expect(three.eligible).toBe(false);
+
+    const many = decideBackoff(
+      Array.from({ length: 8 }, (_, i) => now - (8 - i) * 60_000),
+      now,
+    );
+    expect(many.waitMs).toBe(180 * 60_000);
+    expect(many.nextEligibleAtMs).toBe(now - 60_000 + 180 * 60_000);
+  });
+
+  test("honours custom windows", () => {
+    const fast = decideBackoff([now - 60_000], now, {
+      baseMs: 60_000,
+      maxMs: 5 * 60_000,
+    });
+    expect(fast.waitMs).toBe(60_000);
+    expect(fast.eligible).toBe(true);
   });
 });

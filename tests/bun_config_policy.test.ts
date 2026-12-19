@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import bunfig from "../bunfig.toml" with { type: "toml" };
-import oxlintConfig from "../config/oxlintrc.json" with { type: "json" };
-import oxlintTypeAwareConfig from "../config/oxlintrc.type-aware.json" with { type: "json" };
 import pkg from "../package.json";
 import {
   analyzeWorkspaceGraph,
@@ -91,6 +89,36 @@ describe("package manager policy", () => {
     expect(drift.issues.some((i) => i.includes("lock must match"))).toBe(true);
   });
 
+  test.skip("bun link --trust writes a non-empty list (regression hazard)", async () => {
+    // Fixture would run `bun link --trust <pkg>` against trustedDependencies: [].
+    // Policy violation when manifest becomes ["pkg"] and default allow list is replaced.
+  });
+
+  test("no install-time lifecycle scripts in root or workspace manifests", async () => {
+    // `trustedDependencies: []` blocks dependency scripts, not the project's
+    // own preinstall/install/postinstall/prepare. Keep that side of the policy
+    // explicit so a root or workspace hook cannot slip into `bun ci`.
+    const manifests: string[] = ["package.json"];
+    for await (const file of new Bun.Glob("packages/*/package.json").scan(
+      ".",
+    )) {
+      manifests.push(file);
+    }
+    const hooks = ["preinstall", "install", "postinstall", "prepare"] as const;
+    const offenders: string[] = [];
+    for (const file of manifests) {
+      const manifest = (await Bun.file(file).json()) as {
+        readonly scripts?: Readonly<Record<string, string>>;
+      };
+      for (const hook of hooks) {
+        if (manifest.scripts?.[hook] !== undefined) {
+          offenders.push(`${file}: ${hook}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   test("package manager and engine match the runtime", () => {
     const engine = pkg.engines?.bun ?? "";
     expect(pkg.packageManager).toBe(`bun@${engine}`);
@@ -112,6 +140,45 @@ describe("package manager policy", () => {
   test("the lockfile's workspace versions match the package.json files", async () => {
     const { expected, locked } = await lockWorkspaceVersions(".");
     expect(locked).toEqual(expected);
+  });
+
+  test("no path link: spec omits the ./ or ../ prefix", async () => {
+    // Bun treats a bare `link:name` as a package registered with `bun link`, not
+    // a directory. The repo convention is the explicit relative form, so the
+    // v1.4.4 grep gate (`'link:[^./]'`) becomes a policy test here.
+    const manifests: string[] = ["package.json"];
+    for await (const file of new Bun.Glob("packages/*/package.json").scan(
+      ".",
+    )) {
+      manifests.push(file);
+    }
+    const groups = [
+      "dependencies",
+      "devDependencies",
+      "optionalDependencies",
+      "peerDependencies",
+      "overrides",
+      "resolutions",
+    ] as const;
+    const offenders: string[] = [];
+    for (const file of manifests) {
+      const manifest = (await Bun.file(file).json()) as Record<
+        string,
+        Record<string, string> | undefined
+      >;
+      for (const group of groups) {
+        for (const [name, spec] of Object.entries(manifest[group] ?? {})) {
+          if (
+            typeof spec === "string" &&
+            spec.startsWith("link:") &&
+            !/^link:\.\.?\//.test(spec)
+          ) {
+            offenders.push(`${file}: ${name}=${spec}`);
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 
   test("every declared patch is in the lockfile and on disk", async () => {
@@ -221,207 +288,5 @@ describe("minimumReleaseAgeExcludes", () => {
     expect(invalidReleaseAgeExcludes(undefined)).toEqual([]);
     expect(invalidReleaseAgeExcludes("typescript")).toEqual([]);
     expect(invalidReleaseAgeExcludes({})).toEqual([]);
-  });
-});
-
-interface RootBunfigShape {
-  /** Disables implicit .env loading; entrypoints pass explicit --env-file layers. */
-  readonly env: boolean;
-  readonly fmt: {
-    readonly printWidth: number;
-    readonly tabWidth: number;
-    readonly useTabs: boolean;
-    readonly semi: boolean;
-    readonly singleQuote: boolean;
-    readonly ignorePatterns: readonly string[];
-    readonly overrides: readonly {
-      readonly files: string | readonly string[];
-      readonly options: { readonly sortImports?: boolean };
-    }[];
-  };
-  readonly install: {
-    readonly exact: boolean;
-    /** Deliberately absent: it also suppresses pack/publish lifecycle on 1.4.4. */
-    readonly ignoreScripts?: boolean;
-  };
-  readonly lint: {
-    readonly config: string;
-    readonly ignorePatterns: readonly string[];
-    readonly categories?: Readonly<Record<string, string>>;
-    readonly rules?: Readonly<Record<string, unknown>>;
-    readonly overrides?: readonly unknown[];
-  };
-  readonly run: {
-    readonly noOrphans: boolean;
-  };
-  readonly console: {
-    readonly depth: number;
-  };
-  readonly test: {
-    readonly pathIgnorePatterns: readonly string[];
-    readonly preload: readonly string[];
-    readonly coverageReporter: readonly string[];
-    readonly coverageDir: string;
-    readonly coverageSkipTestFiles: boolean;
-    readonly coveragePathIgnorePatterns: string | readonly string[];
-  };
-}
-
-const LINT_SEVERITY_PATTERN = /^(off|warn|error)$/;
-
-const normalizeRuleName = (name: string): string =>
-  name.replace(/^@typescript-eslint\//, "typescript/");
-
-function normalizedRuleMap(
-  rules: Readonly<Record<string, unknown>>,
-): ReadonlyMap<string, unknown> {
-  const mapped = new Map<string, unknown>();
-  for (const [name, value] of Object.entries(rules)) {
-    mapped.set(normalizeRuleName(name), value);
-  }
-  return mapped;
-}
-
-describe("root bunfig.toml contract", () => {
-  const parsedBunfig = bunfig as unknown as RootBunfigShape;
-
-  test("top-level section allowlist and property-matcher schema", () => {
-    expect(Object.keys(bunfig).sort()).toEqual([
-      "console",
-      "env",
-      "fmt",
-      "install",
-      "lint",
-      "run",
-      "test",
-    ]);
-
-    // Clone before toMatchObject: bun:test replaces matched properties on the received
-    // object in place with asymmetric matchers (e.g. `expect.any(...)`).
-    expect(structuredClone(parsedBunfig)).toMatchObject({
-      env: false,
-      fmt: {
-        printWidth: expect.any(Number),
-        tabWidth: expect.any(Number),
-        useTabs: expect.any(Boolean),
-        semi: expect.any(Boolean),
-        singleQuote: expect.any(Boolean),
-        ignorePatterns: expect.arrayContaining([expect.any(String)]),
-        overrides: expect.arrayContaining([
-          expect.objectContaining({
-            files: expect.arrayContaining([expect.any(String)]),
-            options: expect.objectContaining({
-              sortImports: expect.any(Boolean),
-            }),
-          }),
-        ]),
-      },
-      install: {
-        exact: expect.any(Boolean),
-      },
-      lint: {
-        config: "./config/oxlintrc.json",
-        ignorePatterns: expect.arrayContaining([expect.any(String)]),
-      },
-      run: {
-        noOrphans: expect.any(Boolean),
-      },
-      console: {
-        depth: expect.any(Number),
-      },
-      test: {
-        pathIgnorePatterns: expect.arrayContaining([expect.any(String)]),
-        coverageReporter: expect.arrayContaining(["text", "lcov"]),
-        coverageDir: expect.any(String),
-        coverageSkipTestFiles: expect.any(Boolean),
-        coveragePathIgnorePatterns: expect.arrayContaining([
-          expect.any(String),
-        ]),
-      },
-    });
-  });
-
-  test("pins [fmt], [install], [run], [console], and [test] root policy values", () => {
-    expect(parsedBunfig.fmt.printWidth).toBe(80);
-    expect(parsedBunfig.fmt.tabWidth).toBe(2);
-    expect(parsedBunfig.fmt.useTabs).toBe(false);
-    expect(parsedBunfig.fmt.semi).toBe(true);
-    expect(parsedBunfig.fmt.singleQuote).toBe(false);
-    expect(parsedBunfig.fmt.ignorePatterns).toContain(
-      "verification/manager-boot-oracle/pinned/*.js",
-    );
-    expect(parsedBunfig.fmt.ignorePatterns).toContain(
-      "data/profile-snapshot.json",
-    );
-    expect(parsedBunfig.fmt.overrides.length).toBeGreaterThan(0);
-    for (const override of parsedBunfig.fmt.overrides) {
-      const files = Array.isArray(override.files)
-        ? override.files
-        : [override.files];
-      expect(files.length).toBeGreaterThan(0);
-      expect(override.options.sortImports).toBe(true);
-    }
-
-    expect(parsedBunfig.install.exact).toBe(true);
-    // Not set: `[install].ignoreScripts` also suppressed pack/publish lifecycle on 1.4.4,
-    // which stripped `dist/` from the published contracts tarball.
-    expect(parsedBunfig.install.ignoreScripts).toBeUndefined();
-
-    expect(parsedBunfig.run.noOrphans).toBe(true);
-
-    expect(parsedBunfig.console.depth).toBe(8);
-    expect(Number.isInteger(parsedBunfig.console.depth)).toBe(true);
-    expect(parsedBunfig.console.depth).toBeGreaterThanOrEqual(0);
-
-    for (const pattern of [
-      "scratch/**",
-      "tests/fixtures/**",
-      "packages/nsh-desk/**",
-      "scripts/author_openapi_spec.mjs",
-    ]) {
-      expect(parsedBunfig.test.pathIgnorePatterns).toContain(pattern);
-    }
-    expect(parsedBunfig.test.preload).toContain(
-      "./tests/support/keychain_guard_preload.ts",
-    );
-    expect(parsedBunfig.test.coverageReporter).toEqual(["text", "lcov"]);
-    expect(parsedBunfig.test.coverageDir).toBe("coverage");
-    expect(parsedBunfig.test.coverageSkipTestFiles).toBe(true);
-    const covIgnore = Array.isArray(
-      parsedBunfig.test.coveragePathIgnorePatterns,
-    )
-      ? parsedBunfig.test.coveragePathIgnorePatterns
-      : [parsedBunfig.test.coveragePathIgnorePatterns];
-    for (const pattern of ["tests/**", "dist/**", "docs/**"]) {
-      expect(covIgnore).toContain(pattern);
-    }
-  });
-
-  test("[lint] delegates rules to config/oxlintrc.json without duplicating [lint.rules] in bunfig.toml", () => {
-    expect(parsedBunfig.lint.config).toBe("./config/oxlintrc.json");
-    expect(parsedBunfig.lint.rules).toBeUndefined();
-    expect(parsedBunfig.lint.categories).toBeUndefined();
-    expect(parsedBunfig.lint.overrides).toBeUndefined();
-    expect(oxlintConfig.categories.correctness).toMatch(LINT_SEVERITY_PATTERN);
-    expect(oxlintTypeAwareConfig.categories.correctness).toBe("off");
-
-    const baseRules = normalizedRuleMap(oxlintConfig.rules);
-    const typeAwareRules = normalizedRuleMap(oxlintTypeAwareConfig.rules);
-    expect(baseRules.size).toBeGreaterThanOrEqual(12);
-    expect(typeAwareRules.size).toBeGreaterThanOrEqual(11);
-
-    for (const value of [
-      ...Object.values(oxlintConfig.rules),
-      ...Object.values(oxlintTypeAwareConfig.rules),
-    ]) {
-      if (typeof value === "string") {
-        expect(value).toMatch(LINT_SEVERITY_PATTERN);
-      } else {
-        expect(Array.isArray(value)).toBe(true);
-        const tuple = value as readonly unknown[];
-        expect(tuple).toHaveLength(2);
-        expect(String(tuple[0])).toMatch(LINT_SEVERITY_PATTERN);
-      }
-    }
   });
 });

@@ -271,70 +271,6 @@ describe("sportsdesk_ticket_cli", () => {
     });
   });
 
-  test("--writer internet matches MOBILE alias and serializes the same writer family", async () => {
-    const source = JSON.parse(readFileSync(FIXTURE, "utf8")) as {
-      LIST: Array<Record<string, unknown>>;
-    };
-    source.LIST[0]!.TicketWriter = "MOBILE";
-    const aliasFile = join(TMP, "alias-mobile-writer.json");
-    writeFileSync(aliasFile, JSON.stringify(source));
-    const result = await run([
-      "--list",
-      "--file",
-      aliasFile,
-      "--writer",
-      "internet",
-      "--json",
-    ]);
-    expect(result.code).toBe(0);
-    const payload = JSON.parse(result.stdout) as {
-      tickets: Array<{
-        wagerNumber: number;
-        ticketWriter: string;
-        channel: string | null;
-        writer: string;
-      }>;
-      totals: { tickets: number };
-    };
-    const alias = payload.tickets.find(
-      (ticket) => ticket.wagerNumber === 767125863,
-    );
-    expect(alias).toMatchObject({
-      ticketWriter: "MOBILE",
-      channel: "Internet",
-      writer: "internet",
-    });
-    expect(
-      payload.tickets.every((ticket) => ticket.writer === "internet"),
-    ).toBe(true);
-    expect(payload.totals.tickets).toBe(2);
-  });
-
-  test("--analyze honors channel and writer filters", async () => {
-    const json = await run([
-      "--analyze",
-      "--file",
-      FIXTURE,
-      "--channel",
-      "gsbuilder",
-    ]);
-    expect(json.code).toBe(0);
-    expect(json.stdout).toContain("Ticket structures · 1 tickets · 3 legs");
-    expect(json.stdout).toContain("Parlay");
-    expect(json.stdout).not.toContain("Straight");
-
-    const html = await run([
-      "--analyze",
-      "--file",
-      HTML_FIXTURE,
-      "--writer",
-      "gslive",
-    ]);
-    expect(html.code).toBe(0);
-    expect(html.stdout).toContain("Ticket structures · 27 tickets · 27 legs");
-    expect(html.stdout).toContain("Straight");
-  });
-
   test("--channel and --writer reject unknown values and require --list", async () => {
     const badChannel = await run(["--list", "--channel", "DEV"]);
     expect(badChannel.code).toBe(2);
@@ -353,9 +289,7 @@ describe("sportsdesk_ticket_cli", () => {
       "gslive",
     ]);
     expect(notList.code).toBe(2);
-    expect(notList.stderr).toContain(
-      "--channel and --writer require --list or --analyze",
-    );
+    expect(notList.stderr).toContain("--channel and --writer require --list");
   });
 
   test("--list on an HTML capture shows Channel and Writer columns", async () => {

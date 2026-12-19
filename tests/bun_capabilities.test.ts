@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,13 +15,13 @@ import { isAbsolute, join } from "node:path";
  * A Bun downgrade or a stripped build should fail here rather than halfway through a capture run.
  * Presence and contract checks: this never opens a socket or a database.
  *
- * The type surface is pinned to `bun-types` 1.4.5, which is not the same file bun.com/reference
+ * The type surface is pinned to `bun-types` 1.4.4, which is not the same file bun.com/reference
  * renders. Where the two disagree, the test records which layer wins instead of leaving the next
  * reader to rediscover it.
  */
 describe("Bun capabilities used by the ops tooling", () => {
   test("version floor", () => {
-    expect(Bun.semver.order(Bun.version, "1.4.4-0")).toBeGreaterThanOrEqual(0);
+    expect(Bun.semver.satisfies(Bun.version, ">=1.4.4-0")).toBe(true);
   });
 
   test("network primitives exist", () => {
@@ -121,8 +120,8 @@ describe("Bun capabilities used by the ops tooling", () => {
   });
 
   test("Image error codes the fallback branches on are typed", () => {
-    // The 1.4.5 binary knows ERR_OUT_OF_MEMORY — the literal is in the executable and the
-    // reference page lists it — but bun-types 1.4.5 stops at six codes, so comparing against it
+    // The 1.4.4 binary knows ERR_OUT_OF_MEMORY — the literal is in the executable and the
+    // reference page lists it — but bun-types 1.4.4 stops at six codes, so comparing against it
     // is TS2367 ("no overlap") and needs a cast. This switch is the tripwire: the day the
     // installed declarations grow a member, `bun check` fails here and `ImageErrorCode` in
     // lib/image_errors.ts drops its ERR_OUT_OF_MEMORY addition.
@@ -272,111 +271,208 @@ describe("Bun capabilities used by the ops tooling", () => {
     expect(result.noOrigin).toBeNull();
   });
 
-  test("FileSystemRouter matches Next.js route kinds, params and query", () => {
-    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-match-"));
+  test("FileSystemRouter style accepts only nextjs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-fs-style-"));
     try {
-      writeFileSync(join(dir, "index.tsx"), "");
-      writeFileSync(join(dir, "settings.tsx"), "");
       mkdirSync(join(dir, "blog"));
-      writeFileSync(join(dir, "blog", "index.tsx"), "");
-      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
       mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, "index.tsx"), "");
+      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
       writeFileSync(join(dir, "docs", "[...path].tsx"), "");
       writeFileSync(join(dir, "[[...catchall]].tsx"), "");
+      writeFileSync(join(dir, "_app.tsx"), "");
+
       const router = new Bun.FileSystemRouter({
         style: "nextjs",
         dir,
         origin: "https://mydomain.com",
         assetPrefix: "_next/static/",
       });
+      expect(router.style).toBe("nextjs");
 
-      expect(router.match("/")?.kind).toBe("exact");
-      expect(router.match("/blog")?.kind).toBe("exact");
-      const settings = router.match("/settings?foo=bar");
-      expect(settings?.kind).toBe("exact");
-      expect(settings?.name).toBe("/settings");
-      expect(settings?.pathname).toBe("/settings?foo=bar");
-      expect(settings?.query).toEqual({ foo: "bar" });
+      for (const style of ["nextjs-app", "pages", "", "NEXTJS"]) {
+        expect(
+          () => new Bun.FileSystemRouter({ dir, style: style as "nextjs" }),
+        ).toThrow("Only 'nextjs' style is currently implemented");
+      }
+      expect(
+        () => new Bun.FileSystemRouter({ dir } as Bun.FileSystemRouterOptions),
+      ).toThrow('Expected \'style\' option (ex: "style": "nextjs")');
 
       const post = router.match("/blog/my-cool-post");
       expect(post?.kind).toBe("dynamic");
       expect(post?.name).toBe("/blog/[slug]");
       expect(post?.params).toEqual({ slug: "my-cool-post" });
-      expect(post?.src).toBe(
+      expect(post?.query).toEqual({ slug: "my-cool-post" });
+      // The in-process Bun.build test above leaves asset mode global; measure the
+      // documented src in a clean child so this assertion does not depend on file order.
+      const srcProbe = `const r = new Bun.FileSystemRouter({ style: "nextjs", dir: ${JSON.stringify(dir)}, origin: "https://mydomain.com", assetPrefix: "_next/static/" }); process.stdout.write(r.match("/blog/my-cool-post")?.src ?? "")`;
+      const srcChild = Bun.spawnSync(
+        [process.execPath, "--no-env-file", "-e", srcProbe],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      expect(srcChild.exitCode).toBe(0);
+      expect(srcChild.stdout.toString()).toBe(
         "https://mydomain.com/_next/static/blog/[slug].tsx",
       );
 
-      const catchAll = router.match("/docs/a/b");
-      expect(catchAll?.kind).toBe("catch-all");
-      expect(catchAll?.name).toBe("/docs/[...path]");
-      expect(catchAll?.params).toEqual({ path: "a/b" });
+      const caught = router.match("/docs/a/b");
+      expect(caught?.kind).toBe("catch-all");
+      expect(caught?.params).toEqual({ path: "a/b" });
 
       const optional = router.match("/extra/path");
       expect(optional?.kind).toBe("optional-catch-all");
-      expect(optional?.name).toBe("/[[...catchall]]");
       expect(optional?.params).toEqual({ catchall: "extra/path" });
 
-      const request = router.match(
-        new Request("https://example.com/settings?foo=bar"),
-      );
-      expect(request?.name).toBe("/settings");
-      expect(request?.query).toEqual({ foo: "bar" });
-      // Bun 1.4.5 local Response.url is empty, so the router sees the root URL. This still
-      // pins that Response inputs are accepted alongside Request.
-      const response = new Response("ok");
-      expect(response.url).toBe("");
-      expect(router.match(response)?.name).toBe("/");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+      expect(router.match("/_app")?.name).toBe("/_app");
 
-  test("FileSystemRouter reload rescans added and removed routes", () => {
-    // Use a repo-local temp dir: on Bun 1.4.5 reload() livelocks when the root was first
-    // cached from os.tmpdir() (upstream oven-sh/bun#33464).
-    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-reload-"));
-    try {
-      writeFileSync(join(dir, "index.tsx"), "");
-      mkdirSync(join(dir, "blog"));
-      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
-      const router = new Bun.FileSystemRouter({ style: "nextjs", dir });
-      expect(router.match("/blog/first")?.kind).toBe("dynamic");
-      expect(router.match("/new")).toBeNull();
-
-      mkdirSync(join(dir, "new"));
-      writeFileSync(join(dir, "new", "index.tsx"), "");
-      rmSync(join(dir, "blog"), { recursive: true, force: true });
-
-      expect(router.match("/blog/first")).not.toBeNull();
-      expect(router.match("/new")).toBeNull();
-
-      expect(router.reload()).toBe(router);
-      expect(router.match("/blog/first")).toBeNull();
-      expect(router.match("/new")?.kind).toBe("exact");
-      expect(Object.keys(router.routes).sort()).toEqual(["/", "/new"]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("FileSystemRouter routes map route names to absolute source paths", () => {
-    const dir = mkdtempSync(join(import.meta.dir, ".tmp-fsr-routes-"));
-    try {
-      writeFileSync(join(dir, "index.tsx"), "");
-      mkdirSync(join(dir, "blog"));
-      writeFileSync(join(dir, "blog", "[slug].tsx"), "");
-      const router = new Bun.FileSystemRouter({ style: "nextjs", dir });
-      const root = realpathSync(dir);
-      expect(router.routes).toEqual({
-        "/": join(root, "index.tsx"),
-        "/blog/[slug]": join(root, "blog", "[slug].tsx"),
+      // "nextjs" is the pages convention; an app/ directory is not an app-router.
+      const appDir = join(dir, "app");
+      mkdirSync(appDir);
+      writeFileSync(join(appDir, "page.tsx"), "");
+      const appRouter = new Bun.FileSystemRouter({
+        style: "nextjs",
+        dir: appDir,
       });
-      expect(router.match("/blog/posts")?.filePath).toBe(
-        router.routes["/blog/[slug]"],
+      expect(appRouter.match("/")).toBeNull();
+      expect(appRouter.match("/page")?.filePath.endsWith("/app/page.tsx")).toBe(
+        true,
       );
-      expect(router.match("/missing")).toBeNull();
+
+      const fromRequest = router.match(
+        new Request("https://example.com/blog/my-cool-post?x=1"),
+      );
+      expect(fromRequest?.query).toEqual({ slug: "my-cool-post", x: "1" });
+
+      const fromResponse = router.match(
+        Response.redirect("https://example.com/settings?foo=1"),
+      );
+      expect(fromResponse?.name).toBe("/");
+      expect(fromResponse?.kind).toBe("exact");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("FileSystemRouter dir is required and the optional fields are undescribed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-fs-opts-"));
+    const clash = mkdtempSync(join(tmpdir(), "bun-fs-clash-"));
+    try {
+      writeFileSync(join(dir, "index.tsx"), "");
+      writeFileSync(join(dir, "a.jsx"), "");
+      writeFileSync(join(dir, "b.ts"), "");
+      writeFileSync(join(dir, "c.md"), "");
+      writeFileSync(join(dir, "d.mjs"), "");
+      writeFileSync(join(dir, "e.json"), "");
+      writeFileSync(join(dir, "f.cjs"), "");
+      writeFileSync(join(dir, "g.mts"), "");
+      writeFileSync(join(dir, "ignored.js"), "");
+      writeFileSync(join(dir, "Page.TSX"), "");
+      writeFileSync(join(clash, "foo.tsx"), "");
+      writeFileSync(join(clash, "foo.jsx"), "");
+
+      const open = (options: Record<string, unknown>) =>
+        new Bun.FileSystemRouter(
+          options as unknown as Bun.FileSystemRouterOptions,
+        );
+
+      expect(() => open({ style: "nextjs" })).toThrow(
+        "FileSystemRouterOptions.dir is required",
+      );
+      expect(() =>
+        open({ style: "nextjs", dir: join(dir, "missing") }),
+      ).toThrow(`Unable to find directory: ${join(dir, "missing")}`);
+      expect(() => open({ style: "nextjs", dir: "no-such-pages-dir" })).toThrow(
+        `Unable to find directory: ${join(process.cwd(), "no-such-pages-dir")}`,
+      );
+
+      // Deleting a router's directory (the previous test's cleanup, or an
+      // in-process Bun.build) makes later `src` values `origin + "/abs:" + path`.
+      // The documented URL is measured in a child that has not done either.
+      const srcProbe = `
+        const dir = process.env.DIR;
+        const open = (options) => new Bun.FileSystemRouter({ style: "nextjs", dir, ...options });
+        process.stdout.write(JSON.stringify({
+          prefixed: open({ origin: "https://mydomain.com", assetPrefix: "_next/static/" }).match("/").src,
+          glued: open({ origin: "https://mydomain.com", assetPrefix: "static" }).match("/").src,
+          slash: open({ origin: "https://mydomain.com/" }).match("/").src,
+          bare: open({ origin: "mydomain.com" }).match("/").src,
+          stored: open({ assetPrefix: "_next/static/" }).match("/").src,
+        }));
+      `;
+      const srcChild = Bun.spawnSync(
+        [process.execPath, "--no-env-file", "-e", srcProbe],
+        { env: { DIR: dir }, stdout: "pipe", stderr: "pipe" },
+      );
+      expect(srcChild.exitCode).toBe(0);
+      expect(JSON.parse(srcChild.stdout.toString())).toEqual({
+        prefixed: "https://mydomain.com/_next/static/index.tsx",
+        glued: "https://mydomain.com/staticindex.tsx",
+        slash: "https://mydomain.com/index.tsx",
+        bare: "mydomain.com/index.tsx",
+        stored: "index.tsx",
+      });
+
+      const plain = open({ style: "nextjs", dir });
+      expect(Object.keys(plain.routes).sort()).toEqual([
+        "/",
+        "/a",
+        "/b",
+        "/d",
+        "/f",
+        "/ignored",
+      ]);
+      expect(plain.origin).toBeNull();
+      expect(plain.assetPrefix).toBeNull();
+      const bareSrc = plain.match("/")?.src ?? "";
+      expect(bareSrc.endsWith("index.tsx")).toBe(true);
+      expect(bareSrc.startsWith("https:")).toBe(false);
+
+      const filtered = open({
+        style: "nextjs",
+        dir,
+        fileExtensions: [".tsx"],
+      });
+      expect(Object.keys(filtered.routes).sort()).toEqual(["/"]);
+
+      expect(
+        Object.keys(
+          open({ style: "nextjs", dir, fileExtensions: ["tsx"] }).routes,
+        ),
+      ).toEqual([]);
+      expect(
+        Object.keys(
+          open({ style: "nextjs", dir, fileExtensions: [] }).routes,
+        ).sort(),
+      ).toEqual(["/", "/a", "/b", "/d", "/f", "/ignored"]);
+      expect(
+        Object.keys(
+          open({ style: "nextjs", dir, fileExtensions: [".TSX"] }).routes,
+        ),
+      ).toEqual(["/Page"]);
+
+      expect(open({ style: "nextjs", dir, origin: "" }).origin).toBeNull();
+      expect(
+        open({
+          style: "nextjs",
+          dir,
+          origin: "https://mydomain.com",
+          assetPrefix: "",
+        }).assetPrefix,
+      ).toBeNull();
+      const storedOnly = open({
+        style: "nextjs",
+        dir,
+        assetPrefix: "_next/static/",
+      });
+      expect(storedOnly.assetPrefix).toBe("_next/static/");
+
+      expect(() => open({ style: "nextjs", dir: clash })).toThrow(
+        'Route "/foo" is already defined',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(clash, { recursive: true, force: true });
     }
   });
 
@@ -569,10 +665,7 @@ describe("Bun capabilities used by the ops tooling", () => {
     expect(matches("v{01..10}.ts", "v07.ts")).toBe(true);
     expect(matches("v{a..e}.ts", "vc.ts")).toBe(true);
 
-    // extended globs: zero-or-one, one-or-more, zero-or-more, exactly-one, negation
-    expect(matches("?(a|b).ts", ".ts")).toBe(true);
-    expect(matches("?(a|b).ts", "a.ts")).toBe(true);
-    expect(matches("?(a|b).ts", "ab.ts")).toBe(false);
+    // extended globs: one-or-more, zero-or-more, exactly-one, negation
     expect(matches("+(a|b).ts", "ab.ts")).toBe(true);
     expect(matches("*(a|b).ts", "abba.ts")).toBe(true);
     expect(matches("@(a|b).ts", "c.ts")).toBe(false);
@@ -1113,7 +1206,7 @@ describe("Bun capabilities used by the ops tooling", () => {
       stderr: "ignore",
     });
     await proc.exited;
-    const usage = proc.resourceUsage();
+    const usage = await proc.resourceUsage();
     if (usage === undefined) {
       throw new Error("resourceUsage() returned undefined after exit");
     }

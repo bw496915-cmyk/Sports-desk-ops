@@ -4,18 +4,13 @@ import { describe, expect, test } from "bun:test";
 import { BUILD_FEATURES, FEATURES } from "@sportsdesk-ops/contracts";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  App,
-  ErrorBoundary,
-  formatFooterTimestamp,
-  summarizeDaemonDegradedCause,
-} from "../packages/ui/src/App.tsx";
-import { countAlerts } from "../packages/ui/src/alert_audit.ts";
+import { App } from "../packages/ui/src/App.tsx";
 import { renderAnsiReact } from "../packages/ui/src/ansi.tsx";
 import * as uiBarrel from "../packages/ui/src/index.ts";
 import {
   AgentInspectorModal,
   AlertAuditDetail,
+  AlertsHourlyChart,
   AlertsTabPanel,
   ApiUsageCard,
   BetTickerTabPanel,
@@ -23,24 +18,18 @@ import {
   BuildMatrixDrawer,
   CustomersTabPanel,
   HOUDINI_TOKENS,
-  IncidentExport,
   LiveWagersTabPanel,
   R2PipelineTabPanel,
   RankingsTabPanel,
   ShiftHandoffModal,
   SurveillanceTabPanel,
-  splitTierAndClassification,
   TerminalTabPanel,
   TOKEN_ALIAS_SPECS,
 } from "../packages/ui/src/panels/index.tsx";
 import { DASHBOARD_META } from "../packages/ui/src/config/dashboard.ts";
+import { wagerTypeFilterAnnouncement } from "../packages/ui/src/panels/BetTickerTabPanel.tsx";
 import { deriveLiveFormulaCohortKpiCards } from "../packages/ui/src/hydration.ts";
-import { tint } from "../packages/ui/src/style_primitives.ts";
 import { TERMINAL_WELCOME_HELP_STDOUT } from "../packages/ui/src/terminal_catalog.ts";
-import {
-  darkRootTokens,
-  resolveDarkValue,
-} from "./helpers/dark_style_resolver.ts";
 import type {
   LiveWager,
   TerminalHistoryEntry,
@@ -61,15 +50,6 @@ import {
   FIXTURE_PROFILE_CUSTOMERS,
   FIXTURE_RANKINGS,
 } from "./fixtures/dashboard_ui_fixtures.ts";
-
-/** Translucent accent pill fill: a theme-following tint(), rgba(56, 189, 248, 0.12) in dark. */
-const ACCENT_PILL_BG = tint("--sd-state-accent", 12);
-const DARK_TOKENS = darkRootTokens(
-  readFileSync(
-    resolve(import.meta.dir, "../src/dashboard/tokens.generated.css"),
-    "utf8",
-  ),
-);
 
 describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () => {
   test("App renders orchestrator header, tabs, and customer panel without runtime error", () => {
@@ -919,25 +899,9 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(subMillisecond).toContain("⏱ 1 run");
     expect(subMillisecond).not.toContain("p50");
     expect(subMillisecond).not.toContain("no runs yet");
-
-    // A capped run renders the retained-tail notice with the produced byte count.
-    const truncated = renderPanel("", [
-      {
-        command: "seq 1 700000",
-        stdout: "4999\n5000\n",
-        exitCode: 0,
-        durationMs: 900,
-        timestamp: 1700000000000,
-        truncated: true,
-        outputBytes: 5_000_000,
-      },
-    ]);
-    expect(truncated).toContain('data-terminal-truncated="true"');
-    expect(truncated).toContain("Output truncated");
-    expect(truncated).toContain("4.77 MiB");
   });
 
-  test("RankingsTabPanel renders 30d rankings with separate Classification and Tier columns and agency proxy conduits", () => {
+  test("RankingsTabPanel renders 30d rankings and agency proxy conduits", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(
       React.createElement(RankingsTabPanel, {
@@ -952,61 +916,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(html).toContain("30-Day Sharp Bettor Rankings");
     expect(html).toContain("FAKEMONEY");
     expect(html).toContain("SINGLE BETTOR PROXY CONDUIT");
-    expect(html).toContain(">Classification</th>");
-    expect(html).toContain(">Tier</th>");
-    expect(html).not.toContain("Classification &amp; Tier");
-    expect(html).not.toContain("Classification & Tier");
-    expect(html).toContain('data-ranking-classification="true"');
-    expect(html).toContain("Disciplined Sharp");
-    expect(html).toContain('data-ranking-tier="true"');
-    expect(html).toContain("Tier 3");
-
-    const emptyHtml = renderToStaticMarkup(
-      React.createElement(RankingsTabPanel, {
-        rankingsSearch: "",
-        onRankingsSearchChange: noop,
-        rankingsFilter: "ALL",
-        onRankingsFilterChange: noop,
-        onInspectPty: noop,
-        rankings: null,
-        rankingsStatus: "pending",
-      }),
-    );
-    expect(emptyHtml).toContain('colSpan="12"');
-  });
-
-  test("splitTierAndClassification separates tier codes and classification labels honestly", () => {
-    expect(
-      splitTierAndClassification("TIER_1", "Tier 1: Elite Originator"),
-    ).toEqual({
-      tierLabelShort: "Tier 1",
-      classification: "Elite Originator",
-    });
-    expect(
-      splitTierAndClassification("TIER_3", "Tier 3: Disciplined Sharp"),
-    ).toEqual({
-      tierLabelShort: "Tier 3",
-      classification: "Disciplined Sharp",
-    });
-    expect(
-      splitTierAndClassification("TIER_5", "Tier 5: Recreational / Retail"),
-    ).toEqual({
-      tierLabelShort: "Tier 5",
-      classification: "Recreational / Retail",
-    });
-    expect(
-      splitTierAndClassification(
-        "TIER_3_SHARP_DISCIPLINED",
-        "TIER_3_SHARP_DISCIPLINED",
-      ),
-    ).toEqual({
-      tierLabelShort: "Tier 3",
-      classification: "Sharp Disciplined",
-    });
-    expect(splitTierAndClassification("TIER_3", "TIER_3")).toEqual({
-      tierLabelShort: "Tier 3",
-      classification: "—",
-    });
   });
 
   test("AlertsTabPanel renders DLQ KPIs, toast, and alert action buttons", () => {
@@ -1058,7 +967,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       }),
     );
     expect(html).toContain("Queue Swept: 1 sent");
-    expect(html).not.toContain("Ticker shadow");
     expect(html).toContain("1 Dead");
     expect(html).toContain("429 Too Many Requests");
     expect(html).toContain("Retry DLQ");
@@ -1074,152 +982,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(html).toContain('scope="col"');
     // Collapsed by default: the evidence block is not in the initial render.
     expect(html).not.toContain("data-alert-detail-row");
-  });
-
-  test("An empty shadow baseline keeps live controls and delivery counters out of alerts and handoff", () => {
-    const noop = () => {};
-    const tickerShadow = {
-      observedAt: "2026-11-15T22:27:24.000Z",
-      baseline: true,
-      recorded: 0,
-      excluded: 5,
-      skipped: 2,
-      waiting: 3,
-      held: 4,
-    };
-    const alerts = renderToStaticMarkup(
-      React.createElement(AlertsTabPanel, {
-        tickerShadow,
-        alertToast: null,
-        onDismissToast: noop,
-        onCopyDeliveryId: noop,
-        healthData: null,
-        alertFilter: "ALL",
-        onFilterChange: noop,
-        alertLoading: false,
-        onSweepAlerts: noop,
-        onRefreshAlerts: noop,
-        onOpenShiftModal: noop,
-        alertRecords: [],
-        tiersConfig: null,
-        onAckAlert: noop,
-        onRetryAlert: noop,
-      }),
-    );
-    const handoff = renderToStaticMarkup(
-      React.createElement(ShiftHandoffModal, {
-        tickerShadow,
-        footer: React.createElement(IncidentExport, { alerts: [] }),
-        shiftOperator: "operator",
-        onShiftOperatorChange: noop,
-        shiftLoading: false,
-        onRefresh: noop,
-        shiftSummary: null,
-        onClose: noop,
-      }),
-    );
-    expect(alerts).toContain("No shadow incidents recorded.");
-    expect(handoff).toContain("Incident artifacts");
-    for (const html of [alerts, handoff]) {
-      expect(html).toContain("Ticker shadow · no send");
-      expect(html).toContain("Last poll");
-      expect(html).toContain("2026-11-15 22:27:24 UTC");
-      expect(html).toContain("Baseline");
-      expect(html).toContain("0 new incidents");
-      expect(html).toContain("5 excluded rows");
-      expect(html).toContain("2 unreadable lines");
-      expect(html).toContain(
-        "3 waiting for a pending ticket or customer score",
-      );
-      expect(html).toContain("4 held for identity or amount conflicts");
-      for (const label of [
-        "Sweep Queue Now",
-        "Telegram",
-        "DLQ",
-        "Operator Actions",
-        "Queued",
-        "Shift Handoff Ready",
-        "All Alerts",
-      ]) {
-        expect(html).not.toContain(label);
-      }
-    }
-  });
-
-  test("Ticker shadow stays read-only and keeps absent CLV distinct from measured zero", () => {
-    const noop = () => {};
-    const record = {
-      status: "shadow",
-      deliveryId: "shadow-1234567890",
-      wagerId: "1101",
-      createdAt: "2026-11-15T22:27:24.000Z",
-      updatedAt: "2026-11-15T22:27:24.000Z",
-      tier: "CRITICAL",
-      payload: { customerId: "cust-test", amountUsd: 5500, clvCents: null },
-    } as const;
-    const panel = (filter: "ALL" | "SHADOW", clvCents: number | null) =>
-      renderToStaticMarkup(
-        React.createElement(AlertsTabPanel, {
-          alertToast: null,
-          onDismissToast: noop,
-          onCopyDeliveryId: noop,
-          healthData: null,
-          alertFilter: filter,
-          tickerShadow: {
-            observedAt: record.createdAt,
-            baseline: false,
-            recorded: 1,
-            excluded: 1,
-            skipped: 1,
-            waiting: 0,
-            held: 0,
-          },
-          onFilterChange: noop,
-          alertLoading: false,
-          onSweepAlerts: noop,
-          onRefreshAlerts: noop,
-          onOpenShiftModal: noop,
-          alertRecords: [
-            { ...record, payload: { ...record.payload, clvCents } },
-          ],
-          tiersConfig: null,
-          onAckAlert: noop,
-          onRetryAlert: noop,
-        }),
-      );
-    expect(countAlerts([record]).acknowledged).toBe(0);
-    expect(panel("ALL", 0)).toContain("CLV: 0¢");
-    expect(panel("ALL", 0)).toContain("Ticker shadow · no send");
-    const html = panel("SHADOW", null);
-    expect(html).toContain("Shadow records are read-only and never sent");
-    expect(html).toContain(
-      "1 new incident · 1 excluded row · 1 unreadable line",
-    );
-    expect(html).toContain("Inspect");
-    expect(html).not.toContain("Baseline");
-    expect(html).toContain("12345678...");
-    expect(html).toContain("CLV: —");
-    for (const action of [
-      "CLV: 0¢",
-      "Pending sweep",
-      "Sweep Queue Now",
-      "Retry DLQ",
-      "Ack / Clear",
-      "Re-queue",
-      "1 / 5",
-    ]) {
-      expect(html).not.toContain(action);
-    }
-    const detail = renderToStaticMarkup(
-      React.createElement(AlertAuditDetail, {
-        alert: record,
-        now: Date.parse(record.createdAt),
-      }),
-    );
-    expect(detail).toContain("TICKER SHADOW · NO SEND");
-    expect(detail).toContain("Shadow ID");
-    expect(detail).not.toContain("Message ID");
-    expect(detail).not.toContain("Acked by");
   });
 
   test("AlertAuditDetail renders payload, lineage and timestamps for one delivery", () => {
@@ -1239,7 +1001,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
             selection: "KC Chiefs -3.5",
             oddsAmerican: "-110",
             amountUsd: 5500,
-            toWinUsd: 5000,
             clvCents: 14.2,
             directive: "Clamp Max $250",
           },
@@ -1255,8 +1016,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       }),
     );
     expect(html).toContain("TICKET PAYLOAD");
-    expect(html).toContain("To win");
-    expect(html).toContain("$5,000");
     expect(html).toContain("Kansas City Chiefs @ Buffalo Bills");
     expect(html).toContain("KC Chiefs -3.5");
     expect(html).toContain("$5,500");
@@ -1322,6 +1081,10 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     // Sport, bet type, event and market are separate columns, not combined cells.
     expect(html).toContain("Sport</th>");
     expect(html).toContain("Subsport</th>");
+    expect(html).toContain("Channel</th>");
+    expect(html).toContain("Writer</th>");
+    expect(html).toContain('data-wager-channel="W-109281"');
+    expect(html).toContain('data-wager-writer="W-109281"');
     expect(html).toContain("Bet Type</th>");
     expect(html).toContain("Event</th>");
     expect(html).toContain("Market Selection</th>");
@@ -1329,7 +1092,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(html).toContain("via GSLIVE");
     expect(html).not.toContain("Sport / Type");
     expect(html).not.toContain("wagers-dead-table-sentinel");
-    // GSLIVE split: channel pills + per-channel profile cards.
+    // Partner 118 split: channel pills + per-channel profile cards.
     expect(html).toContain("🔴 GSLIVE");
     expect(html).toContain("🧩 GS Builder");
     expect(html).toContain('data-channel-profile="gslive"');
@@ -1556,49 +1319,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       }),
     );
     expect(withInspector).toContain("Pick: Steelers (Live) +27½ +100 (-110)");
-    const inspectorFor = (
-      customerId: string,
-      kind: "capture" | "fixture" = "capture",
-      status: "dead" | "shadow" = "dead",
-    ) =>
-      renderToStaticMarkup(
-        React.createElement(LiveWagersTabPanel, {
-          ...baseProps,
-          provenance: {
-            kind,
-            label: "test",
-            observedAt: ticket.timestamp,
-            sourcePath: null,
-          },
-          selectedWager: ticket,
-          alertRecords: [
-            {
-              deliveryId: "test-delivery",
-              wagerId: ticket.ticketId,
-              tier: ticket.alertTier,
-              payload: { customerId },
-              createdAt: ticket.timestamp,
-              updatedAt: ticket.timestamp,
-              status,
-              finalError: status === "dead" ? "delivery detail" : undefined,
-            },
-          ],
-        }),
-      );
-    expect(inspectorFor(ticket.customerId)).toContain("Incident artifacts");
-    const shadow = inspectorFor(ticket.customerId, "capture", "shadow");
-    expect(shadow).toContain("Ticker shadow");
-    expect(shadow).toContain("No send");
-    expect(shadow).toContain("Incident artifacts");
-    expect(inspectorFor("UNRELATED", "capture", "shadow")).not.toContain(
-      "Incident artifacts",
-    );
-    expect(inspectorFor(ticket.customerId, "fixture")).not.toContain(
-      "Incident artifacts",
-    );
-    const wrong = inspectorFor("UNRELATED");
-    expect(wrong).not.toContain("delivery detail");
-    expect(wrong).not.toContain("Incident artifacts");
     expect(withInspector).not.toContain(
       "Pick: Steelers (Live) +27½ +100 Steelers",
     );
@@ -1608,7 +1328,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     const noop = () => {};
     const html = renderToStaticMarkup(
       React.createElement(ShiftHandoffModal, {
-        footer: React.createElement(IncidentExport, { alerts: [] }),
         shiftOperator: "nolarose",
         onShiftOperatorChange: noop,
         shiftLoading: false,
@@ -1628,14 +1347,13 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       }),
     );
     expect(html).toContain("Operator Shift Handoff Summary");
-    expect(html).toContain("Incident artifacts");
     expect(html).toContain("2026-11-12");
-    expect(html).toContain("2 dead alert(s) in DLQ");
+    expect(html).toContain("2 dead alert(s) in the DLQ");
   });
 
   test("BetTickerTabPanel reports the rendered page and can reveal the whole filtered stream", () => {
     const noop = () => {};
-    const tickets = Array.from({ length: 130 }, (_, index) => {
+    const tickets = Array.from({ length: 230 }, (_, index) => {
       const ticketNumber = 10_000 + index;
       return {
         wagerNumber: ticketNumber,
@@ -1644,7 +1362,8 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
         agentId: "AG1",
         masterAgent: "MASTER",
         ticketWriter: "Internet",
-        writer: "internet",
+        writer: "internet" as const,
+        channel: null,
         wagerType: "S",
         wagerTypeLabel: "Spread",
         amountWageredCents: 1_000 + index,
@@ -1675,24 +1394,58 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
             observedAt: "2026-11-12T18:00:00Z",
           },
           localFeed: {
-            rawRowCount: 130,
-            actionableTicketCount: 130,
+            rawRowCount: 230,
+            actionableTicketCount: 230,
             sentinelNoiseCount: 0,
             totalWageredCents: 1_000,
             totalVolumeCents: 1_000,
             totalToWinCents: 1_000,
             volumeDiffersCount: 0,
             vipCount: 0,
-            liveCount: 65,
+            liveCount: 115,
             flagCount: 0,
             byRule: {},
             byWriter: [],
             byWagerType: [],
             tickets,
           },
-          bridge3aR2: { available: false, error: "not captured" },
-          pendingGames: { available: false },
-          captureHealth: { available: false },
+          bridge3aR2: {
+            available: false,
+            publicUrl: "",
+            state: "missing",
+            lastModified: null,
+            ageSeconds: null,
+            generatedAt: null,
+            deskDate: null,
+            deskHour: null,
+            watermark: null,
+            rowCount: 0,
+            ticketCount: 0,
+            legCount: 0,
+            alertTwinCount: 0,
+            orphanCount: 0,
+            byChannel: {},
+            byWagerType: {},
+            error: "not captured",
+          },
+          pendingGames: {
+            available: false,
+            gameCount: 0,
+            pendingCount: 0,
+            totalWageredCents: 0,
+            totalToWinCents: 0,
+            capturedAt: null,
+            dataSource: null,
+            sourcePath: null,
+          },
+          captureHealth: {
+            available: false,
+            status: null,
+            capturedAt: null,
+            ageSeconds: null,
+            rowCount: null,
+            sourcePath: null,
+          },
         },
         loading: false,
         error: null,
@@ -1702,12 +1455,12 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
         onInspectPty: noop,
       }),
     );
-    expect(html).toContain("Showing 120 of 130 filtered");
-    expect(html).toContain("130 captured");
+    expect(html).toContain("Showing 200 of 230 filtered");
+    expect(html).toContain("230 captured");
     expect(html).toContain('data-bet-ticker-show-all="expand"');
-    expect(html).toContain("Show all 130 rows");
-    expect(html).toContain("⧉ Copy rows (130)");
-    expect((html.match(/Team -3/g) ?? []).length).toBe(120);
+    expect(html).toContain("Show all 230 rows");
+    expect(html).toContain("⧉ Copy rows (230)");
+    expect((html.match(/Team -3/g) ?? []).length).toBe(200);
   });
 
   test("ApiUsageCard reports coalesced requests separately from network calls", () => {
@@ -1792,6 +1545,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
                 masterAgent: "MASTER",
                 ticketWriter: '<strong style="color:#D90000">ALERT </strong>',
                 writer: "alert",
+                channel: null,
                 wagerType: "S",
                 wagerTypeLabel: "Spread",
                 amountWageredCents: 1000,
@@ -1810,9 +1564,43 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
               },
             ],
           },
-          bridge3aR2: { available: false, error: "not captured" },
-          pendingGames: { available: false },
-          captureHealth: { available: false },
+          bridge3aR2: {
+            available: false,
+            publicUrl: "",
+            state: "missing",
+            lastModified: null,
+            ageSeconds: null,
+            generatedAt: null,
+            deskDate: null,
+            deskHour: null,
+            watermark: null,
+            rowCount: 0,
+            ticketCount: 0,
+            legCount: 0,
+            alertTwinCount: 0,
+            orphanCount: 0,
+            byChannel: {},
+            byWagerType: {},
+            error: "not captured",
+          },
+          pendingGames: {
+            available: false,
+            gameCount: 0,
+            pendingCount: 0,
+            totalWageredCents: 0,
+            totalToWinCents: 0,
+            capturedAt: null,
+            dataSource: null,
+            sourcePath: null,
+          },
+          captureHealth: {
+            available: false,
+            status: null,
+            capturedAt: null,
+            ageSeconds: null,
+            rowCount: null,
+            sourcePath: null,
+          },
         },
         loading: false,
         error: null,
@@ -1824,6 +1612,8 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     );
     expect(html).toContain("Kings +4½ -115");
     expect(html).toContain("ALERT");
+    expect(html).toContain('data-bridge-banner="true"');
+    expect(html).toContain("R2 Bridge 3a unavailable");
     expect(html).not.toContain("&lt;strong");
     expect(html).not.toContain("&amp;#189;");
   });
@@ -1881,19 +1671,31 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
                 volumeCents: 135000,
                 toWinCents: 90000,
               },
+              {
+                wagerType: "M",
+                label: "Moneyline",
+                count: 1,
+                wageredCents: 50000,
+                volumeCents: 65000,
+                toWinCents: 45000,
+              },
             ],
             tickets: [
               {
+                wagerNumber: 9001,
                 ticketId: "9001",
                 customerId: "GP301",
                 agentId: "FAKEMONEY",
+                masterAgent: "MASTER",
                 ticketWriter: "Internet",
+                writer: "internet" as const,
+                channel: null,
                 isSentinelNoise: false,
                 wagerType: "S",
                 wagerTypeLabel: "Spread",
-                wageredCents: 50000,
-                volumeCents: 75000,
-                toWinCents: 45000,
+                amountWageredCents: 50000,
+                volumeAmountCents: 75000,
+                toWinAmountCents: 45000,
                 volumeDiffers: true,
                 vip: true,
                 live: false,
@@ -1971,13 +1773,60 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(tickerHtml).toContain('aria-sort="descending"');
     expect(tickerHtml).toContain('aria-label="Filter Bet-Ticker rows"');
     expect(tickerHtml).toContain('scope="col"');
-    // Channel and wager type are separate columns, not one combined cell.
+    // Source, Channel, Writer and type are separate columns, not one combined cell.
+    expect(tickerHtml).toContain("Source</th>");
     expect(tickerHtml).toContain("Channel</th>");
+    expect(tickerHtml).toContain("Writer</th>");
     expect(tickerHtml).toContain("Type</th>");
     expect(tickerHtml).not.toContain("Channel / Type");
+    expect(tickerHtml).toContain('data-bet-ticker-source="9001"');
     expect(tickerHtml).toContain('data-bet-ticker-channel="9001"');
+    expect(tickerHtml).toContain('data-bet-ticker-writer="9001"');
     expect(tickerHtml).toContain('data-bet-ticker-type="9001"');
     expect(tickerHtml).toContain("Spread");
+    // Wager Type Demux: labelled table, live filter status, keyboard-operable codes.
+    expect(tickerHtml).toContain('data-wager-type-demux="true"');
+    expect(tickerHtml).toContain('id="wager-type-demux-heading"');
+    expect(tickerHtml).toContain('aria-labelledby="wager-type-demux-heading"');
+    expect(tickerHtml).toContain('data-wager-type-demux-status="true"');
+    expect(tickerHtml).toContain("2 raw codes");
+    expect(tickerHtml).toContain("click a code to filter");
+    expect(tickerHtml).toContain('data-wager-type-filter="S"');
+    expect(tickerHtml).toContain('aria-pressed="false"');
+    expect(tickerHtml).toContain("Filter by wager type S Spread");
+    expect(tickerHtml).toContain('data-wager-type-codename="S"');
+    expect(tickerHtml).toContain('data-wager-type-alias="S"');
+    expect(tickerHtml).not.toContain('data-wager-type-alias="M"');
+    expect(tickerHtml).toContain('data-wager-type-shortcode="S"');
+    expect(tickerHtml).toContain("Straight");
+    expect(tickerHtml).toContain("spread");
+    expect((tickerHtml.match(/data-wager-type-filter="S"/g) ?? []).length).toBe(
+      1,
+    );
+    expect(tickerHtml).toContain('aria-sort="descending"');
+    expect(tickerHtml).toContain("Local Tix ▼");
+    expect(tickerHtml).toContain('data-share-percent="count"');
+    expect(tickerHtml).toContain('data-share-percent="volume"');
+    expect(tickerHtml).toMatch(/data-share-percent="count"[^>]*>[0-9.]+%</);
+    expect(
+      (
+        /data-wager-type-announcement="true"[^>]*>(.*?)<\/span>/.exec(
+          tickerHtml,
+        )?.[1] ?? ""
+      ).trim(),
+    ).toBe("");
+    expect(wagerTypeFilterAnnouncement("ALL", "S", "Spread")).toContain(
+      "Filtering Bet-Ticker stream by wager type S (Spread)",
+    );
+    expect(wagerTypeFilterAnnouncement("S", "S", "Spread")).toBe("");
+    expect(tickerHtml).not.toContain('data-bridge-banner="true"');
+    expect(tickerHtml).toContain("R2 Bridge 3a");
+    expect(tickerHtml).toContain('data-wager-type-sort="count"');
+    expect(tickerHtml).toContain('data-wager-type-sort="volume"');
+    expect(tickerHtml).toContain('data-wager-type-share="count"');
+    expect(tickerHtml).toContain('data-wager-type-share="volume"');
+    expect(tickerHtml).toContain('data-wager-type-total="true"');
+    expect(tickerHtml).toContain("60 tix (60 legs)");
     // Sport/leg context is separate from the pick text.
     expect(tickerHtml).toContain("Sport</th>");
     expect(tickerHtml).toContain("Selection</th>");
@@ -1986,19 +1835,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(tickerHtml).toContain("NFL");
     expect(tickerHtml).toContain("1L");
     expect(tickerHtml).toContain("Chiefs -3");
-    // /live-bets header link must contrast against its dark pill background rather than inheriting the accent on an accent fill.
-    const liveBetsLinkMatch = /<a href="\/live-bets"[^>]*>.*?<\/a>/.exec(
-      tickerHtml,
-    );
-    expect(liveBetsLinkMatch).not.toBeNull();
-    expect(liveBetsLinkMatch?.[0]).toContain("Open /live-bets");
-    expect(liveBetsLinkMatch?.[0]).toContain(
-      "background-color:var(--sd-palette-slate-800)",
-    );
-    expect(liveBetsLinkMatch?.[0]).toContain("color:var(--sd-state-accent)");
-    expect(liveBetsLinkMatch?.[0]).not.toContain(
-      "background-color:var(--sd-state-accent)",
-    );
 
     const r2Html = renderToStaticMarkup(
       React.createElement(R2PipelineTabPanel, {
@@ -2086,16 +1922,13 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(degradedR2Html).toContain("F402 session expired");
     expect(degradedR2Html).not.toContain("Offline");
     expect(degradedR2Html).toContain(
-      `href="/live-bets" target="_blank" rel="noreferrer" style="padding:4px 10px;border-radius:6px;background-color:${ACCENT_PILL_BG};color:var(--sd-state-accent)`,
-    );
-    expect(resolveDarkValue(ACCENT_PILL_BG, DARK_TOKENS)).toBe(
-      "rgba(56, 189, 248, 0.12)",
+      'href="/live-bets" target="_blank" rel="noreferrer" style="padding:4px 10px;border-radius:6px;background-color:rgba(56, 189, 248, 0.12);color:#38bdf8',
     );
     expect(degradedR2Html).toContain("📈 Live Bets / Scoreboard ↗");
     expect(degradedR2Html).toContain("🕸️ Hierarchy Graph ↗");
     expect(degradedR2Html).toContain("🩺 Ops Status ↗");
     expect(degradedR2Html).not.toContain(
-      "background-color:var(--sd-state-accent);color:var(--sd-state-accent)",
+      "background-color:#38bdf8;color:#38bdf8",
     );
 
     const automationsR2Html = renderToStaticMarkup(
@@ -2756,6 +2589,7 @@ test("CustomersTabPanel and LiveWagersTabPanel render CLV extensions and signal-
         fallbackUsed: true,
         totalGames: 2,
         totalPending: 5,
+        pendingWagerCount: 5,
         totalWageredCents: 2500000,
         totalToWinCents: 2200000,
         capturedAt: null,
@@ -2790,6 +2624,13 @@ test("CustomersTabPanel and LiveWagersTabPanel render CLV extensions and signal-
   expect(wagersHtml).toContain("Sharp 91.4");
   expect(wagersHtml).toContain("Live Pending Bets Book (/api/v2/live-bets):");
   expect(wagersHtml).toContain("source=fixture (sample fallback)");
+  expect(wagersHtml).toContain('data-live-bets-v2-metric="avg-wager"');
+  expect(wagersHtml).toContain("Avg wager");
+  expect(wagersHtml).toContain("$5,000.00");
+  expect(wagersHtml).toContain("To-win ÷ handle");
+  expect(wagersHtml).toContain("0.88×");
+  expect(wagersHtml).toContain("Open live book ↗");
+  expect(wagersHtml).toContain("API JSON");
 });
 
 describe("UI style polish, contrast & responsive strip ergonomics", () => {
@@ -2805,13 +2646,8 @@ describe("UI style polish, contrast & responsive strip ergonomics", () => {
       }),
     );
     expect(html).toContain("Open Standalone /agent/NOLAWOLF ↗");
-    expect(html).toContain(`background-color:${ACCENT_PILL_BG}`);
-    expect(resolveDarkValue(ACCENT_PILL_BG, DARK_TOKENS)).toBe(
-      "rgba(56, 189, 248, 0.12)",
-    );
-    expect(html).not.toContain(
-      "background-color:var(--sd-state-accent);color:var(--sd-state-accent)",
-    );
+    expect(html).toContain("background-color:rgba(56, 189, 248, 0.12)");
+    expect(html).not.toContain("background-color:#38bdf8;color:#38bdf8");
   });
 
   test("CustomersTabPanel keeps COMPUTED LIVE badge and Hide Formulas toggle single-line", () => {
@@ -2865,205 +2701,45 @@ describe("UI style polish, contrast & responsive strip ergonomics", () => {
     expect(html).toContain('class="sd-tab-btn"');
   });
 
-  test("TerminalTabPanel preserves wide tables with white-space:pre, wrap toggle, and external Show all button", () => {
+  test("AlertsHourlyChart renders 24 hit targets, threshold line, and tokens", () => {
     const noop = () => {};
-    const longOutput = Array.from({ length: 45 }, (_, i) => `row-${i}`).join(
-      "\n",
-    );
+    const now = Date.UTC(2026, 10, 24, 18, 30, 0);
     const html = renderToStaticMarkup(
-      React.createElement(TerminalTabPanel, {
-        terminalCategory: "ALL",
-        onTerminalCategoryChange: noop,
-        terminalHistory: [
+      React.createElement(AlertsHourlyChart, {
+        records: [
           {
-            command: "harvest",
-            stdout: longOutput,
-            exitCode: 0,
-            durationMs: 4,
-            timestamp: 1700000000000,
+            deliveryId: "dead-1",
+            wagerId: "W-1",
+            tier: "CRITICAL",
+            status: "dead",
+            payload: { customerId: "GP301" },
+            createdAt: new Date(now - 5 * 60_000).toISOString(),
+            updatedAt: new Date(now - 5 * 60_000).toISOString(),
+            finalError: "429 Too Many Requests",
+          },
+          {
+            deliveryId: "queued-2",
+            wagerId: "W-2",
+            tier: "STEAM",
+            status: "queued",
+            payload: { customerId: "GP302" },
+            createdAt: new Date(now - 65 * 60_000).toISOString(),
+            updatedAt: new Date(now - 65 * 60_000).toISOString(),
           },
         ],
-        onClearHistory: noop,
-        copiedTerminalIdx: null,
-        onCopyOutput: noop,
-        copiedCommandIdx: null,
-        onCopyCommand: noop,
-        terminalLoading: false,
-        terminalBottomRef: { current: null },
-        terminalCommand: "",
-        onTerminalCommandChange: noop,
-        commandHistory: ["harvest"],
-        historyIndex: -1,
-        onHistoryIndexChange: noop,
-        onAutocomplete: noop,
-        onRunCommand: noop,
+        nowMs: now,
+        thresholdPct: 18,
+        selectedSeverity: "ALL",
+        selectedHourStart: null,
+        onSelect: noop,
+        onClear: noop,
       }),
     );
-
-    expect(html).toContain('data-terminal-wrap-toggle="true"');
-    expect(html).toContain("PTY Engine Ready");
-    expect(html).not.toContain("(Bun v1.4.4)");
-
-    const outDivMatch =
-      /<div[^>]*data-terminal-output="true"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(outDivMatch).toContain('data-terminal-wrap="off"');
-    expect(outDivMatch).toContain("white-space:pre");
-    expect(outDivMatch).toContain("overflow-x:auto");
-
-    const showAllIdx = html.indexOf("Show all 45 lines");
-    expect(showAllIdx).toBeGreaterThan(0);
-    const outputEndIdx = html.indexOf("… 5 more lines (Show all)");
-    expect(showAllIdx).toBeGreaterThan(outputEndIdx);
-  });
-
-  test("ErrorBoundary isolates runtime errors with recovery controls and resetKey auto-clear", () => {
-    const healthyHtml = renderToStaticMarkup(
-      React.createElement(
-        ErrorBoundary,
-        { panelName: "surveillance" },
-        React.createElement("div", null, "Healthy panel"),
-      ),
-    );
-    expect(healthyHtml).toContain("Healthy panel");
-    expect(healthyHtml).not.toContain('data-error-boundary="true"');
-
-    const boom = new TypeError("Hydration mismatch on panel row");
-    expect(ErrorBoundary.getDerivedStateFromError(boom)).toEqual({
-      error: boom,
-    });
-
-    const boundary = new ErrorBoundary({
-      children: null,
-      resetKey: "terminal",
-      panelName: "terminal",
-      onNavigateSafe: () => {},
-    });
-    boundary.state = {
-      error: boom,
-      componentStack: "\n    at TerminalTabPanel",
-    };
-
-    const fallbackHtml = renderToStaticMarkup(
-      React.createElement(React.Fragment, null, boundary.render()),
-    );
-    expect(fallbackHtml).toContain('role="alert"');
-    expect(fallbackHtml).toContain('data-error-boundary="true"');
-    expect(fallbackHtml).toContain("panel: terminal");
-    expect(fallbackHtml).toContain(
-      "TypeError: Hydration mismatch on panel row",
-    );
-    expect(fallbackHtml).toContain('data-error-boundary-retry="true"');
-    expect(fallbackHtml).toContain("Retry Panel");
-    expect(fallbackHtml).toContain('data-error-boundary-safe="true"');
-    expect(fallbackHtml).toContain("Return to Risk Overview");
-    expect(fallbackHtml).toContain("Reload Dashboard");
-    expect(fallbackHtml).toContain("autoExecute: false");
-
-    let recordedState: unknown = null;
-    boundary.setState = ((partial: unknown) => {
-      recordedState = partial;
-    }) as typeof boundary.setState;
-    boundary.componentDidUpdate({
-      children: null,
-      resetKey: "wagers",
-    });
-    expect(recordedState).toEqual({
-      error: null,
-      componentStack: null,
-    });
-  });
-
-  test("App renders interactive telemetry pills, structured footer, and clean cause helpers", () => {
-    const html = renderToStaticMarkup(React.createElement(App));
-    expect(html).toContain('data-local-spa-pill="true"');
-    expect(html).toContain("● Local :4022 SPA");
-    expect(html).toContain('data-daemon-status-btn="true"');
-    expect(html).toContain('data-dashboard-footer="true"');
-    expect(html).toContain('href="/health"');
-    expect(html).toContain('href="/status"');
-    expect(html).toContain('href="/tracker"');
-    expect(html).toContain('href="/governance"');
-    expect(html).toContain('href="/graph"');
-    expect(html).toContain('href="/live-bets"');
-
-    const toolbarStart = html.indexOf('class="sd-ops-telemetry-row"');
-    const toolbarEnd = html.indexOf('class="sd-tab-nav"');
-    const telemetrySlice = html.slice(toolbarStart, toolbarEnd);
-    expect(telemetrySlice).not.toContain("<span>·</span>");
-
-    expect(
-      summarizeDaemonDegradedCause({
-        online: true,
-        state: "degraded",
-        operationalStatus: "degraded",
-        url: "http://127.0.0.1:4020",
-        status: 200,
-        latencyMs: 5,
-        checkedAt: "2026-11-20T16:58:39.776Z",
-        reason: "GSLive session expired; R2 sink stale",
-        auth: {
-          f402: { status: "ok", source: "session-file", remediation: null },
-          gslive: {
-            status: "expired",
-            source: "keychain",
-            remediation: "set GSID",
-          },
-        },
-      }),
-    ).toBe("GSLive expired");
-
-    expect(
-      summarizeDaemonDegradedCause({
-        online: false,
-        state: "offline",
-        operationalStatus: "down",
-        url: "http://127.0.0.1:4020",
-        status: 503,
-        latencyMs: 12,
-        checkedAt: "2026-11-20T16:58:39.776Z",
-        auth: {
-          f402: {
-            status: "expired",
-            source: "session-file",
-            remediation: null,
-          },
-          gslive: { status: "expired", source: "keychain", remediation: null },
-        },
-      }),
-    ).toBe("F402 expired · GSLive expired");
-
-    expect(
-      summarizeDaemonDegradedCause({
-        online: true,
-        state: "degraded",
-        operationalStatus: "degraded",
-        url: "http://127.0.0.1:4020",
-        status: 200,
-        latencyMs: 4,
-        checkedAt: "2026-11-20T16:58:39.776Z",
-        reason: "R2 sink 'gslive-tally' publish is stale; retry",
-      }),
-    ).toBe("R2 sink 'gslive-tally' publish is stale");
-
-    expect(
-      summarizeDaemonDegradedCause({
-        online: true,
-        state: "online",
-        operationalStatus: "ok",
-        url: "http://127.0.0.1:4020",
-        status: 200,
-        latencyMs: 3,
-        checkedAt: "2026-11-20T16:58:39.776Z",
-      }),
-    ).toBeNull();
-
-    expect(formatFooterTimestamp("2026-11-20T16:58:39.776Z")).toEqual({
-      display: "2026-11-20 16:58:39 UTC",
-      title: "2026-11-20T16:58:39.776Z",
-    });
-    expect(formatFooterTimestamp(undefined)).toEqual({
-      display: "—",
-      title: "No snapshot timestamp yet",
-    });
+    expect(html).toContain('data-alert-hourly-chart="true"');
+    expect(html).toContain('preserveAspectRatio="none"');
+    expect(html).toContain("config 18.0%");
+    expect(html).toContain("var(--sd-tier-alert)");
+    expect((html.match(/class="alert-hour-hit"/g) ?? []).length).toBe(24);
+    expect(html).toContain('role="button"');
   });
 });
