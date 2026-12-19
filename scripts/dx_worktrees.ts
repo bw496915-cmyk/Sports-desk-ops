@@ -25,8 +25,8 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
-  type BunInspectOptions,
   cliInspectOptions,
+  defineInspect,
   inspectReport,
   padDisplay,
 } from "../lib/cli_inspect.ts";
@@ -991,7 +991,7 @@ export class InspectableWorktreeHygieneReport {
     this.data = data;
   }
 
-  [Bun.inspect.custom](_depth?: number, options?: BunInspectOptions): string {
+  readonly [Bun.inspect.custom] = defineInspect((_depth, options) => {
     const colors = options?.colors === true;
     const autoDelLabel =
       this.data.deleteBranchOnMerge === null
@@ -1103,7 +1103,7 @@ export class InspectableWorktreeHygieneReport {
       `\nRemote Branches (${this.data.remoteBranches.length}):\n${remoteTable.trimEnd()}`,
       `\n${candidateSummary.join("\n")}`,
     ].join("\n");
-  }
+  });
 }
 
 /**

@@ -70,8 +70,7 @@ if (fetchRequested) {
   );
   const capturePath =
     (values["save-capture"] as string | undefined) ??
-    ((Bun.env.F402_PENDING_CAPTURE_PATH ?? "").trim() ||
-      `scratch/f402-pending/capture-${date}.json`);
+    `scratch/f402-pending/capture-${date}.json`;
   const fetched = await fetchAndPersistPending({
     token,
     date,
@@ -100,7 +99,7 @@ if (sourceKind === "fixture" && values["dry-run"] !== true) {
 }
 const rollup = await buildF402PendingRollup(fromPath, {
   sourceKind,
-  live: values.live,
+  live: values.live || fetchRequested,
   ...(threeC === null
     ? {}
     : {

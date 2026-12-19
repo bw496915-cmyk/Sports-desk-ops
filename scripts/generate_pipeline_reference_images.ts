@@ -24,6 +24,8 @@ import path from "node:path";
 import { escapeXmlText, sha256Hex } from "../lib/shared_primitives.ts";
 import { isSameFileInode } from "./stage_dist.ts";
 
+import { isSameFileInode } from "./stage_dist.ts";
+
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const docsAssetsDir = path.join(repoRoot, "docs", "assets");
 const distAssetsDir = path.join(repoRoot, "dist", "assets");

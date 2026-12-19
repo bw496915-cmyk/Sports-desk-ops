@@ -107,12 +107,12 @@ export const READ_ONLY_OPERATIONS = [
   "getListAgenstByAgent",
   "searchCustomerAdmin",
   "getReportPlayerAnalysis",
+  "getGames",
+  "getGamesPosition",
   "getScoresLiveDynamic",
   "getReportDeletedTransactions",
   "getHeriarchy",
   "getMasterSheet",
-  "authenticateCustomer",
-  "verifySession",
   "search",
   "getWeeklyFigure",
   "getAgentPerformance",
@@ -150,6 +150,16 @@ export const MUTATION_OPERATIONS = [
   "updateCustomerNotes",
   "delete-wager",
   "gameAdmin",
+  // Audit-log view-transition write (POST /cloud/api/Log/write): a mutation even though it touches
+  // no wager, so a refusal can name it instead of saying "unknown capture".
+  "write",
+  // Session mint: `f402_browser_token_manager` performs exactly one authenticateCustomer POST after
+  // expiry, so a capture of it creates credentials — never audit-grade evidence.
+  "authenticateCustomer",
+  // `verifySession` is a client-side gate in system/security.js (returns false in both branches and
+  // starts `refresh()`), not a network read; the wire operation it leads to is `renewToken`, which is
+  // itself readOnly:false. No captured evidence exists for a read by that name.
+  "verifySession",
 ] as const;
 
 export const TIERS = ["A", "B", "C", "D", "E"] as const;

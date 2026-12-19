@@ -88,7 +88,7 @@ import {
 import { parseGetInfoPlayerProbe } from "../../lib/f402_get_info_player.ts";
 import { acquireProfileLock } from "../../lib/f402_profile_lock.ts";
 import { preflight, warmCaptureNetwork } from "../../lib/preflight.ts";
-import { buildDnsPrefetchExpression } from "../../lib/f402_report_context.ts";
+import { warmPortalOrigin } from "../../lib/f402_report_context.ts";
 import {
   parseResize,
   parseRotate,
@@ -184,7 +184,8 @@ Options:
   --sort-custom <value>         sortCustom for getCustomerAdmin (default: 1)
   --agent-owner <id>            agentOwner override when it differs from agentID on the wire
   --login-as-player             Customer/player login (F402_PLAYER_ID / F402_PLAYER_PASSWORD or keychain f402-player-*)
-  --include-unconfirmed         Include PendingDelete (also needs --i-understand-mutations)
+  --include-unconfirmed         Include unconfirmed reads and mutations (also needs --i-understand-mutations)
+  --include-deferred            Include deferred reads that need a real subject (PendingDelete)
   -h, --help                    This text
 
 Examples:
@@ -350,6 +351,7 @@ async function main(): Promise<number> {
   const loginAsPlayer = hasFlag(parsed, "--login-as-player");
   const autoLogin = hasFlag(parsed, "--login") || loginAsPlayer;
   const includeUnconfirmed = hasFlag(parsed, "--include-unconfirmed");
+  const includeDeferred = hasFlag(parsed, "--include-deferred");
   const dryRun = hasFlag(parsed, "--dry-run");
   const listOps = hasFlag(parsed, "--list-ops");
 
@@ -366,7 +368,7 @@ async function main(): Promise<number> {
 
   if (includeUnconfirmed && !hasFlag(parsed, "--i-understand-mutations")) {
     console.error(
-      "capture:f402: --include-unconfirmed also needs --i-understand-mutations; PendingDelete is gated behind explicit opt-in",
+      "capture:f402: --include-unconfirmed also needs --i-understand-mutations; it includes the mutations write, renewToken and updateReportConfigCustomerAdmin",
     );
     return 2;
   }
@@ -378,7 +380,9 @@ async function main(): Promise<number> {
         ? "all"
         : "report";
 
-  const selected = selectProbeOps(includeUnconfirmed, suite);
+  const selected = selectProbeOps(includeUnconfirmed, suite, {
+    includeDeferred,
+  });
   const wanted =
     opsArg === ""
       ? null
@@ -600,7 +604,9 @@ async function main(): Promise<number> {
       if (sniffRequests) {
         await view.evaluate(buildInstallRequestSnifferExpression());
       }
-      await view.evaluate(buildDnsPrefetchExpression(base));
+      const warmup = await warmPortalOrigin(view, base);
+      if (warmup.error !== null)
+        console.error(`capture:f402: portal warm-up failed: ${warmup.error}`);
       const ctxCustomer =
         reportCustomerId || Bun.env.F402_CUSTOMER_ID?.trim() || "";
       const openCustomerManagerContext =

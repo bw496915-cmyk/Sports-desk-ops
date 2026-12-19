@@ -17,7 +17,15 @@
 
 // Atomic temp-write + chmod: Bun.write has no mode/rename primitive for this journal.
 // ast-grep-ignore: node-fs-read-write-file
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -27,8 +35,14 @@ import {
   GSLIVE_AJAX,
 } from "../lib/gslive_auto_session.ts";
 import {
+  type BetTimelineAudit,
+  eventLogState,
+  extractBetLogAuditTargets,
   parseBetLog,
   parseGsliveTimestampMs,
+  rowEventState,
+  rowExpectedWagerState,
+  validateAndAuditBetTimeline,
 } from "../lib/gslive_bet_event_log.ts";
 import {
   buildGsLiveGetBetReportPayload,
@@ -67,8 +81,13 @@ Options:
   --live               Explicitly run the live pass (the default; kept for scripts).
   --from <epochSec>    Window start (default: now - 24h).
   --to <epochSec>      Window end (default: now).
-  --max-bets <n>       Bets to fetch getBetLog for, newest first (default: ${DEFAULT_MAX_BETS}).
+  --max-bets <n>       Bets to fetch getBetLog for, suspects first then newest
+                       (default: ${DEFAULT_MAX_BETS}).
   --delay-ms <n>       Delay between sequential live calls (default: ${DEFAULT_DELAY_MS}).
+  --date-filter-by <f> calcTime | betTime | logTime (default: calcTime).
+  --date-ymd <YYYY-MM-DD> Desk date for a historical window (default: today).
+  --history-out <path> Append normalized per-bet audits (mode 0600).
+  --no-history         Do not append the normalized audit history.
   --out <path>         Artifact path (default: ${GSLIVE_WEBLOG_ARTIFACT_RELATIVE} under cwd).
   --help, -h           Show this help.
 
@@ -78,12 +97,33 @@ Requires a GSID from the keychain (bun run secrets:gslive set), GSLIVE_SESSION_F
 $XDG_CONFIG_HOME/sportsdesk/gslive-session, or GSID/GSID_COOKIE in the environment.
 Never pass a session value on the command line.`;
 
+export type WeblogDateFilterBy = "calcTime" | "betTime" | "logTime";
+
 export interface RefreshPlan {
   readonly fromEpochSec: number;
   readonly toEpochSec: number;
   readonly maxBets: number;
   readonly delayMs: number;
   readonly outPath: string;
+  readonly dateFilterBy: WeblogDateFilterBy;
+  /** Desk date for the report payload; `null` keeps the API default (today). */
+  readonly dateYmd: string | null;
+  /** `null` disables the normalized audit history. */
+  readonly historyPath: string | null;
+}
+
+export interface WeblogAuditRecord {
+  readonly schemaVersion: 1;
+  readonly kind: "gslive-weblog-audit";
+  readonly auditedAt: string;
+  readonly window: { readonly fromIso: string; readonly toIso: string };
+  readonly account: string;
+  readonly betId: string;
+  readonly eventId: string | null;
+  readonly eventState: string | null;
+  readonly expectedWagerState: string | null;
+  readonly prescreenReasons: readonly string[];
+  readonly timeline: BetTimelineAudit;
 }
 
 function fail(message: string, exitCode: number): void {
@@ -102,6 +142,7 @@ interface RefreshJournalWrite {
   readonly error: string | null;
   readonly account: string | null;
   readonly artifactWritten: boolean;
+  readonly eventLogFailures?: number | undefined;
 }
 
 /**
@@ -127,6 +168,12 @@ function writeRefreshJournal(
     account: entry.account,
     artifactWritten: entry.artifactWritten,
     window: windowIso(plan),
+    dateFilterBy: plan.dateFilterBy,
+    dateYmd: plan.dateYmd,
+    historyPath: plan.historyPath,
+    ...(entry.eventLogFailures === undefined
+      ? {}
+      : { eventLogFailures: entry.eventLogFailures }),
   };
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -183,6 +230,10 @@ export function planRefresh(
       to: { type: "string" },
       "max-bets": { type: "string" },
       "delay-ms": { type: "string" },
+      "date-filter-by": { type: "string" },
+      "date-ymd": { type: "string" },
+      "history-out": { type: "string" },
+      "no-history": { type: "boolean", default: false },
       out: { type: "string" },
       "dry-run": { type: "boolean", default: false },
       live: { type: "boolean", default: false },
@@ -219,8 +270,41 @@ export function planRefresh(
     values.out === undefined
       ? resolve(process.cwd(), GSLIVE_WEBLOG_ARTIFACT_RELATIVE)
       : resolve(process.cwd(), values.out);
+  const rawDateFilterBy = values["date-filter-by"] ?? "calcTime";
+  if (
+    rawDateFilterBy !== "calcTime" &&
+    rawDateFilterBy !== "betTime" &&
+    rawDateFilterBy !== "logTime"
+  ) {
+    throw new Error(
+      `--date-filter-by must be calcTime, betTime, or logTime (got ${JSON.stringify(rawDateFilterBy)})`,
+    );
+  }
+  const rawDateYmd = values["date-ymd"]?.trim() ?? "";
+  if (rawDateYmd !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(rawDateYmd)) {
+    throw new Error(
+      `--date-ymd must be YYYY-MM-DD (got ${JSON.stringify(rawDateYmd)})`,
+    );
+  }
+  const historyPath =
+    values["no-history"] === true
+      ? null
+      : resolve(
+          process.cwd(),
+          values["history-out"] ??
+            join(dirname(outPath), "audit-history.ndjson"),
+        );
   return {
-    plan: { fromEpochSec, toEpochSec, maxBets, delayMs, outPath },
+    plan: {
+      fromEpochSec,
+      toEpochSec,
+      maxBets,
+      delayMs,
+      outPath,
+      dateFilterBy: rawDateFilterBy,
+      dateYmd: rawDateYmd === "" ? null : rawDateYmd,
+      historyPath,
+    },
     dryRun: values["dry-run"] === true,
     help: values.help === true,
   };
@@ -283,6 +367,66 @@ interface CandidateBet {
   readonly betId: string;
   readonly eventId: string;
   readonly logMs: number;
+  readonly eventState: string | null;
+  readonly expectedWagerState: string | null;
+  readonly prescreenReasons: readonly string[];
+}
+
+/**
+ * Appends normalized per-bet audit records, deduped by `(betId, eventId, placedAtMs)`.
+ * The history carries no raw getBetLog/getEventLog payloads and is created mode 0600.
+ */
+export function appendAuditHistory(
+  path: string,
+  records: readonly WeblogAuditRecord[],
+): number {
+  const seen = new Set<string>();
+  if (existsSync(path)) {
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      try {
+        const parsed = JSON.parse(line) as {
+          betId?: unknown;
+          eventId?: unknown;
+          timeline?: { placedAtMs?: unknown };
+        };
+        const key = historyKey(parsed);
+        if (key !== null) seen.add(key);
+      } catch {
+        // A corrupt line is ignored; it must not block new audit records.
+      }
+    }
+  }
+  const appended: string[] = [];
+  for (const record of records) {
+    const key = historyKey(record);
+    if (key === null || seen.has(key)) continue;
+    seen.add(key);
+    appended.push(JSON.stringify(record));
+  }
+  if (appended.length === 0) return 0;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  appendFileSync(path, `${appended.join("\n")}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return appended.length;
+}
+
+function historyKey(record: {
+  readonly betId?: unknown;
+  readonly eventId?: unknown;
+  readonly timeline?: { readonly placedAtMs?: unknown } | undefined;
+}): string | null {
+  const betId = typeof record.betId === "string" ? record.betId.trim() : "";
+  const placedAtMs = record.timeline?.placedAtMs;
+  if (
+    betId === "" ||
+    typeof placedAtMs !== "number" ||
+    !Number.isFinite(placedAtMs)
+  ) {
+    return null;
+  }
+  const eventId = typeof record.eventId === "string" ? record.eventId : "";
+  return `${betId}:${eventId}:${placedAtMs}`;
 }
 
 function printDryRun(plan: RefreshPlan): void {
@@ -293,7 +437,7 @@ function printDryRun(plan: RefreshPlan): void {
   );
   console.log(`window:  ${window.fromIso} .. ${window.toIso}`);
   console.log(
-    `         epoch ${plan.fromEpochSec} .. ${plan.toEpochSec} (dateFilterBy=calcTime)`,
+    `         epoch ${plan.fromEpochSec} .. ${plan.toEpochSec} (dateFilterBy=${plan.dateFilterBy}, dateYmd=${plan.dateYmd ?? "today"})`,
   );
   console.log(
     `accounts: ${registry.length} watchlist accounts (${registry
@@ -312,6 +456,9 @@ function printDryRun(plan: RefreshPlan): void {
       `${GSLIVE_AJAX} (only when the getBetReport row carries an eventId)`,
   );
   console.log(`output:  ${plan.outPath} (mode 0600, not written in dry-run)`);
+  console.log(
+    `history: ${plan.historyPath ?? "(disabled)"} (normalized audits, not raw logs)`,
+  );
   console.log(
     "session: not resolved in dry-run; the live pass requires a GSID from the keychain, " +
       "GSLIVE_SESSION_FILE / session file, or GSID/GSID_COOKIE in the environment",
@@ -371,6 +518,8 @@ async function livePass(plan: RefreshPlan): Promise<void> {
         agentId: entry.agentId,
         fromEpochSec: plan.fromEpochSec,
         toEpochSec: plan.toEpochSec,
+        dateFilterBy: plan.dateFilterBy,
+        ...(plan.dateYmd === null ? {} : { dateYmd: plan.dateYmd }),
       }),
       partnerUserId: fromGsLivePlayerId(entry.customerLogin),
     };
@@ -418,6 +567,15 @@ async function livePass(plan: RefreshPlan): Promise<void> {
     }
   }
 
+  const prescreenReasonsByBetId = new Map<string, readonly string[]>();
+  for (const report of reports) {
+    for (const target of extractBetLogAuditTargets(report.rows)) {
+      if (target.betId !== "") {
+        prescreenReasonsByBetId.set(target.betId, target.reasons);
+      }
+    }
+  }
+
   const candidates: CandidateBet[] = [];
   for (const report of reports) {
     for (const row of report.rows) {
@@ -428,12 +586,20 @@ async function livePass(plan: RefreshPlan): Promise<void> {
         betId,
         eventId: String(row.eID ?? "").trim(),
         logMs: parseGsliveTimestampMs(row.logTime) ?? 0,
+        eventState: rowEventState(row),
+        expectedWagerState: rowExpectedWagerState(row),
+        prescreenReasons: prescreenReasonsByBetId.get(betId) ?? [],
       });
     }
   }
   const seenBetIds = new Set<string>();
   const sampled = candidates
-    .sort((a, b) => b.logMs - a.logMs)
+    // Suspect rows first (ODDS_DRIFT, DELAY_MISMATCH, ADMIN_USER, …), then newest.
+    .sort((a, b) => {
+      const aSuspect = a.prescreenReasons.length > 0 ? 1 : 0;
+      const bSuspect = b.prescreenReasons.length > 0 ? 1 : 0;
+      return bSuspect - aSuspect || b.logMs - a.logMs;
+    })
     .filter((candidate) => {
       if (seenBetIds.has(candidate.betId)) return false;
       seenBetIds.add(candidate.betId);
@@ -442,18 +608,20 @@ async function livePass(plan: RefreshPlan): Promise<void> {
     .slice(0, plan.maxBets);
 
   const bets: GsliveWeblogBetLogInput[] = [];
+  const auditRecords: WeblogAuditRecord[] = [];
   let eventLogFailures = 0;
   for (let index = 0; index < sampled.length; index += 1) {
     const candidate = sampled[index];
     if (candidate === undefined) continue;
     let betLog: unknown = null;
     try {
-      betLog = await fetchBetLog(candidate.betId, gsid);
+      betLog = await fetchBetLog(candidate.betId, gsid, fetch, sessionGate);
     } catch {
       // Fetch failure is a parse error in the artifact: counted, never flagged.
       betLog = null;
     }
     let eventLog: unknown;
+    let eventState = candidate.eventState;
     if (betLog !== null && candidate.eventId !== "") {
       try {
         const parsed = parseBetLog(betLog);
@@ -462,7 +630,11 @@ async function livePass(plan: RefreshPlan): Promise<void> {
           candidate.eventId,
           String(Math.floor(parsed.placedAtMs / 1000)),
           gsid,
+          fetch,
+          sessionGate,
         );
+        const fetchedEventState = eventLogState(eventLog);
+        if (fetchedEventState !== null) eventState = fetchedEventState;
       } catch {
         eventLogFailures += 1;
       }
@@ -472,7 +644,39 @@ async function livePass(plan: RefreshPlan): Promise<void> {
       betId: candidate.betId,
       betLog,
       ...(eventLog === undefined ? {} : { eventLog }),
+      ...(eventState === null ? {} : { eventState }),
+      ...(candidate.expectedWagerState === null
+        ? {}
+        : { expectedWagerState: candidate.expectedWagerState }),
     });
+    if (betLog !== null) {
+      try {
+        const timeline = validateAndAuditBetTimeline({
+          betId: candidate.betId,
+          betLog,
+          eventLog: eventLog ?? [],
+          ...(eventState === null ? {} : { eventState }),
+          ...(candidate.expectedWagerState === null
+            ? {}
+            : { expectedWagerState: candidate.expectedWagerState }),
+        });
+        auditRecords.push({
+          schemaVersion: 1,
+          kind: "gslive-weblog-audit",
+          auditedAt: new Date().toISOString(),
+          window,
+          account: candidate.account.customerLogin,
+          betId: candidate.betId,
+          eventId: candidate.eventId === "" ? null : candidate.eventId,
+          eventState,
+          expectedWagerState: candidate.expectedWagerState,
+          prescreenReasons: candidate.prescreenReasons,
+          timeline,
+        });
+      } catch {
+        // Unparseable bet logs are already counted as parse errors; no partial record.
+      }
+    }
     if (index < sampled.length - 1 && plan.delayMs > 0) {
       await Bun.sleep(plan.delayMs);
     }
@@ -513,7 +717,20 @@ async function livePass(plan: RefreshPlan): Promise<void> {
     error: null,
     account: null,
     artifactWritten: true,
+    eventLogFailures,
   });
+
+  let historyAppended = 0;
+  if (plan.historyPath !== null && auditRecords.length > 0) {
+    try {
+      historyAppended = appendAuditHistory(plan.historyPath, auditRecords);
+    } catch (error) {
+      console.error(
+        `gslive-weblogs: could not append audit history at ${plan.historyPath}: ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
 
   const flags =
     Object.entries(artifact.summary.flagsByCode)
@@ -532,6 +749,11 @@ async function livePass(plan: RefreshPlan): Promise<void> {
     );
   }
   console.log(`wrote ${plan.outPath}`);
+  if (plan.historyPath !== null) {
+    console.log(
+      `history: ${plan.historyPath} (+${historyAppended} new record(s), mode 0600)`,
+    );
+  }
 }
 
 async function main(args: readonly string[]): Promise<void> {

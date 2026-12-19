@@ -249,7 +249,7 @@ function stripAnsi(text: string): string {
 export interface NshModuleGraphAudit {
   readonly scannedFiles: number;
   readonly totalImports: number;
-  readonly importKinds: Readonly<Record<string, number>>;
+  readonly importKinds: Readonly<Partial<Record<ImportKind, number>>>;
   readonly violations: readonly string[];
 }
 
@@ -273,7 +273,7 @@ export async function auditNshModuleGraph(
   const tsxTranspiler = new Transpiler({ loader: "tsx" });
   const glob = new Bun.Glob("**/*.{ts,tsx}");
   const violations: string[] = [];
-  const kindCounts: Record<string, number> = {};
+  const kindCounts: Partial<Record<ImportKind, number>> = {};
   let scannedFiles = 0;
   let totalImports = 0;
 
@@ -1149,7 +1149,9 @@ export async function runNshDoctor(
   const tsconfigFile = Bun.file(path.join(appDir, "tsconfig.json"));
   if (await tsconfigFile.exists()) {
     try {
-      const tsJson = (await tsconfigFile.json()) as { extends?: unknown };
+      const tsJson = Bun.JSONC.parse(await tsconfigFile.text()) as {
+        extends?: unknown;
+      };
       const extendsOk = tsJson.extends === "./.nsh/tsconfig.json";
       checks.push({
         check: "tsconfig.json",
