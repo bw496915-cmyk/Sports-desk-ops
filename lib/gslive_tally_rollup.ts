@@ -19,6 +19,7 @@
 
 import { stat } from "node:fs/promises";
 
+import { deskDateOf } from "./desk_clock.ts";
 import { sha256Hex, stableJson } from "./f402_bet_ticker_delta.ts";
 import {
   classifyDelayElapsedSec,
@@ -168,6 +169,14 @@ export function sniffBetCaptureCompression(
   return null;
 }
 
+/**
+ * Bun 1.4.4's DecompressionStream accepts "zstd" at runtime, but the DOM type
+ * union does not; keep the wider constructor in one place.
+ */
+const DecompressionStreamCtor = DecompressionStream as unknown as new (
+  format: BetCaptureCompression,
+) => DecompressionStream;
+
 /** The capture stream, decompressed by magic bytes; plain JSON passes through. */
 function openBetCaptureStream(
   path: string,
@@ -176,7 +185,7 @@ function openBetCaptureStream(
   const raw = Bun.file(path).stream();
   return compression === null
     ? raw
-    : raw.pipeThrough(new DecompressionStream(compression));
+    : raw.pipeThrough(new DecompressionStreamCtor(compression));
 }
 
 /**
@@ -414,38 +423,9 @@ export class DodGateFailureError extends Error {
   }
 }
 
+/** Desk date for an epoch-second instant; the zone reading lives in `lib/desk_clock.ts`. */
 function chicagoDate(epochSec: number): string {
-  const TemporalApi = (
-    globalThis as {
-      Temporal?: {
-        Instant?: {
-          fromEpochMilliseconds(ms: number): {
-            toZonedDateTimeISO(zone: string): {
-              year: number;
-              month: number;
-              day: number;
-            };
-          };
-        };
-      };
-    }
-  ).Temporal;
-  if (TemporalApi?.Instant !== undefined) {
-    const zoned = TemporalApi.Instant.fromEpochMilliseconds(
-      epochSec * 1000,
-    ).toZonedDateTimeISO("America/Chicago");
-    const pad = (n: number): string => String(n).padStart(2, "0");
-    return `${zoned.year}-${pad(zoned.month)}-${pad(zoned.day)}`;
-  }
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(epochSec * 1000));
-  const get = (type: string) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return deskDateOf(epochSec * 1000);
 }
 
 function bitWidth(value: number): number {
@@ -476,7 +456,7 @@ function packKey(
   );
 }
 
-/** GSLIVE lifecycle, independent of the outcome labels in the tally CLI.
+/** Partner 118 lifecycle, independent of the outcome labels in the tally CLI.
  * A zero payout is a result. Empty grade fields and a zero calculation time
  * are the wire sentinels for a wager still awaiting a result. */
 export function isOpenGsliveBet(row: Record<string, unknown>): boolean {
@@ -734,7 +714,6 @@ export async function buildGsliveTallyRollup(
           ? (parsed as Record<string, unknown>)
           : {};
       } catch {
-        // ignore: non-JSON betDetails returns empty record on hot zero-allocation path
         return {};
       }
     })();
@@ -750,7 +729,7 @@ export async function buildGsliveTallyRollup(
     if (existing >= 0) {
       if (groupTicket[existing] !== ticket) {
         throw new Error(
-          "Conflicting GSLIVE ticket numbers within one bet group",
+          "Conflicting Partner 118 ticket numbers within one bet group",
         );
       }
       if (state !== groupState[existing]) groupState[existing] = 255;
@@ -1104,7 +1083,7 @@ export async function buildGsliveTallyRollup(
       if (toEpochSec === null && toMatch !== null)
         toEpochSec = Number(toMatch[1]);
     } catch {
-      // ignore: unreadable tail slice leaves window null on hot path
+      /* window stays null */
     }
   }
   const effectiveDeskDate =

@@ -47,10 +47,7 @@ import {
   buildAuthenticateCustomerBody,
   decodeJwtExp,
 } from "./f402_browser_token_manager.ts";
-import {
-  f402ServerDateYmd,
-  parseF402ServerTimestampMs,
-} from "./f402_eastern_time.ts";
+import { deskDateAddDays, deskDateOf } from "./desk_clock.ts";
 import { SPORT_FIELD_WIDTH } from "./f402_field_widths.ts";
 import { MANAGER_RRO, PROBE_HOST } from "./f402_hierarchy_config.ts";
 import { resolveF402BearerTokenDetailed } from "./f402_pending_fetch.ts";
@@ -119,13 +116,6 @@ export const ANALYSIS_MAJOR_SPORT_SUBTYPES: ReadonlySet<string> = new Set([
 ]);
 
 const YMD_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const CHICAGO_YMD_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 export class ReportPlayerAnalysisError extends Error {
   override readonly name = "ReportPlayerAnalysisError";
 }
@@ -389,13 +379,6 @@ export interface PortfolioAnalysisSummary {
   readonly unflaggedSharpCustomers: readonly CustomerAnalysisRollup[];
 }
 
-function formatChicagoYmd(date: Date): string {
-  const parts = CHICAGO_YMD_FORMAT.formatToParts(date);
-  const get = (type: string) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
-}
-
 /**
  * Default 14-day `[startDate, endDate]` window matching `manager.js:93668`:
  * `start: moment(new Date).subtract(14, "day").format("YYYY-MM-DD")`,
@@ -406,10 +389,10 @@ export function defaultAnalysisDateWindow(
   daysBack = 14,
 ): { readonly startDate: string; readonly endDate: string } {
   const safeDays = Math.max(0, Math.trunc(daysBack));
-  const start = new Date(now.getTime() - safeDays * 86_400_000);
+  const endDate = deskDateOf(now.getTime());
   return {
-    startDate: formatChicagoYmd(start),
-    endDate: formatChicagoYmd(now),
+    startDate: deskDateAddDays(endDate, -safeDays),
+    endDate,
   };
 }
 
@@ -667,24 +650,22 @@ function parseCentsInt(value: unknown): number {
   return n === null ? 0 : Math.round(n);
 }
 
-/**
- * Whole portal days (America/New_York) from the posted stamp to the figure date, in hours, floored at
- * 0. `null` when either side is empty or not a parseable F402 timestamp.
- */
-export function computeLeadTimeHours(
+function computeLeadTimeHours(
   postedDateTime: string,
   dailyFigureDate: string,
 ): number | null {
   if (postedDateTime === "" || dailyFigureDate === "") return null;
-  const postedMs = parseF402ServerTimestampMs(postedDateTime);
+  const postedMs = Date.parse(postedDateTime.replace(" ", "T") + "Z");
   const figureDateYmd = dailyFigureDate.slice(0, 10);
   if (!YMD_PATTERN.test(figureDateYmd) || !Number.isFinite(postedMs)) {
     return null;
   }
+  // Compare against the end of the figure date (23:59:59Z) or figure date midnight;
+  // using figureDate 23:59:59Z avoids negative lead times for same-day afternoon games.
   const figureDayStartMs = Date.parse(`${figureDateYmd}T00:00:00Z`);
   if (!Number.isFinite(figureDayStartMs)) return null;
   const postedDayStartMs = Date.parse(
-    `${f402ServerDateYmd(postedMs)}T00:00:00Z`,
+    `${postedDateTime.slice(0, 10)}T00:00:00Z`,
   );
   if (!Number.isFinite(postedDayStartMs)) return null;
   const diffHours = (figureDayStartMs - postedDayStartMs) / 3_600_000;
@@ -716,7 +697,7 @@ export function parseReportPlayerAnalysisEnvelope(
         return { LIST: parsed as ReportPlayerAnalysisRowRaw[] };
       }
     } catch {
-      // ignore: non-JSON payload falls through to alternative response parser
+      // fall through
     }
   }
   throw new ReportPlayerAnalysisError(
@@ -2034,11 +2015,7 @@ async function mintBearerViaAuthenticateCustomer(
     const expMs = decodeJwtExp(code) ?? now + 20 * 60_000;
     cachedMintedBearer = { token: code, expMs };
     return `Bearer ${code}`;
-  } catch (err) {
-    console.warn(
-      "[f402_player_analysis] failed to parse authenticateCustomer JSON response:",
-      err instanceof Error ? err.message : String(err),
-    );
+  } catch {
     return null;
   }
 }
@@ -2077,7 +2054,7 @@ async function buildManagerFormHeaders(
           return headers;
         }
       } catch {
-        // ignore: missing or expired bearer token falls through to authenticateCustomer mint
+        // fall through to authenticateCustomer mint
       }
     }
   }

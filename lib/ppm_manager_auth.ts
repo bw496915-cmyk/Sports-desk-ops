@@ -217,7 +217,6 @@ function defaultSecretReader(): PpmSecretReader | null {
       return { get: (options) => getSecretBounded(secrets, options) };
     }
   } catch {
-    // ignore: Bun.secrets unavailable; env fallbacks still apply
     // Bun.secrets unavailable; env fallbacks still apply.
   }
   return null;
@@ -235,7 +234,6 @@ function defaultSecretWriter(): PpmSecretWriter | null {
       };
     }
   } catch {
-    // ignore: Bun.secrets unavailable
     // Bun.secrets unavailable.
   }
   return null;
@@ -255,7 +253,6 @@ function safeDecodeCookieValue(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
-    // ignore: malformed percent-encoding keeps the raw value
     return value;
   }
 }
@@ -316,7 +313,6 @@ function normalizeCookieHeader(raw: string): string {
       .map(({ name, value }) => `${name}=${value}`)
       .join("; ");
   } catch {
-    // ignore: cookie serialization failure yields empty header
     return "";
   }
 }
@@ -393,7 +389,6 @@ function extractBodyGsid(rawText: string): string {
           : "";
     return raw.trim();
   } catch {
-    // ignore: secret read failure yields empty value
     return "";
   }
 }
@@ -437,7 +432,6 @@ export async function resolvePpmSessionGate(
       ? fromKeychain
       : "";
   } catch {
-    // ignore: secret read failure yields empty value
     return "";
   }
 }
@@ -470,7 +464,6 @@ export async function resolvePpmManagerSession(
         return makeActiveSession("keychain", fullCookie, gate);
       }
     } catch {
-      // ignore: fall through to GSID-only entry
       // Fall through to GSID-only entry.
     }
     try {
@@ -482,7 +475,6 @@ export async function resolvePpmManagerSession(
         return makeActiveSession("keychain", gsid, gate);
       }
     } catch {
-      // ignore: locked or absent keychain is treated as unconfigured
       // Locked/absent keychain is treated as unconfigured.
     }
   }
@@ -505,7 +497,6 @@ export function createPpmCredentialReader(
         const val = (await secretReader.get(entry))?.trim() ?? "";
         return val === "" ? null : val;
       } catch {
-        // ignore: keychain read failure treated as unset
         return null;
       }
     },
@@ -1002,7 +993,6 @@ export async function resolvePpmIpMaskSalt(opts?: {
       return resolved;
     }
   } catch {
-    // ignore: keychain unavailable or locked: degrade to an ephemeral CSPRNG key
     // Keychain unavailable or locked: degrade cleanly to an ephemeral CSPRNG key.
   }
   return { key: randomBytes(32), source: "ephemeral" };
