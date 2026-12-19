@@ -10,8 +10,8 @@ export PATH="$root/bin:$HOME/.local/bin:$HOME/.bun/bin:$host_home/.bun/bin:/opt/
 fail=0
 want_bun="$(tr -d '[:space:]' < .bun-version 2>/dev/null || true)"
 if [[ -z "$want_bun" ]]; then
-  echo "doctor: missing .bun-version (run from repo root)"
-  fail=1
+  echo "doctor: missing or empty .bun-version (run from repo root)"
+  exit 1
 fi
 got="$(bun --version 2>/dev/null || true)"
 if [[ "$got" != "$want_bun" ]]; then
