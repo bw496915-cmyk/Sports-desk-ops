@@ -2866,14 +2866,93 @@ async function executeTerminalQueryInner(
   if (canonicalCmd === "rankings") {
     try {
       const data = await getCachedRanking();
+      const argAfter = (name: string): string => {
+        const i = cmdArgs.indexOf(name);
+        return i >= 0 ? (cmdArgs[i + 1] ?? "") : "";
+      };
+      const wantsJson = cmdArgs.includes("--json");
+      const detailed =
+        cmdArgs.includes("--detail") ||
+        cmdArgs.includes("--details") ||
+        cmdArgs.includes("--explain");
+      const limitRaw = argAfter("--limit");
+      const requestedLimit =
+        limitRaw === "" ? (detailed ? 5 : 20) : Number(limitRaw);
+      const limit =
+        Number.isFinite(requestedLimit) && requestedLimit > 0
+          ? Math.min(200, Math.floor(requestedLimit))
+          : 20;
+      const tierFilter = argAfter("--tier").trim().toLowerCase();
+      const agentFilter = argAfter("--agent").trim().toLowerCase();
+      const minScoreRaw = argAfter("--min-score").trim();
+      const minScore = minScoreRaw === "" ? null : Number(minScoreRaw);
+      if (minScore !== null && !Number.isFinite(minScore)) {
+        return {
+          command: trimmed,
+          stdout:
+            "\x1b[31m[RANKINGS_ERROR] --min-score must be a number\x1b[0m",
+          exitCode: 1,
+          durationMs: Date.now() - startedAt,
+          timestamp: startedAt,
+        };
+      }
+      const conduitOnly =
+        cmdArgs.includes("--conduit-only") || cmdArgs.includes("--conduits");
+      let ranked = data.topRankedPlayers.slice();
+      if (tierFilter !== "")
+        ranked = ranked.filter((p) =>
+          `${p.tier} ${p.tierLabel}`.toLowerCase().includes(tierFilter),
+        );
+      if (agentFilter !== "")
+        ranked = ranked.filter((p) =>
+          `${p.customerId} ${p.agentId} ${p.masterAgent}`
+            .toLowerCase()
+            .includes(agentFilter),
+        );
+      if (minScore !== null)
+        ranked = ranked.filter((p) => p.compositeScore >= minScore);
+      if (conduitOnly) ranked = ranked.filter((p) => p.isProxyConduit);
+      const totalMatches = ranked.length;
+      const matchedHandleUsd = ranked.reduce((sum, p) => sum + p.handleUsd, 0);
+      const matchedWagers = ranked.reduce((sum, p) => sum + p.totalWagers, 0);
+      const matchedConduits = ranked.filter((p) => p.isProxyConduit).length;
+      const matchedAvgScore =
+        ranked.length === 0
+          ? 0
+          : ranked.reduce((sum, p) => sum + p.compositeScore, 0) /
+            ranked.length;
+      ranked = ranked.slice(0, limit);
+      if (wantsJson) {
+        return {
+          command: trimmed,
+          stdout: JSON.stringify(
+            { ...data, topRankedPlayers: ranked },
+            null,
+            2,
+          ),
+          exitCode: 0,
+          durationMs: Date.now() - startedAt,
+          timestamp: startedAt,
+        };
+      }
       const rows = [
+        ...(tierFilter === "" &&
+        agentFilter === "" &&
+        minScore === null &&
+        !conduitOnly
+          ? []
+          : [
+              `\x1b[90mFilters: ${[tierFilter === "" ? "" : `tier~${tierFilter}`, agentFilter === "" ? "" : `agent~${agentFilter}`, minScore === null ? "" : `score>=${minScore}`, conduitOnly ? "conduit-only" : ""].filter(Boolean).join(" · ")} · ${totalMatches} match(es)\x1b[0m`,
+            ]),
+
         `\x1b[1;36m🏆 SPORTSDESK 30-DAY SHARP BETTOR RANKINGS (Window: ${data.windowStart} .. ${data.windowEnd})\x1b[0m`,
         `\x1b[90mScanned: ${data.inWindowWagers.toLocaleString()} wagers across ${data.activeCustomerCount.toLocaleString()} customers | Handle: $${data.totalHandleUsd.toLocaleString("en-US", { minimumFractionDigits: 2 })} | Conduits: ${data.conduitSubAgentCount}\x1b[0m`,
+        `\x1b[90mMatched set: ${totalMatches} players · $${matchedHandleUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} handle · ${matchedWagers.toLocaleString()} wagers · avg score ${matchedAvgScore.toFixed(2)} · ${matchedConduits} conduit(s)\x1b[0m`,
         "┌────┬────────────┬──────────────┬──────────────┬──────────────┬────────┬───────┬────────┬───────┬──────────────────────────┬──────────────────┐",
         "│ Rk │ Customer   │ Sub-Agent    │ Master       │ 30d Handle   │ Wagers │ Gini  │ Alerts │ Score │ Tier Classification      │ Risk Status      │",
         "├────┼────────────┼──────────────┼──────────────┼──────────────┼────────┼───────┼────────┼───────┼──────────────────────────┼──────────────────┤",
       ];
-      for (const p of data.topRankedPlayers.slice(0, 20)) {
+      for (const p of ranked) {
         const rk = String(p.rank).padStart(2);
         const id = formatOsc8Hyperlink(
           getCanonicalCustomerUrl(p.customerId),
@@ -2902,9 +2981,59 @@ async function executeTerminalQueryInner(
           `│ ${rk} │ \x1b[1;36m${id}\x1b[0m │ ${sa} │ ${ma} │ ${handle} │ ${wagers} │ ${gini} │ ${alerts} │ \x1b[1m${score}\x1b[0m │ ${tier} │ ${status} │`,
         );
       }
+      if (detailed) {
+        rows.push("", "\x1b[1;36mScore breakdown (displayed players)\x1b[0m");
+        for (const p of ranked) {
+          const c = p.scoreComponents;
+          const parts =
+            c === undefined
+              ? "score components unavailable"
+              : `alert ${c.alert.toFixed(2)} · volume ${c.volume.toFixed(2)} · sizing ${c.sizing.toFixed(2)} · timing ${c.timing.toFixed(2)} · combo ${c.combo.toFixed(2)}`;
+          const clv =
+            p.clvBps === null || p.clvBps === undefined
+              ? "n/a"
+              : `${p.clvBps} bps (${p.clvLegs ?? 0} legs)`;
+          const net =
+            p.lifetimeNetUsd === null || p.lifetimeNetUsd === undefined
+              ? "n/a"
+              : `$${p.lifetimeNetUsd.toFixed(2)}`;
+          const gate =
+            p.sharpCandidateGatePassed === true
+              ? "PASS"
+              : p.sharpCandidateGatePassed === false
+                ? "FAIL"
+                : "n/a";
+          const flags =
+            [
+              p.isProxyConduit ? "PROXY_CONDUIT" : "",
+              p.isKeyNumberBuyer ? "KEY_NUMBER" : "",
+              p.isHalfPointHookBuyer ? "HALF_POINT_HOOK" : "",
+              p.isMultiSeatCluster ? "MULTI_SEAT" : "",
+            ]
+              .filter(Boolean)
+              .join(" · ") || "none";
+          rows.push(
+            `  #${p.rank} ${p.customerId} [${p.agentId} → ${p.masterAgent}] ${parts}`,
+          );
+          rows.push(
+            `     handle $${p.handleUsd.toLocaleString()} · ${p.totalWagers} wagers · avg $${p.avgStakeUsd.toFixed(2)} · max $${p.maxStakeUsd.toFixed(2)} · alerts ${p.alertRatePct.toFixed(1)}% · gini ${p.stakeGini.toFixed(3)} · ${p.dominantSport}/${p.dominantBetType}`,
+          );
+          rows.push(
+            `     CLV ${clv} · dodSharpScore ${p.dodSharpScore ?? "n/a"} · lifetimeNet ${net} · sharpGate ${gate}`,
+          );
+          rows.push(
+            `     limits $${p.recommendedLimitUsd.toLocaleString()} / delay ${p.recommendedDelaySeconds}s / shade ${p.recommendedLineShadeCents}c / shadow ${p.shadowCopyRatio} · flags ${flags}`,
+          );
+        }
+        rows.push(
+          "\x1b[90mScore = 2*log10(handle) + stake + consistency + volume - alert penalty (slim engine). CLV/DOD6 fields show n/a when unmeasured.\x1b[0m",
+        );
+      }
+
       rows.push(
         "└────┴────────────┴──────────────┴──────────────┴──────────────┴────────┴───────┴────────┴───────┴──────────────────────────┴──────────────────┘",
         "\x1b[90mTip: Type 'p <ID>' to inspect account profile or 'conduits' to audit proxy conduits.\x1b[0m",
+        "\x1b[90mUsage: rank-all [--limit n] [--tier <tier>] [--agent <id>] [--min-score n] [--conduit-only] [--detail] [--json]\x1b[0m",
       );
       return {
         command: trimmed,

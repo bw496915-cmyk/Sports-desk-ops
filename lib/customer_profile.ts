@@ -15,6 +15,7 @@
  *    as a *proxy* and says so. Period (`Game` vs halves) is a market property, not a timing one.
  */
 
+import type { SignalChannelCode } from "@sportsdesk-ops/contracts";
 import type {
   AgentDownlineRollup,
   AgentExposure,
@@ -147,7 +148,11 @@ export {
   type TimingFingerprintProfile,
 } from "./customer_profiling_enhanced.ts";
 
-export type Channel = "GSLIVE" | "GSBUILDER" | "Internet" | string;
+/**
+ * Customer wager channel code aligned to canonical `SignalChannelCode` from `@sportsdesk-ops/contracts`
+ * (keeping `(string & {})` for unmapped legacy wire writers without polluting bare `Channel`).
+ */
+export type CustomerWagerChannel = SignalChannelCode | (string & {});
 
 /**
  * Deterministic, locale-independent integer formatter (ASCII `,` thousands separator).

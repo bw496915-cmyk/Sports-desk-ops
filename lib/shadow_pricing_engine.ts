@@ -64,7 +64,7 @@ import {
 } from "./market_taxonomy_catalog.ts";
 import wagerTiersTomlDoc from "../config/wager_tiers.toml";
 import {
-  FALLBACK_DB_PATH,
+  resolveShadowPriceDbPath,
   type ShadowSimulationResult,
 } from "../scripts/shadow_price.ts";
 import {
@@ -1062,8 +1062,7 @@ export async function loadShadowPricingArena(options?: {
     return cachedFixtureArena;
   }
 
-  const candidatePath =
-    options?.dbPath ?? Bun.env.SHADOW_PRICE_DB ?? FALLBACK_DB_PATH;
+  const candidatePath = options?.dbPath ?? resolveShadowPriceDbPath();
   const dbExists = await Bun.file(candidatePath).exists();
 
   if (!dbExists) {

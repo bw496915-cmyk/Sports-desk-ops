@@ -21,6 +21,7 @@
  */
 
 import fs from "node:fs";
+import { deskTimestampOf } from "./desk_clock.ts";
 import path from "node:path";
 
 export type BacktestSport = "CFB" | "NBA";
@@ -255,21 +256,10 @@ function polyWalletOf(customerId: string): string | null {
   return CUSTOMER_TO_POLY_WALLET[customerId] ?? null;
 }
 
-/** Built once: a per-call `Intl.DateTimeFormat` costs ~20 us (measured 2026-11-04). */
-const CDT_TIMESTAMP_FORMAT = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
 function formatCdt(date: Date): string {
   try {
-    return CDT_TIMESTAMP_FORMAT.format(date) + " CDT";
+    // `zoneName` lets the desk clock name CST/CDT; a literal suffix said "CDT" in December.
+    return deskTimestampOf(date.getTime(), { zoneName: true });
   } catch {
     // ignore: Intl timestamp formatter falls back to ISO-8601 string
     return date.toISOString();

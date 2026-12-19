@@ -94,6 +94,12 @@ export interface ProbeOp {
    * source-extracted *read* out of the default suite without mislabelling it as a mutation.
    */
   readonly unconfirmed?: boolean;
+  /**
+   * True when the op reads but must not run in a blanket sweep: it needs a specific subject (a
+   * real ticket, a concrete customer) and a sentinel call proves little. Excluded from the default
+   * plan; `--include-unconfirmed` still includes it.
+   */
+  readonly deferred?: boolean;
   readonly note: string;
   /** Fields the client sends, read from `customer/report/report.js` or `app/manager/manager.js`. */
   readonly params: readonly ProbeParam[];
@@ -393,6 +399,7 @@ export const PROBE_OPS: readonly ProbeOp[] = [
     operation: "getAccountInfo",
     method: "POST",
     readOnly: true,
+    unconfirmed: true,
     note: "UNVERIFIED: manager account info read (Manager envelope); form guessed: agentID, operation, RRO, agentOwner",
     params: ["agentID", "operation", "RRO", "agentOwner"],
   },
@@ -416,6 +423,7 @@ export const PROBE_OPS: readonly ProbeOp[] = [
     operation: "getColorsSelections",
     method: "POST",
     readOnly: true,
+    unconfirmed: true,
     note: "color selections (Manager envelope); form: agentID, operation, RRO, agentOwner",
     params: ["agentID", "operation", "RRO", "agentOwner"],
   },
@@ -423,6 +431,7 @@ export const PROBE_OPS: readonly ProbeOp[] = [
     operation: "getSportsTypesLive",
     method: "POST",
     readOnly: true,
+    unconfirmed: true,
     note: "live sports types (Manager envelope); form: store, agentID, agentOwner, office, showGraded, operation, RRO",
     params: [
       "store",
@@ -438,6 +447,7 @@ export const PROBE_OPS: readonly ProbeOp[] = [
     operation: "getPeriodsBySport",
     method: "POST",
     readOnly: true,
+    unconfirmed: true,
     note: "periods by sport (Manager envelope); form: sportType, operation, RRO, agentID, agentOwner",
     params: ["sportType", "operation", "RRO", "agentID", "agentOwner"],
   },
@@ -445,6 +455,7 @@ export const PROBE_OPS: readonly ProbeOp[] = [
     operation: "getProps",
     method: "POST",
     readOnly: true,
+    unconfirmed: true,
     note: "props list (Manager envelope); form: store, operation, RRO, agentID, agentOwner",
     params: ["store", "operation", "RRO", "agentID", "agentOwner"],
   },
@@ -496,8 +507,9 @@ export const PROBE_OPS: readonly ProbeOp[] = [
   {
     operation: "PendingDelete",
     method: "POST",
-    readOnly: false,
-    note: "confirmed read-only modal lookup in report.js:8578 ({ customerID, ticketNumber, operation: 'PendingDelete' }); sends sentinel ticketNumber=-1 unless overridden",
+    readOnly: true,
+    deferred: true,
+    note: "READ: Ticket Detail modal lookup, resolved client-JS at customer/report/report.js:8578 (docs/REMAINING_TASKS.md) and tier-A captured 2026-11-01/PendingDelete.post.json; the delete action routes elsewhere. Form: { customerID, ticketNumber, operation }; sends sentinel ticketNumber=-1 unless overridden",
     params: ["customerID", "ticketNumber", "token", "operation"],
     defaultPrefix: "/cloud/api/Report",
   },
@@ -720,6 +732,7 @@ export const MANAGER_BOOT_OPS: readonly ProbeOp[] = [
 export function selectProbeOps(
   includeUnconfirmed: boolean,
   suite: ProbeSuite = "report",
+  options: { readonly includeDeferred?: boolean } = {},
 ): readonly ProbeOp[] {
   let pool: readonly ProbeOp[];
   if (suite === "manager-boot") {
@@ -734,9 +747,13 @@ export function selectProbeOps(
   } else {
     pool = PROBE_OPS;
   }
-  return includeUnconfirmed
-    ? pool
-    : pool.filter((op) => op.readOnly && op.unconfirmed !== true);
+  if (includeUnconfirmed) return pool;
+  return pool.filter(
+    (op) =>
+      op.readOnly &&
+      op.unconfirmed !== true &&
+      (options.includeDeferred === true || op.deferred !== true),
+  );
 }
 
 export interface ProbeRequest {

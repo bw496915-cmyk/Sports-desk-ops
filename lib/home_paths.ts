@@ -48,6 +48,11 @@ export const HOME_PATH_ALLOWLIST: readonly HomePathAllowance[] = [
     reason:
       "Byte-identical vendored upstream suite containing foreign-home test vectors for resolver path handling.",
   },
+  {
+    path: ".mcp.json",
+    reason:
+      "local MCP client config: the server cwd is this checkout, a machine fact with no portable form",
+  },
 ];
 
 export function isHomePathAllowlisted(

@@ -46,6 +46,71 @@ export type AnomalyFlag =
   | "FROZEN_CLOCK_SCORING_OR_PLAY"
   | "EXTENDED_FEED_OUTAGE";
 
+function textField(value: unknown): string | null {
+  if (typeof value === "string" && value.trim() !== "") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function objectField(value: unknown): Record<string, unknown> | null {
+  let raw = value;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : null;
+}
+
+/** Event state (`blocked`/`unblocked`) from a getBetReport row, if the wire carries it. */
+export function rowEventState(
+  row: Readonly<Record<string, unknown>>,
+): string | null {
+  const direct =
+    textField(row.eventState) ??
+    textField(row.event_state) ??
+    textField(row.EventState);
+  if (direct !== null) return direct;
+  const event = objectField(row.event);
+  const fromEvent = event === null ? null : textField(event.state);
+  if (fromEvent !== null) return fromEvent;
+  const result = objectField(row.eventResult);
+  return result === null ? null : textField(result.state);
+}
+
+/** Event state from a getEventLog payload or the `{ event, eventLog }` capture envelope. */
+export function eventLogState(payload: unknown): string | null {
+  const record = objectField(payload);
+  if (record === null) return null;
+  const direct = textField(record.state) ?? textField(record.eventState);
+  if (direct !== null) return direct;
+  const event = objectField(record.event);
+  return event === null ? null : textField(event.state);
+}
+
+/**
+ * Expected wager state from a row only when it uses the audit vocabulary
+ * (`accepted`/`placed_only`/`rejected`/`manual_override`). Numeric report state codes are a
+ * different taxonomy and must not be compared here.
+ */
+export function rowExpectedWagerState(
+  row: Readonly<Record<string, unknown>>,
+): string | null {
+  const direct = textField(row.expectedWagerState) ?? textField(row.wagerState);
+  if (direct === null) return null;
+  const normalized = direct.toLowerCase();
+  return normalized === "accepted" ||
+    normalized === "placed_only" ||
+    normalized === "rejected" ||
+    normalized === "manual_override"
+    ? normalized
+    : null;
+}
+
 const num = (v: unknown): number | null => {
   const n =
     typeof v === "number"

@@ -18,6 +18,7 @@
  * - money is integer cents internally; JSON payloads expose dollars rounded to the cent. The
  *   reference price is the watched accounts' own implied probability, never a market quote.
  */
+import { deskDateOf } from "./desk_clock.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
@@ -56,7 +57,7 @@ export const AUTOBET_SCHEMA_VERSION = 1 as const;
 export const AUTOBET_CONFIG_REL_PATH = "config/watchlist-autobet.json";
 /** The reference price is the watched accounts' own implied probability, never a market quote. */
 export const AUTOBET_REFERENCE_SOURCE = "watchlist_signal.fairProb";
-export const DESK_TIME_ZONE = "America/Chicago";
+export { DESK_TIME_ZONE } from "./desk_clock.ts";
 
 export const AUTOBET_LEAGUES = [
   "NBA",
@@ -521,25 +522,9 @@ function isNotFoundError(error: unknown): boolean {
 /* Desk day and money math                                                     */
 /* -------------------------------------------------------------------------- */
 
-const DESK_DAY_FORMAT = new Intl.DateTimeFormat("en-US", {
-  timeZone: DESK_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 /** Desk day as `YYYY-MM-DD` in America/Chicago (the cap window, not UTC). */
 export function deskDayYmd(now: Date): string {
-  const parts = DESK_DAY_FORMAT.formatToParts(now);
-  let year = "";
-  let month = "";
-  let day = "";
-  for (const part of parts) {
-    if (part.type === "year") year = part.value;
-    else if (part.type === "month") month = part.value;
-    else if (part.type === "day") day = part.value;
-  }
-  return `${year}-${month}-${day}`;
+  return deskDateOf(now.getTime());
 }
 
 export function dollarsToCents(value: number): number {

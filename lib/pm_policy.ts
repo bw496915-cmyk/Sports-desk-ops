@@ -365,11 +365,13 @@ export interface UndeclaredWorkspaceImport {
   readonly file: string;
   readonly specifier: string;
   readonly packageName: string;
+  readonly kind: Bun.ImportKind;
 }
 
 export interface WorkspaceSelfContainmentReport {
   readonly scannedFiles: number;
   readonly scannedImports: number;
+  readonly importsByKind: Readonly<Partial<Record<Bun.ImportKind, number>>>;
   readonly undeclaredImports: readonly UndeclaredWorkspaceImport[];
 }
 
@@ -1170,6 +1172,7 @@ export async function auditWorkspaceSelfContainment(
 
   let scannedFiles = 0;
   let scannedImports = 0;
+  const importsByKind: Partial<Record<Bun.ImportKind, number>> = {};
   const undeclaredImports: UndeclaredWorkspaceImport[] = [];
 
   for (const pkg of inspection.packages) {
@@ -1224,7 +1227,7 @@ export async function auditWorkspaceSelfContainment(
 
       const source = await Bun.file(fullPath).text();
       scannedFiles += 1;
-      let imports: { path: string; kind: string }[] = [];
+      let imports: Bun.Import[] = [];
       try {
         imports = transpilers[loader].scanImports(source);
       } catch {
@@ -1234,6 +1237,7 @@ export async function auditWorkspaceSelfContainment(
 
       for (const imp of imports) {
         scannedImports += 1;
+        importsByKind[imp.kind] = (importsByKind[imp.kind] ?? 0) + 1;
         if (
           isNshGuest &&
           imp.kind === "require-call" &&
@@ -1251,13 +1255,14 @@ export async function auditWorkspaceSelfContainment(
             file: `${pkg.dir}/${rel}`,
             specifier: imp.path,
             packageName: pkgName,
+            kind: imp.kind,
           });
         }
       }
     }
   }
 
-  return { scannedFiles, scannedImports, undeclaredImports };
+  return { scannedFiles, scannedImports, importsByKind, undeclaredImports };
 }
 
 /**

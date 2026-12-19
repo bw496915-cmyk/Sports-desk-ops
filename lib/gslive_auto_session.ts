@@ -11,9 +11,9 @@ import {
 import { getSecretBounded, setSecretBounded } from "./secrets.ts";
 import {
   bootstrapGanchrowSession,
+  buildGsliveRequestHeaders,
   GSID_SECRET,
   SIGNIN_URL,
-  USER_AGENT,
 } from "../scripts/fetch-bet-tally.ts";
 
 export const GSLIVE_AJAX =
@@ -227,12 +227,12 @@ async function probe(
   fetchImpl: typeof fetch,
   sessionGate = "",
 ): Promise<boolean> {
-  const headers: Record<string, string> = {
+  const headers = buildGsliveRequestHeaders({
+    contentType: "application/x-www-form-urlencoded",
     cookie: `GSID=${gsid}`,
-    "content-type": "application/x-www-form-urlencoded",
-  };
-  // The SPA sends the bootstrap id as `x-gs-session`; ajax.php can reject a valid GSID without it.
-  if (sessionGate !== "") headers["x-gs-session"] = sessionGate;
+    // The SPA sends the bootstrap id as `x-gs-session`; ajax.php can reject a valid GSID without it.
+    ...(sessionGate !== "" ? { sessionGate } : {}),
+  });
   try {
     const res = await fetchImpl(GSLIVE_AJAX, {
       method: "POST",
@@ -409,12 +409,10 @@ export async function mintGsid(
   // `ajax.php action=login` path returned a pre-auth GSID that failed every getBetReport call.
   const res = await fetchImpl(SIGNIN_URL, {
     method: "POST",
-    headers: {
+    headers: buildGsliveRequestHeaders({
       accept: "application/json",
-      "content-type": "application/json",
-      referer: "https://plive.sportswidgets.pro/manager-tools/",
-      "user-agent": USER_AGENT,
-    },
+      contentType: "application/json",
+    }),
     body: JSON.stringify({ username, password }),
     redirect: "manual",
     signal: AbortSignal.timeout(15_000),
@@ -642,13 +640,15 @@ export async function fetchBetLog(
   betId: string,
   gsid: string,
   fetchImpl: typeof fetch = fetch,
+  sessionGate = "",
 ): Promise<unknown> {
   const res = await fetchImpl(GSLIVE_AJAX, {
     method: "POST",
-    headers: {
+    headers: buildGsliveRequestHeaders({
+      contentType: "application/x-www-form-urlencoded",
       cookie: `GSID=${gsid}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
+      ...(sessionGate !== "" ? { sessionGate } : {}),
+    }),
     body: new URLSearchParams({
       action: "getBetLog",
       betId,
@@ -664,13 +664,15 @@ export async function fetchEventLog(
   logTime: string,
   gsid: string,
   fetchImpl: typeof fetch = fetch,
+  sessionGate = "",
 ): Promise<unknown> {
   const res = await fetchImpl(GSLIVE_AJAX, {
     method: "POST",
-    headers: {
+    headers: buildGsliveRequestHeaders({
+      contentType: "application/x-www-form-urlencoded",
       cookie: `GSID=${gsid}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
+      ...(sessionGate !== "" ? { sessionGate } : {}),
+    }),
     body: new URLSearchParams({
       action: "getEventLog",
       betId,
