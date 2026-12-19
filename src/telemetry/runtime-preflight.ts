@@ -65,8 +65,10 @@ export interface RuntimePreflightReport {
   readonly globalS3InspectRedacted: boolean;
 }
 
-const PREFLIGHT_SECRET_ENV_NAMES = [
+export const PREFLIGHT_SECRET_ENV_NAMES = [
   "F402_AUTH_JWT",
+  "F402_BEARER_TOKEN",
+  "TELEGRAM_BOT_TOKEN",
   "R2_ACCESS_KEY_ID",
   "R2_SECRET_ACCESS_KEY",
   "CLOUDFLARE_API_TOKEN",
