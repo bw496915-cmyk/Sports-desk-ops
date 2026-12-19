@@ -12,7 +12,7 @@
 [meta]
 schema = "sportsdesk-dashboard/v2"
 version = "2.0.0"
-generated_at = "2026-11-14T00:00:00Z" # quoted — unquoted fails the Temporal guard
+generated_at = "2026-12-17T00:00:00Z" # quoted — unquoted fails the Temporal guard
 auto_execute = false # Signal Honesty invariant: directives require human review
 
 # ------------------------------------------------------------------------------
@@ -25,6 +25,7 @@ elite_sharp_score = 8.9 # 10-point composite floor for ELITE_SHARP badge
 sharp_score = 7.5 # 10-point composite floor for SHARP badge
 steam = 0.05 # 5.0% implied-probability / consensus move delta
 clv_alert_bps = 100 # 100 bps (10¢) CLV anomaly alert floor
+alert_trigger_rate_pct = 18.0 # hourly alert trigger-rate threshold drawn on the 24h chart
 conduit_concentration_pct = 60.0 # sub-agent top-customer concentration warning (%)
 high_risk_wager_usd = 5000 # single-ticket high-risk highlight threshold ($)
 
@@ -50,10 +51,20 @@ wagers = "/api/wagers"
 bet_ticker = "/api/bet-ticker"
 r2_pipeline = "/api/r2/pipeline"
 dns = "/api/dns"
-# The daemon serves `/health` (not `/api/health`, which 404s); the value is the path, so it must
-# match the route table in services/sportsdesk_webview_server.ts.
-health = "/health"
+health = "/api/health"
 build_matrix = "/api/build-matrix"
+live_bets = "/api/v2/live-bets"
+rankings = "/api/rankings/all"
+customer_profile = "/api/customer/profile"
+customer_rating = "/api/customer/rating"
+agent = "/api/agent"
+alerts = "/api/alerts"
+shift_summary = "/api/shift/summary"
+terminal_exec = "/api/terminal/exec"
+verify_tickets = "/api/gslive/verify-tickets"
+ledger_status = "/api/incident/ledger-status"
+shadow_pricing = "/api/shadow-pricing"
+image_assets = "/api/diagnostics/image-assets"
 
 # ------------------------------------------------------------------------------
 # Feed Freshness Budgets & Polling Cadences

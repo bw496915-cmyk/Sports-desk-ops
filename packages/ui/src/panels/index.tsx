@@ -10,6 +10,10 @@ export { ApiUsageCard } from "./ApiUsageCard.tsx";
 export { IncidentExport } from "./IncidentExport.tsx";
 export { AlertsTabPanel, type AlertsTabPanelProps } from "./AlertsTabPanel.tsx";
 export {
+  AlertsHourlyChart,
+  type AlertsHourlyChartProps,
+} from "./AlertsHourlyChart.tsx";
+export {
   BetTickerTabPanel,
   type BetTickerTabPanelProps,
 } from "./BetTickerTabPanel.tsx";

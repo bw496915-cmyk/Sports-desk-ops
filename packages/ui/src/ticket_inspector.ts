@@ -315,7 +315,7 @@ export function formatOperatorBrief(wager: LiveWager): string {
     `Risk $${wager.riskUsd.toLocaleString()} / win $${wager.toWinUsd.toLocaleString()} · CLV ${
       wager.clvCents === null ? "—" : `${wager.clvCents}¢`
     }`,
-    `Directive: ${wager.operatorDirective} · cap $${wager.maxRecommendedStake.toLocaleString()}`,
+    `Directive: ${wager.operatorDirective} · tier review threshold $${wager.maxRecommendedStake.toLocaleString()}`,
     `Channel: ${wagerChannelLabel(wager)} · regime ${inferTicketInspectorRegime(wager)}`,
     tax
       ? `Shadow slice: ${tax.sport} → ${tax.subSport} · market ${inferMarketKindFromBetType(wager.betType)}`

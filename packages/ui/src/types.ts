@@ -26,6 +26,7 @@ import type {
   R2SinkHistorySample,
   R2SinkSlaStatus,
   SlabPolicySummary,
+  TeamIdentity,
   TicketVerificationMode,
   TicketVerificationSummary,
   WagerChannel,
@@ -61,6 +62,7 @@ export type {
   R2SinkHistorySample,
   R2SinkSlaStatus,
   SlabPolicySummary,
+  TeamIdentity,
   TicketVerificationMode,
   TicketVerificationSummary,
   WagersWireContractSummary,
@@ -199,19 +201,37 @@ export interface ShowcaseCustomer {
   readonly sharpCandidateGatePassed?: boolean | undefined;
 }
 
+/**
+ * Compact snapshot of a `GET /api/v2/live-bets` response.
+ *
+ * Unit contract (docs/dashboard-vocabulary.md):
+ * - `pendingWagerCount` counts pending wager rows (the API's
+ *   `summary.totalPending`); it is not a count of distinct games.
+ * - `totalWageredCents` / `totalToWinCents` are INTEGER CENTS. The v2
+ *   `summary.totalWagered` / `totalToWin` sum `LiveBetGame.wagered` / `toWin`,
+ *   which `lib/live_bets.ts` documents as integer cents. Display code divides
+ *   by 100; never relabel these fields as USD.
+ */
 export interface LiveBetsV2SummarySnapshot {
   readonly dataSource: string;
   readonly fallbackUsed: boolean;
-  readonly totalGames: number;
-  readonly totalPending: number;
+  /** Pending wager row count (the API's `summary.totalPending`). */
+  readonly pendingWagerCount: number;
+  /** Integer cents (see interface note); display divides by 100. */
   readonly totalWageredCents: number;
+  /** Integer cents (see interface note); display divides by 100. */
   readonly totalToWinCents: number;
   readonly capturedAt: string | null;
   readonly generatedAt: string | null;
+  /** @deprecated Compatibility alias for `pendingWagerCount`. */
+  readonly totalPending?: number | undefined;
+  /** @deprecated Compatibility alias for `pendingWagerCount`; it never meant distinct games. */
+  readonly totalGames?: number | undefined;
 }
 
 export interface RankedPlayerScoreComponents {
-  readonly clv: number;
+  /** Alert-rate proxy (not CLV). Measured CLV is RankedPlayer30d.clvBps. */
+  readonly alert: number;
   readonly volume: number;
   readonly sizing: number;
   readonly timing: number;
@@ -271,6 +291,10 @@ export interface LiveWager {
   readonly sport: string;
   /** League / sub-sport when the source carries it; null when unknown. */
   readonly subSport?: string | null | undefined;
+  /** Away participant identity (full name, shirt name, slug/logo) from the feed when present. */
+  readonly awayTeam?: TeamIdentity | null | undefined;
+  /** Home participant identity (full name, shirt name, slug/logo) from the feed when present. */
+  readonly homeTeam?: TeamIdentity | null | undefined;
   readonly betType: string;
   readonly event: string;
   readonly selection: string;

@@ -10,6 +10,7 @@
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 
+import { DASHBOARD_API, dashboardApiUrl } from "../config/dashboard.ts";
 import { styles } from "../dashboard_styles.ts";
 import { formatBytes } from "../format_bytes.ts";
 import { textTone } from "../style_primitives.ts";
@@ -43,7 +44,7 @@ export interface BunAssetsTabPanelProps {
 }
 
 async function defaultLoadAssets(): Promise<BunAssetsPayload> {
-  const response = await fetch("/api/diagnostics/image-assets", {
+  const response = await fetch(dashboardApiUrl(DASHBOARD_API.image_assets), {
     headers: { accept: "application/json" },
   });
   if (!response.ok) {
