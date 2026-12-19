@@ -99,8 +99,16 @@ function resolveTab(
     return "shadow";
   }
   if (hash !== "") {
-    const section = DASHBOARD_SECTION_TABS[hash.replace(/^#/, "")];
+    const hashPath = hash.replace(/^#/, "").replace(/^\/+/, "");
+    const section = DASHBOARD_SECTION_TABS[hashPath];
     if (section !== undefined) return section;
+    // Alerts chart filters are encoded as `#/alerts/sev:warning/hour:...`.
+    // Resolve the tab from the first path segment while leaving the filter
+    // fragment intact for the panel to read.
+    const firstSegment = hashPath.split("/")[0] ?? "";
+    if (firstSegment !== "") {
+      return resolveDashboardTabId(firstSegment, DASHBOARD_DEFAULT_TAB);
+    }
     return resolveDashboardTabId(hash, DASHBOARD_DEFAULT_TAB);
   }
   return resolveInitialTab(search, pathname);

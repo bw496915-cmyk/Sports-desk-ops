@@ -7,10 +7,38 @@
  * covers the whole filtered set so "copy rows" cannot silently equal the page.
  */
 
+import {
+  writerChannelOf,
+  writerGroupLabel,
+  writerGroupOf,
+} from "@sportsdesk-ops/contracts";
+import { DASHBOARD_PANELS } from "./config/dashboard.ts";
 import type { BetTickerTicketRow } from "./types.ts";
 
+export interface TicketWriterColumns {
+  readonly channel: string | null;
+  readonly writer: string;
+  readonly writerLabel: string;
+}
+
+/** Contract-derived channel and writer columns for a raw Manager Source (TicketWriter) value. */
+export function ticketWriterColumns(ticketWriter: string): TicketWriterColumns {
+  const channel = writerChannelOf(ticketWriter);
+  const writer = writerGroupOf(ticketWriter);
+  return { channel, writer, writerLabel: writerGroupLabel(writer) };
+}
+
+/** Use the API row's channel/writer when present; derive from ticketWriter for older rows. */
+export function ticketWriterColumnsForRow(
+  row: Pick<BetTickerTicketRow, "ticketWriter" | "channel" | "writer">,
+): TicketWriterColumns {
+  const channel = row.channel ?? writerChannelOf(row.ticketWriter);
+  const writer = row.writer ?? writerGroupOf(row.ticketWriter);
+  return { channel, writer, writerLabel: writerGroupLabel(writer) };
+}
+
 /** Default number of rows the panel renders before asking to show the rest. */
-export const BET_TICKER_RENDER_LIMIT = 120;
+export const BET_TICKER_RENDER_LIMIT = DASHBOARD_PANELS.ticker_max_rows;
 
 export type BetTickerSortField = "ticket" | "time" | "wagered" | "toWin";
 export type BetTickerSortDirection = "asc" | "desc";
@@ -99,6 +127,8 @@ export const BET_TICKER_TSV_HEADER = [
   "agent_id",
   "master_agent",
   "channel",
+  "writer",
+  "source",
   "wager_type",
   "sport",
   "selection",
@@ -117,12 +147,15 @@ export function betTickerRowsToTsv(
 ): string {
   const lines = [BET_TICKER_TSV_HEADER.join("\t")];
   for (const row of rows) {
+    const columns = ticketWriterColumnsForRow(row);
     lines.push(
       [
         cell(row.ticketId),
         cell(row.customerId),
         cell(row.agentId),
         cell(row.masterAgent),
+        cell(columns.channel ?? ""),
+        columns.writer,
         cell(row.ticketWriter),
         cell(row.wagerType),
         cell(row.sport),

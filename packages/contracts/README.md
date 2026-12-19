@@ -27,8 +27,9 @@ The package publishes conditional exports:
 - `types` / `bun` — the TypeScript source in `src/` (fast local resolution under Bun)
 - `default` — ESM JavaScript in `dist/` (Node and bundlers)
 
-`dist/` is built by `scripts/build.ts` during `prepack`, so it is present in the
-tarball but not in the repository. Node consumers need Node 18 or newer.
+`dist/` is built by `scripts/build.ts` when `prepack` runs. The publish workflow and
+`check:pack` invoke it explicitly because the pinned Bun does not run it during pack, so `dist/`
+is present in the tarball but not in the repository. Node consumers need Node 18 or newer.
 
 ## Exports
 
