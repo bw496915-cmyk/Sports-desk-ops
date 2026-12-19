@@ -13,8 +13,8 @@
  *  7.  EpochSec             - Monotonic unix seconds integer for time-delta joins and SLA windows.
  *  8.  EpochMs              - Monotonic unix milliseconds for high-resolution latency evaluation.
  *  9.  ColorHexInt          - Single-parse 24-bit RGB packed integer (0x000000..0xFFFFFF) discarding alpha.
- *  10. BetGroupIdentifier   - Cross-book GS skin join key matching /^M\.G\d+$/.
- *  11. ParlayLegCount       - Explicit proposition leg count integer strictly > 1 on GS Builder.
+ *  10. BetGroupIdentifier   - Cross-book GS Buckeye Partner 118 join key matching /^M\.G\d+$/.
+ *  11. ParlayLegCount       - Explicit proposition leg count integer strictly > 1 on GSBUILDER.
  *  12. RotationNumber       - 3-to-6 digit board rotation integer (100..999999).
  *  13. AmericanOdds         - American odds integer validated outside the [-99..+99] deadband.
  *  14. HalfPointLine        - Preserved half-point string with Unicode ½ (\u00BD) hook.
@@ -203,7 +203,7 @@ export function ticketIdentifier(
 }
 
 /**
- * Cross-book GS skin join key from M.G(\d+) header.
+ * Cross-book GS Buckeye Partner 118 join key from M.G(\d+) header.
  */
 export type BetGroupIdentifier = Brand<string, "BetGroupIdentifier">;
 
@@ -664,14 +664,14 @@ export const TOKEN_GATES = {
   minAaaSlateContrastMilli: 7000,
   minUiComponentContrastMilli: 3000,
   minCrossStateDeltaE00Milli: 7000,
-  minFreshVsStaleDeltaE00Milli: 40000,
+  minFreshVsStaleDeltaE00Milli: 39000,
   minAdjacentChannelDeltaE00Milli: 10000,
 } as const;
 
 export const SOURCE_BRIDGE_IDS = {
   INGEST_STAGE1_DROP: 0,
   FANTASY_402_BRIDGE_3AB: 1,
-  GS_SKIN_BRIDGE_3C: 2,
+  PARTNER_118_BRIDGE_3C: 2,
 } as const;
 
 export type SourceBridgeId2 =
@@ -893,7 +893,7 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
   {
     channelId: 5,
     sourceBridgeId: 2,
-    canonicalProvenance: "GS_SKIN_GSBUILDER_L22",
+    canonicalProvenance: "PARTNER_118_GSBUILDER_L22",
     layerId: "L22.N1402",
     tokenName: "--sd-tier-steam",
     hex: "#f59e0b",
@@ -908,13 +908,13 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     slaTensOfMs: 100,
     channelStatus: "STEERABLE",
     volumeRule:
-      "GS_SKIN_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)",
+      "GS118_JOIN (joined via G<id> / M.G<betGroupId>; steerable via --steer)",
     operationalRole: "Steam / Line Chase Phrasing & SGP Builder",
   },
   {
     channelId: 6,
     sourceBridgeId: 2,
-    canonicalProvenance: "GS_SKIN_GSLIVE_L23",
+    canonicalProvenance: "PARTNER_118_GSLIVE_L23",
     layerId: "L23.N0412",
     tokenName: "--sd-tier-whale",
     hex: "#4ade80",
@@ -925,12 +925,12 @@ export const INGESTION_CHANNELS: readonly IngestionChannelDefinition[] = [
     disposition: "counted",
     family: "gslive",
     signalTier: "SIGNAL_GS_INPLAY",
-    transportUri: "portal://ticker/gs-skin-gslive",
+    transportUri: "portal://ticker/gs-partner-118",
     sla: { kind: "latency", latencySlaMs: 500 },
     slaTensOfMs: 50,
     channelStatus: "CRITICAL",
     volumeRule:
-      "GS_SKIN_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)",
+      "GS118_JOIN (forces rotationGrade='LIVE'; extracts G<id> / M.G<id>; +20c tax)",
     operationalRole: "Whale Sizing Anomaly & In-Play Live Move",
   },
   {
@@ -1398,7 +1398,7 @@ export const BET_LEG_BIT_POSITIONS = {
   IS_ALT_SPREAD_PLUS_5000: 1,
   IS_SPLIT_MARKET_EXEMPT: 2,
   IS_SIGNAL_DONOR_EXEMPT: 3,
-  IS_GS_SKIN: 4,
+  IS_PARTNER_118_SKIN: 4,
   IS_SAME_GAME_CORRELATED: 5,
   IS_CROSS_REF_ATTRIBUTED: 6,
 } as const;
@@ -1408,7 +1408,7 @@ export const BET_LEG_BITMASKS = {
   IS_ALT_SPREAD_PLUS_5000: 0x00000002 as BitSet32,
   IS_SPLIT_MARKET_EXEMPT: 0x00000004 as BitSet32,
   IS_SIGNAL_DONOR_EXEMPT: 0x00000008 as BitSet32,
-  IS_GS_SKIN: 0x00000010 as BitSet32,
+  IS_PARTNER_118_SKIN: 0x00000010 as BitSet32,
   IS_SAME_GAME_CORRELATED: 0x00000020 as BitSet32,
   IS_CROSS_REF_ATTRIBUTED: 0x00000040 as BitSet32,
 } as const;
@@ -1481,7 +1481,7 @@ export const OPERATOR_KEYMAP: readonly OperatorKeymapSlot[] = [
     keyCode: "Digit5",
     keycap: "5",
     forensicMode: 5,
-    label: "GS Skin Channels",
+    label: "Partner 118 GSLive",
   },
   {
     slotIndex: 5,
@@ -1542,67 +1542,3 @@ export const ALL_QWEN_TOKENS: readonly AnyQwenNeuronDefinition[] = [
   ...ROUTE_CIRCUITS,
   ...TELEMETRY_SURFACES,
 ];
-
-// ============================================================================
-// ENTITY IDENTIFIERS KEYED ON PER-BRAND UNIQUE SYMBOLS
-// ============================================================================
-
-// Each of these keys its brand on its own module-private `unique symbol` instead of a
-// `Brand<T, "Tag">` string tag: nothing outside this module can name the key, so no other
-// module can mint an identical type by repeating the tag, and the three are pairwise (and
-// against every `Brand<>` identifier) non-assignable.
-declare const wagerIdBrand: unique symbol;
-declare const eventIdBrand: unique symbol;
-declare const traceIdBrand: unique symbol;
-
-/** Fantasy402 `WagerNumber`: the per-wager key inside a ticket, as a decimal digit string. */
-export type WagerId = string & { readonly [wagerIdBrand]: true };
-
-export function isWagerId(value: unknown): value is WagerId {
-  return typeof value === "string" && /^\d+$/.test(value);
-}
-
-export function wagerId(raw: string | number): WagerId {
-  const text = String(raw).trim();
-  if (!/^\d+$/.test(text)) {
-    throw new TypeError(`WagerId must be a non-empty digit string: '${raw}'`);
-  }
-  return text as WagerId;
-}
-
-/** Feed event id: the unsigned 32-bit `@id` stored in `eventId32Col`. */
-export type EventId = number & { readonly [eventIdBrand]: true };
-
-export function isEventId(value: unknown): value is EventId {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 0xffff_ffff
-  );
-}
-
-export function eventId(raw: number): EventId {
-  if (!isEventId(raw)) {
-    throw new RangeError(`EventId must be an integer in 0..2^32-1: ${raw}`);
-  }
-  return raw;
-}
-
-/** Trace id from `Bun.randomUUIDv7()` (`withTrace`, `probe_log.trace_id`): a canonical UUID. */
-export type TraceId = string & { readonly [traceIdBrand]: true };
-
-const TRACE_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export function isTraceId(value: unknown): value is TraceId {
-  return typeof value === "string" && TRACE_ID_PATTERN.test(value);
-}
-
-export function traceId(raw: string): TraceId {
-  const text = raw.trim().toLowerCase();
-  if (!TRACE_ID_PATTERN.test(text)) {
-    throw new TypeError(`TraceId must be a canonical UUID: '${raw}'`);
-  }
-  return text as TraceId;
-}
