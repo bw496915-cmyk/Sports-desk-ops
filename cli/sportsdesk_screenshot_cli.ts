@@ -35,6 +35,7 @@ import {
   writeScreenshotManifest,
 } from "../lib/screenshot_clipboard.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
+import { ImageArtifactMeta } from "../src/odds/image-artifact-meta.ts";
 
 const EXIT_OK = 0;
 const EXIT_FAILURE = 1;
@@ -262,7 +263,11 @@ export async function captureOnce(
     quality: options.quality,
     format: options.format,
   });
-  const digest = sha256Hex(optimized.bytes);
+  // Host-limited encoders (avif/heic) and oversized captures keep the legacy path.
+  const artifact = await ImageArtifactMeta.probeBytes(optimized.bytes).catch(
+    () => null,
+  );
+  const digest = artifact?.sha256Hex ?? sha256Hex(optimized.bytes);
   const capturedAt = new Date();
   const key = screenshotObjectKey(
     digest,
@@ -317,9 +322,9 @@ export async function captureOnce(
       key,
       publicUrl,
       bytes: optimized.bytes.length,
-      width: optimized.width,
-      height: optimized.height,
-      format: optimized.format,
+      width: artifact?.width ?? optimized.width,
+      height: artifact?.height ?? optimized.height,
+      format: artifact?.format ?? optimized.format,
       quality: options.quality,
       maxEdge: options.maxEdge,
       sourceBytes: optimized.source.bytes,
@@ -351,9 +356,9 @@ export async function captureOnce(
     bytes: optimized.bytes.length,
     sourceBytes: optimized.source.bytes,
     savedPercent,
-    width: optimized.width,
-    height: optimized.height,
-    format: optimized.format,
+    width: artifact?.width ?? optimized.width,
+    height: artifact?.height ?? optimized.height,
+    format: artifact?.format ?? optimized.format,
     manifestPath: options.manifest,
     clipboardChangeCount,
     localPath: options.output,
