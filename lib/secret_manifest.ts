@@ -154,14 +154,6 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
     description: "Bearer token for the daemon's admin-guarded routes",
   },
   {
-    envName: "LEDGER_WRITE_TOKEN",
-    keychainName: null,
-    groups: ["daemon"],
-    inject: false,
-    description:
-      "Bearer token for BookLedgerDO write/timing-ring routes (scripts read keychain service `bookdeskops-mcp` themselves)",
-  },
-  {
     envName: "TELEGRAM_BOT_TOKEN",
     keychainName: "TELEGRAM_BOT_TOKEN",
     groups: ["telegram"],
