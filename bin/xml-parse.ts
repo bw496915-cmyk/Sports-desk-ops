@@ -11,74 +11,85 @@
  * --xml is the writer path: it drops the XML/DOCTYPE declaration and re-escapes
  * text, so it is for inspection/round-trips, not for byte-identical archives.
  */
-import {
-  assertXmlIngestBytesNotHtmlOn200,
-  parseXmlCompactDocument,
-} from "../src/lib/xml_ingest_preflight.ts";
+import { parseXmlBytes } from "../src/lib/xml_ingest_preflight.ts";
 
-const args = process.argv.slice(2);
-if (args.includes("--help") || args.includes("-h")) {
-  console.log(
-    [
-      "Usage: xml-parse <file|- for stdin> [--tree | --xml [--indent 0..10]]",
-      "",
-      "  <file>      XML file path; `-` reads stdin",
-      "  --tree      full Node/Document tree as JSON (default: compact Document)",
-      "  --xml       serialize the parsed tree back to XML",
-      "  --indent N  indent for --xml, 0..10",
-      "  -h, --help  this help",
-      "",
-      "Input is passed to Bun.XML as bytes; a BOM or <?xml encoding?> selects the encoding.",
-    ].join("\n"),
-  );
-  process.exit(0);
-}
-const file = args[0];
-const tree = args.includes("--tree");
-const xml = args.includes("--xml");
-const indentAt = args.indexOf("--indent");
-const indentRaw = indentAt >= 0 ? args[indentAt + 1] : undefined;
+const HELP = [
+  "Usage: xml-parse <file|- for stdin> [--tree | --xml [--indent 0..10]]",
+  "",
+  "  <file>      XML file path; `-` reads stdin",
+  "  --tree      full Node/Document tree as JSON (default: compact Document)",
+  "  --xml       serialize the parsed tree back to XML",
+  "  --indent N  indent for --xml, 0..10",
+  "  -h, --help  this help",
+  "",
+  "Input is passed to Bun.XML as bytes; a BOM or <?xml encoding?> selects the encoding.",
+  "",
+  "Example:",
+  "  bun run xml:parse ./feed.xml",
+  "  printf '<a>1</a>' | bun run xml:parse -",
+].join("\n");
 
-function usage(message?: string): never {
+function usage(message?: string): number {
   if (message !== undefined) console.error(`xml-parse: ${message}`);
   console.error(
-    "Usage: xml-parse <file|- for stdin> [--tree | --xml [--indent 0..10]]",
+    "Usage: xml-parse <file|- for stdin> [--tree | --xml [--indent 0..10]]\n  bun run xml:parse ./feed.xml",
   );
-  process.exit(1);
+  return 1;
 }
 
-if (!file) usage();
-if (file.startsWith("-") && file !== "-") usage(`unknown argument: ${file}`);
-if (tree && xml) usage("--tree and --xml are mutually exclusive");
-let indent: number | undefined;
-if (indentAt >= 0) {
-  if (!xml) usage("--indent requires --xml");
-  if (indentRaw === undefined || !/^\d+$/.test(indentRaw)) {
-    usage("--indent needs an integer 0..10");
+/** File or stdin parser. Returns a process exit code and does not exit itself. */
+export async function parseXmlCli(argv: readonly string[]): Promise<number> {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(`${HELP}\n`);
+    return 0;
   }
-  indent = Number(indentRaw);
-  if (indent > 10) usage("--indent needs an integer 0..10");
-}
+  const file = argv[0];
+  const tree = argv.includes("--tree");
+  const xml = argv.includes("--xml");
+  const indentAt = argv.indexOf("--indent");
+  const indentRaw = indentAt >= 0 ? argv[indentAt + 1] : undefined;
 
-const input =
-  file === "-" ? await Bun.stdin.bytes() : await Bun.file(file).bytes();
-try {
-  assertXmlIngestBytesNotHtmlOn200(input);
-  const parsed =
-    tree || xml
-      ? Bun.XML.parse(input, { compact: false })
-      : parseXmlCompactDocument(input);
-  if (xml) {
-    const serialized = Bun.XML.stringify(parsed, null, indent);
-    if (serialized === undefined) {
-      throw new Error("XML.stringify returned undefined");
+  if (!file) return usage();
+  if (file.startsWith("-") && file !== "-") {
+    return usage(`unknown argument: ${file}`);
+  }
+  if (tree && xml) return usage("--tree and --xml are mutually exclusive");
+  let indent: number | undefined;
+  if (indentAt >= 0) {
+    if (!xml) return usage("--indent requires --xml");
+    if (indentRaw === undefined || !/^\d+$/.test(indentRaw)) {
+      return usage("--indent needs an integer 0..10");
     }
-    console.log(serialized);
-  } else {
-    console.log(JSON.stringify(parsed, null, 2));
+    indent = Number(indentRaw);
+    if (indent > 10) return usage("--indent needs an integer 0..10");
   }
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(`xml-parse: ${message}`);
-  process.exit(1);
+
+  const input =
+    file === "-" ? await Bun.stdin.bytes() : await Bun.file(file).bytes();
+  try {
+    const parsed =
+      tree || xml
+        ? parseXmlBytes(input, { compact: false })
+        : parseXmlBytes(input);
+    if (xml) {
+      const serialized = Bun.XML.stringify(parsed, null, indent);
+      if (serialized === undefined) {
+        throw new Error("XML.stringify returned undefined");
+      }
+      console.log(serialized);
+    } else {
+      console.log(JSON.stringify(parsed, null, 2));
+    }
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`xml-parse: ${message}`);
+    return 1;
+  }
+}
+
+if (import.meta.main) {
+  void parseXmlCli(Bun.argv.slice(2)).then((code) => {
+    process.exit(code);
+  });
 }
