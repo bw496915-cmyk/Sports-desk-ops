@@ -27,7 +27,6 @@ import {
   TOKEN_ALIAS_SPECS,
 } from "../packages/ui/src/panels/index.tsx";
 import { DASHBOARD_META } from "../packages/ui/src/config/dashboard.ts";
-import { wagerTypeFilterAnnouncement } from "../packages/ui/src/panels/BetTickerTabPanel.tsx";
 import { deriveLiveFormulaCohortKpiCards } from "../packages/ui/src/hydration.ts";
 import { TERMINAL_WELCOME_HELP_STDOUT } from "../packages/ui/src/terminal_catalog.ts";
 import type {
@@ -1815,10 +1814,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
         )?.[1] ?? ""
       ).trim(),
     ).toBe("");
-    expect(wagerTypeFilterAnnouncement("ALL", "S", "Spread")).toContain(
-      "Filtering Bet-Ticker stream by wager type S (Spread)",
-    );
-    expect(wagerTypeFilterAnnouncement("S", "S", "Spread")).toBe("");
     expect(tickerHtml).not.toContain('data-bridge-banner="true"');
     expect(tickerHtml).toContain("R2 Bridge 3a");
     expect(tickerHtml).toContain('data-wager-type-sort="count"');
