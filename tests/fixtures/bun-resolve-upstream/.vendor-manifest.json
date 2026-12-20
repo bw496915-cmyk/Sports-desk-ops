@@ -1,0 +1,530 @@
+{
+  "upstreamSha": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+  "upstreamRef": "oven-sh/bun",
+  "files": [
+    {
+      "path": "tests/aot/hardened.ts",
+      "sha256": "bc11f7d44fc2eedb84060f6f1dc1738a12143c111e72b624b226182808e36a40"
+    },
+    {
+      "path": "tests/aot/harness/builtin-table.ts",
+      "sha256": "2391cedf2233422f63b75bdebf33083796b5464076dd23df9a05a609d1489af0"
+    },
+    {
+      "path": "tests/aot/harness/capabilities.ts",
+      "sha256": "21d5bd7c692f04cbda2da4b7936c73fad8156b187c48f5d673b168e0313acab3"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/an-empty-file-with-a-strange-extension.weird",
+      "sha256": "f0e4c2f76c58916ec258f246851bea091d14d4247a2fc3e18694461b1816e13b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/esModule.test.ts",
+      "sha256": "fd69b2ab13fbe13cf5c8a8ffab857be14f6288a7bc4eef61a247ea6df449d8cd"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/import-meta-resolve.test.mjs",
+      "sha256": "f767f2eb14d84bdaa7341db60fd03ba7d1927a52d40b022595ff470a0eae2f23"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/json5/json5-empty.json5",
+      "sha256": "7cff21c4083e86a24ff8074817eb23ddbb1dccf672a0e642257235b180f5c055"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/json5/json5-fixture.json5",
+      "sha256": "601f1c08847475b4bf4b4de2f0dba34c4a369070e9aa1588333fa4e68ed3763b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/json5/json5-fixture.json5.txt",
+      "sha256": "7c49e81554fa814a0348867f2fa9aa23cd010920f65affe49fdc355a39a6c389"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/json5/json5.test.js",
+      "sha256": "80b60b6e72fa42354653a731df5b25f48129ca989afa20869a00fdbf98941635"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/png/test-png-import.test.js",
+      "sha256": "4d14a2d288c0b87e83a328feeececbe617e716ec84c634d71cded2a06c61f51b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/png/test-png.png",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/bar/larger-index.js",
+      "sha256": "5e9b97c2c6ba3b53020b8045349447dcf5136b1cdc9f05fcf5ada15d6e1ec62a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/bar/src/index.js",
+      "sha256": "5e9b97c2c6ba3b53020b8045349447dcf5136b1cdc9f05fcf5ada15d6e1ec62a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/baz.js",
+      "sha256": "5e9b97c2c6ba3b53020b8045349447dcf5136b1cdc9f05fcf5ada15d6e1ec62a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/build-error.test.ts",
+      "sha256": "04aa66d0c0fac98e2a41e532b91d04ee7d484ec143a43d1e47770ed3c66e95c5"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/builtin-esm-lazy-exports.test.ts",
+      "sha256": "b6f14fb334eb7fc1e1addadf951a14723a2560e6290747793f70d19b3c81dabe"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/bun-lock.test.ts",
+      "sha256": "d0411b0c38ff84969e4fbed1a75629c33d5570fe804513ce80f79658efff11c8"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/bun-main-entry-point.test.ts",
+      "sha256": "82dfdfffa8d69f16681c2f7a3689b730874ade1338512bbf2d61b6ad0318ceca"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/chooses-ts.js",
+      "sha256": "1384394f7ec1e32e2c0e019b9a38ecab24b22b9abff5d1660341b8d8f0e0dd14"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/chooses-ts.ts",
+      "sha256": "a2dfddcd57c2ce6afb58eeac09bda5fea4ff07b63de29d6e90f87b57870d459b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/commonjs-by-module-require-cases.ts",
+      "sha256": "6a170cee73591fb74c319add58dfb56dea1112604c04840ad9a26756cedfa746"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/commonjs-by-module-require.test.ts",
+      "sha256": "684e404e9a261cc55492de4384025680b5418bd1a1e6451c53f7a0edac68b174"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/commonjs-file-runs-once.test.ts",
+      "sha256": "411cead5330e1342abe88336c24c0010c6c2f70b3f8319384ea102ef5fec1b6a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/commonjs-import-order.test.ts",
+      "sha256": "0810f88ccf7914f5a2a47bff798590cccc737e4270c18550b20958f46561d64b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/concurrent-dynamic-import.test.ts",
+      "sha256": "78a8adac7c5140476e8549fc523ec464ada78f4daf5b4de819f0a1be6f56f975"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/dynamic-import-evaluation-error-gc.test.ts",
+      "sha256": "20d2e9d58b172abdbba74a0e284ba8ab5cfcd87f29fff90b72b5f2c150474bd2"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/dynamic-import-tla-cycle.test.ts",
+      "sha256": "02f079b0cc3274e92f29ae1311fb1eb486e81fd0a3f3651ccb056ee03d3c0767"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/empty-file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/esModule-annotation.test.js",
+      "sha256": "f87137ac5195889e55957e0f6e364b41535a95e98964dcc92a6a87511963f94e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/file-importing-nonexistent-file.js",
+      "sha256": "fd3a96de7e42a90e65f23837cd79d8de51d4b6a66b7287a05104a980907957b2"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/first.mjs",
+      "sha256": "04fe2e243f52a2af86702e259e6703e1277eedd502c6ed71a93e68b3dcd5f0c9"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/arr.json",
+      "sha256": "29076607879fcd7c955224c527f0f464142caed95d8425f283a5d20e7c046882"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/arr.jsonc",
+      "sha256": "744e26ea6cc237ce99df6a1388e7666effc6b23b4892cf3e193152781fe590ed"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/foo.txt",
+      "sha256": "89ee8d3f2258d699d677c6c3a80efc7c5900d7f3657ed372c545259df2576afe"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/obj.json",
+      "sha256": "d1abff99c9a45da2d1ad66d53894f0ba6cd3353112e0663d2b119047bac4f9a8"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/obj.jsonc",
+      "sha256": "2fc16b8d8396ab0a501c3ebd85457e14d47f37cd1c183345e735c9ed188c1b09"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/obj.toml",
+      "sha256": "4e963403fea1a23fb3690ce4a4e9596a607b0395662460210b756857eaa2b982"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/fixtures/require/obj.xml",
+      "sha256": "daa8e62afb1e7d44195338ebf2fc247ccac90e702f5fc1755255fb77122567b7"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-after-typed-require.test.ts",
+      "sha256": "8a6035d35ab14d3c67072bec1d344fe638a5f7a13a0308df6b6971a82a113396"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-below-a-refused-require-cases.ts",
+      "sha256": "82dda118e4ea24db96ace31d5de1b49c532cf1cd43d60d4c0f6c1dd7250a5b4e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-below-a-refused-require.test.ts",
+      "sha256": "cc7402200b192703685162a66e167813ae010df916e6d45d77bfdff6d9e484d7"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-custom-condition.test.ts",
+      "sha256": "f70eb6c9ee948d4f1803826d5de1fb14106e2f8ca57b07640ffd34be20d3b8de"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-defer.test.ts",
+      "sha256": "29505056d002852cf3152f00c1f3cb5d8d78677492786016b9f29ac6cd424341"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-empty.test.js",
+      "sha256": "a6a8d1080714776d9329be9f23747cec6ccb7174e279f3cde1a00644ba2a9c42"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-meta-glob-cases.ts",
+      "sha256": "148b0f5721a0ff932ac07411413e088358a56b1f3162416faf504dc1bd11d84c"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-meta-glob.test.ts",
+      "sha256": "63c5f059c3399d6831acf0011446a037fff759ac023576e8480397358813aefb"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-meta-url-leak-fixture.mjs",
+      "sha256": "bf185915ea53d4b857719a813408060a5261c286317f4ac6d5ddb27bc2543ea6"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-meta.test.js",
+      "sha256": "225bc31691096e156d1c608e0284cf31734732fdaee3cc3393cbb98d1f896b6f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-of-a-file-url-with-a-query.test.ts",
+      "sha256": "9b59832249f9f7209b16d1bef5ba03188ca5a135a260b179024d11e4dbfacfa7"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-of-a-module-being-evaluated.test.ts",
+      "sha256": "ee300df414a194643e90a181ccf2deea4de4301d79a4592c98a7e184ad797373"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-query-fixture.ts",
+      "sha256": "7f8c6fdbb7f9662e97575c6ef1975ee94c089b7cea36b345448b9f20f1f9a41f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-query.test.ts",
+      "sha256": "02d68d229978cfc692da449657dffa7f310fa2a2ebb42c1195c56f9892e9d199"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import-require-tla.js",
+      "sha256": "2ff7bdbbc43422aa8e9b27894175c96a046c482e735592eac32de6d86c818d57"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import.live.decl.js",
+      "sha256": "d37e443f8a333a2b7f99a1cd55f5a644cdc884f69f61409f080559812c16925d"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import.live.rexport-require.js",
+      "sha256": "91d674ff2ab5f9d13d9e791ea188ec8a9a8e89ef1a0bcf40e01e5d24d3290a27"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/import.live.rexport.js",
+      "sha256": "5cb7f8baa9a32aac195ef9e7ae322e713ffb9a919031030e9c5fc0af860cb29d"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/jsonc.test.ts",
+      "sha256": "9e6a60a17e60d89cc44c7204774dfb92317482d20d11649d705e9a569e8daaa8"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/load-file-loader-a-lot.test.ts",
+      "sha256": "49e10379f55a76bb1e06cb4d7d7e88474087ce8c1c0d071aab7e6d698c332444"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/load-same-empty-js-file-a-lot.js",
+      "sha256": "56db9528cf5b314f0ef7ba59e9bd3ab6e1ed76e804774b5e51fa0464e21e4303"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/load-same-js-file-a-lot.js",
+      "sha256": "f9c972feadcbf27dde4d1e76e7d816cf9071e08f07924e1df0b63a4b230d56bb"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/load-same-js-file-a-lot.test.ts",
+      "sha256": "c4bb6ee6a1c54c311f172c8ff047a6a5814679f7dd2277aa04171b55c619ad6a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/lower-using-bun-target.test.ts",
+      "sha256": "9769877b41c75e970331e8564b64f6aa53b99ee8fcb59a9f5b84715bcd0a9537"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/main-test-1.js",
+      "sha256": "5ea41196397525f1809f67c85bfa69f475805b5b37ed0ed22a42c41a44cd5028"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/main-test-script.js",
+      "sha256": "7dfe4cb6958953ae93db2e2e2b493aa482be5e706863a188183bcb153d43286f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/module-type-by-extension-cases.ts",
+      "sha256": "1f5f48c1de37b06770c9b0a9854748bfd4f071411843d5edd1525f0c6b3d3942"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/module-type-by-extension.test.ts",
+      "sha256": "f929ce37452838346e6b0092cf60c997b9a9eb92c85d1a0fe626001ed752d892"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/non-english-import.test.js",
+      "sha256": "9d2d90e9e19cc60094c56c14a368ecb295b67bef5c1658539abd2709552d0aa2"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/other-cjs.js",
+      "sha256": "20e17f316351a50b60d33d641b09f997ad64e14d1a5ca82356de0624d85bdd45"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/other.js",
+      "sha256": "aa5c09822fa639eb0b97e147cab0047b543e54cac26f2502879198f71c473d74"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/query-with-a-slash.test.ts",
+      "sha256": "adce5d6f2877cd11149e455f79b313e9fad289d168fc07c1947de646dc8de086"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-esm-evaluating-cycle.test.ts",
+      "sha256": "a2a0e862d8c11a1eb3ddea168b3df4e68f45b68ee1e8bf1e6c55f20543eec7a2"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-esm-gc-roots.test.ts",
+      "sha256": "67fe0d782d4f16e1ff15918c71fd05e7af198b29357e797dca92b70ebf00b8d1"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-esm-microtask-order.test.ts",
+      "sha256": "eced739d001283d94b15fac0605a9de1cd7dae0f3f1949f81cad0bc0fe262011"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-esm-transitive-tla.test.ts",
+      "sha256": "4085a020aba7222f2b738997c81bbdceb810c02a1ef26486599ff909379d65bf"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-esm-while-loading.test.ts",
+      "sha256": "5f0c10fc80c1d7134626bd3588d9aa33c17d7a7e1c3a89cc37c051ea866c8985"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-js-top-level-await.js",
+      "sha256": "8b46e1b20d1889fb5542232f496fd8886fe0dc36996d70ffacc3b6b35d8e4021"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-js.js",
+      "sha256": "f5ad9c69c44c9f30d5228796c4d7e599d1f7d18b8df8178ad1e1e9808ad198a0"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-js2.js",
+      "sha256": "13dbb8e5680239d577267aa72446de35627cb9b16e7d57fe86c53f8d7384b89b"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-json.json",
+      "sha256": "a7a7908e7ba28dfc2f80add608fb30923f140bafb2164ff554a83b418a814603"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require-referenceerror.snapshot.js",
+      "sha256": "8361c6813ddec74f68417d9ec68454137d28a85f0fad58e7b548f3983872be4d"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/require.test.ts",
+      "sha256": "6b07cad4a195271a21ce3c2171508558c40e3f31cd36d8fc2f74db35a9f677f4"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-autoinstall-invalid-name.test.ts",
+      "sha256": "19fcc1bbcb69d77ef1d2a9cbf0d1b4858fd293f58332cd33499484ec6e6da756"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-autoinstall-log-dangling.test.ts",
+      "sha256": "2afbafee63f347b5126797018fe34fdde7c307ed841c7a9cdb699f2ea79a4d0c"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-bad-parent.test.mjs",
+      "sha256": "101440e2092dcc084f72d078aa56f36ba542288cb7a74351bdb2ffa99bd83716"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-error.test.ts",
+      "sha256": "d4bed2e81e36693d3360e625da63ce04a3675e38179fcb9f972d60dc6efcda3e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-from-many-threads.test.ts",
+      "sha256": "7725d4f76bf86115a102a3ff8bf96f13260c338ff08db980f12c092c0657952e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-test.js",
+      "sha256": "ffa1332e0aef85fcc4c7dad03c7a58868e4cc2a0bf5ed0b9c2a1263603883f5e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-ts.test.ts",
+      "sha256": "01f152646193770a164352de760a4a08903cd495fc2117a7b8a6fd32b1997801"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve-typescript-file.tsx",
+      "sha256": "450f0af4f4c1ecc4c7180f2e364c8a59bfed69dd350fb6b47bce8641c2a37786"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolve.test.ts",
+      "sha256": "f1a31f5ab156ae5f66ab0454941eb44a9274f82549fe22d9d9632eb7e77ef3a6"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/resolver-permission-denied-ancestor.test.ts",
+      "sha256": "640f502341ba7691eef167dd3799b8bbb9c92d479ba6ed19bec83d1e64b04f21"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/second-child.mjs",
+      "sha256": "33ebdfd72115445f538dcaf090f37af09bdabf99edf0c3ae9c98c705642f240e"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/second.mjs",
+      "sha256": "79b0b1b1924234a471037407cd66f5b4e155a0f04485f68017bf1730ca1acbf9"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/star-export-namespace.test.ts",
+      "sha256": "5118c44e6a95ec3d7dfc0533e6911c9cdf5966dd276ac4df0a1b17b7a8379fb8"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/startEnd.mjs",
+      "sha256": "1535e4a68a7f41d98a2347d4d904425df258c5851acf433958aabafd7eee8d69"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/third.mjs",
+      "sha256": "7e08a91ee6e2a581974c7e56ff8837d11b4186724c72b376dfe16fb90fab4f1f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/crash/not.toml",
+      "sha256": "b2371b16b1c430b31a514394d45544cec1877fef0345fe304f6d25ebaed735f5"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/crash/toml-crash.test.ts",
+      "sha256": "2e59702f2d1a36f4e3f324b5d41d4e9b3f988c3dea8d3e59bc494e6ec7383db8"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/toml-empty.toml",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml",
+      "sha256": "fd28cc05e86df7601a2a06c7cb9b2b29a27393e113680fa177960f9198e5d68f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/toml-fixture.toml.txt",
+      "sha256": "32e5b049c9a3ee04addf79ffbfff3b388775a74cfef4d6295044d326a90710b6"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/toml-parse.test.ts",
+      "sha256": "94e9d6a7bbfbddcd3fdfa900c94492081274885df5ca37fb109bd3761e1a2b0f"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/toml/toml.test.js",
+      "sha256": "d6592af7eee1d33884f5ab4bff145115c0b5a13e053ba9c8d67591bfc4192658"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/tsconfig-extends-leak.test.ts",
+      "sha256": "b073c458e2a0d9e4cbaea04e51fc2d60280cae87be9a87836cc834a1824735e3"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/tsconfig-extends.test.ts",
+      "sha256": "b597e881b7bda68f95a51242d02cce6a15997afe3daa6e1846c9c76f18aebdf7"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with space/hello.js",
+      "sha256": "38b5a31fa5dd51d6f1eb8c3ec5fd65f8fba0930db22b2dc5468d8d3b991dfb42"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with-type-module/export-esModule-annotation-empty.cjs",
+      "sha256": "8222b8169ee86f25cdccd84d340340060ae3f0cff55e2ea9d344d7c332733b71"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with-type-module/export-esModule-annotation-no-default.cjs",
+      "sha256": "167e40bb71ed9da90bb7ec187ac31556c70011928f71ba8556d8e8535f73de25"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with-type-module/export-esModule-annotation.cjs",
+      "sha256": "d180686f8654ce7aa66a61f7bdec67f40646dfde103a7b96fc50ad94f44faa27"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with-type-module/export-esModule-no-annotation.cjs",
+      "sha256": "82e4f4318f6252e6fdd96105096bfa7a1533ccb1692fc084b76d9536c7a322c4"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/with-type-module/package.json",
+      "sha256": "e82f23fed9e8bc6feb5bcaa960216ec31a4973f21a760ecbe45211c8da2c040a"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/without-type-module/export-esModule-annotation-empty.cjs",
+      "sha256": "8222b8169ee86f25cdccd84d340340060ae3f0cff55e2ea9d344d7c332733b71"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/without-type-module/export-esModule-annotation-no-default.cjs",
+      "sha256": "167e40bb71ed9da90bb7ec187ac31556c70011928f71ba8556d8e8535f73de25"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/without-type-module/export-esModule-annotation.cjs",
+      "sha256": "d180686f8654ce7aa66a61f7bdec67f40646dfde103a7b96fc50ad94f44faa27"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/without-type-module/export-esModule-no-annotation.cjs",
+      "sha256": "82e4f4318f6252e6fdd96105096bfa7a1533ccb1692fc084b76d9536c7a322c4"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/resolve/without-type-module/package.json",
+      "sha256": "410e4aa6235ea0aa493e4243f62c29bb8f9aa4947cb37cce793458405efcc70d"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-empty.xml",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-fixture.xml",
+      "sha256": "9abce2b0921f89ef2d3af0a191abb2baea1b600ba3312541dda3790995daf7aa"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-fixture.xml.txt",
+      "sha256": "fb896846fbeab183bd9b7363ad35d7d80ff2f1ecf05e613b4016e80ef4946a35"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-latin1.xml",
+      "sha256": "5e4e1f8a85a8c6111ba907ecf1df48da3c705373eead9d35984344c6acb278c7"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-malformed.xml",
+      "sha256": "327fc6b5102ce4c8e3e0433862a6adae9bde24b1f2d6efd1be00842f5f1398f0"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-utf16be-bom.xml",
+      "sha256": "1d880789cb05bf0006ac4443323bc1f0cf7cd8b3905f575ae9dcca8d73b27476"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-utf16le-bom.xml",
+      "sha256": "be5ea621a72896d3fc9f5273237d1aff138a68026eb5c86d6538e7d9a9715123"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml-utf8-bom.xml",
+      "sha256": "4a7b6c7cf2a955dbf353eba1dc220bb3361eface55ec3a0004ae299eb079a7c3"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/xml/xml.test.js",
+      "sha256": "a09cf41b2b426ec90e6833913d3c2b3d577a9e0d658df7269bb5e3068de0eeed"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/yaml/yaml-empty.yaml",
+      "sha256": "c3d8c06eaac77ed4fdf424af46a12aa30410813c8b39cf1b2f04abbedd451f34"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/yaml/yaml-fixture.yaml",
+      "sha256": "b183d57f18e0b5de4cb4f4abacf9504f84b42e298b231de2a47b11aed1f13691"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/yaml/yaml-fixture.yaml.txt",
+      "sha256": "dcb2dd6b00d35b310787cb81caca9dbccc12c9f85d5cfafb407b16b213dda279"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/yaml/yaml-fixture.yml",
+      "sha256": "dcb2dd6b00d35b310787cb81caca9dbccc12c9f85d5cfafb407b16b213dda279"
+    },
+    {
+      "path": "tests/fixtures/bun-resolve-upstream/yaml/yaml.test.js",
+      "sha256": "467865eab76cf28df9f05b6fb4716210ec09499157d2c1856ad65e9c427fb5d0"
+    }
+  ]
+}

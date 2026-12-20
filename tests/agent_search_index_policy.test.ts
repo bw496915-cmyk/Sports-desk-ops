@@ -30,7 +30,50 @@ describe("agent search index policy", () => {
       const committed = readFileSync(indexAbsPath, "utf8");
       const mcpTools = await AgentSearchIndex.collectMcpTools(REPO_ROOT);
       const generated = AgentSearchIndex.build({ root: REPO_ROOT, mcpTools });
-      expect(AgentSearchIndex.isFresh(committed, generated)).toBe(true);
+      const fresh = AgentSearchIndex.isFresh(committed, generated);
+      if (!fresh) {
+        const committedDoc = JSON.parse(committed) as {
+          countsByKind: Record<string, number>;
+          entries: Array<{ id: string }>;
+          totalEntries: number;
+        };
+        const byId = new Map(
+          committedDoc.entries.map((e) => [e.id, JSON.stringify(e)]),
+        );
+        const diffs: string[] = [
+          `entriesLen committed=${committedDoc.entries.length} generated=${generated.entries.length}`,
+          `totalEntries committed=${committedDoc.totalEntries} generated=${generated.totalEntries}`,
+          `counts committed=${JSON.stringify(committedDoc.countsByKind)} generated=${JSON.stringify(generated.countsByKind)}`,
+        ];
+        const freq = (ids: string[]): Map<string, number> => {
+          const m = new Map<string, number>();
+          for (const id of ids) m.set(id, (m.get(id) ?? 0) + 1);
+          return m;
+        };
+        const committedFreq = freq(committedDoc.entries.map((e) => e.id));
+        const generatedFreq = freq(generated.entries.map((e) => e.id));
+        for (const [id, n] of generatedFreq) {
+          const c = committedFreq.get(id) ?? 0;
+          if (c !== n) diffs.push(`freq ${id}: committed=${c} generated=${n}`);
+        }
+        for (const [id, n] of committedFreq) {
+          if (!generatedFreq.has(id)) {
+            diffs.push(`only-committed ${id} x${n}`);
+          }
+        }
+        const firstById = new Map<string, string>();
+        for (const e of generated.entries) {
+          if (!firstById.has(e.id)) firstById.set(e.id, JSON.stringify(e));
+        }
+        for (const [id, json] of firstById) {
+          const before = byId.get(id);
+          if (before !== undefined && before !== json) {
+            diffs.push(`changed ${id}`);
+          }
+        }
+        throw new Error(`agent index drift: ${diffs.slice(0, 10).join("; ")}`);
+      }
+      expect(fresh).toBe(true);
     },
     REPO_SCAN_TIMEOUT_MS,
   );
