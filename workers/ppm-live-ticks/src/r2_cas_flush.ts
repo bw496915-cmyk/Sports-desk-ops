@@ -113,7 +113,7 @@ export interface R2BucketLike {
   ): Promise<R2ObjectHeadLike | null>;
 }
 
-/** Strip weak `W/` prefix and surrounding double quotes before passing an ETag to `If-Match`. */
+/** Strip weak `W/` prefix and surrounding double quotes before passing an ETag to `If-Match`. Rejects `*`. */
 export function normalizeStrongEtag(
   rawEtag: string | null | undefined,
 ): string | null {
@@ -122,7 +122,7 @@ export function normalizeStrongEtag(
     .trim()
     .replace(/^W\//i, "")
     .replace(/^"+|"+$/g, "");
-  return trimmed === "" ? null : trimmed;
+  return trimmed === "" || trimmed === "*" ? null : trimmed;
 }
 
 export interface FlushTicksResult {
@@ -138,8 +138,96 @@ export interface FlushTicksResult {
   readonly r2PublishedAtEpochMs: number;
 }
 
-const MAX_CAS_RETRIES = 4;
 const MAX_RECENT_CHUNKS = 32;
+const MAX_U32_GEN = 0xffff_ffff;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonNegFinite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isValidGeneration(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value < MAX_U32_GEN
+  );
+}
+
+function parseRecentChunks(
+  raw: unknown,
+  manifestKey: string,
+): PpmTicksManifest["recent_chunks"][number][] {
+  if (!Array.isArray(raw)) {
+    throw new Error(
+      `ERR_R2_MANIFEST_CORRUPT: recent_chunks must be an array at ${manifestKey}`,
+    );
+  }
+  const out: PpmTicksManifest["recent_chunks"][number][] = [];
+  for (const item of raw) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.key !== "string" ||
+      typeof item.sha256 !== "string" ||
+      !isNonNegFinite(item.rows) ||
+      typeof item.min_ts_ms !== "number" ||
+      !Number.isFinite(item.min_ts_ms) ||
+      typeof item.max_ts_ms !== "number" ||
+      !Number.isFinite(item.max_ts_ms)
+    ) {
+      throw new Error(
+        `ERR_R2_MANIFEST_CORRUPT: invalid recent_chunks entry at ${manifestKey}`,
+      );
+    }
+    out.push({
+      key: item.key,
+      sha256: item.sha256,
+      rows: item.rows,
+      min_ts_ms: item.min_ts_ms,
+      max_ts_ms: item.max_ts_ms,
+    });
+  }
+  return out;
+}
+
+function parseChunkManifestStrict<
+  T extends PpmTicksManifest | PpmLineTicksManifest,
+>(rawText: string, manifestKey: string): T {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `ERR_R2_MANIFEST_CORRUPT: invalid JSON at ${manifestKey}: ${detail}`,
+      { cause: err },
+    );
+  }
+  if (
+    !isPlainRecord(parsed) ||
+    parsed.schema_version !== 1 ||
+    !isValidGeneration(parsed.generation_u32) ||
+    typeof parsed.latest_chunk_key !== "string" ||
+    typeof parsed.latest_chunk_sha256 !== "string" ||
+    !isNonNegFinite(parsed.latest_chunk_rows) ||
+    !isNonNegFinite(parsed.total_flushed_rows) ||
+    typeof parsed.data_window_min_epoch_ms !== "number" ||
+    !Number.isFinite(parsed.data_window_min_epoch_ms) ||
+    typeof parsed.data_window_max_epoch_ms !== "number" ||
+    !Number.isFinite(parsed.data_window_max_epoch_ms) ||
+    !isNonNegFinite(parsed.r2_published_at_epoch_ms)
+  ) {
+    throw new Error(
+      `ERR_R2_MANIFEST_CORRUPT: invalid chunk manifest shape at ${manifestKey}`,
+    );
+  }
+  parseRecentChunks(parsed.recent_chunks, manifestKey);
+  return parsed as T;
+}
 
 export interface FlushTicksOptions {
   readonly manifestKey?: string;
@@ -149,7 +237,7 @@ export interface FlushTicksOptions {
 
 /**
  * Flush a batch of ticks to an immutable content-addressed R2 NDJSON chunk (`If-None-Match: *`)
- * and advance the pointer manifest using strong-ETag CAS.
+ * and advance the pointer manifest using single-attempt strong-ETag CAS (fail-closed, zero rebases).
  */
 export async function flushTicksBatchToR2(
   bucket: R2BucketLike,
@@ -179,8 +267,7 @@ export async function flushTicksBatchToR2(
 
   let minTsMs = Number.POSITIVE_INFINITY;
   let maxTsMs = Number.NEGATIVE_INFINITY;
-  // eslint-disable-next-line unicorn/no-new-array -- dense preallocation filled by index
-  const lines: string[] = new Array(ticks.length);
+  const lines: string[] = Array.from<string>({ length: ticks.length });
   for (let i = 0; i < ticks.length; i += 1) {
     const t = ticks[i]!;
     if (t.ts_ms < minTsMs) minTsMs = t.ts_ms;
@@ -234,104 +321,117 @@ export async function flushTicksBatchToR2(
   });
   const chunkAlreadyExisted = chunkPut === null;
 
-  // 2. Advance pointer manifest using strong-ETag CAS (`If-Match` / `If-None-Match: *`)
-  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-    const existingObj = await bucket.get(manifestKey);
-    let prevManifest: PpmTicksManifest | null = null;
-    let prevEtag: string | null = null;
+  // 2. Advance pointer manifest using single-attempt strong-ETag CAS (`If-Match` / `If-None-Match: *`)
+  const existingObj = await bucket.get(manifestKey);
+  let prevManifest: PpmTicksManifest | null = null;
+  let prevEtag: string | null = null;
 
-    if (existingObj !== null) {
-      prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
-      try {
-        prevManifest = JSON.parse(await existingObj.text()) as PpmTicksManifest;
-      } catch {
-        prevManifest = null;
-      }
+  if (existingObj !== null) {
+    prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
+    if (!prevEtag) {
+      throw new Error(
+        `ERR_R2_MANIFEST_ETAG_MISSING: existing manifest at ${manifestKey} has no valid strong ETag`,
+      );
     }
-
-    const nextGen = (prevManifest?.generation_u32 ?? 0) + 1;
-    const prevChunks = Array.isArray(prevManifest?.recent_chunks)
-      ? prevManifest.recent_chunks
-      : [];
-    const dedupedChunks = [
-      {
-        key: chunkKey,
-        sha256: chunkSha256,
-        rows: ticks.length,
-        min_ts_ms: minTsMs,
-        max_ts_ms: maxTsMs,
-      },
-      ...prevChunks.filter((c) => c.key !== chunkKey),
-    ].slice(0, MAX_RECENT_CHUNKS);
-
-    const nextManifest: PpmTicksManifest = {
-      schema_version: 1,
-      sink_id: sinkId,
-      generation_u32: nextGen,
-      taxonomy,
-      latest_chunk_key: chunkKey,
-      latest_chunk_sha256: chunkSha256,
-      latest_chunk_rows: ticks.length,
-      total_flushed_rows:
-        (prevManifest?.total_flushed_rows ?? 0) +
-        (chunkAlreadyExisted ? 0 : ticks.length),
-      data_window_min_epoch_ms: Math.min(
-        prevManifest?.data_window_min_epoch_ms ?? minTsMs,
-        minTsMs,
-      ),
-      data_window_max_epoch_ms: Math.max(
-        prevManifest?.data_window_max_epoch_ms ?? maxTsMs,
-        maxTsMs,
-      ),
-      r2_published_at_epoch_ms: wallClock.nowMs(),
-      recent_chunks: dedupedChunks,
-    };
-
-    const manifestPut = await bucket.put(
+    prevManifest = parseChunkManifestStrict<PpmTicksManifest>(
+      await existingObj.text(),
       manifestKey,
-      `${JSON.stringify(nextManifest, null, 2)}\n`,
-      {
-        onlyIf: prevEtag
-          ? { etagMatches: prevEtag }
-          : { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: "application/json; charset=utf-8",
-          cacheControl: "no-store",
-        },
-        customMetadata: {
-          "sink-id": sinkId,
-          "generation-u32": String(nextGen),
-          "data-window-max-epoch-ms": String(
-            nextManifest.data_window_max_epoch_ms,
-          ),
-          "r2-published-at-epoch-ms": String(
-            nextManifest.r2_published_at_epoch_ms,
-          ),
-          "latest-chunk-sha256": chunkSha256,
-          pii: "none",
-        },
-      },
     );
-
-    if (manifestPut !== null) {
+    if (prevManifest.latest_chunk_key === chunkKey) {
       return {
         flushedRows: ticks.length,
         chunkKey,
         chunkSha256,
-        chunkAlreadyExisted,
+        chunkAlreadyExisted: true,
         manifestKey,
-        generationU32: nextGen,
+        generationU32: prevManifest.generation_u32,
         prevEtag,
-        newEtag: normalizeStrongEtag(manifestPut.httpEtag ?? manifestPut.etag),
-        dataWindowMaxEpochMs: nextManifest.data_window_max_epoch_ms,
-        r2PublishedAtEpochMs: nextManifest.r2_published_at_epoch_ms,
+        newEtag: prevEtag,
+        dataWindowMaxEpochMs: prevManifest.data_window_max_epoch_ms,
+        r2PublishedAtEpochMs: prevManifest.r2_published_at_epoch_ms,
       };
     }
   }
 
-  throw new Error(
-    `R2 CAS conflict updating ${manifestKey} after ${MAX_CAS_RETRIES} attempts`,
+  const nextGen = (prevManifest?.generation_u32 ?? 0) + 1;
+  const prevChunks = prevManifest?.recent_chunks ?? [];
+  const alreadyCommitted = prevChunks.some((c) => c.key === chunkKey);
+  const dedupedChunks = [
+    {
+      key: chunkKey,
+      sha256: chunkSha256,
+      rows: ticks.length,
+      min_ts_ms: minTsMs,
+      max_ts_ms: maxTsMs,
+    },
+    ...prevChunks.filter((c) => c.key !== chunkKey),
+  ].slice(0, MAX_RECENT_CHUNKS);
+
+  const nextManifest: PpmTicksManifest = {
+    schema_version: 1,
+    sink_id: sinkId,
+    generation_u32: nextGen,
+    taxonomy,
+    latest_chunk_key: chunkKey,
+    latest_chunk_sha256: chunkSha256,
+    latest_chunk_rows: ticks.length,
+    total_flushed_rows:
+      (prevManifest?.total_flushed_rows ?? 0) +
+      (alreadyCommitted ? 0 : ticks.length),
+    data_window_min_epoch_ms: Math.min(
+      prevManifest?.data_window_min_epoch_ms ?? minTsMs,
+      minTsMs,
+    ),
+    data_window_max_epoch_ms: Math.max(
+      prevManifest?.data_window_max_epoch_ms ?? maxTsMs,
+      maxTsMs,
+    ),
+    r2_published_at_epoch_ms: wallClock.nowMs(),
+    recent_chunks: dedupedChunks,
+  };
+
+  const manifestPut = await bucket.put(
+    manifestKey,
+    `${JSON.stringify(nextManifest, null, 2)}\n`,
+    {
+      onlyIf: prevEtag ? { etagMatches: prevEtag } : { etagDoesNotMatch: "*" },
+      httpMetadata: {
+        contentType: "application/json; charset=utf-8",
+        cacheControl: "no-store",
+      },
+      customMetadata: {
+        "sink-id": sinkId,
+        "generation-u32": String(nextGen),
+        "data-window-max-epoch-ms": String(
+          nextManifest.data_window_max_epoch_ms,
+        ),
+        "r2-published-at-epoch-ms": String(
+          nextManifest.r2_published_at_epoch_ms,
+        ),
+        "latest-chunk-sha256": chunkSha256,
+        pii: "none",
+      },
+    },
   );
+
+  if (manifestPut === null) {
+    throw new Error(
+      `ERR_R2_MANIFEST_CAS_REJECTED: R2 CAS conflict updating ${manifestKey}`,
+    );
+  }
+
+  return {
+    flushedRows: ticks.length,
+    chunkKey,
+    chunkSha256,
+    chunkAlreadyExisted,
+    manifestKey,
+    generationU32: nextGen,
+    prevEtag,
+    newEtag: normalizeStrongEtag(manifestPut.httpEtag ?? manifestPut.etag),
+    dataWindowMaxEpochMs: nextManifest.data_window_max_epoch_ms,
+    r2PublishedAtEpochMs: nextManifest.r2_published_at_epoch_ms,
+  };
 }
 
 export const PPM_LINE_TICKS_MANIFEST_KEY = "manifests/ppm-live-lines/latest";
@@ -365,7 +465,7 @@ export interface FlushLineTicksOptions {
 
 /**
  * Flush a batch of PPM coefficient/line ticks (including prematch closing snapshots) to an
- * immutable content-addressed R2 NDJSON chunk (`If-None-Match: *`) + strong-ETag CAS manifest.
+ * immutable content-addressed R2 NDJSON chunk (`If-None-Match: *`) + single-attempt strong-ETag CAS manifest.
  */
 export async function flushLineTicksBatchToR2(
   bucket: R2BucketLike,
@@ -395,8 +495,7 @@ export async function flushLineTicksBatchToR2(
 
   let minTsMs = Number.POSITIVE_INFINITY;
   let maxTsMs = Number.NEGATIVE_INFINITY;
-  // eslint-disable-next-line unicorn/no-new-array -- dense preallocation filled by index
-  const lines: string[] = new Array(ticks.length);
+  const lines: string[] = Array.from<string>({ length: ticks.length });
   for (let i = 0; i < ticks.length; i += 1) {
     const t = ticks[i]!;
     if (t.ts_ms < minTsMs) minTsMs = t.ts_ms;
@@ -452,124 +551,116 @@ export async function flushLineTicksBatchToR2(
   });
   const chunkAlreadyExisted = chunkPut === null;
 
-  for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-    const existingObj = await bucket.get(manifestKey);
-    let prevManifest: PpmLineTicksManifest | null = null;
-    let prevEtag: string | null = null;
+  const existingObj = await bucket.get(manifestKey);
+  let prevManifest: PpmLineTicksManifest | null = null;
+  let prevEtag: string | null = null;
 
-    if (existingObj !== null) {
-      prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
-      try {
-        prevManifest = JSON.parse(
-          await existingObj.text(),
-        ) as PpmLineTicksManifest;
-      } catch {
-        prevManifest = null;
-      }
+  if (existingObj !== null) {
+    prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
+    if (!prevEtag) {
+      throw new Error(
+        `ERR_R2_MANIFEST_ETAG_MISSING: existing manifest at ${manifestKey} has no valid strong ETag`,
+      );
     }
-
-    const nextGen = (prevManifest?.generation_u32 ?? 0) + 1;
-    const prevChunks = Array.isArray(prevManifest?.recent_chunks)
-      ? prevManifest.recent_chunks
-      : [];
-    const dedupedChunks = [
-      {
-        key: chunkKey,
-        sha256: chunkSha256,
-        rows: ticks.length,
-        min_ts_ms: minTsMs,
-        max_ts_ms: maxTsMs,
-      },
-      ...prevChunks.filter((c) => c.key !== chunkKey),
-    ].slice(0, MAX_RECENT_CHUNKS);
-
-    const nextManifest: PpmLineTicksManifest = {
-      schema_version: 1 as const,
-      sink_id: sinkId,
-      generation_u32: nextGen,
-      taxonomy,
-      latest_chunk_key: chunkKey,
-      latest_chunk_sha256: chunkSha256,
-      latest_chunk_rows: ticks.length,
-      total_flushed_rows:
-        (prevManifest?.total_flushed_rows ?? 0) +
-        (chunkAlreadyExisted ? 0 : ticks.length),
-      data_window_min_epoch_ms: Math.min(
-        prevManifest?.data_window_min_epoch_ms ?? minTsMs,
-        minTsMs,
-      ),
-      data_window_max_epoch_ms: Math.max(
-        prevManifest?.data_window_max_epoch_ms ?? maxTsMs,
-        maxTsMs,
-      ),
-      r2_published_at_epoch_ms: wallClock.nowMs(),
-      recent_chunks: dedupedChunks,
-    };
-
-    const manifestPut = await bucket.put(
+    prevManifest = parseChunkManifestStrict<PpmLineTicksManifest>(
+      await existingObj.text(),
       manifestKey,
-      `${JSON.stringify(nextManifest, null, 2)}\n`,
-      {
-        onlyIf: prevEtag
-          ? { etagMatches: prevEtag }
-          : { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: "application/json; charset=utf-8",
-          cacheControl: "no-store",
-        },
-        customMetadata: {
-          "sink-id": sinkId,
-          "generation-u32": String(nextGen),
-          "data-window-max-epoch-ms": String(
-            nextManifest.data_window_max_epoch_ms,
-          ),
-          "r2-published-at-epoch-ms": String(
-            nextManifest.r2_published_at_epoch_ms,
-          ),
-          "latest-chunk-sha256": chunkSha256,
-          pii: "none",
-        },
-      },
     );
-
-    if (manifestPut !== null) {
+    if (prevManifest.latest_chunk_key === chunkKey) {
       return {
         flushedRows: ticks.length,
         chunkKey,
         chunkSha256,
-        chunkAlreadyExisted,
+        chunkAlreadyExisted: true,
         manifestKey,
-        generationU32: nextGen,
+        generationU32: prevManifest.generation_u32,
         prevEtag,
-        newEtag: normalizeStrongEtag(manifestPut.httpEtag ?? manifestPut.etag),
-        dataWindowMaxEpochMs: nextManifest.data_window_max_epoch_ms,
-        r2PublishedAtEpochMs: nextManifest.r2_published_at_epoch_ms,
+        newEtag: prevEtag,
+        dataWindowMaxEpochMs: prevManifest.data_window_max_epoch_ms,
+        r2PublishedAtEpochMs: prevManifest.r2_published_at_epoch_ms,
       };
     }
   }
 
-  throw new Error(
-    `R2 CAS conflict updating ${manifestKey} after ${MAX_CAS_RETRIES} attempts`,
+  const nextGen = (prevManifest?.generation_u32 ?? 0) + 1;
+  const prevChunks = prevManifest?.recent_chunks ?? [];
+  const alreadyCommitted = prevChunks.some((c) => c.key === chunkKey);
+  const dedupedChunks = [
+    {
+      key: chunkKey,
+      sha256: chunkSha256,
+      rows: ticks.length,
+      min_ts_ms: minTsMs,
+      max_ts_ms: maxTsMs,
+    },
+    ...prevChunks.filter((c) => c.key !== chunkKey),
+  ].slice(0, MAX_RECENT_CHUNKS);
+
+  const nextManifest: PpmLineTicksManifest = {
+    schema_version: 1 as const,
+    sink_id: sinkId,
+    generation_u32: nextGen,
+    taxonomy,
+    latest_chunk_key: chunkKey,
+    latest_chunk_sha256: chunkSha256,
+    latest_chunk_rows: ticks.length,
+    total_flushed_rows:
+      (prevManifest?.total_flushed_rows ?? 0) +
+      (alreadyCommitted ? 0 : ticks.length),
+    data_window_min_epoch_ms: Math.min(
+      prevManifest?.data_window_min_epoch_ms ?? minTsMs,
+      minTsMs,
+    ),
+    data_window_max_epoch_ms: Math.max(
+      prevManifest?.data_window_max_epoch_ms ?? maxTsMs,
+      maxTsMs,
+    ),
+    r2_published_at_epoch_ms: wallClock.nowMs(),
+    recent_chunks: dedupedChunks,
+  };
+
+  const manifestPut = await bucket.put(
+    manifestKey,
+    `${JSON.stringify(nextManifest, null, 2)}\n`,
+    {
+      onlyIf: prevEtag ? { etagMatches: prevEtag } : { etagDoesNotMatch: "*" },
+      httpMetadata: {
+        contentType: "application/json; charset=utf-8",
+        cacheControl: "no-store",
+      },
+      customMetadata: {
+        "sink-id": sinkId,
+        "generation-u32": String(nextGen),
+        "data-window-max-epoch-ms": String(
+          nextManifest.data_window_max_epoch_ms,
+        ),
+        "r2-published-at-epoch-ms": String(
+          nextManifest.r2_published_at_epoch_ms,
+        ),
+        "latest-chunk-sha256": chunkSha256,
+        pii: "none",
+      },
+    },
   );
-}
 
-const MAX_U32_GEN = 0xffff_ffff;
+  if (manifestPut === null) {
+    throw new Error(
+      `ERR_R2_MANIFEST_CAS_REJECTED: R2 CAS conflict updating ${manifestKey}`,
+    );
+  }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonNegFinite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-function isValidGeneration(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 1 &&
-    value < MAX_U32_GEN
-  );
+  return {
+    flushedRows: ticks.length,
+    chunkKey,
+    chunkSha256,
+    chunkAlreadyExisted,
+    manifestKey,
+    generationU32: nextGen,
+    prevEtag,
+    newEtag: normalizeStrongEtag(manifestPut.httpEtag ?? manifestPut.etag),
+    dataWindowMaxEpochMs: nextManifest.data_window_max_epoch_ms,
+    r2PublishedAtEpochMs: nextManifest.r2_published_at_epoch_ms,
+  };
 }
 
 export const PPM_CATALOG_MANIFEST_KEY = "manifests/ppm-catalog/latest";
