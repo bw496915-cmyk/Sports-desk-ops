@@ -1132,11 +1132,7 @@ process.stdout.write(JSON.stringify(loadBlobLiveConfig()));`,
 });
 
 describe("/health streams telemetry", () => {
-  // Quarantined: /health response no longer carries `streams`
-  // (pre-existing drift, stash-verified). Tracked in issue #917.
-  // Re-enable when #917 resolves (field restored or this test updated
-  // to the contracted shape); remove this skip in the same change.
-  test.skip("reports NO ACTIVE STREAM per stream without a pointer", async () => {
+  test("reports NO ACTIVE STREAM per stream without a pointer", async () => {
     const r2 = new FakeR2();
     await writeChunkManifest(r2, chunk());
     const streamTelemetry = await loadStreamTelemetry(
