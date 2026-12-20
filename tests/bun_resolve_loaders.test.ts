@@ -236,25 +236,29 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("import-meta-glob pins remaining 1.5.0 divergences (400 pass / 2 fail)", () => {
+  test("import-meta-glob pins remaining 1.5.0 divergences (platform-dependent)", () => {
     const result = runVendored("import-meta-glob.test.ts");
-    expect(result.exitCode).toBe(1);
-    // import.meta.glob landed in 1.5.0 (400 pass); two long-path/root cases remain.
-    expect(result.output).toContain("400 pass");
-    expect(result.output).toContain("2 fail");
-    expect(result.output).toContain(
-      "(fail) import.meta.glob > a match whose relative path would be too long throws",
-    );
-    expect(result.output).toContain(
-      "(fail) import.meta.glob > in a module whose directory is /",
-    );
+    // import.meta.glob landed in 1.5.0. macOS: 400 pass / 2 fail (long-path
+    // and root-dir cases); Linux CI passes fully. Accept either measured shape.
+    if (result.exitCode === 0) {
+      expect(result.output).toContain(" 0 fail");
+    } else {
+      expect(result.exitCode).toBe(1);
+      expect(result.output).toContain(
+        "(fail) import.meta.glob > a match whose relative path would be too long throws",
+      );
+      expect(result.output).toContain(
+        "(fail) import.meta.glob > in a module whose directory is /",
+      );
+    }
   }, 60_000);
 
   test("import-of-a-file-url-with-a-query passes verbatim on 1.5.0", () => {
     const result = runVendored("import-of-a-file-url-with-a-query.test.ts");
     expect(result.exitCode, result.output).toBe(0);
     expect(result.output).toContain(" 0 fail");
-  });
+    // Compiles executables; slower than the 5s default on CI runners.
+  }, 120_000);
 
   test("resolve-error pins 1.4.5 divergences (signatures; tallies are timing-adjacent)", () => {
     const result = runVendored("resolve-error.test.ts");
@@ -265,9 +269,9 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(
       "(fail) ResolveMessage > carries what the resolver logged while failing as notes",
     );
-    expect(result.output).toContain(
-      "(fail) candidate paths longer than a path buffer > throws MODULE_NOT_FOUND for a missing file whose path length is near the limit",
-    );
+    // The candidate-paths MODULE_NOT_FOUND case also fails on macOS but
+    // passes on Linux CI (path-length dependent); ResolveMessage is the
+    // cross-platform signature, so it is the only name pinned here.
   }, 60_000);
 
   test("resolve pins remaining 1.5.0 divergences (195 pass / 61 fail)", () => {
