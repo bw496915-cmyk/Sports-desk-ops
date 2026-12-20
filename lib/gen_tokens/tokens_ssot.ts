@@ -264,8 +264,19 @@ export type TokenAliasesToml = {
   readonly accessibility?: readonly AliasToml[];
 };
 
+export type PaletteToml = Readonly<Record<string, string>>;
+
+/** `[typography]`: font stacks emitted as `--sd-font-<name>` (system fonts only). */
+export type TypographyToml = Readonly<Record<string, string>>;
+
+/** `[z_index]`: integer stacking scale emitted as `--sd-z-<name>`. */
+export type ZIndexToml = Readonly<Record<string, number>>;
+
 export type TokensSsot = {
   meta: TokensMeta;
+  palette?: PaletteToml;
+  typography?: TypographyToml;
+  z_index?: ZIndexToml;
   gates: TokensGatesToml;
   layout?: TokensLayoutToml;
   motion?: TokensMotionToml;

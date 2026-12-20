@@ -275,6 +275,22 @@ export function numericWagerNumber(row: F402TickerRow): number | null {
     : null;
 }
 
+/**
+ * Ascending wager-number order for settled rows: numeric values ascending,
+ * non-numeric rows last (stable among themselves under `Array.sort`).
+ */
+export function compareTickerRowsByWagerNumber(
+  a: F402TickerRow,
+  b: F402TickerRow,
+): number {
+  const left = numericWagerNumber(a);
+  const right = numericWagerNumber(b);
+  if (left !== null && right !== null) return left - right;
+  if (left !== null) return -1;
+  if (right !== null) return 1;
+  return 0;
+}
+
 /** Exact dollars→cents for a whole-dollar ticker amount; absent/negative reads as zero. */
 export function amountToCents(value: number | null): number {
   if (value === null || !Number.isFinite(value) || value < 0) return 0;

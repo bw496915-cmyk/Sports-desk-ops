@@ -117,14 +117,14 @@ export function buildGsLiveManagerUrls(
  * (e.g. `AF12`), matching the live `#/events/bet-history` filter.
  */
 export function buildGsLiveGetBetReportPayload(options: {
-  customerLogin: string;
+  customerLogin?: string;
   agentId?: string;
   betGroupId?: string;
   eventId?: string;
   sId?: string;
   fromEpochSec?: number;
   toEpochSec?: number;
-  period?: string;
+  period?: string | null;
   dateFilterBy?: "calcTime" | "betTime" | "logTime";
   /** Desk date (America/Chicago) for a historical window; defaults to today. */
   dateYmd?: string;
@@ -136,7 +136,10 @@ export function buildGsLiveGetBetReportPayload(options: {
   const toTimeSec = computeDeskDayToTimeSeconds(dateYmd);
   return {
     action: "getBetReport" as const,
-    partnerUserId: fromGsLivePlayerId(options.customerLogin),
+    partnerUserId:
+      options.customerLogin === undefined
+        ? ""
+        : fromGsLivePlayerId(options.customerLogin),
     agent: options.agentId ? options.agentId.trim().toUpperCase() : "",
     eventId: options.eventId ?? "",
     freeBetId: "",
@@ -154,7 +157,7 @@ export function buildGsLiveGetBetReportPayload(options: {
     group: null,
     dateFilterBy: options.dateFilterBy ?? "calcTime",
     partnerIds: "",
-    period: options.period ?? "s3",
+    period: options.period === undefined ? null : options.period,
   };
 }
 

@@ -57,6 +57,12 @@ export interface F402ReplayTransportOptions {
   readonly refreshSession?: () => Promise<void>;
   readonly readSession?: () => ReturnType<typeof readF402Session>;
   /**
+   * When false, a 401 is returned to the caller instead of triggering the default re-mint, which
+   * opens a WebView. Set by the browser-free `renewToken` path (`lib/f402_session_renew.ts`), which
+   * must never fall back to a browser. Default: true.
+   */
+  readonly remintOn401?: boolean;
+  /**
    * Budget and pacing for every call this transport makes. Default: on (250 ms gap, 200 requests)
    * unless a `fetchImpl` test seam is injected. `false` disables it; an object overrides the knobs.
    * The consumer name in the journal comes from `label`.
@@ -170,7 +176,9 @@ export async function createF402ReplayTransport(
           : "datastore-fetch-session",
     async fetch(url: string, init: RequestInit): Promise<Response> {
       let response = await fetchOnce(url, init);
-      if (response.status !== 401) return response;
+      if (response.status !== 401 || options?.remintOn401 === false) {
+        return response;
+      }
       try {
         await remintAfterUnauthorized();
       } catch {
