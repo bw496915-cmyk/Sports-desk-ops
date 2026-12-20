@@ -134,7 +134,7 @@ function createInMemoryCasR2Client(
     async write(key: string, data: Uint8Array | string) {
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
-      objects.set(key, bytes);
+      objects.set(key, bytes.slice());
       etags.set(key, computeEtag(bytes));
       return bytes.byteLength;
     },
@@ -162,7 +162,7 @@ function createInMemoryCasR2Client(
       }
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
-      objects.set(key, bytes);
+      objects.set(key, bytes.slice());
       etags.set(key, computeEtag(bytes));
       const writeIdEntry = Object.entries(opts.metadata ?? {}).find(
         ([name]) => name.toLowerCase() === "write-id",
@@ -185,7 +185,7 @@ function createInMemoryCasR2Client(
         async bytes() {
           const buf = objects.get(key);
           if (!buf) throw new Error(`NoSuchKey: ${key}`);
-          return buf;
+          return buf.slice();
         },
       };
     },
@@ -224,7 +224,7 @@ function createInMemoryR2Reader(
         async bytes() {
           const buf = objects.get(key);
           if (!buf) throw new Error(`NoSuchKey: ${key}`);
-          return buf;
+          return buf.slice();
         },
       };
     },

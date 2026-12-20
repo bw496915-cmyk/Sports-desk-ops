@@ -84,7 +84,7 @@ class FakeArchive implements XmlIngestR2Client {
     this.reads.push(key);
     const bytes = this.objects.get(key);
     if (bytes === undefined) throw new Error(`missing ${key}`);
-    return bytes;
+    return bytes.slice();
   }
 
   async fetch(key: string, init: XmlIngestR2ManifestPut): Promise<Response> {

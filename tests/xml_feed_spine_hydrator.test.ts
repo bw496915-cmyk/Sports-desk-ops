@@ -429,14 +429,16 @@ describe("xml ingest R2 publish", () => {
         if (stored.has(key)) return "exists" as const;
         stored.set(
           key,
-          typeof data === "string" ? new TextEncoder().encode(data) : data,
+          typeof data === "string"
+            ? new TextEncoder().encode(data)
+            : data.slice(),
         );
         return "written" as const;
       },
       async readBytes(key: string) {
         const bytes = stored.get(key);
         if (bytes === undefined) throw new Error(`missing ${key}`);
-        return bytes;
+        return bytes.slice();
       },
       async fetch(key: string, init: XmlIngestR2ManifestPut) {
         manifestPuts.push({
