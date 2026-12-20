@@ -14,6 +14,7 @@
  *  5. Interactive Chat Commands: /start, /miniapp, /report, /forensics, /watchlist, /check <ID>, /alert_test.
  */
 import crypto from "node:crypto";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
@@ -1099,15 +1100,12 @@ export class SportsDeskTelegramService {
 
     if (!this.botToken.trim() || !targetChat.trim()) {
       console.log(
-        "\n================================================================================",
+        formatOpsLogLine(
+          "INFO",
+          "telegram",
+          `simulated send to ${targetChat || "DEFAULT_CHANNEL"}: ${htmlText.replace(/<[^>]*>/g, "")}`,
+        ),
       );
-      console.log(
-        `[TELEGRAM OUTBOUND SIMULATION] Target Chat: ${targetChat || "DEFAULT_CHANNEL"}`,
-      );
-      console.log(
-        "================================================================================",
-      );
-      console.log(htmlText.replace(/<[^>]*>/g, ""));
       await this.record({
         direction: "out",
         chatId: targetChat,

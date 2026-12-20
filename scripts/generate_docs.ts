@@ -33,6 +33,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { renderGSLiveDocsMarkdown } from "../lib/gslive_api_docs.ts";
 import { isRecord } from "../lib/shared_primitives.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 /**
  * Absolute link base for the generated reference.
@@ -1780,7 +1781,7 @@ function assertOutput(context: RenderContext, markdown: string): void {
  * freshness gate re-runs this whole generator (write + format) and byte-compares.
  */
 function formatMarkdown(outPath: string, root: string): void {
-  const result = Bun.spawnSync([process.execPath, "fmt", outPath], {
+  const result = spawnSyncBounded([process.execPath, "fmt", outPath], {
     cwd: root,
     timeout: 120_000,
   });

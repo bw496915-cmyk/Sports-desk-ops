@@ -14,6 +14,7 @@
  */
 
 import { resolve } from "node:path";
+import { spawnSyncBounded } from "../../../lib/spawn_sync_bounded.ts";
 
 const WORKER_DIR = resolve(import.meta.dir, "..");
 const REPO_ROOT = resolve(WORKER_DIR, "../..");
@@ -54,7 +55,7 @@ function childEnv(): Record<string, string | undefined> {
 }
 
 function runOnce(cmd: readonly string[]): number {
-  const result = Bun.spawnSync({
+  const result = spawnSyncBounded({
     cmd: [...cmd],
     cwd: WORKER_DIR,
     env: childEnv(),

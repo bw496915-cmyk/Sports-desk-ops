@@ -23,6 +23,7 @@ import {
   R2S3Client,
   resolveR2CredentialsAsync,
 } from "../lib/r2_s3_client.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 export interface RawWireCapture {
   readonly requestLine: string;
@@ -1080,7 +1081,7 @@ async function runNodeUndiciProbe(
   const cleanEnv = { ...Bun.env };
   delete cleanEnv.BUN_OPTIONS;
 
-  const verProc = Bun.spawnSync([nodeBin, "-v"], {
+  const verProc = spawnSyncBounded([nodeBin, "-v"], {
     env: cleanEnv,
     stdout: "pipe",
     stderr: "pipe",

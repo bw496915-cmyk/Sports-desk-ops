@@ -27,9 +27,11 @@ describe("dashboard header", () => {
     expect(html).toContain("top:0");
     expect(html).toContain("z-index:40");
     expect(html).toContain("padding:0.75rem 1.5rem");
-    expect(html).toContain("background-color:rgba(11, 15, 25, 0.92)");
+    expect(html).toContain(
+      "background-color:color-mix(in srgb, var(--sd-palette-ink-436) 92%, transparent)",
+    );
     expect(html).toContain("backdrop-filter:blur(12px)");
-    expect(html).toContain("border-bottom:1px solid #1e293b");
+    expect(html).toContain("border-bottom:1px solid var(--sd-border-subtle)");
     expect(html).toContain("16px 16px");
   });
 
@@ -42,7 +44,9 @@ describe("dashboard header", () => {
     expect(logo).toContain('width="36"');
     expect(logo).toContain('height="36"');
     expect(logo).toContain("border-radius:6px");
-    expect(logo).toContain("rgba(0, 240, 255, 0.12)");
+    expect(logo).toContain(
+      "color-mix(in srgb, var(--sd-palette-cyan-glow) 12%, transparent)",
+    );
     const src = /src="([^"]+)"/.exec(logo)?.[1] ?? "";
     expect(src.endsWith("logo.svg")).toBe(true);
   });

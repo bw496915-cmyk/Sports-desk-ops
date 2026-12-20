@@ -25,6 +25,7 @@ import {
   parseStagedFiles,
   typecheckableStagedFiles,
 } from "../lib/staged_check.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const argv = Bun.argv.slice(2);
 const rootIndex = argv.indexOf("--root");
@@ -32,7 +33,7 @@ const ROOT =
   rootIndex === -1 ? `${import.meta.dir}/..` : (argv[rootIndex + 1] ?? ".");
 const noFollowImports = argv.includes("--no-follow-imports");
 
-const staged = Bun.spawnSync(
+const staged = spawnSyncBounded(
   [
     "git",
     "diff",
@@ -65,7 +66,7 @@ if (files.length === 0) {
 }
 
 if (!noFollowImports) {
-  const checked = Bun.spawnSync([process.execPath, "check", ...files], {
+  const checked = spawnSyncBounded([process.execPath, "check", ...files], {
     cwd: ROOT,
     stdout: "inherit",
     stderr: "inherit",
@@ -75,7 +76,7 @@ if (!noFollowImports) {
 
 // `--no-pretty` keeps one diagnostic per line, which is the shape the filter parses. Piped output
 // already defaults to it; passing it keeps the contract explicit if Bun changes that default.
-const checked = Bun.spawnSync(
+const checked = spawnSyncBounded(
   [process.execPath, "check", "--no-pretty", ...files],
   { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
 );

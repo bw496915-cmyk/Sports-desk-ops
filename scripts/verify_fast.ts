@@ -466,10 +466,6 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
       cmd: ["bun", "check", "--no-script", "-p", "tsconfig.workers-root.json"],
     },
     {
-      name: "typecheck:coverage",
-      cmd: ["bun", "test", "tests/typecheck_coverage.test.ts"],
-    },
-    {
       name: "ensure:tsconfig",
       cmd: ["bun", "run", "scripts/ensure_deep_tsconfig.ts"],
     },

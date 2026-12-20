@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { absurd } from "../lib/exhaustive.ts";
 import { isRecord } from "../lib/shared_primitives.ts";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -426,7 +427,9 @@ export function auditLicenses(
   };
 }
 
-export function runCli(spawnFn: typeof Bun.spawnSync = Bun.spawnSync): number {
+export function runCli(
+  spawnFn: typeof spawnSyncBounded = spawnSyncBounded,
+): number {
   const proc = spawnFn({
     cmd: [process.execPath, "pm", "licenses", "--json", "--prod"],
     cwd: REPO_ROOT,
