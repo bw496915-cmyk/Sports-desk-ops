@@ -671,6 +671,125 @@ describe("Bun.TOML contract", () => {
     );
   });
 
+  describe("toml_safe round-trip (positive corpus)", () => {
+    // Every value the projection accepts must re-parse to the projected value.
+    const corpus: Array<{
+      name: string;
+      value: Record<string, unknown>;
+      expected: Record<string, unknown>;
+    }> = [
+      { name: "empty object", value: {}, expected: {} },
+      {
+        name: "scalars",
+        value: { s: "hello", n: 42, b: true, f: 3.14 },
+        expected: { s: "hello", n: 42, b: true, f: 3.14 },
+      },
+      {
+        name: "nulls are dropped",
+        value: { a: null, b: null },
+        expected: {},
+      },
+      {
+        name: "nested object",
+        value: { a: { b: { c: 1 } } },
+        expected: { a: { b: { c: 1 } } },
+      },
+      {
+        name: "array of scalars",
+        value: { xs: [1, 2, 3], ss: ["a", "b"] },
+        expected: { xs: [1, 2, 3], ss: ["a", "b"] },
+      },
+      {
+        name: "array of objects",
+        value: { rows: [{ id: 1 }, { id: 2 }] },
+        expected: { rows: [{ id: 1 }, { id: 2 }] },
+      },
+      {
+        name: "string with newline",
+        value: { s: "line1\nline2" },
+        expected: { s: "line1\nline2" },
+      },
+      {
+        name: "string with quote",
+        value: { s: 'a "quoted" b' },
+        expected: { s: 'a "quoted" b' },
+      },
+      {
+        name: "string with backslash",
+        value: { s: "a\\b" },
+        expected: { s: "a\\b" },
+      },
+      { name: "empty string", value: { s: "" }, expected: { s: "" } },
+      {
+        name: "mixed array",
+        value: { xs: [1, "two", true] },
+        expected: { xs: [1, "two", true] },
+      },
+      {
+        name: "null array entries are dropped",
+        value: { xs: [1, null, 2] },
+        expected: { xs: [1, 2] },
+      },
+      {
+        name: "key with dash",
+        value: { "a-b": 1, c_d: 2 },
+        expected: { "a-b": 1, c_d: 2 },
+      },
+      {
+        name: "key with dot (quoted on write)",
+        value: { "a.b": 1 },
+        expected: { "a.b": 1 },
+      },
+    ];
+
+    for (const { name, value, expected } of corpus) {
+      test(`${name} → TOML → parse → equal`, () => {
+        expect(Bun.TOML.parse(toTomlDocument(value))).toEqual(expected);
+      });
+      test(`${name} → YAML → parse → equal`, () => {
+        expect(Bun.YAML.parse(toYamlFromToml(value))).toEqual(expected);
+      });
+    }
+
+    test("Date round-trips: TOML as Temporal.Instant, YAML as ISO string", () => {
+      const value = { d: new Date("2024-01-01T00:00:00.000Z") };
+      const tomlBack = Bun.TOML.parse(toTomlDocument(value)) as {
+        d: unknown;
+      };
+      expect(Object.prototype.toString.call(tomlBack.d)).toBe(
+        "[object Temporal.Instant]",
+      );
+      expect(String(tomlBack.d)).toBe("2024-01-01T00:00:00Z");
+      const yamlBack = Bun.YAML.parse(toYamlFromToml(value)) as {
+        d: unknown;
+      };
+      expect(yamlBack.d).toBe("2024-01-01T00:00:00.000Z");
+    });
+
+    test("Temporal values round-trip: TOML keeps type, YAML keeps ISO string", () => {
+      const value = {
+        instant: Temporal.Instant.from("2024-01-01T00:00:00Z"),
+        plain: Temporal.PlainDate.from("2024-01-01"),
+      };
+      const tomlBack = Bun.TOML.parse(toTomlDocument(value)) as {
+        instant: unknown;
+        plain: unknown;
+      };
+      expect(Object.prototype.toString.call(tomlBack.instant)).toBe(
+        "[object Temporal.Instant]",
+      );
+      expect(String(tomlBack.instant)).toBe("2024-01-01T00:00:00Z");
+      expect(Object.prototype.toString.call(tomlBack.plain)).toBe(
+        "[object Temporal.PlainDate]",
+      );
+      expect(String(tomlBack.plain)).toBe("2024-01-01");
+      expect(Bun.YAML.parse(toYamlFromToml(value))).toEqual({
+        instant: "2024-01-01T00:00:00Z",
+        plain: "2024-01-01",
+      });
+    });
+  });
+
   test("stringify refuses values TOML cannot represent", () => {
     expect(() => Bun.TOML.stringify({ x: null })).toThrow(
       /cannot represent null/,

@@ -1357,6 +1357,18 @@ remaining `skipIf` in this area is the upstream-skipped file-loader
 stress case; `tests/toml_contract.test.ts` no longer skips the tracked
 `config/test-timings.toml` parity check.
 
+Byte-identity is enforced, not asserted: `bun scripts/verify_vendor_sha.ts`
+compares every vendored file (the `bun-resolve-upstream/` tree plus
+`tests/aot/`, minus the repo-authored harness shim and markers) against
+`.vendor-manifest.json` pinned to `9749a87`, and runs in CI’s
+`verify-changed` job on every PR. The wrapper suite runs there too when
+the diff touches the wrapper, fixtures, shim inputs, or gate configs
+(`bun test --changed` alone cannot see its subprocess-spawned suites).
+To bump the pin: update `PINNED_SHA` in the script, run
+`scripts/revendor_bun_resolve.sh <sha>`, re-pin wrapper divergences, and
+commit the regenerated manifest. The shim directory carries its own
+`HARNESS.md`; the vendored root carries `UPSTREAM.md`.
+
 ### Repo-wide 1.4.4-era pin inventory (measured 2026-12-18)
 
 `git grep -l "1\.4\.4"` still matches many files outside this area.

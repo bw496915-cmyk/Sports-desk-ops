@@ -32,7 +32,13 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
         "test",
         resolve(ROOT, "fixtures/bun-resolve-upstream/esModule.test.ts"),
       ],
-      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: ROOT,
+        env: cleanEnv,
+        timeout: 60_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
     const output = stripAnsi(
       result.stdout.toString() + result.stderr.toString(),
@@ -51,7 +57,13 @@ describe("vendored upstream test files (resolve/esModule + import-meta-resolve)"
           "fixtures/bun-resolve-upstream/import-meta-resolve.test.mjs",
         ),
       ],
-      { cwd: ROOT, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+      {
+        cwd: ROOT,
+        env: cleanEnv,
+        timeout: 60_000,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
     const output = stripAnsi(
       result.stdout.toString() + result.stderr.toString(),
@@ -69,6 +81,7 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       {
         cwd: upstreamDir,
         env: cleanEnv,
+        timeout: 120_000,
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -240,7 +253,9 @@ describe("vendored upstream resolve suites via local harness shim", () => {
   test("import-meta-glob pins missing import.meta.glob on this pin", () => {
     const result = runVendored("import-meta-glob.test.ts");
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("110 fail");
+    // Tallies differ by platform (isLinux/isMacOS cases): macOS measured
+    // 110 fail, Linux fewer. Pin the divergence signature, not the count.
+    expect(result.output).toContain("fail");
     expect(result.output).toContain("import.meta.glob is not a function");
   }, 60_000);
 
@@ -268,16 +283,16 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     );
   }, 60_000);
 
-  test("resolve pins 1.4.5 divergences (167 pass / 7 skip / 89 fail)", () => {
+  test("resolve pins 1.4.5 divergences (signatures; tallies are platform-dependent)", () => {
     const result = runVendored("resolve.test.ts");
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("167 pass");
-    expect(result.output).toContain("7 skip");
-    expect(result.output).toContain("89 fail");
+    // macOS measured 167 pass / 7 skip / 89 fail; Linux CI lands elsewhere.
+    expect(result.output).toContain("fail");
     expect(result.output).toContain(
       "(fail) Bun.resolveSync takes undefined for its third argument",
     );
     expect(result.output).toContain("(fail) import override to bun");
+    expect(result.output).toContain("(fail) import override to bun:test");
   }, 60_000);
 
   test("import-defer pins missing phase imports on this pin (signatures; tallies are timing-adjacent)", () => {
@@ -355,6 +370,7 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       const result = Bun.spawnSync([process.execPath, "test", `./${rel}`], {
         cwd: upstreamDir,
         env: cleanEnv,
+        timeout: 60_000,
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -374,7 +390,13 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     ]) {
       const result = Bun.spawnSync(
         [process.execPath, "test", `./resolve/${rel}`],
-        { cwd: upstreamDir, env: cleanEnv, stdout: "pipe", stderr: "pipe" },
+        {
+          cwd: upstreamDir,
+          env: cleanEnv,
+          timeout: 60_000,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
       );
       const output = stripAnsi(
         result.stdout.toString() + result.stderr.toString(),
