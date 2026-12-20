@@ -17,6 +17,7 @@
     "../../tests/dashboard_bun_assets_panel.test.tsx",
     "../../types/bundle.d.ts",
     "../../types/assets.d.ts",
+    "../../types/bun-int32.d.ts",
     "../../types/env.d.ts"
   ],
   "exclude": ["node_modules", "dist"]

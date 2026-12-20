@@ -495,7 +495,7 @@ async function putObjectWithMetadata(
   auth: R2S3Auth,
   bucket: string,
   key: string,
-  payload: Uint8Array,
+  payload: Uint8Array<ArrayBuffer>,
   type: string,
   metadata: Readonly<Record<string, string>>,
   retryOptions: {
@@ -816,7 +816,10 @@ export class R2S3Client {
     if (this.auth === undefined) {
       throw new Error("R2S3Client: signed upload requires auth options");
     }
-    const payload = typeof data === "string" ? textEncoder.encode(data) : data;
+    const payload =
+      typeof data === "string"
+        ? textEncoder.encode(data)
+        : new Uint8Array(data);
     await putObjectWithMetadata(
       this.auth,
       this.bucket,

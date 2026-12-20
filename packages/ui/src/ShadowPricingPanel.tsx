@@ -45,6 +45,7 @@ export interface ShadowPricingPanelProps {
   readonly onInspectAccount?: ((accountId: string) => void) | undefined;
   readonly onRunPtyCommand?: ((command: string) => void) | undefined;
   readonly initialPayload?: ShadowPricingDashboardPayload | null | undefined;
+  readonly initialError?: string | null | undefined;
 }
 
 function readInitialUrlParam(key: string, fallback: string): string {
@@ -57,6 +58,7 @@ export function ShadowPricingPanel({
   onInspectAccount,
   onRunPtyCommand,
   initialPayload,
+  initialError,
 }: ShadowPricingPanelProps): React.ReactElement {
   // 4-Level Hierarchical Taxonomy Filters
   const [sport, setSport] = useState<SportFilter>(
@@ -102,8 +104,10 @@ export function ShadowPricingPanel({
   const [payload, setPayload] = useState<ShadowPricingDashboardPayload | null>(
     initialPayload ?? null,
   );
-  const [loading, setLoading] = useState<boolean>(initialPayload == null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(
+    initialPayload == null && !initialError,
+  );
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialError ?? null);
   const [copiedCli, setCopiedCli] = useState<boolean>(false);
 
   // Sync active 5-level slice to URL query string for deep-linking
