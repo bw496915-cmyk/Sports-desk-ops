@@ -42,6 +42,7 @@ const COVERAGE: Readonly<Record<string, string>> = {
   gif: "binary asset",
   ico: "binary asset",
   sha256: "checksum data",
+  snap: "Bun snapshot assertions",
   lock: "lockfile",
   cfg: "config",
   example: "template",
