@@ -923,7 +923,7 @@ describe("native WebSocket closing handshake, errors, and Bun.serve websocket", 
     expect([
       "CERT_SIGNATURE_FAILURE",
       "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-    ]).toContain(swapped.errCode);
+    ]).toContain(swapped.errCode ?? "");
 
     // Trusted proxy + wrong origin CA completes proxy CONNECT (1 hit), then fails at origin TLS.
     const wrongOrigin = await attempt({
@@ -940,7 +940,7 @@ describe("native WebSocket closing handshake, errors, and Bun.serve websocket", 
     expect([
       "CERT_SIGNATURE_FAILURE",
       "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-    ]).toContain(wrongOrigin.errCode);
+    ]).toContain(wrongOrigin.errCode ?? "");
   });
 });
 
