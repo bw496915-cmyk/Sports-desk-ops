@@ -99,6 +99,35 @@ export interface GSLiveMarketBreakdownSummary {
   readonly markets: readonly GSLiveMarketBreakdownRow[];
 }
 
+/**
+ * Columnar (SoA) flat Player report parsed directly into TypedArrays without
+ * per-row object allocations. Numeric columns store exact 53-bit signed/unsigned
+ * safe integers (`Float64Array`) to prevent `Int32` overflow on high-handle books.
+ */
+export interface GSLiveFlatPlayerReport {
+  readonly header: readonly string[];
+  readonly rowCount: number;
+  /** Raw player identifiers indexed by row `0 .. rowCount - 1`. Never emit in logs. */
+  readonly players: readonly string[];
+  /** Dictionary of unique `marketId` keys (`"UNASSIGNED"` when a row has no market). */
+  readonly marketIds: readonly GSLiveMarketKey[];
+  /** Per-row dictionary index into `marketIds` (`0 .. marketIds.length - 1`). */
+  readonly marketIndex: Uint32Array;
+  /** Exact signed integer profit cents per row. */
+  readonly profitCents: Float64Array;
+  /** Exact signed integer bet cents per row. */
+  readonly betCents: Float64Array;
+  /** Exact signed integer to-win cents per row. */
+  readonly toWinCents: Float64Array;
+  /** Exact non-negative integer wager count per row. */
+  readonly wagerCount: Float64Array;
+  readonly totalProfitCents: number;
+  readonly totalBetCents: number;
+  readonly totalToWinCents: number;
+  readonly totalWagerCount: number;
+  readonly holdPercent: number;
+}
+
 export interface GSLivePlayerSyncResult {
   readonly partnerId: number;
   readonly fromIso: string;
@@ -756,6 +785,283 @@ export class GSLivePlayerReport {
   }
 
   /**
+   * Parse GSLive Player CSV directly into a flat columnar (`GSLiveFlatPlayerReport`)
+   * TypedArray layout with leading UTF-8 BOM stripping and zero per-row object
+   * allocations. Preserves exact signed integer-cent boundaries and marketId
+   * dictionary interning.
+   */
+  static parseFlatCsv(csvText: string): GSLiveFlatPlayerReport {
+    const lines = csvText.replace(/^\uFEFF/, "").split(/\r?\n/);
+    const headerLine = lines[0];
+    if (headerLine === undefined || headerLine.trim() === "") {
+      throw new GSLivePlayerReportError(
+        "ERR_GSLIVE_PLAYER_CSV_EMPTY",
+        "GSLive Player CSV has no header row",
+      );
+    }
+
+    const header = splitCsvLine(headerLine).map((h) => h.trim());
+    if (header.length < 3) {
+      throw new GSLivePlayerReportError(
+        "ERR_GSLIVE_PLAYER_CSV_MALFORMED",
+        `GSLive Player CSV header requires at least 3 columns, found ${header.length}`,
+        { columnCount: header.length },
+      );
+    }
+
+    const colMap = resolveCsvColumns(header);
+    const maxRows = Math.max(0, lines.length - 1);
+    const players: string[] = [];
+    const marketIds: GSLiveMarketKey[] = [];
+    const marketIndexByKey = new Map<GSLiveMarketKey, number>();
+    const marketIndexBuf = new Uint32Array(maxRows);
+    const profitBuf = new Float64Array(maxRows);
+    const betBuf = new Float64Array(maxRows);
+    const toWinBuf = new Float64Array(maxRows);
+    const wagerBuf = new Float64Array(maxRows);
+
+    let rowCount = 0;
+    let totalProfitCents = 0;
+    let totalBetCents = 0;
+    let totalToWinCents = 0;
+    let totalWagerCount = 0;
+
+    for (let i = 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (line === undefined || line.trim() === "") continue;
+      const cols = splitCsvLine(line);
+      if (cols.length < 3) {
+        throw new GSLivePlayerReportError(
+          "ERR_GSLIVE_PLAYER_CSV_MALFORMED",
+          `GSLive Player CSV row ${i} has ${cols.length} columns; expected at least 3`,
+          { rowIndex: i, columnCount: cols.length },
+        );
+      }
+
+      const rawPlayer = cols[colMap.player];
+      if (rawPlayer === undefined) continue;
+      const player = rawPlayer.trim();
+      if (player === "") continue;
+
+      const rawProfit = cols[colMap.profit];
+      const rawBet = cols[colMap.bet];
+      if (rawProfit === undefined || rawBet === undefined) {
+        throw new GSLivePlayerReportError(
+          "ERR_GSLIVE_PLAYER_CSV_MALFORMED",
+          `GSLive Player CSV row ${i} is missing required Profit or Bet columns`,
+          { rowIndex: i },
+        );
+      }
+
+      const pCents = parseSignedCents(rawProfit, `row[${i}].profit`);
+      const bCents = parseSignedCents(rawBet, `row[${i}].bet`);
+
+      const rawWagerCount =
+        colMap.wagerCount !== null ? cols[colMap.wagerCount] : undefined;
+      const wc = parseWagerCount(rawWagerCount, i);
+
+      const rawToWin = colMap.toWin !== null ? cols[colMap.toWin] : undefined;
+      const twCents =
+        rawToWin !== undefined && rawToWin.trim() !== ""
+          ? parseSignedCents(rawToWin, `row[${i}].toWin`)
+          : 0;
+
+      const rawMarket =
+        colMap.marketId !== null ? cols[colMap.marketId] : undefined;
+      const marketKey = normalizeMarketKey(rawMarket);
+      let mIdx = marketIndexByKey.get(marketKey);
+      if (mIdx === undefined) {
+        mIdx = marketIds.length;
+        marketIds.push(marketKey);
+        marketIndexByKey.set(marketKey, mIdx);
+      }
+
+      players.push(player);
+      marketIndexBuf[rowCount] = mIdx;
+      profitBuf[rowCount] = pCents;
+      betBuf[rowCount] = bCents;
+      toWinBuf[rowCount] = twCents;
+      wagerBuf[rowCount] = wc;
+      rowCount += 1;
+
+      totalProfitCents += pCents;
+      totalBetCents += bCents;
+      totalToWinCents += twCents;
+      totalWagerCount += wc;
+    }
+
+    assertSafeAggregate(totalProfitCents, "totalProfitCents");
+    assertSafeAggregate(totalBetCents, "totalBetCents");
+    assertSafeAggregate(totalToWinCents, "totalToWinCents");
+    assertSafeAggregate(totalWagerCount, "totalWagerCount");
+
+    return {
+      header,
+      rowCount,
+      players,
+      marketIds,
+      marketIndex: marketIndexBuf.subarray(0, rowCount),
+      profitCents: profitBuf.subarray(0, rowCount),
+      betCents: betBuf.subarray(0, rowCount),
+      toWinCents: toWinBuf.subarray(0, rowCount),
+      wagerCount: wagerBuf.subarray(0, rowCount),
+      totalProfitCents,
+      totalBetCents,
+      totalToWinCents,
+      totalWagerCount,
+      holdPercent: computeHoldPercent(totalProfitCents, totalBetCents),
+    };
+  }
+
+  /**
+   * Compute per-`marketId` breakdown directly over a flat columnar
+   * `GSLiveFlatPlayerReport` using fixed-capacity TypedArray accumulators.
+   */
+  static computeFlatMarketBreakdown(
+    flat: GSLiveFlatPlayerReport,
+    options: GSLiveMarketBreakdownOptions = {},
+  ): GSLiveMarketBreakdownSummary {
+    const sortBy: GSLiveMarketBreakdownSortBy = options.sortBy ?? "bet";
+    if (!VALID_MARKET_SORT_KEYS.has(sortBy)) {
+      throw new GSLivePlayerReportError(
+        "ERR_GSLIVE_PLAYER_INVALID_SORT",
+        `ERR_GSLIVE_PLAYER_INVALID_SORT: unsupported sortBy "${String(sortBy)}"`,
+        { sortBy },
+      );
+    }
+    if (
+      options.limit !== undefined &&
+      (!Number.isSafeInteger(options.limit) || options.limit < 0)
+    ) {
+      throw new GSLivePlayerReportError(
+        "ERR_GSLIVE_PLAYER_INVALID_COUNT",
+        `ERR_GSLIVE_PLAYER_INVALID_COUNT: limit must be a non-negative safe integer`,
+        { limit: options.limit },
+      );
+    }
+
+    const marketCount = flat.marketIds.length;
+    const rowCounts = new Uint32Array(marketCount);
+    const profitSums = new Float64Array(marketCount);
+    const betSums = new Float64Array(marketCount);
+    const toWinSums = new Float64Array(marketCount);
+    const wagerSums = new Float64Array(marketCount);
+    const playersPerMarket: Set<string>[] = Array.from(
+      { length: marketCount },
+      () => new Set<string>(),
+    );
+    const allPlayers = new Set<string>();
+
+    let totalProfitCents = 0;
+    let totalBetCents = 0;
+    let totalToWinCents = 0;
+    let totalWagerCount = 0;
+
+    for (let i = 0; i < flat.rowCount; i += 1) {
+      const mIdx = flat.marketIndex[i] ?? 0;
+      const pCents = flat.profitCents[i] ?? 0;
+      const bCents = flat.betCents[i] ?? 0;
+      const twCents = flat.toWinCents[i] ?? 0;
+      const wc = flat.wagerCount[i] ?? 0;
+      const player = flat.players[i] ?? "";
+
+      rowCounts[mIdx] = (rowCounts[mIdx] ?? 0) + 1;
+      profitSums[mIdx] = (profitSums[mIdx] ?? 0) + pCents;
+      betSums[mIdx] = (betSums[mIdx] ?? 0) + bCents;
+      toWinSums[mIdx] = (toWinSums[mIdx] ?? 0) + twCents;
+      wagerSums[mIdx] = (wagerSums[mIdx] ?? 0) + wc;
+
+      playersPerMarket[mIdx]?.add(player);
+      allPlayers.add(player);
+
+      totalProfitCents += pCents;
+      totalBetCents += bCents;
+      totalToWinCents += twCents;
+      totalWagerCount += wc;
+    }
+
+    assertSafeAggregate(totalProfitCents, "totalProfitCents");
+    assertSafeAggregate(totalBetCents, "totalBetCents");
+    assertSafeAggregate(totalToWinCents, "totalToWinCents");
+    assertSafeAggregate(totalWagerCount, "totalWagerCount");
+
+    let checkProfitCents = 0;
+    let checkBetCents = 0;
+    let checkToWinCents = 0;
+    let checkWagerCount = 0;
+    let checkRowCount = 0;
+
+    const allMarkets: GSLiveMarketBreakdownRow[] = [];
+    for (let m = 0; m < marketCount; m += 1) {
+      const marketId = flat.marketIds[m] ?? GSLIVE_UNASSIGNED_MARKET_ID;
+      const mProfit = profitSums[m] ?? 0;
+      const mBet = betSums[m] ?? 0;
+      const mToWin = toWinSums[m] ?? 0;
+      const mWagers = wagerSums[m] ?? 0;
+      const mRows = rowCounts[m] ?? 0;
+
+      assertSafeAggregate(mProfit, `market[${marketId}].profitCents`);
+      assertSafeAggregate(mBet, `market[${marketId}].betCents`);
+      assertSafeAggregate(mToWin, `market[${marketId}].toWinCents`);
+      assertSafeAggregate(mWagers, `market[${marketId}].wagerCount`);
+
+      checkProfitCents += mProfit;
+      checkBetCents += mBet;
+      checkToWinCents += mToWin;
+      checkWagerCount += mWagers;
+      checkRowCount += mRows;
+
+      allMarkets.push({
+        marketId,
+        playerCount: playersPerMarket[m]?.size ?? 0,
+        rowCount: mRows,
+        profitCents: mProfit,
+        betCents: mBet,
+        toWinCents: mToWin,
+        wagerCount: mWagers,
+        holdPercent: computeHoldPercent(mProfit, mBet),
+        betShare: totalBetCents === 0 || mBet === 0 ? 0 : mBet / totalBetCents,
+      });
+    }
+
+    const conservationVerified =
+      checkProfitCents === totalProfitCents &&
+      checkBetCents === totalBetCents &&
+      checkToWinCents === totalToWinCents &&
+      checkWagerCount === totalWagerCount &&
+      checkRowCount === flat.rowCount;
+
+    allMarkets.sort((a, b) => compareMarketBreakdownRows(a, b, sortBy));
+
+    const filterMarket =
+      options.marketId !== undefined && options.marketId.trim() !== ""
+        ? options.marketId.trim()
+        : null;
+    const filtered =
+      filterMarket !== null
+        ? allMarkets.filter((m) => m.marketId === filterMarket)
+        : allMarkets;
+    const markets =
+      options.limit !== undefined ? filtered.slice(0, options.limit) : filtered;
+    const truncated = markets.length < filtered.length;
+
+    return {
+      totalMarketCount: allMarkets.length,
+      marketCount: markets.length,
+      truncated,
+      conservationVerified,
+      totalRowCount: flat.rowCount,
+      totalPlayerCount: allPlayers.size,
+      totalProfitCents,
+      totalBetCents,
+      totalToWinCents,
+      totalWagerCount,
+      holdPercent: computeHoldPercent(totalProfitCents, totalBetCents),
+      markets,
+    };
+  }
+
+  /**
    * Build a zero-PII structured JSON log entry for a completed Player report sync.
    */
   static buildRedactedLog(input: {
@@ -802,11 +1108,24 @@ export function parseGSLivePlayerCsv(csvText: string): GSLivePlayerRecord[] {
   return GSLivePlayerReport.parseCsv(csvText);
 }
 
+export function parseGSLiveFlatPlayerCsv(
+  csvText: string,
+): GSLiveFlatPlayerReport {
+  return GSLivePlayerReport.parseFlatCsv(csvText);
+}
+
 export function computeMarketBreakdown(
   rows: readonly GSLivePlayerRecord[],
   options?: GSLiveMarketBreakdownOptions,
 ): GSLiveMarketBreakdownSummary {
   return GSLivePlayerReport.computeMarketBreakdown(rows, options);
+}
+
+export function computeFlatMarketBreakdown(
+  flat: GSLiveFlatPlayerReport,
+  options?: GSLiveMarketBreakdownOptions,
+): GSLiveMarketBreakdownSummary {
+  return GSLivePlayerReport.computeFlatMarketBreakdown(flat, options);
 }
 
 export function hashPlayerIdentifier(player: string): string {

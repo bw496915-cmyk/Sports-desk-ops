@@ -17,8 +17,10 @@ import {
   GSLivePlayerReportError,
   assertPlayerReportReconciled,
   buildPlayerReportUrl,
+  computeFlatMarketBreakdown,
   computeMarketBreakdown,
   hashPlayerIdentifier,
+  parseGSLiveFlatPlayerCsv,
   parseGSLivePlayerCsv,
   parseSignedCents,
   reconcilePlayerReportWithSummary,
@@ -928,6 +930,145 @@ describe("per-marketId breakdown & conservation", () => {
     });
     expect(marketsRouteUrl).toBe(
       "https://plive.sportswidgets.pro/manager-tools/#/reports/markets?bot=false&eventId=&from=2026-12-13T05%3A00%3A00.000Z&marketId=MKT-LIVE&partnerId=118&searchBy=agent&t=1797802622325&to=2026-12-21T04%3A59%3A59.000Z",
+    );
+  });
+});
+
+describe("parseGSLiveFlatPlayerCsv & computeFlatMarketBreakdown (columnar SoA)", () => {
+  test("strips leading UTF-8 BOM on unquoted and quoted headers before splitting columns", () => {
+    const quotedBomCsv = [
+      '\uFEFF"Player","Market ID","Profit","Bet","Hold %","Wager Count","To win"',
+      '"player_BOM_1","MKT-101","$1,250.50","$10,000.00",12.51%,12,"$8,750.00"',
+      '"player_BOM_2","","($250.50)","$5,000.00",-5.01%,4,"$4,500.00"',
+    ].join("\r\n");
+
+    const flat = parseGSLiveFlatPlayerCsv(quotedBomCsv);
+    expect(flat.header).toEqual([
+      "Player",
+      "Market ID",
+      "Profit",
+      "Bet",
+      "Hold %",
+      "Wager Count",
+      "To win",
+    ]);
+    expect(flat.rowCount).toBe(2);
+    expect(flat.players).toEqual(["player_BOM_1", "player_BOM_2"]);
+    expect(flat.marketIds).toEqual(["MKT-101", GSLIVE_UNASSIGNED_MARKET_ID]);
+    expect(flat.marketIndex).toBeInstanceOf(Uint32Array);
+    expect(Array.from(flat.marketIndex)).toEqual([0, 1]);
+    expect(flat.profitCents).toBeInstanceOf(Float64Array);
+    expect(Array.from(flat.profitCents)).toEqual([125_050, -25_050]);
+    expect(Array.from(flat.betCents)).toEqual([1_000_000, 500_000]);
+    expect(Array.from(flat.toWinCents)).toEqual([875_000, 450_000]);
+    expect(Array.from(flat.wagerCount)).toEqual([12, 4]);
+    expect(flat.totalProfitCents).toBe(100_000);
+    expect(flat.totalBetCents).toBe(1_500_000);
+    expect(flat.totalToWinCents).toBe(1_325_000);
+    expect(flat.totalWagerCount).toBe(16);
+    expect(flat.holdPercent).toBeCloseTo(100_000 / 1_500_000, 12);
+  });
+
+  test("matches parseGSLivePlayerCsv and computeMarketBreakdown identically across 2,515 multi-market rows", () => {
+    const marketIds = [
+      "MKT-SPREAD",
+      "MKT-ML",
+      "MKT-TOTAL",
+      "MKT-PROP",
+      "MKT-LIVE",
+    ];
+    const targetRecords = 2515;
+    const targetProfitCents = 12_337_055;
+    const targetBetCents = 269_566_411;
+    const baseProfit = Math.floor(targetProfitCents / targetRecords);
+    const remProfit = targetProfitCents - baseProfit * targetRecords;
+    const baseBet = Math.floor(targetBetCents / targetRecords);
+    const remBet = targetBetCents - baseBet * targetRecords;
+
+    const lines = [
+      "\uFEFFPlayer,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+    ];
+    for (let i = 0; i < targetRecords; i += 1) {
+      const pCents = baseProfit + (i === 0 ? remProfit : 0);
+      const bCents = baseBet + (i === 0 ? remBet : 0);
+      const marketId = marketIds[i % marketIds.length];
+      // Repeat a subset of player logins across markets to verify distinct player deduplication
+      const login = `flat_secret_player_${i % 1200}`;
+      lines.push(
+        `${login},${marketId},${(pCents / 100).toFixed(2)},${(bCents / 100).toFixed(2)},0%,3,${(bCents / 100).toFixed(2)}`,
+      );
+    }
+    const csvText = lines.join("\n");
+
+    const rowRecords = parseGSLivePlayerCsv(csvText);
+    const flat = parseGSLiveFlatPlayerCsv(csvText);
+
+    expect(flat.rowCount).toBe(targetRecords);
+    expect(flat.marketIndex.length).toBe(targetRecords);
+    expect(flat.profitCents.length).toBe(targetRecords);
+    expect(flat.betCents.length).toBe(targetRecords);
+    expect(flat.toWinCents.length).toBe(targetRecords);
+    expect(flat.wagerCount.length).toBe(targetRecords);
+    expect(flat.totalProfitCents).toBe(targetProfitCents);
+    expect(flat.totalBetCents).toBe(targetBetCents);
+    expect(flat.totalWagerCount).toBe(targetRecords * 3);
+
+    for (const sortBy of [
+      "bet",
+      "profit",
+      "hold",
+      "wagers",
+      "players",
+      "marketId",
+    ] as const) {
+      const expected = computeMarketBreakdown(rowRecords, { sortBy });
+      const actual = computeFlatMarketBreakdown(flat, { sortBy });
+      expect(actual).toEqual(expected);
+      expect(actual.conservationVerified).toBe(true);
+      expect(JSON.stringify(actual)).not.toContain("flat_secret_player_");
+    }
+
+    const filtered = computeFlatMarketBreakdown(flat, {
+      marketId: "MKT-ML",
+      limit: 1,
+    });
+    expect(filtered.totalMarketCount).toBe(5);
+    expect(filtered.marketCount).toBe(1);
+    expect(filtered.truncated).toBe(false);
+    expect(filtered.markets[0]?.marketId).toBe("MKT-ML");
+
+    const truncated = computeFlatMarketBreakdown(flat, { limit: 2 });
+    expect(truncated.marketCount).toBe(2);
+    expect(truncated.truncated).toBe(true);
+  });
+
+  test("fails closed on empty CSV, malformed headers/rows, and invalid breakdown options", () => {
+    expect(() => parseGSLiveFlatPlayerCsv("")).toThrow(GSLivePlayerReportError);
+    expect(() => parseGSLiveFlatPlayerCsv("\uFEFF   \n")).toThrow(
+      GSLivePlayerReportError,
+    );
+    expect(() => parseGSLiveFlatPlayerCsv("Player,Profit\na,1.00")).toThrow(
+      GSLivePlayerReportError,
+    );
+    expect(() =>
+      parseGSLiveFlatPlayerCsv("Player,Profit,Bet\nshort_row,1.00"),
+    ).toThrow(GSLivePlayerReportError);
+    expect(() =>
+      parseGSLiveFlatPlayerCsv(
+        "Player,Profit,Bet,Hold %,Wager Count,To win\np1,10.00,20.00,50%,1.5,10.00",
+      ),
+    ).toThrow(GSLivePlayerReportError);
+
+    const valid = parseGSLiveFlatPlayerCsv(
+      "Player,Profit,Bet\np1,10.00,100.00\n",
+    );
+    expect(() =>
+      computeFlatMarketBreakdown(valid, {
+        sortBy: "bogus" as unknown as "bet",
+      }),
+    ).toThrow(GSLivePlayerReportError);
+    expect(() => computeFlatMarketBreakdown(valid, { limit: -1 })).toThrow(
+      GSLivePlayerReportError,
     );
   });
 });
