@@ -762,6 +762,36 @@ describe("R2S3Client.getObject and the CAS path over a local fetch stub", () => 
     expect(backend.writes.size).toBe(0);
   });
 
+  test("writeWithMetadata aborts an in-flight PUT and does not retry after abort", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    const arrived = Promise.withResolvers<void>();
+    let fetches = 0;
+    const hanging = (async (_url: unknown, init?: RequestInit) => {
+      fetches++;
+      arrived.resolve();
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(controller.signal.reason),
+          { once: true },
+        );
+      });
+    }) as unknown as typeof fetch;
+    const promise = client.writeWithMetadata("k", "{}", {
+      metadata: { a: "b" },
+      retry: 3,
+      retryDelayMs: 1,
+      fetchImpl: hanging,
+      signal: controller.signal,
+    });
+    await arrived.promise;
+    controller.abort();
+    const err = await promise.catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetches).toBe(1);
+  });
+
   test("a concurrent pointer write returns HTTP 412 and the CAS error", async () => {
     const stub = r2HttpStub();
     const client = stubbedClient();
@@ -1104,6 +1134,8 @@ process.stdout.write(JSON.stringify(loadBlobLiveConfig()));`,
 describe("/health streams telemetry", () => {
   // Quarantined: /health response no longer carries `streams`
   // (pre-existing drift, stash-verified). Tracked in issue #917.
+  // Re-enable when #917 resolves (field restored or this test updated
+  // to the contracted shape); remove this skip in the same change.
   test.skip("reports NO ACTIVE STREAM per stream without a pointer", async () => {
     const r2 = new FakeR2();
     await writeChunkManifest(r2, chunk());
