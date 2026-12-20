@@ -41,9 +41,9 @@ export const BUN_SHAPES: readonly BunShape[] = [
     heading: "Bun.build",
     evidence: [
       "test:tests/build_constants_registry.test.ts",
-      "test:tests/build_hardening.test.ts",
       "test:tests/build_metadata.test.ts",
       "test:tests/build_public_config_define.test.ts",
+      "test:tests/bun_assets_build_latency.test.ts",
     ],
   },
   {
@@ -1098,6 +1098,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "surface:CSRF",
       "test:tests/bun_v144_hardened_surfaces.test.ts",
       "test:tests/csrf_verify_options.test.ts",
+      "test:tests/http_auth.test.ts",
     ],
   },
   {
