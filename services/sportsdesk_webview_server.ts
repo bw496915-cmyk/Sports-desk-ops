@@ -15,9 +15,16 @@
 import type { TrackerState } from "../lib/tracker_dashboard.ts";
 import { writeAuditEntry } from "../lib/audit_log.ts";
 import crypto from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  relative,
+  resolve,
+} from "node:path";
 import {
   LIVE_FILTER,
   SPORT_CATEGORIES,
@@ -187,6 +194,8 @@ import {
   resizeLogo,
   type LogoMetadata,
 } from "../lib/logo_image.ts";
+import { LoopbackAddress } from "../lib/loopback.ts";
+import { createServeFile } from "../lib/serve_file.ts";
 import {
   sendFrameOrClose,
   WS_BACKPRESSURE_OPTIONS,
@@ -205,20 +214,9 @@ import {
 } from "../lib/wager_telemetry_hub.ts";
 import { defineStateGraph } from "../lib/state_machine.ts";
 
-/** `null` when the request comes from the same machine; otherwise the admin gate applies. */
+/** Fail-closed peer check, delegated to the loopback SSOT: no usable address is not local. */
 export function isLoopbackAddress(address: string | null | undefined): boolean {
-  if (address === null || address === undefined) return true; // no peer address: see Ingress
-  const normalized = address
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (normalized === "" || normalized === "localhost") return true;
-  if (normalized === "::1" || normalized === "::") return true;
-  if (normalized === "0:0:0:0:0:0:0:1") return true;
-  if (normalized.startsWith("::ffff:")) {
-    return isLoopbackAddress(normalized.slice("::ffff:".length));
-  }
-  return normalized.startsWith("127.");
+  return LoopbackAddress.isPeer(address);
 }
 
 /**
@@ -293,6 +291,28 @@ const repoRoot = resolve(
   "..",
 );
 
+/** Serve one known file through the slice-based range handler. */
+async function serveFileRange(
+  req: Request,
+  path: string,
+  contentType: string,
+  headers: Record<string, string>,
+): Promise<Response> {
+  const root = dirname(path);
+  const url = new URL(req.url);
+  url.pathname = `/${basename(path)}`;
+  return createServeFile({
+    root,
+    cacheControl:
+      headers["Cache-Control"] ??
+      headers["cache-control"] ??
+      "public, max-age=60",
+    types: { [extname(path).toLowerCase()]: contentType },
+    headers,
+    disposition: "none",
+  })(req, url);
+}
+
 /**
  * A file-backed response, compressed when the client asked for it.
  *
@@ -305,6 +325,12 @@ async function fileResponse(
   contentType: string,
   headers: Record<string, string>,
 ): Promise<Response> {
+  // A Range request is answered by the slice-based handler in lib/serve_file.ts: it owns
+  // single/multipart ranges, If-Range and 416, and buffering a compressed body would otherwise
+  // turn the range into a full 200.
+  if (req.headers.get("range") !== null) {
+    return serveFileRange(req, path, contentType, headers);
+  }
   // A client that accepts no encoding gets the file streamed by Bun, which keeps byte ranges and
   // does no work in this process. Only the compressed path needs the bytes in memory.
   if (negotiateEncoding(req.headers.get("accept-encoding")) === null) {
@@ -841,6 +867,126 @@ export function publishWagerTick(
   return wagerTelemetryHub.broadcastTick(input);
 }
 
+/** The runtime's own truthy-flag vocabulary, mirrored from the console runtimes. */
+function envFlag(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  return ["1", "true", "on", "yes"].includes(value.trim().toLowerCase());
+}
+
+interface PackageMeta {
+  readonly name?: string;
+  readonly version?: string;
+}
+
+/** Read once per call; an unreadable manifest falls back instead of failing the server. */
+function readPackageMeta(): PackageMeta {
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(resolve(import.meta.dir, "../package.json"), "utf8"),
+    );
+    if (typeof parsed === "object" && parsed !== null) {
+      const name =
+        "name" in parsed && typeof parsed.name === "string"
+          ? parsed.name
+          : undefined;
+      const version =
+        "version" in parsed && typeof parsed.version === "string"
+          ? parsed.version
+          : undefined;
+      return {
+        ...(name === undefined ? {} : { name }),
+        ...(version === undefined ? {} : { version }),
+      };
+    }
+  } catch {
+    // ignore: missing or unreadable package.json must not stop the server
+  }
+  return {};
+}
+
+/**
+ * The static route table. Bun caches these Response objects for the server's
+ * lifetime; update them with `server.reload({ routes })`, never by mutating them.
+ */
+function readStaticBytes(path: string): Uint8Array | null {
+  try {
+    return new Uint8Array(readFileSync(path));
+  } catch {
+    return null; // ignore: optional static asset may not exist on disk
+  }
+}
+
+type StaticRouteValue = {
+  readonly OPTIONS: (req: Request) => Response;
+  readonly GET: Response;
+};
+
+function buildStaticRoutes(
+  meta: PackageMeta,
+  root: string,
+  preflight: (req: Request) => Response,
+): Record<string, StaticRouteValue> {
+  const routes: Record<string, StaticRouteValue> = {
+    "/healthz": {
+      OPTIONS: preflight,
+      GET: new Response("ok\n", {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      }),
+    },
+    "/api/version": {
+      OPTIONS: preflight,
+      GET: Response.json({
+        name: meta.name ?? "sportsdesk-ops",
+        version: meta.version ?? "unknown",
+        bun: Bun.version,
+        env: Bun.env.NODE_ENV ?? "development",
+      }),
+    },
+    "/ready": {
+      OPTIONS: preflight,
+      GET: new Response("Ready\n", {
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+          "x-ready": "1",
+        },
+      }),
+    },
+    "/api/config": {
+      OPTIONS: preflight,
+      GET: Response.json({
+        env: Bun.env.NODE_ENV ?? "development",
+        runtime: `bun ${Bun.version}`,
+        features: {
+          wagerTelemetry: envFlag(Bun.env.SPORTSDESK_WAGER_TELEMETRY),
+          thresholdAlerts: envFlag(Bun.env.SPORTSDESK_THRESHOLD_ALERTS),
+        },
+      }),
+    },
+  };
+
+  // Small, frequently viewed page: buffer it once and let Bun's static route cache
+  // it for the process lifetime (ETag + If-None-Match 304 included). A missing file
+  // falls back to the fetch/file route instead of failing startup.
+  const statusHtml = readStaticBytes(resolve(root, "static/status.html"));
+  if (statusHtml !== null) {
+    const headers = {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache",
+    } as const;
+    routes["/status"] = {
+      OPTIONS: preflight,
+      GET: new Response(statusHtml.slice(), { headers }),
+    };
+    routes["/status/"] = {
+      OPTIONS: preflight,
+      GET: new Response(statusHtml.slice(), { headers }),
+    };
+  }
+
+  return routes;
+}
+
 export function startServer(options?: ServerOptions) {
   const telegramService = new SportsDeskTelegramService();
   const scheduler = new ReportingSchedulerService(telegramService);
@@ -1172,7 +1318,16 @@ export function startServer(options?: ServerOptions) {
     };
   }
 
+  const preflightResponse = (req: Request): Response =>
+    new Response(null, { status: 204, headers: corsHeadersFor(req) });
+  const staticRoutes = buildStaticRoutes(
+    readPackageMeta(),
+    repoRoot,
+    preflightResponse,
+  );
+
   const serveConfig = {
+    routes: staticRoutes,
     development: isDevelopment ? { hmr: false } : false,
     // Bodies here are small JSON documents and one 1 MiB form probe. Without a cap a chunked
     // request is buffered in full by `req.json()` / `arrayBuffer()` (measured: a 6 MiB POST to
@@ -3882,13 +4037,19 @@ export function startServer(options?: ServerOptions) {
             ? err
             : "An unexpected error occurred";
 
+      // An unreadable execution ledger fails closed as a named 503, not an anonymous 500. Matched
+      // by name so this stays below the line-pinned citations (no new import above them).
+      const ledgerDown =
+        err instanceof Error && err.name === "ExecutionLedgerUnreadableError";
       return Response.json(
         {
           success: false,
-          error: "Internal Server Error",
+          error: ledgerDown
+            ? "EXECUTION_LEDGER_UNREADABLE"
+            : "Internal Server Error",
           message,
         },
-        { status: 500, headers: baseHeaders },
+        { status: ledgerDown ? 503 : 500, headers: baseHeaders },
       );
     },
   } satisfies Parameters<typeof Bun.serve>[0];
