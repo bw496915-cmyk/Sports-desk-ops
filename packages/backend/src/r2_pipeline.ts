@@ -19,7 +19,6 @@ import type {
   R2SinkSlaStatus,
   R2SinkState,
 } from "@sportsdesk-ops/contracts";
-import { resolveR2ProbeTransport } from "../../../lib/r2_probe_fetch.ts";
 
 export const DEFAULT_R2_PUBLIC_BASE =
   "https://pub-d061f943df0e4477ba7ff200721eddb1.r2.dev";
@@ -82,7 +81,7 @@ export const R2_PIPELINE_TARGETS: readonly R2TargetSpec[] = [
     label: "f402 bet ticker",
     description: "Bridge 3a channel/wager-type ticker rollup & watermark",
     slaSeconds: 3600,
-    remediationCommand: "bun run bridge3a:poll --once",
+    remediationCommand: "bun run positions:cron --once",
     bridgeJobIds: ["bridge3a"],
   },
   {
@@ -91,7 +90,7 @@ export const R2_PIPELINE_TARGETS: readonly R2TargetSpec[] = [
     label: "gslive tally",
     description: "Bridge 3c open-bets & CLV settlement pointer rollup",
     slaSeconds: 3600,
-    remediationCommand: "bun run bridge3c:rollup --fetch-open",
+    remediationCommand: "bun run tally:bridge3c",
     bridgeJobIds: ["bridge3c"],
   },
   {
@@ -100,7 +99,7 @@ export const R2_PIPELINE_TARGETS: readonly R2TargetSpec[] = [
     label: "f402 weblog",
     description: "Weblog access & device template corpus pointer rollup",
     slaSeconds: 5400,
-    remediationCommand: "bun run weblog:rollup",
+    remediationCommand: "bun run weblog:cron",
     bridgeJobIds: ["weblog"],
   },
   {
@@ -752,19 +751,8 @@ export function createR2PipelineService(
   ).replace(/\/+$/, "");
   const cacheTtlMs = options.cacheTtlMs ?? 15_000;
   const getNow = options.now ?? (() => new Date());
-  // Resolve once per service: an injected fetch wins (tests); otherwise read through a
-  // presigned R2S3Client so the private bucket stays private. The shared helper passes
-  // non-R2 URLs through unsigned and keeps presigned signatures out of error messages.
-  let fetcherPromise: Promise<R2Fetcher> | null = null;
-  const getFetcher = (): Promise<R2Fetcher> => {
-    if (fetcherPromise === null) {
-      fetcherPromise = resolveR2ProbeTransport(
-        options.fetchImpl as unknown as
-          Parameters<typeof resolveR2ProbeTransport>[0] | undefined,
-      ).then((transport) => transport.fetch as R2Fetcher);
-    }
-    return fetcherPromise;
-  };
+  const fetcher: R2Fetcher =
+    options.fetchImpl ?? ((u, init) => defaultFetchWithTimeout(u, init, 5000));
   const historyLimit = Math.max(
     2,
     Math.floor(options.historyLimit ?? R2_HISTORY_DEFAULT_LIMIT),
@@ -818,7 +806,6 @@ export function createR2PipelineService(
     readonly sink: R2SinkDetail;
     readonly rawLatestBody: unknown;
   }> {
-    const fetcher = await getFetcher();
     const publicUrl = `${bucketPublicBase}/${target.key}`;
     let status = 0;
     let lastModified: string | null = null;

@@ -5,31 +5,12 @@
 
 import { basename, relative, resolve } from "node:path";
 import {
-  gameIdentity,
-  isPartner118Skin,
-  writerGroupOf,
+  hasWagerSourceIds,
+  type DashboardSourceProvenance,
+  type LiveWagersClvSummary,
+  type WagerTier,
 } from "@sportsdesk-ops/contracts";
-import {
-  capPolicyFromSurveillance,
-  evaluateWagerCaps,
-  type WagerCapEvaluation,
-  type WagerCapOutcome,
-} from "../../../lib/wager_cap_enforcement.ts";
-import { loadTomlConfig } from "../../../lib/wager_config.ts";
-import { wagerAgentKeyOf } from "../../../lib/identity/agent_key.ts";
-
-/** Load diagnostic emitted by wager loaders (structural mirror of lib/errors/policy). */
-export interface WagerLoadDiagnostic {
-  readonly code: string;
-  readonly message: string;
-}
-import type {
-  DashboardSourceProvenance,
-  LiveWagersClvSummary,
-  TeamIdentity,
-  WagerTier,
-} from "@sportsdesk-ops/contracts";
-import { BoundedStampCache, contentStamp } from "./cache.ts";
+import { BoundedStampCache, statStamp } from "./cache.ts";
 
 export interface ParsedShortDescLeg {
   readonly sport?: string | undefined;
@@ -49,6 +30,7 @@ export function isSentinelTickerWriter(raw: unknown): boolean {
 }
 
 export interface ProjectedDevWagerRow {
+  readonly displayOnlyIdentity?: true;
   readonly ticketId: string;
   readonly timestamp: string;
   readonly customerId: string;
@@ -56,12 +38,6 @@ export interface ProjectedDevWagerRow {
   readonly masterAgent: string;
   readonly ticketWriter: string;
   readonly sport: string;
-  /** League / sub-sport when the source carries it; null when unknown. */
-  readonly subSport?: string | null;
-  /** Away participant identity (full name, shirt name, slug/logo) when the feed carries it. */
-  readonly awayTeam?: TeamIdentity | null;
-  /** Home participant identity (full name, shirt name, slug/logo) when the feed carries it. */
-  readonly homeTeam?: TeamIdentity | null;
   /** Operator label derived from {@link ProjectedDevWagerRow.wagerTypeCode}. */
   readonly betType: string;
   /**
@@ -97,9 +73,6 @@ export interface ProjectedDevWagerRow {
   readonly alertBadge: string;
   readonly operatorDirective: string;
   readonly maxRecommendedStake: number;
-  readonly occurredAtEpochMs?: number | null;
-  readonly isFreePlay?: boolean;
-  readonly outcome?: string;
   readonly autoExecute: false;
 }
 
@@ -117,8 +90,6 @@ export interface LiveWagersPayload {
   readonly slab_policy?: unknown;
   /** Aggregate ticket & book-level CLV summary across the projected wagers. */
   readonly clvSummary?: LiveWagersClvSummary;
-  /** Integer-cent runtime cap audit (ALERT_AND_AUDIT_ONLY: never blocks). */
-  readonly capAudit?: WagerCapEvaluation;
 }
 
 export interface CustomerBookWagerMeta {
@@ -143,13 +114,10 @@ export function projectLiveWagerRow(
   const rawDesc = item.ShortDesc ?? item.shortDesc ?? item.description ?? "";
   const parsed = deps.parseShortDesc(rawDesc);
   const firstLeg = parsed.legs[0];
-  const customerId = String(
-    item.CustomerID ??
-      item.customerId ??
-      item.Login ??
-      item.login ??
-      `CUST-${idx}`,
-  ).trim();
+  const rawCustomer =
+    item.CustomerID ?? item.customerId ?? item.Login ?? item.login;
+  const rawTicket = item.WagerNumber ?? item.ticketId;
+  const customerId = String(rawCustomer ?? `CUST-${idx}`).trim();
   const riskUsd = Number(
     item.AmountWagered ?? item.amountWagered ?? item.riskUsd ?? 500,
   );
@@ -197,7 +165,7 @@ export function projectLiveWagerRow(
   // The cap is a floor, not decoration: a ticket above it never keeps "Accept Normal".
   const oversize = Number.isFinite(riskUsd) && riskUsd > maxRecommendedStake;
   if (oversize) {
-    operatorDirective = `Oversize: $${riskUsd.toLocaleString("en-US")} > tier review threshold $${maxRecommendedStake.toLocaleString("en-US")} — manual review (autoExecute: false)`;
+    operatorDirective = `Oversize: $${riskUsd.toLocaleString("en-US")} > cap $${maxRecommendedStake.toLocaleString("en-US")} — manual review (autoExecute: false)`;
     alertBadge = `${alertBadge} · OVERSIZE`;
   }
 
@@ -218,72 +186,39 @@ export function projectLiveWagerRow(
     item.VIP === true ||
     item.vip === true ||
     String(item.VIP ?? "").trim() === "1";
-  const insertedRaw = item.InsertDateTime ?? item.insertedAt;
-  const insertedParsed =
-    typeof insertedRaw === "number"
-      ? insertedRaw > 1_000_000_000_000
-        ? insertedRaw
-        : insertedRaw * 1000
-      : Date.parse(String(insertedRaw ?? ""));
-  const occurredAtEpochMs = Number.isFinite(insertedParsed)
-    ? insertedParsed
-    : null;
-  const isFreePlay =
-    String(item.FreePlayFlag ?? item.freePlayFlag ?? "").toUpperCase() === "Y";
-  const outcome = String(item.outcome ?? item.Outcome ?? "").toLowerCase();
   const wagerTypeProjection = projectWagerType(item);
 
-  const sport = String(
-    firstLeg?.sport?.toUpperCase() ||
-      (item.sport === undefined || item.sport === null
-        ? ""
-        : String(item.sport).toUpperCase()),
-  );
-  const subSport = (() => {
-    const rawSubSport = item.SubSport ?? item.subSport ?? item.SportSubType;
-    const normalized =
-      rawSubSport === undefined || rawSubSport === null
-        ? ""
-        : String(rawSubSport).trim();
-    return normalized === "" ? null : normalized.toUpperCase();
-  })();
-  const event = isMultiLeg
-    ? `${legCount}-leg parlay`
-    : String(firstLeg?.game || (item.event ?? "Event Matchup"));
-  const identity = gameIdentity({
-    sport,
-    subSport,
-    event,
-    awayTeam: item.team1,
-    homeTeam: item.team2,
-    awayName: item.Team1ID,
-    homeName: item.Team2ID,
-    awayShortName: item.ShortName1,
-    homeShortName: item.ShortName2,
-    awayLogo: item.LogoTeam1,
-    homeLogo: item.LogoTeam2,
-  });
-  const awayTeam = identity.away.fullName !== "Unknown" ? identity.away : null;
-  const homeTeam = identity.home.fullName !== "Unknown" ? identity.home : null;
-
   return {
-    ticketId: String(item.WagerNumber ?? item.ticketId ?? `W-${109280 + idx}`),
+    ticketId: String(rawTicket ?? `W-${109280 + idx}`),
+    ...(item.displayOnlyIdentity === true ||
+    !hasWagerSourceIds(rawTicket, rawCustomer)
+      ? { displayOnlyIdentity: true as const }
+      : {}),
     timestamp:
       typeof item.InsertDateTime === "string" ||
       typeof item.InsertDateTime === "number"
         ? new Date(item.InsertDateTime).toLocaleTimeString() + " ET"
         : String(item.timestamp ?? "14:30:00 ET"),
     customerId,
-    // Canonical wager-agent resolution (AgentLogin > AgentID); "" when the
-    // row carries no agent — never a fabricated AG01 attribution. The loader
-    // emits one wager.missing_agent diagnostic per load for such rows.
-    agentId: wagerAgentKeyOf(item) ?? "",
-    masterAgent: String(item.masterAgent ?? "").trim(),
+    agentId: String(item.AgentID ?? item.agentId ?? "AG01").trim(),
+    masterAgent: String(
+      item.AgentLogin ?? item.masterAgent ?? "MASTER_A",
+    ).trim(),
     ticketWriter,
-    sport,
-    subSport,
-    ...(awayTeam === null ? {} : { awayTeam }),
-    ...(homeTeam === null ? {} : { homeTeam }),
+    sport: String(
+      firstLeg?.sport?.toUpperCase() ||
+        (item.sport === undefined || item.sport === null
+          ? ""
+          : String(item.sport).toUpperCase()),
+    ),
+    subSport: (() => {
+      const rawSubSport = item.SubSport ?? item.subSport ?? item.SportSubType;
+      const normalized =
+        rawSubSport === undefined || rawSubSport === null
+          ? ""
+          : String(rawSubSport).trim();
+      return normalized === "" ? null : normalized.toUpperCase();
+    })(),
     // Declared projection of the raw wire code, not a rewrite of it:
     // `wagerTypeCode` keeps what the vendor sent, `betType` is the label. A multi-leg ticket
     // is labelled from its legs, because the wire code can describe only one of them.
@@ -295,7 +230,9 @@ export function projectLiveWagerRow(
         }
       : wagerTypeProjection),
     legCount,
-    event,
+    event: isMultiLeg
+      ? `${legCount}-leg parlay`
+      : String(firstLeg?.game || (item.event ?? "Event Matchup")),
     selection: isMultiLeg
       ? `${legCount} legs`
       : String(firstLeg?.pick || (item.selection ?? "Selection")),
@@ -329,9 +266,6 @@ export function projectLiveWagerRow(
     alertBadge,
     operatorDirective,
     maxRecommendedStake,
-    occurredAtEpochMs,
-    isFreePlay,
-    outcome,
     autoExecute: false as const,
   };
 }
@@ -458,9 +392,6 @@ export interface DevLiveWagersLoaderOptions {
   readonly cwd?: string | undefined;
   readonly candidatePaths?: readonly string[] | undefined;
   readonly loadSharpDeps: () => Promise<ProjectLiveWagerDeps>;
-  /** Receives per-load diagnostics (e.g. wager.missing_agent) when wired. */
-  readonly onDiagnostic?:
-    ((diagnostic: WagerLoadDiagnostic) => void) | undefined;
   /**
    * Optional raw-row inspector, called with the pre-projection rows. The host
    * injects the vendor contract check here so this package stays vendor-agnostic.
@@ -530,7 +461,7 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
   const loadDevLiveWagersDetailed =
     async (): Promise<DevLiveWagersLoadResult> => {
       for (const candidatePath of candidatePaths) {
-        const stamp = await contentStamp(candidatePath);
+        const stamp = await statStamp(candidatePath);
         if (stamp === null) continue;
 
         const hit = cache.getIfFresh(candidatePath, stamp);
@@ -561,15 +492,6 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
             const projected = list.map((item, idx) =>
               projectLiveWagerRow(item, idx, sharpDeps),
             );
-            const missingAgentCount = projected.filter(
-              (row) => row.agentId === "",
-            ).length;
-            if (missingAgentCount > 0) {
-              options.onDiagnostic?.({
-                code: "wager.missing_agent",
-                message: `${missingAgentCount} wager row(s) missing agent; agent left unattributed`,
-              });
-            }
             const actionableRows = projected.filter(
               (row) => !row.isSentinelNoise,
             );
@@ -642,48 +564,8 @@ export function createDevLiveWagersLoader(options: DevLiveWagersLoaderOptions) {
 
     const slab_policy = options.describeSlab?.();
 
-    let capAudit: WagerCapEvaluation | undefined;
-    try {
-      const config = await loadTomlConfig();
-      const policy = capPolicyFromSurveillance(config.surveillance);
-      const outcomes: readonly WagerCapOutcome[] = [
-        "won",
-        "lost",
-        "pending",
-        "void",
-        "push",
-      ];
-      capAudit = evaluateWagerCaps(
-        wagers.map((w) => {
-          const writer = String(w.ticketWriter ?? "");
-          const venue = isPartner118Skin(writerGroupOf(writer))
-            ? ("PARTNER_118" as const)
-            : ("FANTASY_402" as const);
-          const rawOutcome = String(w.outcome ?? "unknown").toLowerCase();
-          const outcome = (outcomes as readonly string[]).includes(rawOutcome)
-            ? (rawOutcome as WagerCapOutcome)
-            : "unknown";
-          return {
-            ticketId: String(w.ticketId ?? ""),
-            customerId: String(w.customerId ?? ""),
-            eventKey: String(w.event ?? ""),
-            venue,
-            riskCents: Math.round((Number(w.riskUsd) || 0) * 100),
-            occurredAtEpochMs: Number(w.occurredAtEpochMs ?? 0),
-            isSentinel: Boolean(w.isSentinelNoise),
-            isFreePlay: Boolean(w.isFreePlay),
-            outcome,
-          };
-        }),
-        policy,
-      );
-    } catch {
-      capAudit = undefined;
-    }
-
     return {
       wagers,
-      ...(capAudit === undefined ? {} : { capAudit }),
       ...(wire_contract === undefined ? {} : { wire_contract }),
       ...(slab_policy === undefined ? {} : { slab_policy }),
       clvSummary: summarizeWagersClv(wagers),
