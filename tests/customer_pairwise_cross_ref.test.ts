@@ -1888,6 +1888,12 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     dv.setUint32(4, 1, true);
     dv.setUint32(8, 0xffff_ffff, true);
     dv.setUint32(12, 0xffff_ffff, true);
+    // Match the #349 integrity gate so the truncated-payload path is reached.
+    const malformedChunkSha256 = ((): string => {
+      const hasher = new Bun.CryptoHasher("sha256");
+      hasher.update(malformedChunk);
+      return hasher.digest("hex");
+    })();
 
     const mockR2: PairwiseR2Reader = {
       file(key: string) {
@@ -1896,7 +1902,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
             if (key === WAGERS_BY_STATE_MANIFEST_KEY) {
               return JSON.stringify({
                 generation_u32: 1,
-                merkle_root_sha256: "a".repeat(64),
+                merkle_root_sha256: malformedChunkSha256,
                 watermark_cursor: "wm-1",
                 data_window_max_epoch_ms: 1_763_400_000_000,
                 r2_published_at_epoch_ms: 1_763_400_000_000,
