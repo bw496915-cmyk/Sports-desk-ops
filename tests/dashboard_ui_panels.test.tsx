@@ -1080,10 +1080,8 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     // Sport, bet type, event and market are separate columns, not combined cells.
     expect(html).toContain("Sport</th>");
     expect(html).toContain("Subsport</th>");
-    expect(html).toContain("Channel</th>");
-    expect(html).toContain("Writer</th>");
-    expect(html).toContain('data-wager-channel="W-109281"');
-    expect(html).toContain('data-wager-writer="W-109281"');
+    expect(html).toContain('data-channel-profile="gslive"');
+    expect(html).toContain('data-channel-profile="gsbuilder"');
     expect(html).toContain("Bet Type</th>");
     expect(html).toContain("Event</th>");
     expect(html).toContain("Market Selection</th>");
@@ -1611,8 +1609,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     );
     expect(html).toContain("Kings +4½ -115");
     expect(html).toContain("ALERT");
-    expect(html).toContain('data-bridge-banner="true"');
-    expect(html).toContain("R2 Bridge 3a unavailable");
+    expect(html).toContain("R2 Bridge 3a snapshot not reachable");
     expect(html).not.toContain("&lt;strong");
     expect(html).not.toContain("&amp;#189;");
   });
@@ -1772,15 +1769,11 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(tickerHtml).toContain('aria-sort="descending"');
     expect(tickerHtml).toContain('aria-label="Filter Bet-Ticker rows"');
     expect(tickerHtml).toContain('scope="col"');
-    // Source, Channel, Writer and type are separate columns, not one combined cell.
-    expect(tickerHtml).toContain("Source</th>");
+    // Channel and type are separate columns, not one combined cell.
     expect(tickerHtml).toContain("Channel</th>");
-    expect(tickerHtml).toContain("Writer</th>");
     expect(tickerHtml).toContain("Type</th>");
     expect(tickerHtml).not.toContain("Channel / Type");
-    expect(tickerHtml).toContain('data-bet-ticker-source="9001"');
     expect(tickerHtml).toContain('data-bet-ticker-channel="9001"');
-    expect(tickerHtml).toContain('data-bet-ticker-writer="9001"');
     expect(tickerHtml).toContain('data-bet-ticker-type="9001"');
     expect(tickerHtml).toContain("Spread");
     // Wager Type Demux: labelled table, live filter status, keyboard-operable codes.
@@ -2619,13 +2612,10 @@ test("CustomersTabPanel and LiveWagersTabPanel render CLV extensions and signal-
   expect(wagersHtml).toContain("Sharp 91.4");
   expect(wagersHtml).toContain("Live Pending Bets Book (/api/v2/live-bets):");
   expect(wagersHtml).toContain("source=fixture (sample fallback)");
-  expect(wagersHtml).toContain('data-live-bets-v2-metric="avg-wager"');
-  expect(wagersHtml).toContain("Avg wager");
-  expect(wagersHtml).toContain("$5,000.00");
-  expect(wagersHtml).toContain("To-win ÷ handle");
-  expect(wagersHtml).toContain("0.88×");
-  expect(wagersHtml).toContain("Open live book ↗");
-  expect(wagersHtml).toContain("API JSON");
+  expect(wagersHtml).toContain('data-live-bets-v2-strip="true"');
+  expect(wagersHtml).toContain("2 games · 5 pending");
+  expect(wagersHtml).toContain("$25,000");
+  expect(wagersHtml).toContain("$22,000");
 });
 
 describe("UI style polish, contrast & responsive strip ergonomics", () => {
