@@ -410,6 +410,7 @@ describe("xml ingest R2 publish", () => {
       ifMatch: string | null;
       body: string;
     }> = [];
+    const stored = new Map<string, Uint8Array>();
     const client = {
       async write(key: string, data: string | Uint8Array) {
         writes.push({
@@ -418,6 +419,24 @@ describe("xml ingest R2 publish", () => {
             typeof data === "string" ? data : new TextDecoder().decode(data),
         });
         return data;
+      },
+      async writeImmutable(key: string, data: string | Uint8Array) {
+        writes.push({
+          key,
+          body:
+            typeof data === "string" ? data : new TextDecoder().decode(data),
+        });
+        if (stored.has(key)) return "exists" as const;
+        stored.set(
+          key,
+          typeof data === "string" ? new TextEncoder().encode(data) : data,
+        );
+        return "written" as const;
+      },
+      async readBytes(key: string) {
+        const bytes = stored.get(key);
+        if (bytes === undefined) throw new Error(`missing ${key}`);
+        return bytes;
       },
       async fetch(key: string, init: XmlIngestR2ManifestPut) {
         manifestPuts.push({
@@ -481,6 +500,12 @@ describe("xml ingest R2 publish", () => {
     const client = {
       async write() {
         return 0;
+      },
+      async writeImmutable() {
+        return "written" as const;
+      },
+      async readBytes() {
+        return new Uint8Array(0);
       },
       async fetch() {
         return new Response("precondition failed", { status: 412 });
