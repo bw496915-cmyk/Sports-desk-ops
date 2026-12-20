@@ -98,10 +98,13 @@ function createInMemoryCasR2Client(
     readonly ifNoneMatch?: string;
   }>;
   readonly simulateConcurrentRaceOnKey: (key: string) => void;
+  readonly simulateLostResponseOnKey: (key: string) => void;
 } {
   const objects = new Map<string, Uint8Array>(initialObjects);
   const etags = new Map<string, string>();
   const raceKeys = new Set<string>();
+  const lostResponseKeys = new Set<string>();
+  const writeIds = new Map<string, string>();
   const conditionalPuts: Array<{
     readonly key: string;
     readonly ifMatch?: string;
@@ -122,6 +125,12 @@ function createInMemoryCasR2Client(
     async headEtag(key: string) {
       return etags.get(key) ?? null;
     },
+    async headWriteId(key: string) {
+      return {
+        etag: etags.get(key) ?? null,
+        writeId: writeIds.get(key) ?? null,
+      };
+    },
     async write(key: string, data: Uint8Array | string) {
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
@@ -141,6 +150,7 @@ function createInMemoryCasR2Client(
         const winnerBytes = new TextEncoder().encode('{"race":"winner"}');
         objects.set(key, winnerBytes);
         etags.set(key, computeEtag(winnerBytes));
+        writeIds.delete(key);
         throw new R2PreconditionFailedError(key);
       }
       const existingEtag = etags.get(key);
@@ -154,6 +164,15 @@ function createInMemoryCasR2Client(
         typeof data === "string" ? new TextEncoder().encode(data) : data;
       objects.set(key, bytes);
       etags.set(key, computeEtag(bytes));
+      const writeIdEntry = Object.entries(opts.metadata ?? {}).find(
+        ([name]) => name.toLowerCase() === "write-id",
+      );
+      if (writeIdEntry !== undefined) writeIds.set(key, writeIdEntry[1]!);
+      else writeIds.delete(key);
+      if (lostResponseKeys.delete(key)) {
+        // Write committed server-side; the response is lost in transit.
+        throw new Error("simulated lost response");
+      }
       return bytes.byteLength;
     },
     file(key: string) {
@@ -184,6 +203,9 @@ function createInMemoryCasR2Client(
     conditionalPuts,
     simulateConcurrentRaceOnKey(key: string) {
       raceKeys.add(key);
+    },
+    simulateLostResponseOnKey(key: string) {
+      lostResponseKeys.add(key);
     },
   };
 }
@@ -1421,6 +1443,44 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     );
     expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
     expect(casHarness.conditionalPuts).toHaveLength(0);
+  });
+
+  test("promoteCanonicalManifestWithCas reconciles a self-landed write after a lost response", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const promo1 = await promoteCanonicalManifestWithCas({
+      client: casHarness.client,
+      sinkId: "wagers-by-state",
+      manifestKey: WAGERS_BY_STATE_MANIFEST_KEY,
+      prevETag: null,
+      nextGenerationU32: 1,
+      merkleRootSha256: "b".repeat(64),
+      manifest: { generation_u32: 1 },
+      unresolvedGapCents: "0",
+    });
+    expect(promo1.newETag).not.toBeNull();
+
+    // The PUT commits server-side but the response is lost: the
+    // promote call must recognize its own write (write-id + body)
+    // instead of failing the publish.
+    casHarness.simulateLostResponseOnKey(WAGERS_BY_STATE_MANIFEST_KEY);
+    const promo2 = await promoteCanonicalManifestWithCas({
+      client: casHarness.client,
+      sinkId: "wagers-by-state",
+      manifestKey: WAGERS_BY_STATE_MANIFEST_KEY,
+      prevETag: promo1.newETag,
+      nextGenerationU32: 2,
+      merkleRootSha256: "c".repeat(64),
+      manifest: { generation_u32: 2 },
+      unresolvedGapCents: "0",
+    });
+    expect(promo2.reconciled).toBe(true);
+    expect(promo2.newETag).toBe(
+      casHarness.etags.get(WAGERS_BY_STATE_MANIFEST_KEY),
+    );
+    const stored = JSON.parse(
+      await casHarness.client.file(WAGERS_BY_STATE_MANIFEST_KEY).text(),
+    ) as { generation_u32: number };
+    expect(stored.generation_u32).toBe(2);
   });
 
   test("publishWagersByStateSnapshotToR2 surfaces stale legacy-summary freshness without blocking a fresh live-ticker data window", async () => {

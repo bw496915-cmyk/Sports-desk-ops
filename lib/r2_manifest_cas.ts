@@ -195,6 +195,14 @@ export interface CasR2ClientLike {
     key: string,
     options?: { readonly fetchImpl?: typeof fetch },
   ): Promise<string | null>;
+  /** Optional: ETag + `x-amz-meta-write-id` for matched-self CAS reconcile. */
+  headWriteId?(
+    key: string,
+    options?: { readonly fetchImpl?: typeof fetch },
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }>;
   write(
     key: string,
     data: Uint8Array | string,
@@ -405,6 +413,36 @@ export async function writeContentAddressedChunkWithRetry(
   );
 }
 
+/**
+ * Matched-self reconcile for an ambiguous CAS PUT (response lost
+ * after the write committed, or a 412 from our own earlier attempt):
+ * the current object is ours iff its `x-amz-meta-write-id` equals the
+ * write id sent and its body is byte-identical to what we sent.
+ * Positive evidence only — any read failure or mismatch returns null
+ * and the caller keeps the original mapped error. Never rebases.
+ */
+async function reconcileSelfCasWrite(
+  client: CasR2ClientLike,
+  manifestKey: string,
+  serialized: string,
+  writeId: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<string | null> {
+  if (client.headWriteId === undefined) return null;
+  try {
+    const head = await client.headWriteId(
+      manifestKey,
+      fetchImpl === undefined ? {} : { fetchImpl },
+    );
+    if (head.writeId !== writeId) return null;
+    const current = await readStrictUtf8R2Object(client.file(manifestKey));
+    if (current !== serialized) return null;
+    return normalizeStrongETag(head.etag);
+  } catch {
+    return null;
+  }
+}
+
 export async function promoteCanonicalManifestWithCas<TManifest>(params: {
   readonly client: CasR2ClientLike;
   readonly sinkId: string;
@@ -420,6 +458,8 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
   readonly manifestKey: string;
   readonly generationKey: string;
   readonly newETag: string | null;
+  /** True when a failed PUT was reconciled as this run's own landed write. */
+  readonly reconciled?: boolean;
 }> {
   assertZeroReconciliationGapCents(params.unresolvedGapCents ?? "0");
 
@@ -455,17 +495,43 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
       ? { ifNoneMatch: "*" }
       : { ifMatch: normalizedPrevETag };
 
+  // Stable write id for this PUT (honor a caller-supplied one) so an
+  // ambiguous outcome can be reconciled against the stored object.
+  const callerWriteId = Object.entries(params.metadata ?? {})
+    .find(([name]) => name.toLowerCase() === "write-id")?.[1]
+    ?.trim();
+  const writeId =
+    callerWriteId !== undefined && callerWriteId !== ""
+      ? callerWriteId
+      : crypto.randomUUID();
+  const casMetadata = { ...(params.metadata ?? {}), "write-id": writeId };
+
   try {
     await params.client.writeWithMetadata(manifestKey, serialized, {
       type: "application/json",
       retry: 0,
       ...casHeaders,
-      ...(params.metadata === undefined ? {} : { metadata: params.metadata }),
+      metadata: casMetadata,
       ...(params.fetchImpl === undefined
         ? {}
         : { fetchImpl: params.fetchImpl }),
     });
   } catch (error) {
+    const reconciledETag = await reconcileSelfCasWrite(
+      params.client,
+      manifestKey,
+      serialized,
+      writeId,
+      params.fetchImpl,
+    );
+    if (reconciledETag !== null) {
+      return {
+        manifestKey,
+        generationKey,
+        newETag: reconciledETag,
+        reconciled: true,
+      };
+    }
     const status =
       typeof error === "object" && error !== null && "status" in error
         ? (error as { readonly status?: unknown }).status

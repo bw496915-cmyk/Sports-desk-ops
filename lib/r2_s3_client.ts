@@ -875,6 +875,56 @@ export class R2S3Client {
   }
 
   /**
+   * ETag + `x-amz-meta-write-id` from one signed HEAD, for matched-self
+   * CAS reconcile. Bun's own stat exposes no object metadata, so the
+   * no-auth backend path can only report the ETag (writeId null).
+   */
+  async headWriteId(
+    key: string,
+    options: { readonly fetchImpl?: typeof fetch } = {},
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }> {
+    if (this.auth === undefined) {
+      return { etag: await this.headEtag(key, options), writeId: null };
+    }
+    const endpoint = new URL(this.auth.endpoint);
+    const path = `/${encodeBucket(this.bucket)}/${key.split("/").map(encodeRfc3986).join("/")}`;
+    const requestHeaders = await buildSignedR2Headers({
+      auth: this.auth,
+      method: "HEAD",
+      path,
+      host: endpoint.host,
+      payloadHash: EMPTY_SHA256,
+      headers: {},
+    });
+    requestHeaders.set("accept-encoding", "identity");
+    const doFetch = options.fetchImpl ?? fetch;
+    const response = await doFetch(`${endpoint.origin}${path}`, {
+      method: "HEAD",
+      headers: requestHeaders,
+      proxy: false,
+      keepalive: false,
+    });
+    if (response.status === 404) return { etag: null, writeId: null };
+    if (!response.ok) {
+      throw new Error(`R2 HEAD ${key} failed (${response.status})`);
+    }
+    const etag = response.headers.get("etag")?.trim() ?? "";
+    if (etag.startsWith("W/")) {
+      throw new Error(
+        `R2 HEAD ${key} returned a weak ETag despite identity encoding; refusing unsafe CAS`,
+      );
+    }
+    const writeId = response.headers.get("x-amz-meta-write-id")?.trim() ?? "";
+    return {
+      etag: etag === "" ? null : etag,
+      writeId: writeId === "" ? null : writeId,
+    };
+  }
+
+  /**
    * One signed GET returning status, ETag and body together; 404 maps to `status: 404`.
    * `accept-encoding: identity` is signed and `decompress: false` keeps Bun from adding its own
    * list, so the body and ETag are the stored bytes. A non-identity Content-Encoding on the
