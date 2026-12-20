@@ -6,13 +6,13 @@
 #                             -> UTI "com.sportsdesk.stream.wagers"
 # so Content-Type, JSON Schema $id and the Apple declaration cannot drift apart.
 #
-# registryUpdatedAt is a TOML offset date-time. Bun parses it as a Temporal.Instant; the loader
-# converts it to an ISO string so nothing downstream handles a Temporal object.
+# registryUpdatedAt is quoted: an unquoted TOML offset date-time parses as a Temporal.Instant
+# under Bun, which the tracked-TOML strict contract rejects; the loader accepts the ISO string.
 
 [meta]
 evaluatedAtTz = "UTC"
 ageUnit = "min"
-registryUpdatedAt = 2026-11-28T00:00:00Z
+registryUpdatedAt = "2026-11-28T00:00:00Z"
 
 [[streams]]
 name = "wagers"

@@ -32,7 +32,6 @@ import {
 import {
   contentStamp,
   formatRecord,
-  isMainModule,
   newRunId,
   padEndWidth,
   resolveCorpus,
@@ -1611,7 +1610,9 @@ async function main(): Promise<void> {
 // Entry point
 // ---------------------------------------------------------------------------
 
-if (isMainModule(import.meta.path)) {
+// `import.meta.main`, not a Bun.main path compare: in a compiled bundle every module's
+// import.meta.path collapses to the bundle path, so a path compare fires on import.
+if (import.meta.main) {
   main().catch((err) => {
     console.error("[batch_rank] fatal:", err);
     process.exitCode = 1;

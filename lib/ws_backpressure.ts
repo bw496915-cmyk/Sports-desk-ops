@@ -9,8 +9,8 @@
  * subscriber silently misses frames and the page desyncs without any signal. A closed socket is
  * recoverable (the client reconnects and resubscribes); a silent gap is not.
  */
-
-import type { ServerWebSocket } from "bun";
+import type { ServerWebSocketSendStatus } from "bun";
+import { WsSendStatus } from "./ws_send_status.ts";
 import { stripDisplayAnsi } from "./terminal_format.ts";
 
 /** Per-connection buffer cap. Frames are small JSON, so 1 MiB is many seconds of a stalled reader. */
@@ -29,7 +29,10 @@ export const WS_BACKPRESSURE_OPTIONS = {
 } as const;
 
 /** The slice of `ServerWebSocket` the writer needs. */
-export type WsFrameSocket = Pick<ServerWebSocket<unknown>, "send" | "close">;
+export type WsFrameSocket = {
+  send: (frame: string) => ServerWebSocketSendStatus;
+  close: (code?: number, reason?: string) => void;
+};
 
 /**
  * Send one frame and close the socket when it was not delivered cleanly.
@@ -42,8 +45,8 @@ export function sendFrameOrClose(
   socket: WsFrameSocket,
   frame: string,
 ): boolean {
-  const status = socket.send(frame);
-  if (status > 0 || (status === 0 && frame === "")) return true;
+  const status: ServerWebSocketSendStatus = socket.send(frame);
+  if (WsSendStatus.isClean(status, frame === "")) return true;
   socket.close(WS_CLOSE_BACKPRESSURE, "backpressure");
   return false;
 }
@@ -189,12 +192,17 @@ export interface ParsedWsOpenError {
   readonly message: string;
 }
 
-/** Extracts sanitized, length-capped `code` and `message` from a WebSocket error event. */
-export function parseWsOpenError(event: {
+/** Shape a WebSocket error listener sees (a DOM `Event`, or the mock event a feed passes). */
+export interface WsErrorEventLike {
   readonly message?: unknown;
   readonly error?: unknown;
-}): ParsedWsOpenError {
-  const errEvent = event;
+}
+
+/** Extracts sanitized, length-capped `code` and `message` from a WebSocket error event. */
+export function parseWsOpenError(
+  event: Event | WsErrorEventLike,
+): ParsedWsOpenError {
+  const errEvent = event as WsErrorEventLike;
   const errObj = errEvent.error as { readonly code?: unknown } | undefined;
   const rawCode =
     typeof errObj?.code === "string" && errObj.code.length > 0
@@ -260,7 +268,7 @@ export function matchBridgeWsEndpoint(rawUrl: string): BridgeWsEndpoint | null {
   try {
     url = assertRemoteBridgeWsUrl(rawUrl);
   } catch {
-    // ignore: fail-closed fallback return (null) when the guarded operation throws
+    // ignore: a non-matching or invalid bridge URL classifies as null for the caller to reject
     return null;
   }
   const sanitizedUrl = sanitizeWsUrl(url.href);
@@ -279,10 +287,7 @@ export function matchBridgeWsEndpoint(rawUrl: string): BridgeWsEndpoint | null {
 }
 
 /** Formats a WebSocket error event using `event.error?.code` and sanitized `event.message`. */
-export function formatBridgeWsOpenError(event: {
-  readonly message?: unknown;
-  readonly error?: unknown;
-}): string {
+export function formatBridgeWsOpenError(event: Event): string {
   const { code, message } = parseWsOpenError(event);
   if (code !== undefined && message.length > 0) {
     return `bridge ws open failed (${code}): ${message}`;
