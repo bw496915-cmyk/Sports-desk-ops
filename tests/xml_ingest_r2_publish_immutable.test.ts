@@ -67,7 +67,8 @@ class FakeArchive implements XmlIngestR2Client {
     if (outcome === "written") {
       this.objects.set(
         key,
-        typeof data === "string" ? encoder.encode(data) : data,
+        // Copy byte inputs so later caller mutation cannot corrupt the store.
+        typeof data === "string" ? encoder.encode(data) : data.slice(),
       );
     }
     this.immutableWrites.push({
