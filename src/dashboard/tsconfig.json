@@ -18,6 +18,8 @@
     "../../tests/density_and_theme_variants.test.tsx",
     "../../tests/theme_toggle.test.tsx",
     "../../tests/dashboard_state_copy.test.tsx",
+    "../../tests/dashboard_vocabulary_contract.test.ts",
+    "../../tests/dashboard_ws_backpressure.test.ts",
     "../../types/bundle.d.ts",
     "../../types/assets.d.ts",
     "../../types/bun-int32.d.ts",
