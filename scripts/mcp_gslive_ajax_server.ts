@@ -21,6 +21,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { LoopbackAddress } from "../lib/loopback.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -358,8 +359,7 @@ export function originAllowed(
 }
 
 export function isLoopbackHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase();
-  return h === "127.0.0.1" || h === "::1" || h === "[::1]" || h === "localhost";
+  return LoopbackAddress.isHostname(hostname);
 }
 
 function sha256Digest(value: string): Buffer {

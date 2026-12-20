@@ -209,6 +209,9 @@ export async function createF402ReplayTransport(
       headers.delete("cookie");
       headers.delete("authorization");
     }
+    if (!headers.has(F402_BROWSER_HEADER)) {
+      headers.set(F402_BROWSER_HEADER, F402_BROWSER_HEADER_VALUE);
+    }
     const session = readSession();
     if (session !== null) {
       hasObservedSessionFile = true;

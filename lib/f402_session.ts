@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { decodeF402BearerWindow } from "./f402_jwt.ts";
+import { DEFAULT_F402_ORIGIN } from "./f402_origin.ts";
 import { parseAdminAuth401Envelope } from "./linepros_signals.ts";
 
 export { parseAdminAuth401Envelope };
@@ -236,9 +237,10 @@ export async function refreshF402Session(
       "F402 live login disabled (set F402_LIVE_LOGIN=1 to allow one WebView login)",
     );
   }
-  const baseUrl = (
-    env["F402_BASE_URL"]?.trim() || "https://www.fantasy402.com"
-  ).replace(/\/$/, "");
+  const baseUrl = (env["F402_BASE_URL"]?.trim() || DEFAULT_F402_ORIGIN).replace(
+    /\/$/,
+    "",
+  );
   const { authenticateWithWebView } =
     await import("../scripts/evidence_capture.ts");
   const { resolveLoginConfig } = await import("../scripts/capture/ops.ts");

@@ -25,6 +25,7 @@ import {
   PPM_MANAGER_AJAX_URL,
   type ActivePpmManagerSession,
 } from "./ppm_manager_auth.ts";
+import { LoopbackAddress } from "./loopback.ts";
 
 export type PpmDateFilterBy = "logTime" | "calcTime" | "betTime";
 
@@ -124,8 +125,7 @@ export const DEFAULT_PPM_WS_URL = "ws://127.0.0.1:8790/ingest/ws" as const;
 export const DEFAULT_WS_CHUNK_SIZE = 250;
 
 function isLoopbackHostname(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase();
-  return h === "127.0.0.1" || h === "::1" || h === "[::1]" || h === "localhost";
+  return LoopbackAddress.isHostname(hostname);
 }
 
 /** Validate WS target URL (blocks `ws+unix:`/`wss+unix:` and non-loopback plaintext `ws:`). */

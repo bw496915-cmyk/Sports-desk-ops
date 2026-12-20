@@ -32,6 +32,7 @@ import {
   type PpmSecretReader,
   type PpmSecretWriter,
 } from "../lib/ppm_manager_auth.ts";
+import { LoopbackAddress } from "../lib/loopback.ts";
 import { getSecretBounded, setSecretBounded } from "../lib/secrets.ts";
 
 const DEFAULT_PORT = 8795;
@@ -45,8 +46,7 @@ function isSafePort(port: number): boolean {
 }
 
 function isLoopbackBindHost(host: string): boolean {
-  const h = host.trim().toLowerCase();
-  return h === "127.0.0.1" || h === "::1" || h === "[::1]" || h === "localhost";
+  return LoopbackAddress.isHostname(host);
 }
 
 function constantTimeStringEqual(a: string, b: string): boolean {

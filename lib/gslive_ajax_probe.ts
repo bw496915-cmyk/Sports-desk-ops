@@ -18,6 +18,7 @@ import {
   type ManagerSession,
   type SecretReader,
 } from "./manager_session.ts";
+import { LoopbackAddress } from "./loopback.ts";
 import { isRecord } from "./shared_primitives.ts";
 
 export const GSLIVE_AJAX_URL =
@@ -485,8 +486,7 @@ function assertAllowedAjaxUrl(rawUrl: string): URL {
     parsed.search === "" &&
     parsed.hash === "";
   const isLoopback =
-    parsed.protocol === "http:" &&
-    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+    parsed.protocol === "http:" && LoopbackAddress.isHostname(parsed.hostname);
   if (!isCanonicalProduction && !isLoopback) {
     throw new Error(
       `Refusing ajaxUrl outside allowlist (${GSLIVE_AJAX_URL} or http://127.0.0.1 / http://localhost).`,

@@ -214,11 +214,11 @@ observed tenant record below remains unverified since 2026-11-02.
 [{ "id": "118", "name": "Buckeye 2", "allow": "1" }]
 ```
 
-| Field   | Observed JSON type | Observed value | Notes                                                                                                              |
-| ------- | ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number                                                |
-| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                                                            |
-| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed. Parser accepts optional bounded `string | number | boolean | null`and missing`allow` |
+| Field   | Observed JSON type | Observed value | Notes                                                                                                                                                              |
+| ------- | ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number                                                                                                |
+| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                                                                                                            |
+| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed. Parser accepts optional bounded `string \| number \| boolean \| null`and missing`allow` |
 
 **Parser contract (`scripts/fetch-config.ts`, 2026-12-18):** top-level partner array is recognised
 as `partner-array` with 1–64 unique records; `id` is a non-empty string ≤32 chars, `name` a non-empty
@@ -549,17 +549,17 @@ Do not conflate numeric `state` (`0..3`) or `isAdminBlocked` (`0`/`1`) with the 
 
 Sport names verified against `GET https://plive.sportswidgets.pro/live/data?sports=true` (`HTTP 200`, `85` sports, `2026-12-14`) and period nouns against `tests/fixtures/gslive-sport-periods-2026-11-03.json`:
 
-| Sport ID | Sport        | Unit      | Condition              | Meaning             |
-| -------: | ------------ | --------- | ---------------------- | ------------------- |
-|        1 | Baseball     | Inning    | `gp >= 9`              | 9th inning or later |
-|        2 | Basketball   | Quarter   | `(gp === 4 && t < 600) |                     | gp > 4` | under 10:00 in 4th Qtr or OT |
-|        3 | Football     | Quarter   | `(gp === 4 && t < 600) |                     | gp > 4` | under 10:00 in 4th Qtr or OT |
-|        4 | Hockey       | Period    | `gp >= 3`              | 3rd period or later |
-|        5 | Soccer       | Elapsed s | `t >= 5280`            | 88:00 or later      |
-|        8 | Tennis       | Set       | `gp >= 2`              | 2nd set or later    |
-|       88 | Volleyball   | Set       | `gp >= 3`              | 3rd set or later    |
-|       92 | Rugby        | Elapsed s | `t >= 4740`            | 79:00 or later      |
-|       93 | Table Tennis | Game      | `gp >= 5`              | 5th game or later   |
+| Sport ID | Sport        | Unit      | Condition                           | Meaning                      |
+| -------: | ------------ | --------- | ----------------------------------- | ---------------------------- |
+|        1 | Baseball     | Inning    | `gp >= 9`                           | 9th inning or later          |
+|        2 | Basketball   | Quarter   | `(gp === 4 && t < 600) \|\| gp > 4` | under 10:00 in 4th Qtr or OT |
+|        3 | Football     | Quarter   | `(gp === 4 && t < 600) \|\| gp > 4` | under 10:00 in 4th Qtr or OT |
+|        4 | Hockey       | Period    | `gp >= 3`                           | 3rd period or later          |
+|        5 | Soccer       | Elapsed s | `t >= 5280`                         | 88:00 or later               |
+|        8 | Tennis       | Set       | `gp >= 2`                           | 2nd set or later             |
+|       88 | Volleyball   | Set       | `gp >= 3`                           | 3rd set or later             |
+|       92 | Rugby        | Elapsed s | `t >= 4740`                         | 79:00 or later               |
+|       93 | Table Tennis | Game      | `gp >= 5`                           | 5th game or later            |
 
 **Parameter shapes and client expectations (static source only):**
 

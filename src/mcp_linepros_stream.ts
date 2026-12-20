@@ -38,6 +38,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { LoopbackAddress } from "../lib/loopback.ts";
 import { createZstdDecompress, zstdDecompressSync } from "node:zlib";
 
 export const LINEPROS_WIRE_VERSION = "1.0.0" as const;
@@ -2322,8 +2323,7 @@ export interface IngestWsData {
 const MAX_INGEST_ERRORS = 20;
 
 function isLoopbackHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase();
-  return h === "127.0.0.1" || h === "::1" || h === "[::1]" || h === "localhost";
+  return LoopbackAddress.isHostname(hostname);
 }
 
 function sha256Digest(value: string): Buffer {
