@@ -734,7 +734,7 @@
           "note": "Report type is selected by the '?type=' QUERY PARAMETER (default EVENING_SETTLEMENT, validated by isReportType); returns {success, ok, reportType}. The spec has no parameter for it."
         },
         {
-          "source": "services/sportsdesk_telegram_bot.ts:80-84",
+          "source": "services/sportsdesk_telegram_bot.ts:81-85",
           "kind": "implementation",
           "note": "REPORT_TYPES = MORNING_BRIEFING, MIDDAY_STEAM, EVENING_SETTLEMENT."
         },
@@ -2520,7 +2520,7 @@
     "services/blob_and_live_bets_server.ts:625-708": "\"/api/v1/blobs/:key\": {",
     "services/blob_and_live_bets_server.ts:797-815": "DELETE: async (request: BunRequest<\"/api/v1/blobs/:key\">) => {",
     "services/blob_and_live_bets_server.ts:816-845": "\"/ws/live-bets\": (request: Request",
-    "services/sportsdesk_telegram_bot.ts:80-84": "export const REPORT_TYPES = [",
+    "services/sportsdesk_telegram_bot.ts:81-85": "export const REPORT_TYPES = [",
     "catalog/fantasy402_sport_catalog.ts:133-140": "export type CatalogDigestSet = {",
     "catalog/fantasy402_sport_catalog.ts:229-245": "export function makeDeskLinkId(",
     "catalog/fantasy402_sport_catalog.ts:448-625": "export function validateFantasy402SportCatalog(",
@@ -2605,7 +2605,7 @@
     "tests/fixtures/f402-report-requests-observed-2026-11-01.json:188": "\"writeObservation\": \"The last three requests are mutations, recorded as behaviour, never as a script.",
     "tests/fixtures/fantasy402-history-poll.json:2-24": "\"feed\": \"getHistory\"",
     "tests/fixtures/fantasy402-sport-catalog-2026-10-21.json:2-8": "\"provider\": \"fantasy402\"",
-    "services/sportsdesk_telegram_bot.ts:80-86": "export const REPORT_TYPES = [",
+    "services/sportsdesk_telegram_bot.ts:81-87": "export const REPORT_TYPES = [",
     "services/sportsdesk_webview_server.ts:268-289": "function adminRejection(",
     "services/sportsdesk_webview_server.ts:902-917": "const baseHeaders: Record<string, string> = {",
     "services/sportsdesk_webview_server.ts:3303-3312": "...(Object.keys(pipeline).length === 0 ? {} : { pipeline }),",
