@@ -654,9 +654,9 @@ export const BUN_SHAPES: readonly BunShape[] = [
     heading: "Bun.CookieMap",
     evidence: [
       "surface:CookieMap",
-      "test:scripts/secrets_gslive.test.ts",
       "test:tests/bun_capabilities.test.ts",
       "test:tests/bun_formats_and_utilities.test.ts",
+      "test:tests/bun_request_contract.test.ts",
     ],
   },
   {
