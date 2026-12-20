@@ -98,7 +98,16 @@ export { BET_REPORT_DATE_FILTERS, isDateFilterBy, type DateFilterBy };
 /** CLI default when `--date-filter-by` is omitted (desk-live `logTime`). */
 export const DEFAULT_CLI_DATE_FILTER: DateFilterBy = "logTime";
 
-const STATE_FIELD_CANDIDATES = ["state", "status", "betState", "betStatus"];
+const STATE_FIELD_CANDIDATES = [
+  "state",
+  "status",
+  "betState",
+  "betStatus",
+  "State",
+  "Status",
+  "BetState",
+  "BetStatus",
+];
 
 /** Chrome major shared by the UA and the client hints below. */
 const GSLIVE_CHROME_MAJOR = "156";
@@ -492,9 +501,10 @@ export function stateLabel(
 
 export function tallyRows(rows: readonly unknown[]): BetTally {
   const field = selectStateField(rows);
+  const shared = sharedPartner118Tickets(rows);
   const counts: Record<string, number> = {};
-  for (const row of rows) {
-    const label = stateLabel(row, field);
+  for (const [index, row] of rows.entries()) {
+    const label = stateLabel(row, field, shared(index));
     counts[label] = (counts[label] ?? 0) + 1;
   }
   return {
