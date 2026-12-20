@@ -12,8 +12,10 @@ export interface Fantasy402BetIngestBucket {
 }
 
 export interface Fantasy402BetIngestEnv {
-  readonly ANALYTICS: Fantasy402BetIngestAnalytics;
-  readonly BETS_BUCKET: Fantasy402BetIngestBucket;
+  // Bindings are optional at runtime: a misdeploy that drops one must still
+  // answer /health honestly (see `bindings` in the response), not throw.
+  readonly ANALYTICS?: Fantasy402BetIngestAnalytics;
+  readonly BETS_BUCKET?: Fantasy402BetIngestBucket;
 }
 
 export default {
@@ -26,11 +28,19 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health" && request.method === "GET") {
-      env.ANALYTICS.writeDataPoint({
-        blobs: ["health", "ok"],
-        doubles: [performance.now() - startMonoMs],
-        indexes: ["fantasy402-bet-ingest"],
-      });
+      // Observability must never fail the health probe: a missing or
+      // throwing sink is reported via `bindings.analytics` below instead.
+      if (env.ANALYTICS) {
+        try {
+          env.ANALYTICS.writeDataPoint({
+            blobs: ["health", "ok"],
+            doubles: [performance.now() - startMonoMs],
+            indexes: ["fantasy402-bet-ingest"],
+          });
+        } catch {
+          // ignore: analytics sink failure must not fail /health; presence is reported in the body
+        }
+      }
       return Response.json({
         ok: true,
         worker: "fantasy402-bet-ingest",
