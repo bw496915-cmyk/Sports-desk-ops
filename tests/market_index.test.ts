@@ -31,6 +31,8 @@ const RUNTIME_CANDIDATES = [HARNESS_RUNTIME, "0.2.2"] as const;
 
 const EXPECTED_PATHS: Record<string, string> = {
   "dsh-plugin-sportsdesk-ops": "dsh-plugin",
+  "dsh-plugin-sportsdesk-gslive-player-report":
+    "dsh-plugin-gslive-player-report",
   "dsh-plugin-sportsdesk-security": "dsh-plugin-security",
   "dsh-plugin-sportsdesk-desk-status": "dsh-plugin-ui",
   "dsh-plugin-sportsdesk-desk-panel": "dsh-plugin-sidebar",
@@ -52,6 +54,7 @@ async function indexGitPin(): Promise<string> {
 /** Leading keyword = primary Discover search term for that card. */
 const SEARCH_LEADING_KEYWORD: Record<string, string> = {
   "dsh-plugin-sportsdesk-ops": "status",
+  "dsh-plugin-sportsdesk-gslive-player-report": "player-report",
   "dsh-plugin-sportsdesk-security": "security",
   "dsh-plugin-sportsdesk-desk-status": "status",
   "dsh-plugin-sportsdesk-desk-panel": "sidebar",
