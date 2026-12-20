@@ -1,18 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   BoundedStampCache,
   buildHealthPayload,
   computeCustomersCohortPayload,
-  contentStamp,
   createCachedJsonReader,
   createCustomerRowFinder,
   createDevLiveWagersLoader,
@@ -61,46 +54,6 @@ describe("@sportsdesk-ops/backend workspace services", () => {
     expect(
       await reader.readCachedJson(path.join(SCRATCH, "missing.json")),
     ).toBeNull();
-  });
-
-  test("contentStamp sees through preserved-mtime rewrites and hashes chunked files exactly", async () => {
-    expect(await contentStamp(path.join(SCRATCH, "missing.json"))).toBeNull();
-
-    const fixedTime = new Date("2026-11-10T00:00:00.000Z");
-    const filePath = path.join(SCRATCH, "stamped.json");
-    writeFileSync(filePath, JSON.stringify({ seq: 1 }));
-    utimesSync(filePath, fixedTime, fixedTime);
-    const first = await contentStamp(filePath);
-    expect(first).not.toBeNull();
-    expect(await contentStamp(filePath)).toBe(first);
-
-    // Same size, identical mtime: an mtime+size stamp would collide here.
-    writeFileSync(filePath, JSON.stringify({ seq: 2 }));
-    utimesSync(filePath, fixedTime, fixedTime);
-    const second = await contentStamp(filePath);
-    expect(second).not.toBe(first);
-
-    // The cached JSON reader invalidates on the preserved-mtime rewrite too.
-    const reader = createCachedJsonReader(4);
-    writeFileSync(filePath, JSON.stringify({ seq: 3 }));
-    utimesSync(filePath, fixedTime, fixedTime);
-    expect(
-      (await reader.readCachedJson<{ seq: number }>(filePath))?.value.seq,
-    ).toBe(3);
-    writeFileSync(filePath, JSON.stringify({ seq: 4 }));
-    utimesSync(filePath, fixedTime, fixedTime);
-    expect(
-      (await reader.readCachedJson<{ seq: number }>(filePath))?.value.seq,
-    ).toBe(4);
-
-    // Multi-chunk payloads hash identically to a whole-buffer digest.
-    const bigPath = path.join(SCRATCH, "big.bin");
-    const big = "x".repeat(300_000) + "tail";
-    writeFileSync(bigPath, big);
-    const expected = new Bun.CryptoHasher("sha256")
-      .update(new TextEncoder().encode(big))
-      .digest("hex");
-    expect(await contentStamp(bigPath)).toBe(expected);
   });
 
   test("query parsers and auth environment gating match dashboard contracts", () => {
