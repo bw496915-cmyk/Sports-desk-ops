@@ -12,6 +12,7 @@
  */
 
 import { resolve } from "node:path";
+import { displayWidth } from "../terminal_format.ts";
 
 /** Yield to the event loop for a tick (Bun-native; no setImmediate indirection). */
 export function yieldTick(): Promise<void> {
@@ -134,7 +135,7 @@ export async function resolveCorpus(
 
 /** Unicode-width-safe right-pad for CLI tables (customer IDs, sports, etc.). */
 export function padEndWidth(str: string, width: number): string {
-  const w = Bun.stringWidth(str);
+  const w = displayWidth(str);
   return w >= width ? str : str + " ".repeat(Math.max(0, width - w));
 }
 

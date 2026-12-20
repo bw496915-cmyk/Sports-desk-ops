@@ -34,6 +34,7 @@ fi
 # Gather configuration parameters
 DOMAIN="${1:-}"
 BOT_TOKEN="${2:-${TELEGRAM_BOT_TOKEN:-}}"
+BOT_USERNAME="${TELEGRAM_BOT_USERNAME:-DeskByOps_bot}"
 WEBHOOK_SECRET="${3:-deskops_secure_secret_token_$(date +%s)}"
 
 if [ -z "$DOMAIN" ]; then
@@ -143,7 +144,7 @@ R2_PUBLIC_URL=\${R2_PUBLIC_URL:-https://pub-d061f943df0e4477ba7ff200721eddb1.r2.
 
 # Telegram Bot Integration
 TELEGRAM_BOT_TOKEN=\${BOT_TOKEN}
-TELEGRAM_BOT_USERNAME=demodevdeskbot
+TELEGRAM_BOT_USERNAME=${BOT_USERNAME}
 TELEGRAM_MINIAPP_URL=https://\${DOMAIN}/miniapp
 TELEGRAM_WEBHOOK_URL=https://\${DOMAIN}/telegram/webhook
 TELEGRAM_WEBHOOK_SECRET=\${WEBHOOK_SECRET}
@@ -323,5 +324,5 @@ echo -e "• ${BOLD}Telegram MiniApp${NC} : https://${DOMAIN}/miniapp"
 echo -e "• ${BOLD}Telegram Webhook${NC} : https://${DOMAIN}/telegram/webhook"
 echo -e "• ${BOLD}Healthcheck${NC}      : https://${DOMAIN}/health"
 echo -e "• ${BOLD}Service Logs${NC}     : journalctl -u ${SERVICE_NAME} -f"
-echo -e "• ${BOLD}Telegram Bot${NC}     : https://t.me/demodevdeskbot"
+echo -e "• ${BOLD}Telegram Bot${NC}     : https://t.me/${BOT_USERNAME}"
 echo -e "${CYAN}==============================================================================${NC}"
