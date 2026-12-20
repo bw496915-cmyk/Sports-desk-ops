@@ -88,11 +88,17 @@ class FakeArchive implements XmlIngestR2Client {
 
   async fetch(key: string, init: XmlIngestR2ManifestPut): Promise<Response> {
     this.manifestPuts.push(init);
-    if (
-      this.rejectNextCas ||
-      (init.headers["If-Match"] ?? "") !== this.manifestEtag
-    ) {
+    if (this.rejectNextCas) {
       this.rejectNextCas = false;
+      return new Response(null, { status: 412 });
+    }
+    if (init.headers["If-None-Match"] === "*" && this.objects.has(key)) {
+      return new Response(null, { status: 412 });
+    }
+    if (
+      init.headers["If-Match"] !== undefined &&
+      init.headers["If-Match"] !== this.manifestEtag
+    ) {
       return new Response(null, { status: 412 });
     }
     this.objects.set(key, encoder.encode(init.body));
@@ -145,10 +151,34 @@ describe("immutable archive writes", () => {
       "trace-id": TRACE_A,
     });
     expect(archive.manifestPuts).toHaveLength(1);
-    expect(archive.manifestPuts[0]!.headers["If-None-Match"]).toBeUndefined();
+    // First publish (empty prevManifestETag) is create-only: If-None-Match: *,
+    // never an empty If-Match precondition.
+    expect(archive.manifestPuts[0]!.headers["If-None-Match"]).toBe("*");
+    expect(archive.manifestPuts[0]!.headers["If-Match"]).toBeUndefined();
     expect(archive.manifestPuts[0]!.body).toBe(decoder.decode(generationBytes));
     expect(res.chunkAlreadyArchived).toBe(false);
     expect(res.generationReused).toBe(false);
+  });
+
+  test("a stale empty prevManifestETag after first publish is rejected, not overwritten", async () => {
+    const archive = new FakeArchive();
+    await publishXmlIngestSnapshotToR2(input(archive));
+    // A publisher that probed before the first publish carries etag "";
+    // its create-only CAS must lose (412) instead of overwriting via
+    // an empty If-Match precondition.
+    const err = await publishXmlIngestSnapshotToR2(
+      input(archive, {
+        prevManifestETag: "",
+        nextGenerationU32: 1,
+        traceId: TRACE_B,
+        watermarkCursor: "wm-2",
+        canonicalXmlBytes: canonicalXml("wm-2"),
+      }),
+    ).catch((caught: unknown) => caught);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("ERR_R2_MANIFEST_CAS_REJECTED");
+    expect(archive.manifest()["generation_u32"]).toBe(1);
+    expect(archive.manifest()["watermark_cursor"]).toBe("wm-1");
   });
 
   test("bodies carry trace_id, the chain link, missing ids and the SoA sidecar", async () => {

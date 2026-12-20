@@ -23,6 +23,7 @@
  */
 import { parseArgs } from "node:util";
 import { XML } from "bun";
+import { deriveNextGenerationU32 } from "../../../../lib/r2_manifest_cas.ts";
 import { R2S3Client } from "../../../../lib/r2_s3_client.ts";
 import {
   MARKET_KIND_MASK,
@@ -540,8 +541,14 @@ export async function run(): Promise<void> {
   // memory and report the count instead. (`publishXmlIngestSnapshotToR2` already skips the
   // chunk/generation/CAS writes on the same flag.)
   const quarantineKey = dryRun ? null : await quarantineRing.flushToR2(s3);
-  const nextGenerationU32 =
-    ((currentManifestState.payload.generation_u32 >>> 0) + 1) >>> 0;
+  // Fail closed on a schema-invalid payload: deriveNextGenerationU32
+  // rejects missing/invalid generation_u32 instead of deriving 1
+  // against a live etag. The absent-manifest fallback above carries
+  // generation_u32 = 0, which derives 1 as before.
+  const nextGenerationU32 = deriveNextGenerationU32(
+    currentManifestState.payload.generation_u32,
+    XML_INGEST_SINK.manifestKey,
+  );
   const watermarkCursor =
     upstreamRes.headers.get("x-next-watermark-cursor") ??
     `${cursor}:${hydratedCount}`;
