@@ -103,11 +103,6 @@ const BEHAVIOR_METADATA: Readonly<Record<string, BehaviorMetadata>> = {
     docsPage: "/docs/test",
     shapes: [],
   },
-  "bun-test-worker-id": {
-    title: "bun test worker id environment",
-    docsPage: "/docs/test/parallel",
-    shapes: [],
-  },
   "publish-recursive": {
     title: "bun publish --recursive workspace publishing",
     docsPage: "/docs/cli/publish",
@@ -146,21 +141,6 @@ const BEHAVIOR_METADATA: Readonly<Record<string, BehaviorMetadata>> = {
   "minimum-release-age": {
     title: "minimumReleaseAge units and exclusions",
     docsPage: "/docs/install/lifecycle",
-    shapes: [],
-  },
-  "bun-upgrade": {
-    title: "bun upgrade channel switches",
-    docsPage: "/docs/installation",
-    shapes: [],
-  },
-  "bun-shell-builtins": {
-    title: "Bun Shell builtins: seq, echo and $() error paths",
-    docsPage: "/docs/runtime/shell",
-    shapes: ["$"],
-  },
-  "console-api": {
-    title: "MDN Console API on Bun 1.4.5",
-    docsPage: "https://developer.mozilla.org/en-US/docs/Web/API/console",
     shapes: [],
   },
   "install-resolution-and-lockb": {
@@ -248,6 +228,11 @@ const BEHAVIOR_METADATA: Readonly<Record<string, BehaviorMetadata>> = {
   "bundler-dynamic-import-tree-shaking": {
     title: "Bundler tree-shakes string-literal import()/require() results",
     docsPage: "/docs/bundler/index",
+    shapes: [],
+  },
+  "console-api": {
+    title: "MDN Console API on Bun 1.4.5",
+    docsPage: "https://developer.mozilla.org/en-US/docs/Web/API/console",
     shapes: [],
   },
 };

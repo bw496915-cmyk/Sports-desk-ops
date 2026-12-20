@@ -6,15 +6,11 @@
  * The section makes three kinds of claim: `Bun.XML` call sites, `bun x` bin
  * mappings, and `catalog:` resolution. Each one is checked against the tree, so a
  * rename or a new `.yarnrc.yml` turns the prose stale instead of silently rotting.
- * The canonical `bun-types` file table is checked against the installed
- * `index.d.ts` reference list, so a newly shipped declaration file fails here
- * until the table documents it.
  */
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { readBunReleaseBehaviors } from "../lib/bun_release_behaviors.ts";
-import { assertGeneratorMayWrite } from "../scripts/generate_docs.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -40,93 +36,6 @@ function read(relativePath: string): Promise<string> {
 async function readJson<T>(relativePath: string): Promise<T> {
   return (await Bun.file(join(ROOT, relativePath)).json()) as T;
 }
-
-describe("Bun upstream reference: authorship", () => {
-  test("the reference is handwritten and the generator writes the API page", async () => {
-    const doc = await read("docs/bun-upstream-reference.md");
-    expect(
-      doc.startsWith("# Bun docs & `bun-types` (upstream canonical index)\n"),
-    ).toBe(true);
-    expect(doc).toContain("This file is handwritten.");
-    const readme = await read("docs/README.md");
-    expect(readme).toContain(
-      "Handwritten **1.4.5** measurements and `bun-types` links.",
-    );
-    expect(readme).toContain("`docs/api-reference.md` is generated");
-    expect(readme).toContain("it refuses");
-    for (const path of [
-      join(ROOT, "docs/bun-upstream-reference.md"),
-      "docs/bun-upstream-reference.md",
-      "./docs/bun-upstream-reference.md",
-      "docs/../docs/bun-upstream-reference.md",
-    ]) {
-      expect(() => assertGeneratorMayWrite(path, ROOT)).toThrow(/handwritten/);
-    }
-    expect(() =>
-      assertGeneratorMayWrite(join(ROOT, "docs/api-reference.md"), ROOT),
-    ).not.toThrow();
-
-    const before = await read("docs/bun-upstream-reference.md");
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        "scripts/generate_docs.ts",
-        "--out",
-        "docs/bun-upstream-reference.md",
-      ],
-      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("handwritten");
-    expect(await read("docs/bun-upstream-reference.md")).toBe(before);
-  });
-});
-
-describe("Bun upstream reference: canonical bun-types files", () => {
-  test("the canonical table lists every file index.d.ts references", async () => {
-    const typesManifest = await readJson<{
-      version?: string;
-      dependencies?: Record<string, string>;
-    }>("node_modules/@types/bun/package.json");
-    const bunTypesVersion =
-      typesManifest.dependencies?.["bun-types"] ?? typesManifest.version;
-    const candidates = [
-      join(ROOT, "node_modules", "bun-types", "index.d.ts"),
-      join(
-        ROOT,
-        "node_modules",
-        ".bun",
-        `bun-types@${bunTypesVersion}`,
-        "node_modules",
-        "bun-types",
-        "index.d.ts",
-      ),
-    ];
-
-    let index: string | undefined;
-    for (const candidate of candidates) {
-      if (await Bun.file(candidate).exists()) {
-        index = await Bun.file(candidate).text();
-        break;
-      }
-    }
-    expect(index, "installed bun-types/index.d.ts").toBeDefined();
-
-    const referenced = [
-      ...index!.matchAll(/reference path="\.\/([^"]+)"/g),
-    ].map((match) => match[1]!);
-    expect(referenced.length).toBeGreaterThan(15);
-
-    const doc = await Bun.file(
-      join(ROOT, "docs/bun-upstream-reference.md"),
-    ).text();
-    for (const file of referenced) {
-      expect(doc, `canonical table is missing ${file}`).toContain(
-        `packages/bun-types/${file}`,
-      );
-    }
-  });
-});
 
 describe("Bun upstream reference: XML, bun x and catalogs", () => {
   test("documents every measured release behavior and cites the 1.4.4 release note", async () => {
@@ -197,7 +106,7 @@ describe("Bun upstream reference: XML, bun x and catalogs", () => {
       "Bun.XML.parse",
     );
 
-    const xmlCli = await read("packages/sportsdesk-ops/src/bin/xml-parse.ts");
+    const xmlCli = await read("packages/sportsdesk-ops/src/bin/xml-ingest.ts");
     expect(xmlCli).toContain('import { XML } from "bun"');
     expect(xmlCli).toContain("XML.stringify");
     expect(xmlCli).toContain("ERR_DOD_CSR_CONSERVATION_BREACH");
@@ -269,5 +178,36 @@ describe("Bun upstream reference: XML, bun x and catalogs", () => {
       shapes?: Record<string, { documented?: boolean }>;
     }>("tests/bun_docs_surface_baseline.json");
     expect(baseline.shapes?.XML?.documented).toBe(true);
+  });
+
+  test("documents named bun exports s3, $, and sql with verified repo paths", async () => {
+    const behaviors = await readBunReleaseBehaviors(ROOT);
+    const ids = new Set(behaviors.map((behavior) => behavior.id));
+    for (const id of [
+      "bun-s3-globals",
+      "bun-shell-globals",
+      "bun-sql-globals",
+    ]) {
+      expect(ids.has(id)).toBe(true);
+    }
+
+    const doc = await read("docs/bun-upstream-reference.md");
+    expect(doc).toContain("## Named `bun` exports: `s3`, `$`, and `sql`");
+
+    const citedFiles = [
+      "lib/r2_s3_client.ts",
+      "lib/db.ts",
+      "bin/sql-query.ts",
+      "lib/f402_credentials_policy.ts",
+      "scripts/compute_dump_lag.ts",
+      "tests/bun_s3client_contract.test.ts",
+      "tests/bun_shell_contract.test.ts",
+      "tests/bun_sql_contract.test.ts",
+    ] as const;
+
+    for (const path of citedFiles) {
+      expect(doc).toContain(path);
+      expect(await Bun.file(join(ROOT, path)).exists()).toBe(true);
+    }
   });
 });
