@@ -22,6 +22,7 @@ export const GSLIVE_REPORT_KINDS = [
 
 export type GSLiveReportKind = (typeof GSLIVE_REPORT_KINDS)[number];
 export type GSLiveReportSearchBy = "agent" | "player";
+export type GSLiveEventFilter = string;
 
 export type GSLiveRouteErrorCode =
   | "ERR_GSLIVE_INVALID_ROUTE_KIND"
@@ -47,7 +48,7 @@ export interface GSLiveReportUrlParams {
   readonly toIso: string;
   readonly searchBy: GSLiveReportSearchBy;
   readonly bot: boolean;
-  readonly eventId?: string;
+  readonly eventId?: GSLiveEventFilter;
   /** Epoch-millisecond cache-buster; defaults to `WallClock.nowMs()`. */
   readonly t?: number;
   readonly baseUrl?: string;

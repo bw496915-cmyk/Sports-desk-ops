@@ -8,9 +8,14 @@
  */
 
 import { computeHoldPercent } from "../../pricing/holdPercent.ts";
-import { buildGSLiveReportUrl, type GSLiveReportSearchBy } from "./routes.ts";
+import {
+  buildGSLiveReportUrl,
+  type GSLiveEventFilter,
+  type GSLiveReportSearchBy,
+} from "./routes.ts";
 
 export { computeHoldPercent };
+export type GSLiveTraceToken = string;
 
 export const GSLIVE_PLAYER_HASH_HEX_LEN = 16;
 
@@ -65,7 +70,7 @@ export interface GSLivePlayerReportUrlParams {
   readonly toIso: string;
   readonly searchBy: GSLiveReportSearchBy;
   readonly bot: boolean;
-  readonly eventId?: string;
+  readonly eventId?: GSLiveEventFilter;
   readonly t?: number;
   readonly baseUrl?: string;
 }
@@ -89,7 +94,7 @@ export interface GSLivePlayerReconciliationReport {
  */
 export interface GSLivePlayerRedactedLogEntry {
   readonly event: "gslive.player_report.sync";
-  readonly traceId: string;
+  readonly traceId: GSLiveTraceToken;
   readonly partnerId: number;
   readonly fromIso: string;
   readonly toIso: string;
@@ -466,7 +471,7 @@ export class GSLivePlayerReport {
    */
   static buildRedactedLog(input: {
     readonly payload: GSLivePlayerSyncResult;
-    readonly traceId: string;
+    readonly traceId: GSLiveTraceToken;
     readonly durationNs: bigint;
     readonly reconciled: boolean;
     readonly r2Key: string;
@@ -533,7 +538,7 @@ export function assertPlayerReportReconciled(
 
 export function buildRedactedPlayerSyncLog(input: {
   readonly payload: GSLivePlayerSyncResult;
-  readonly traceId: string;
+  readonly traceId: GSLiveTraceToken;
   readonly durationNs: bigint;
   readonly reconciled: boolean;
   readonly r2Key: string;

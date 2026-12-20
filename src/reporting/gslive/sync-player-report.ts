@@ -28,8 +28,9 @@ import {
   type GSLivePlayerReconciliationBaseline,
   type GSLivePlayerRedactedLogEntry,
   type GSLivePlayerSyncResult,
+  type GSLiveTraceToken,
 } from "./player-report.ts";
-import type { GSLiveReportSearchBy } from "./routes.ts";
+import type { GSLiveEventFilter, GSLiveReportSearchBy } from "./routes.ts";
 
 /** Default hourly cadence for the 2,515-row 7-day Player report snapshot. */
 export const GSLIVE_PLAYER_SYNC_DEFAULT_CRON = "0 * * * *" as const;
@@ -60,7 +61,7 @@ export interface GSLivePlayerSyncOptions {
   readonly toIso: string;
   readonly searchBy?: GSLiveReportSearchBy;
   readonly bot?: boolean;
-  readonly eventId?: string;
+  readonly eventId?: GSLiveEventFilter;
   readonly r2Put: (
     key: string,
     body: string,
@@ -73,7 +74,7 @@ export interface GSLivePlayerSyncOptions {
   readonly summaryProfitCents?: number;
   readonly summaryBetCents?: number;
   readonly summaryPlayerCount?: number;
-  readonly traceId?: string;
+  readonly traceId?: GSLiveTraceToken;
   readonly onLog?: (entry: GSLivePlayerRedactedLogEntry) => void;
   readonly wallClock?: WallClockSource;
   readonly monotonicClock?: MonotonicClockSource;
