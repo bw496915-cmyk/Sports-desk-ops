@@ -1372,9 +1372,7 @@ export function startDashboardServer(
     string,
     {
       GET: (
-        req:
-          | BunRequest<"/api/incident/ledger-status">
-          | BunRequest<"/api/incident/:id/manifest.json">,
+        req: BunRequest<"/api/incident/:id/manifest.json">,
       ) => Promise<Response>;
     }
   > = {
