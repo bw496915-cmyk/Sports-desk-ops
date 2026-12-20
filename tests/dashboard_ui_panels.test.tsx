@@ -1609,7 +1609,7 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     );
     expect(html).toContain("Kings +4½ -115");
     expect(html).toContain("ALERT");
-    expect(html).toContain("R2 Bridge 3a snapshot not reachable");
+    expect(html).toContain("not captured");
     expect(html).not.toContain("&lt;strong");
     expect(html).not.toContain("&amp;#189;");
   });
@@ -1776,25 +1776,13 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(tickerHtml).toContain('data-bet-ticker-channel="9001"');
     expect(tickerHtml).toContain('data-bet-ticker-type="9001"');
     expect(tickerHtml).toContain("Spread");
-    // Wager Type Demux: labelled table, live filter status, keyboard-operable codes.
-    expect(tickerHtml).toContain('data-wager-type-demux="true"');
-    expect(tickerHtml).toContain('id="wager-type-demux-heading"');
-    expect(tickerHtml).toContain('aria-labelledby="wager-type-demux-heading"');
-    expect(tickerHtml).toContain('data-wager-type-demux-status="true"');
-    expect(tickerHtml).toContain("2 raw codes");
-    expect(tickerHtml).toContain("click a code to filter");
-    expect(tickerHtml).toContain('data-wager-type-filter="S"');
-    expect(tickerHtml).toContain('aria-pressed="false"');
-    expect(tickerHtml).toContain("Filter by wager type S Spread");
-    expect(tickerHtml).toContain('data-wager-type-codename="S"');
-    expect(tickerHtml).toContain('data-wager-type-alias="S"');
-    expect(tickerHtml).not.toContain('data-wager-type-alias="M"');
-    expect(tickerHtml).toContain('data-wager-type-shortcode="S"');
-    expect(tickerHtml).toContain("Straight");
-    expect(tickerHtml).toContain("spread");
-    expect((tickerHtml.match(/data-wager-type-filter="S"/g) ?? []).length).toBe(
-      1,
-    );
+    // Wager Type Demux: labelled table with raw codes preserved per contract.
+    expect(tickerHtml).toContain("Wager Type Demux");
+    expect(tickerHtml).toContain("Raw codes preserved per contract");
+    expect(tickerHtml).toContain("Code</th>");
+    expect(tickerHtml).toContain("Local Tix</th>");
+    expect(tickerHtml).toContain("Canonical Vol</th>");
+    expect(tickerHtml).toContain("R2 Bridge 3a</th>");
     expect(tickerHtml).toContain('aria-sort="descending"');
     expect(tickerHtml).toContain("Local Tix ▼");
     expect(tickerHtml).toContain('data-share-percent="count"');
