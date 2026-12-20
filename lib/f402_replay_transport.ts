@@ -7,6 +7,10 @@
 
 import { join } from "node:path";
 
+import {
+  F402_BROWSER_HEADER,
+  F402_BROWSER_HEADER_VALUE,
+} from "./f402_browser_headers.ts";
 import { createRequestLimiter } from "./f402_request_limiter.ts";
 import {
   readF402Session,
@@ -146,14 +150,25 @@ export async function createF402ReplayTransport(
         return proxyClosed ? "closed" : "open";
       },
       async fetch(url: string, init: RequestInit): Promise<Response> {
+        if (proxyClosed) {
+          throw new Error("F402ReplayTransport is closed");
+        }
         const target = new URL(url);
         const proxyUrl = `${proxy}${target.pathname}${target.search}`;
         const headers = new Headers(init.headers);
+        if (!headers.has(F402_BROWSER_HEADER)) {
+          headers.set(F402_BROWSER_HEADER, F402_BROWSER_HEADER_VALUE);
+        }
         headers.set("x-f402-upstream", url);
-        return fetch(proxyUrl, {
-          ...init,
-          headers,
-        });
+        const proxyToken = env.F402_REPLAY_PROXY_TOKEN?.trim() ?? "";
+        if (proxyToken !== "" && !headers.has("x-replay-proxy-token")) {
+          headers.set("x-replay-proxy-token", proxyToken);
+        }
+        // Never follow redirects through the proxy branch: a follow would
+        // leave the authenticated proxy (bypassing its egress) and carry
+        // x-replay-proxy-token to the redirect target (custom headers are
+        // not stripped cross-host). Surface 3xx to the caller instead.
+        return fetch(proxyUrl, { ...init, headers, redirect: "manual" });
       },
       async close(): Promise<void> {
         proxyClosed = true;

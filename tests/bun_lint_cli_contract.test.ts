@@ -496,6 +496,7 @@ describe("repo lint wiring", () => {
     expect([...rules].sort()).toEqual([
       "bun/no-cast-to-brand",
       "typescript/no-floating-promises",
+      "typescript/no-misused-promises",
     ]);
   });
 });

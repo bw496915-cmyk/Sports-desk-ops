@@ -45,6 +45,7 @@ import {
 } from "../lib/alerts.ts";
 import { containedAssetPath, isSafeAssetName } from "../lib/asset_path.ts";
 import {
+  buildIncidentManifest,
   formatLedgerStatusChip,
   readLedgerLenient,
 } from "../lib/audit-ledger.ts";
@@ -1371,10 +1372,35 @@ export function startDashboardServer(
     string,
     {
       GET: (
-        req: BunRequest<"/api/incident/ledger-status">,
+        req:
+          | BunRequest<"/api/incident/ledger-status">
+          | BunRequest<"/api/incident/:id/manifest.json">,
       ) => Promise<Response>;
     }
   > = {
+    // Shadow mode serves incident artifacts (preview/bundle/card) from the
+    // redacted shadow records through the API dispatcher; the ledger-file
+    // manifest below remains the non-shadow (alert-ledger) preview source.
+    "/api/incident/:id/manifest.json": {
+      GET: async (req: BunRequest<"/api/incident/:id/manifest.json">) => {
+        if (shadow) return api.fetch(req);
+        if (isDashboardAuthRequired()) {
+          const authRes = await requireSession(
+            req,
+            async () => new Response("OK"),
+          );
+          if (authRes.status !== 200) return authRes;
+        }
+        const manifest = await buildIncidentManifest(
+          req.params.id,
+          options.auditLedgerPath,
+        );
+        return Response.json(manifest.body, {
+          status: manifest.status,
+          headers: { "cache-control": "no-store" },
+        });
+      },
+    },
     "/api/incident/ledger-status": {
       GET: async (req) => {
         if (isDashboardAuthRequired()) {
