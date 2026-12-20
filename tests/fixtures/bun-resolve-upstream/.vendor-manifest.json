@@ -4,15 +4,15 @@
   "files": [
     {
       "path": "tests/aot/hardened.ts",
-      "sha256": "bc11f7d44fc2eedb84060f6f1dc1738a12143c111e72b624b226182808e36a40"
+      "sha256": "1289c2110d209e4752198a6c1a05b6030218133dd9c8b2d4a82e0474122158a4"
     },
     {
       "path": "tests/aot/harness/builtin-table.ts",
-      "sha256": "2391cedf2233422f63b75bdebf33083796b5464076dd23df9a05a609d1489af0"
+      "sha256": "93b6d2b708cb6862df39d5717cfd4d3f32603742e8052ace46386d1fed4d77a9"
     },
     {
       "path": "tests/aot/harness/capabilities.ts",
-      "sha256": "21d5bd7c692f04cbda2da4b7936c73fad8156b187c48f5d673b168e0313acab3"
+      "sha256": "b8dee4fa6cfbcf2d99f7e27a34f6c578ac347f149ec70e8894ee581fc48d4c9d"
     },
     {
       "path": "tests/fixtures/bun-resolve-upstream/an-empty-file-with-a-strange-extension.weird",

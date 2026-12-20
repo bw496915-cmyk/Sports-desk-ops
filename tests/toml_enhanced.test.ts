@@ -777,6 +777,7 @@ describe("upstream TOML import and crash cases", () => {
     const named = Bun.spawnSync([process.execPath, "named.ts"], {
       cwd: dir,
       env: cleanEnv,
+      timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -795,6 +796,7 @@ describe("upstream TOML import and crash cases", () => {
     const required = Bun.spawnSync([process.execPath, "req.cjs"], {
       cwd: dir,
       env: cleanEnv,
+      timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -878,6 +880,7 @@ describe("upstream TOML import and crash cases", () => {
       const proc = Bun.spawn([process.execPath, "main.js"], {
         cwd: crashDir,
         env: cleanEnv,
+        timeout: 60_000,
         stdout: "pipe",
         stderr: "pipe",
       });

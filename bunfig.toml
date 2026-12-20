@@ -24,6 +24,7 @@ ignorePatterns = [
   "tests/fixtures/bun-resolve-upstream/resolve/toml/crash/not.toml",
   # Vendored upstream loader fixtures (byte-identical blobs; never reformat).
   "tests/fixtures/bun-resolve-upstream/**",
+  "tests/aot/**",
   "tests/fixtures/**/*.golden.ast.json5",
   "tests/fixtures/**/*.golden.json",
   "tests/fixtures/fantasy402-sport-catalog-*.json",

@@ -14,8 +14,7 @@ function isPositionIndependent(path: string) {
 }
 
 /** Whether the Bun under test was built with `--hardened=on`. */
-export const isHardened =
-  process.platform === "linux" && isPositionIndependent(process.execPath);
+export const isHardened = process.platform === "linux" && isPositionIndependent(process.execPath);
 
 /**
  * Whether it was built without `--lock-environment=off` too. An executable that such a build compiles ahead of time does
@@ -23,13 +22,8 @@ export const isHardened =
  */
 export const locksEnvironment =
   isHardened &&
-  Bun.spawnSync([
-    "grep",
-    "-q",
-    "-a",
-    "hardened environment: what only tests set is never read",
-    process.execPath,
-  ]).exitCode === 0;
+  Bun.spawnSync(["grep", "-q", "-a", "hardened environment: what only tests set is never read", process.execPath])
+    .exitCode === 0;
 
 /** Whether it was built without `--guarded-pages=off` too. */
 export const hasGuardedPages =
@@ -42,16 +36,10 @@ export const hasGuardedPages =
     process.execPath,
   ]).exitCode === 0;
 
-declare("hardened build", () =>
-  isHardened ? undefined : "this Bun was not built with --hardened=on",
-);
+declare("hardened build", () => (isHardened ? undefined : "this Bun was not built with --hardened=on"));
 declare("locked environment", () =>
-  locksEnvironment
-    ? undefined
-    : "this Bun was not built with --hardened=on, or with --lock-environment=off",
+  locksEnvironment ? undefined : "this Bun was not built with --hardened=on, or with --lock-environment=off",
 );
 declare("guard pages", () =>
-  hasGuardedPages
-    ? undefined
-    : "this Bun was not built with --hardened=on, or with --guarded-pages=off",
+  hasGuardedPages ? undefined : "this Bun was not built with --hardened=on, or with --guarded-pages=off",
 );
