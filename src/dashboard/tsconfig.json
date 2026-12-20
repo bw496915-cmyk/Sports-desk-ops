@@ -9,6 +9,12 @@
     "../../tests/quick_search_wire.test.ts",
     "../../tests/search_index_hydrator.test.ts",
     "../../tests/search_index_hash.test.ts",
+    "../../tests/dashboard_ui_panels.test.tsx",
+    "../../tests/dashboard_header_nav.test.tsx",
+    "../../tests/dashboard_no_seed_runtime.test.tsx",
+    "../../tests/dashboard_perceptual_viz.test.tsx",
+    "../../tests/dashboard_shadow_panel.test.tsx",
+    "../../tests/dashboard_bun_assets_panel.test.tsx",
     "../../types/bundle.d.ts",
     "../../types/assets.d.ts",
     "../../types/env.d.ts"
