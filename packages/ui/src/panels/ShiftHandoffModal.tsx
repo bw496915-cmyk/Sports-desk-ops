@@ -173,10 +173,16 @@ export function ShiftHandoffModal({
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span style={{ fontSize: "18px" }}>📋</span>
             <div>
-              <h3 style={{ margin: 0, fontSize: "16px", color: "#f8fafc" }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: "16px",
+                  color: "var(--sd-palette-slate-50)",
+                }}
+              >
                 Operator Shift Handoff Summary
               </h3>
-              <div style={{ fontSize: "11px", color: "#94a3b8" }}>
+              <div style={{ fontSize: "11px", color: "var(--sd-text-muted)" }}>
                 Surveillance alerts, DLQ disposition, and security audit log
               </div>
             </div>
@@ -187,7 +193,7 @@ export function ShiftHandoffModal({
             style={{
               background: "transparent",
               border: "none",
-              color: "#94a3b8",
+              color: "var(--sd-text-muted)",
               fontSize: "18px",
               cursor: "pointer",
               padding: "4px 8px",
@@ -221,7 +227,7 @@ export function ShiftHandoffModal({
             <label
               style={{
                 fontSize: "12px",
-                color: "#94a3b8",
+                color: "var(--sd-text-muted)",
                 fontWeight: 600,
               }}
             >
@@ -266,7 +272,7 @@ export function ShiftHandoffModal({
               display: "flex",
               justifyContent: "space-between",
               fontSize: "11px",
-              color: "#94a3b8",
+              color: "var(--sd-text-muted)",
             }}
           >
             <span data-shift-window="true">
@@ -317,7 +323,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
@@ -348,7 +354,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
@@ -379,7 +385,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
@@ -413,7 +419,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
@@ -444,7 +450,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
@@ -475,7 +481,7 @@ export function ShiftHandoffModal({
               <div
                 style={{
                   fontSize: "11px",
-                  color: "#94a3b8",
+                  color: "var(--sd-text-muted)",
                   marginBottom: "4px",
                 }}
               >
