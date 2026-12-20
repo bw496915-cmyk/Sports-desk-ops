@@ -355,6 +355,7 @@ const fmtPaths = emittedThisRun
   .map((p) => resolve(rootDir, p));
 Bun.spawnSync([bunBin, "fmt", ...fmtPaths], {
   cwd: rootDir,
+  timeout: 120_000,
 });
 console.log(
   `[gen:tokens] Deterministically formatted generated files via bun fmt`,

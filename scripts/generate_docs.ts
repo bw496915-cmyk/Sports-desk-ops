@@ -1785,6 +1785,7 @@ function assertOutput(context: RenderContext, markdown: string): void {
 function formatMarkdown(outPath: string, root: string): void {
   const result = Bun.spawnSync([process.execPath, "fmt", outPath], {
     cwd: root,
+    timeout: 120_000,
   });
   if (result.exitCode !== 0) {
     const stderr = result.stderr.toString().trim();

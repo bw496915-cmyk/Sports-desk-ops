@@ -42,6 +42,7 @@ const SCAN_BATCH_SIZE = 64;
 async function trackedFiles(): Promise<string[]> {
   const proc = Bun.spawn(["git", "ls-files", "-z"], {
     cwd: ROOT,
+    timeout: 60_000,
     stdout: "pipe",
     stderr: "pipe",
     env: {

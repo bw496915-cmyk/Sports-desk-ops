@@ -585,6 +585,7 @@ async function runCmd(
 }> {
   const proc = Bun.spawn([...argv], {
     cwd,
+    timeout: 120_000,
     stdout: "pipe",
     stderr: "pipe",
     env: Bun.env,

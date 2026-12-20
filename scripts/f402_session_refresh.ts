@@ -106,6 +106,7 @@ async function spawnMint(ttlMinutes: number): Promise<{
       stdout: "ignore",
       stderr: "ignore",
       stdin: "ignore",
+      timeout: 180_000,
     });
     const exitCode = await proc.exited;
     const durationMs = Math.round((Bun.nanoseconds() - startedNs) / 1e6);

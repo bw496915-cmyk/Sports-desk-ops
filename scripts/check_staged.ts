@@ -43,7 +43,7 @@ const staged = Bun.spawnSync(
     "--",
     ".",
   ],
-  { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+  { cwd: ROOT, stdout: "pipe", stderr: "pipe", timeout: 60_000 },
 );
 if (staged.exitCode !== 0) {
   console.error(
