@@ -2639,6 +2639,6 @@
     "services/sportsdesk_webview_server.ts:692-741": "code: ImageErrorCode,",
     "services/sportsdesk_webview_server.ts:3546-3558": "pathname === \"/api/telegram/status\" &&",
     "services/sportsdesk_webview_server.ts:2786-2886": "if (pathname === \"/api/live-wagers\") {",
-    "docs/evidence/ledger.json:2389": "\"GET /assets/*\","
+    "docs/evidence/ledger.json:2374": "\"GET /assets/*\","
   }
 }
