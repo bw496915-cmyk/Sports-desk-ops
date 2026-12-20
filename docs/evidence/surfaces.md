@@ -110,7 +110,7 @@ Real routes, no spec rows:
 | Route                               | Behaviour                                             | Source                                            |
 | ----------------------------------- | ----------------------------------------------------- | ------------------------------------------------- |
 | `POST /telegram/webhook`            | Validates `x-telegram-bot-api-secret-token`, else 401 | `services/sportsdesk_webview_server.ts:3447-3466` |
-| `GET /api/telegram/status`          | Status + schedules + `REPORT_TYPES`                   | `services/sportsdesk_webview_server.ts:3482-3494` |
+| `GET /api/telegram/status`          | Status + schedules + `REPORT_TYPES`                   | `services/sportsdesk_webview_server.ts:3546-3558` |
 | `GET /api/telegram/activity?limit=` | Activity log, limit clamped 1–200                     | `services/sportsdesk_webview_server.ts:3509-3520` |
 | `POST /api/telegram/webhook`        | `{action:"set"\|"delete"}` webhook management         | `services/sportsdesk_webview_server.ts:3522-3544` |
 | `OPTIONS *`                         | 204 preflight with CORS headers                       | `services/sportsdesk_webview_server.ts:1142-1144` |
@@ -485,7 +485,7 @@ fantasy402.com ]"`). A client that assumes one content type for the portal's wri
 ## D-19. `surface.daemon-live-wagers`
 
 - `GET /api/live-wagers` serves the `{LIST: [...]}` ticker feed
-  (`services/sportsdesk_webview_server.ts:2722-2822`), which is **not** the Pending shape:
+  (`services/sportsdesk_webview_server.ts:2786-2886`), which is **not** the Pending shape:
   `WagerNumber` is the ticket id and `ShortDesc` carries one line per leg.
 - Both `ShortDesc` grammars are parsed; a leg with no `/ Period / Market / Pick` segments is flagged
   `compact` and its sport is matched against the known sport names.
@@ -546,7 +546,7 @@ fantasy402.com ]"`). A client that assumes one content type for the portal's wri
 ## D-20. `surface.daemon-logo-proxy`
 
 - `GET /api/logo/{name}` fetches `https://cdn.fastassets.io/images/team-logos/{name}` and returns the
-  bytes with an immutable day-long cache (`services/sportsdesk_webview_server.ts:1594-1690`).
+  bytes with an immutable day-long cache (`services/sportsdesk_webview_server.ts:1654-1750`).
 - The name is validated by rejecting separators, control characters and `..` rather than by
   allowlisting the characters the feed happens to use — the feed sends names with spaces
   (`Arsenal FC.png`), so an allowlist would have to grow with the feed.

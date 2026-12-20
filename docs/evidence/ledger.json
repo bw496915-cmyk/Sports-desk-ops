@@ -227,7 +227,7 @@
       "capturedResponse": true,
       "evidence": [
         {
-          "source": "services/simulate_bettor_churn_suite.ts:119-128",
+          "source": "services/simulate_bettor_churn_suite.ts:123-132",
           "kind": "repo-type",
           "note": "RawBetTickerTick declares wagerNumber, Login, TicketWriter, Risk, ToWin, Description, InsertDateTime, ShortDesc. A consumer type declaration, not a capture."
         },
@@ -278,7 +278,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/simulate_bettor_churn_suite.ts:104-117",
+          "source": "services/simulate_bettor_churn_suite.ts:108-121",
           "kind": "repo-type",
           "note": "RawPendingLegRow declares Login, WagerNumber, LegNumber, Risk, ToWin, WagerType, ShortDesc, TicketWriter, InsertDateTime, VIP?, Team?, Line?. A consumer type declaration, not a capture."
         },
@@ -326,7 +326,7 @@
           "note": "Contradicts the spec's auth and response claims: 'The session is cookie-based (the capture has no Authorization header), and the response body was not captured, so the row schema is still undocumented.'"
         },
         {
-          "source": "services/simulate_bettor_churn_suite.ts:130-136",
+          "source": "services/simulate_bettor_churn_suite.ts:134-140",
           "kind": "repo-type",
           "note": "RawWebLogEntry declares exactly the four response fields the spec publishes (customerID, ipAddress, timestamp, agentOwner) and notes 'path' is omitted to avoid POISONED_PATH_500. A repo declaration, not a capture."
         },
@@ -637,7 +637,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1329-1351",
+          "source": "services/sportsdesk_webview_server.ts:1767-1784",
           "kind": "implementation",
           "note": "Handler returns JSON {status, port, hostname, url, timestamp, uptimeSeconds, runtime, nodeEnv} (re-read 2026-11-02: it also returns ingress, which this list omits). This repo serves the route, so the handler is the contract; no HTTP capture exists (hence B, not A)."
         },
@@ -647,7 +647,7 @@
           "note": "Spec omits the 'url' and 'timestamp' fields the handler returns; response schema is a subset, not a contradiction."
         }
       ],
-      "requiredCapture": "Not a capture gap: reconcile the spec to services/sportsdesk_webview_server.ts:1329-1351 (add url + timestamp). A curl capture would only confirm the handler.",
+      "requiredCapture": "Not a capture gap: reconcile the spec to services/sportsdesk_webview_server.ts:1767-1784 (add url + timestamp). A curl capture would only confirm the handler.",
       "contradicted": false,
       "contradictedReason": null
     },
@@ -683,9 +683,9 @@
           "note": "Returns {success, count, data:[...]} from telegramService.getWatchList()."
         },
         {
-          "source": "services/sportsdesk_webview_server.ts:282-301",
+          "source": "services/sportsdesk_webview_server.ts:268-287",
           "kind": "implementation",
-          "note": "adminRejection: requires Authorization: Bearer <SPORTSDESK_ADMIN_TOKEN> compared with crypto.timingSafeEqual; 503 when the env token is unset, 401 otherwise. Applied at services/sportsdesk_webview_server.ts:3729-3738."
+          "note": "adminRejection: requires Authorization: Bearer <SPORTSDESK_ADMIN_TOKEN> compared with crypto.timingSafeEqual; 503 when the env token is unset, 401 otherwise. Applied at services/sportsdesk_webview_server.ts:3534-3543."
         },
         {
           "source": "docs/openapi.json",
@@ -693,7 +693,7 @@
           "note": "Spec documents the 200 shape and the bearer requirement; no 401/503 responses are documented."
         }
       ],
-      "requiredCapture": "No wire capture needed; add the 401/503 responses to the spec from adminRejection (services/sportsdesk_webview_server.ts:282-301).",
+      "requiredCapture": "No wire capture needed; add the 401/503 responses to the spec from adminRejection (services/sportsdesk_webview_server.ts:268-287).",
       "contradicted": false,
       "contradictedReason": null
     },
@@ -706,9 +706,9 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:3819-3853",
+          "source": "services/sportsdesk_webview_server.ts:3624-3658",
           "kind": "implementation",
-          "note": "Body {customerId, riskUSD} required (400 TelegramTestAlertInputError when customerId is missing or off the watch list, or riskUSD is not positive); dispatches a labelled synthetic test alert via telegramService.dispatchTestAlert and returns {success, ok, customerId}. Admin-token gated (services/sportsdesk_webview_server.ts:3729-3738)."
+          "note": "Body {customerId, riskUSD} required (400 TelegramTestAlertInputError when customerId is missing or off the watch list, or riskUSD is not positive); dispatches a labelled synthetic test alert via telegramService.dispatchTestAlert and returns {success, ok, customerId}. Admin-token gated (services/sportsdesk_webview_server.ts:3534-3543)."
         },
         {
           "source": "docs/openapi.json",
@@ -757,12 +757,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -785,12 +785,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -813,12 +813,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -912,12 +912,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1078,12 +1078,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1106,12 +1106,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1134,12 +1134,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1162,12 +1162,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1190,12 +1190,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1218,12 +1218,12 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:4039-4047). No /api/desk/* route exists."
+          "note": "The daemon request handler serves /health, /, /dashboard, /miniapp, /telegram/webhook, /api/telegram/status|activity|webhook, /api/watchlist, /api/telegram/alert|report, then falls through to a 404 JSON fallback (services/sportsdesk_webview_server.ts:3844-3852). No /api/desk/* route exists."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only other '/api/desk' hits in the main tree are the documentation tests themselves; repo-wide grep found no handler, no HMAC verifier and no CookieMap session code. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts."
         },
@@ -1861,7 +1861,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:629-712",
+          "source": "services/blob_and_live_bets_server.ts:625-708",
           "kind": "implementation",
           "note": "Bearer-auth presigned redirect; key validated before presigning; 400/401/502 paths implemented."
         }
@@ -1878,7 +1878,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:629-712",
+          "source": "services/blob_and_live_bets_server.ts:625-708",
           "kind": "implementation",
           "note": "Bearer-auth bounded upload: size caps, image allowlist, Bun.Image maxPixels, no upscaling, deterministic WebP, width/height metadata."
         }
@@ -1895,7 +1895,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:801-819",
+          "source": "services/blob_and_live_bets_server.ts:797-815",
           "kind": "implementation",
           "note": "Bearer-auth DELETE checks existence (404 when absent), removes the stored object, and returns 204; delete failures are 502."
         }
@@ -1912,7 +1912,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:542-566",
+          "source": "services/blob_and_live_bets_server.ts:538-562",
           "kind": "implementation",
           "note": "Bearer-auth ticket issuance: HMAC {exp, nonce}, pending allowlist cap 4096, 429 when full."
         }
@@ -1929,7 +1929,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:567-613",
+          "source": "services/blob_and_live_bets_server.ts:563-609",
           "kind": "implementation",
           "note": "Bearer-auth publish: bounded body, channel regex, JSON serialization, Server.publish subscriber count."
         }
@@ -1946,7 +1946,7 @@
       "capturedResponse": false,
       "evidence": [
         {
-          "source": "services/blob_and_live_bets_server.ts:820-849",
+          "source": "services/blob_and_live_bets_server.ts:816-845",
           "kind": "implementation",
           "note": "Upgrade requires an issued unused ticket via query or Sec-WebSocket-Protocol, echoes live-bets.v1, bounded JSON messages and channel validation."
         }
@@ -2042,7 +2042,7 @@
           "note": "getGrading is declared with slice settlement_history and ingestionStatus 'wired'."
         },
         {
-          "source": "services/simulate_bettor_churn_suite.ts:94-102",
+          "source": "services/simulate_bettor_churn_suite.ts:98-106",
           "kind": "repo-type",
           "note": "RawGradingLegRow declares CustomerID, WagerNumber, LegNumber, Amount (cents, customer perspective), SettlementDateTime, Result WIN|LOSS|VOID|PUSH, Description."
         },
@@ -2083,7 +2083,7 @@
       ],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:2052-2059",
+          "source": "services/sportsdesk_webview_server.ts:1855-1862",
           "kind": "implementation",
           "note": "Both paths return the dashboard HTML file with the daemon CORS/CSP headers."
         }
@@ -2123,12 +2123,12 @@
       "members": ["GET /miniapp", "GET /miniapp/"],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:2072-2079",
+          "source": "services/sportsdesk_webview_server.ts:1875-1882",
           "kind": "implementation",
           "note": "Returns the miniapp HTML with CSP frame-ancestors for Telegram."
         },
         {
-          "source": "services/sportsdesk_webview_server.ts:1050-1051",
+          "source": "services/sportsdesk_webview_server.ts:906-907",
           "kind": "implementation",
           "note": "CSP frame-ancestors 'self' https://web.telegram.org https://*.telegram.org telegram:; no X-Frame-Options."
         }
@@ -2165,7 +2165,7 @@
           "note": "GET /api/telegram/status and /api/telegram/activity (limit 1..200), POST /api/telegram/webhook set/delete, GET /api/watchlist and the alert/report dispatchers, all behind the admin-token gate."
         },
         {
-          "source": "services/sportsdesk_webview_server.ts:1387-1389,1380-1384",
+          "source": "services/sportsdesk_webview_server.ts:4113-4120,1192-1196",
           "kind": "implementation",
           "note": "OPTIONS returns 204 with CORS headers (the grant is origin-checked); /api/test/error throws a synthetic error so the error boundary can be exercised in production."
         }
@@ -2242,12 +2242,12 @@
       ],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1371-3376",
+          "source": "services/sportsdesk_webview_server.ts:1183-3188",
           "kind": "absence",
-          "note": "Handler dispatches the known local routes and falls through to 404 (services/sportsdesk_webview_server.ts:4039-4047); no /api/desk prefix is matched."
+          "note": "Handler dispatches the known local routes and falls through to 404 (services/sportsdesk_webview_server.ts:3844-3852); no /api/desk prefix is matched."
         },
         {
-          "source": "tests/capture_apply.test.ts:84,96",
+          "source": "tests/capture_apply.test.ts:87,99",
           "kind": "absence",
           "note": "The only /api/desk references outside the docs are the documentation tests asserting the spec contains them. Re-measured 2026-11-02: tests/api_reference.test.ts no longer mentions /api/desk; the test hits are the tier-E fixture rows in tests/capture_apply.test.ts, and the other code hits are scripts/author_openapi_spec.mjs (the generator that authored these routes) and a comment in scripts/generate_openapi.ts."
         },
@@ -2309,7 +2309,7 @@
       "members": ["GET /api/scoreboard"],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:3455-3467",
+          "source": "services/sportsdesk_webview_server.ts:3260-3272",
           "kind": "implementation",
           "note": "Returns the file plus summarizeScoreboard(); source and observedAt travel with the payload so a transcription is never mistaken for a capture."
         }
@@ -2376,9 +2376,9 @@
       ],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:2174-2852",
+          "source": "services/sportsdesk_webview_server.ts:1977-2655",
           "kind": "implementation",
-          "note": "All five families returned 404 before this route existed. Asset names are validated (separators, control characters, traversal) and traversal is rejected (the /assets/* arm, services/sportsdesk_webview_server.ts:3668-3690)."
+          "note": "All five families returned 404 before this route existed. Asset names are validated (separators, control characters, traversal) and traversal is rejected (the /assets/* arm, services/sportsdesk_webview_server.ts:3473-3495)."
         },
         {
           "source": "services/sportsdesk_webview_server.ts#GET /agent-graph.webp",
@@ -2455,7 +2455,7 @@
       "members": ["GET /api/sports/catalog"],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:3216-3290",
+          "source": "services/sportsdesk_webview_server.ts:3021-3095",
           "kind": "implementation",
           "note": "Reads tests/fixtures/fantasy402-sport-catalog-2026-10-21.json; ?sport and ?subSport resolve an exact market, and unknown values 404 with the known list. [Partly contradicted, re-read 2026-11-02: an unknown sport 404s with the known sport list, but an unknown subSport 404s with that sport's periods, not a list of known sub-sports.]"
         }
@@ -2506,20 +2506,20 @@
       "members": ["GET /api/logo/{name}"],
       "evidence": [
         {
-          "source": "services/sportsdesk_webview_server.ts:1839-1935",
+          "source": "services/sportsdesk_webview_server.ts:1654-1750",
           "kind": "implementation",
-          "note": "decodeURIComponent is wrapped (a broken escape was a 500), isLogoName rejects ../separators/control bytes, the upstream response must be image/* or the route answers 502, and the 8s AbortSignal.timeout bounds the fetch. [Contradicted, re-read 2026-11-02: no content-type check exists; fetchLogo (services/sportsdesk_webview_server.ts:772-821) decodes the bytes, and the route answers 502 when they do not decode or exceed 4 MiB. A non-2xx upstream status is passed through.]"
+          "note": "decodeURIComponent is wrapped (a broken escape was a 500), isLogoName rejects ../separators/control bytes, the upstream response must be image/* or the route answers 502, and the 8s AbortSignal.timeout bounds the fetch. [Contradicted, re-read 2026-11-02: no content-type check exists; fetchLogo (services/sportsdesk_webview_server.ts:718-767) decodes the bytes, and the route answers 502 when they do not decode or exceed 4 MiB. A non-2xx upstream status is passed through.]"
         }
       ],
       "requiredCapture": "HTTP capture of one logo fetch, including a CDN 404, to record the upstream status passthrough."
     }
   ],
   "citationAnchors": {
-    "services/blob_and_live_bets_server.ts:542-566": "\"/api/v1/ws-tickets\": {",
-    "services/blob_and_live_bets_server.ts:567-613": "\"/api/v1/live-bets\": {",
-    "services/blob_and_live_bets_server.ts:629-712": "\"/api/v1/blobs/:key\": {",
-    "services/blob_and_live_bets_server.ts:801-819": "DELETE: async (request: BunRequest<\"/api/v1/blobs/:key\">) => {",
-    "services/blob_and_live_bets_server.ts:820-849": "\"/ws/live-bets\": (request: Request",
+    "services/blob_and_live_bets_server.ts:538-562": "\"/api/v1/ws-tickets\": {",
+    "services/blob_and_live_bets_server.ts:563-609": "\"/api/v1/live-bets\": {",
+    "services/blob_and_live_bets_server.ts:625-708": "\"/api/v1/blobs/:key\": {",
+    "services/blob_and_live_bets_server.ts:797-815": "DELETE: async (request: BunRequest<\"/api/v1/blobs/:key\">) => {",
+    "services/blob_and_live_bets_server.ts:816-845": "\"/ws/live-bets\": (request: Request",
     "services/sportsdesk_telegram_bot.ts:80-84": "export const REPORT_TYPES = [",
     "catalog/fantasy402_sport_catalog.ts:133-140": "export type CatalogDigestSet = {",
     "catalog/fantasy402_sport_catalog.ts:229-245": "export function makeDeskLinkId(",
@@ -2550,7 +2550,6 @@
     "lib/f402_agent_performance_request.test.ts:61-87": "test(\"reproduces the observed all-periods body byte for byte\"",
     "lib/f402_bet_ticker_config.ts:18-19": "The write builder exists so a future read-side integration cannot hand-assemble a body",
     "lib/f402_bet_ticker_config.ts:2-20": "@file f402_bet_ticker_config.ts",
-    "lib/f402_probe.ts:400-414": "operation: \"write\",",
     "lib/f402_replay_transport.ts:2-3": "Replay transport: primary = FetchSession",
     "lib/fantasy402_settlement_ingest.ts:18": "export type SettlementFeed =",
     "lib/fantasy402_settlement_ingest.ts:841-851": "export function resolveHistoryPollUrl(",
@@ -2563,7 +2562,6 @@
     "lib/fantasy402_wager_universe_scope.ts:22-31": "getHistory: {",
     "lib/fantasy402_wager_universe_scope.ts:32-38": "getGrading: {",
     "lib/live_wagers.ts:12-14": "`M` has no documented meaning in this",
-    "scripts/capture/f402_probe.ts:367-372": "if (includeUnconfirmed && !hasFlag(parsed, \"--i-understand-mutations\"))",
     "scripts/portal_tile_crawler.ts:109-120": "tileName: \"3rd Party Limits\"",
     "scripts/portal_tile_crawler.ts:122-132": "tileName: \"Analysis\"",
     "scripts/portal_tile_crawler.ts:134-149": "tileName: \"Scores\"",
@@ -2580,54 +2578,67 @@
     "scripts/portal_tile_crawler.ts:771": "let mode: CrawlMode = \"offline\";",
     "scripts/portal_tile_crawler.ts:79-89": "tileName: \"Cashier\"",
     "scripts/portal_tile_crawler.ts:91-107": "tileName: \"Add Customer\"",
-    "services/simulate_bettor_churn_suite.ts:104-117": "export interface RawPendingLegRow {",
-    "services/simulate_bettor_churn_suite.ts:119-128": "export interface RawBetTickerTick {",
-    "services/simulate_bettor_churn_suite.ts:130-136": "export interface RawWebLogEntry {",
-    "services/simulate_bettor_churn_suite.ts:135": "'path' field is omitted by contract to prevent POISONED_PATH_500",
-    "services/simulate_bettor_churn_suite.ts:94-102": "export interface RawGradingLegRow {",
-    "services/sportsdesk_webview_server.ts:1329-1351": "const healthRoute = async (req: Request): Promise<Response> => {",
-    "services/sportsdesk_webview_server.ts:2052-2059": "if (pathname === \"/\" || pathname === \"/dashboard\") {",
-    "services/sportsdesk_webview_server.ts:2072-2079": "if (pathname === \"/miniapp\" || pathname === \"/miniapp/\") {",
-    "services/sportsdesk_webview_server.ts:2174-2852": "pathname === \"/graph-live-feed.json\" ||",
-    "services/sportsdesk_webview_server.ts:2936-2978": "if (pathname === \"/api/analysis/reports\") {",
-    "services/sportsdesk_webview_server.ts:2981-3081": "if (pathname === \"/api/live-wagers\") {",
-    "services/sportsdesk_webview_server.ts:3105-3144": "if (pathname === \"/api/contests\") {",
-    "services/sportsdesk_webview_server.ts:3147-3213": "if (pathname === \"/api/game-admin/board\") {",
-    "services/sportsdesk_webview_server.ts:3216-3290": "if (pathname === \"/api/sports/catalog\") {",
-    "services/sportsdesk_webview_server.ts:3294-3309": "if (pathname === \"/api/analysis/filters\") {",
-    "services/sportsdesk_webview_server.ts:3409-3424": "if (pathname === \"/api/game-admin\") {",
-    "services/sportsdesk_webview_server.ts:3427-3452": "if (pathname === \"/api/sports\") {",
-    "services/sportsdesk_webview_server.ts:3455-3467": "if (pathname === \"/api/scoreboard\") {",
-    "services/sportsdesk_webview_server.ts:3506-3566": "if (pathname === \"/api/agents/search\") {",
-    "services/sportsdesk_webview_server.ts:3569-3634": "if (pathname === \"/api/agent-tree\") {",
-    "services/sportsdesk_webview_server.ts:282-301": "function adminRejection(",
-    "services/sportsdesk_webview_server.ts:3668-3690": "if (pathname.startsWith(\"/assets/\")) {",
-    "services/sportsdesk_webview_server.ts:3706-3725": "if (pathname === \"/telegram/webhook\" && req.method === \"POST\") {",
-    "services/sportsdesk_webview_server.ts:3729-3738": "pathname.startsWith(\"/api/telegram/\")",
-    "services/sportsdesk_webview_server.ts:3741-3753": "pathname === \"/api/telegram/status\" &&",
-    "services/sportsdesk_webview_server.ts:3768-3779": "pathname === \"/api/telegram/activity\" &&",
-    "services/sportsdesk_webview_server.ts:3781-3803": "if (pathname === \"/api/telegram/webhook\" && req.method === \"POST\") {",
-    "services/sportsdesk_webview_server.ts:3819-3853": "if (pathname === \"/api/telegram/alert\" && req.method === \"POST\") {",
-    "services/sportsdesk_webview_server.ts:3856-3876": "if (pathname === \"/api/telegram/report\" && req.method === \"POST\") {",
-    "services/sportsdesk_webview_server.ts:4039-4047": "// 14. 404 Fallback",
-    "services/sportsdesk_webview_server.ts:772-821": "async function fetchLogo(",
-    "services/sportsdesk_webview_server.ts:1050-1051": "\"Content-Security-Policy\":",
-    "services/sportsdesk_webview_server.ts:1371-3376": "async fetch(req) {",
-    "services/sportsdesk_webview_server.ts:1380-1384": "pathname === \"/api/test/error\"",
-    "services/sportsdesk_webview_server.ts:1387-1389": "if (req.method === \"OPTIONS\") {",
-    "services/sportsdesk_webview_server.ts:1590-1836": "if (pathname === \"/api/live-bets\") {",
-    "services/sportsdesk_webview_server.ts:1839-1935": "if (pathname.startsWith(\"/api/logo/\")) {",
-    "tests/capture_apply.test.ts:84": "path: \"/api/desk/auth/session\",",
-    "tests/capture_apply.test.ts:96": "\"/api/desk/auth/session\",",
+    "services/simulate_bettor_churn_suite.ts:108-121": "export interface RawPendingLegRow {",
+    "services/simulate_bettor_churn_suite.ts:123-132": "export interface RawBetTickerTick {",
+    "services/simulate_bettor_churn_suite.ts:134-140": "export interface RawWebLogEntry {",
+    "services/simulate_bettor_churn_suite.ts:98-106": "export interface RawGradingLegRow {",
+    "services/sportsdesk_webview_server.ts:1767-1784": "if (pathname === \"/health\") {",
+    "services/sportsdesk_webview_server.ts:1855-1862": "if (pathname === \"/\" || pathname === \"/dashboard\") {",
+    "services/sportsdesk_webview_server.ts:1875-1882": "if (pathname === \"/miniapp\" || pathname === \"/miniapp/\") {",
+    "services/sportsdesk_webview_server.ts:1977-2655": "pathname === \"/graph-live-feed.json\" ||",
+    "services/sportsdesk_webview_server.ts:3021-3095": "if (pathname === \"/api/sports/catalog\") {",
+    "services/sportsdesk_webview_server.ts:3260-3272": "if (pathname === \"/api/scoreboard\") {",
+    "services/sportsdesk_webview_server.ts:268-287": "function adminRejection(",
+    "services/sportsdesk_webview_server.ts:3473-3495": "if (pathname.startsWith(\"/assets/\")) {",
+    "services/sportsdesk_webview_server.ts:3534-3543": "pathname.startsWith(\"/api/telegram/\")",
+    "services/sportsdesk_webview_server.ts:3624-3658": "if (pathname === \"/api/telegram/alert\" && req.method === \"POST\") {",
+    "services/sportsdesk_webview_server.ts:3844-3852": "// 14. 404 Fallback",
+    "services/sportsdesk_webview_server.ts:718-767": "async function fetchLogo(",
+    "services/sportsdesk_webview_server.ts:906-907": "\"Content-Security-Policy\":",
+    "services/sportsdesk_webview_server.ts:1183-3188": "async fetch(req) {",
+    "services/sportsdesk_webview_server.ts:1192-1196": "pathname === \"/api/test/error\"",
+    "services/sportsdesk_webview_server.ts:4113-4120": "if (req.method === \"OPTIONS\") {",
+    "services/sportsdesk_webview_server.ts:1654-1750": "if (pathname.startsWith(\"/api/logo/\")) {",
+    "tests/capture_apply.test.ts:87": "path: \"/api/desk/auth/session\",",
     "tests/f402_observed_requests.test.ts:401-501": "describe(\"the vipListInsert write and its audit trail\"",
     "tests/f402_observed_requests.test.ts:402-408": "test(\"a save is three requests, and all three are mutations\"",
     "tests/fixtures/f402-report-requests-observed-2026-11-01.json:188": "\"writeObservation\": \"The last three requests are mutations, recorded as behaviour, never as a script.",
     "tests/fixtures/fantasy402-history-poll.json:2-24": "\"feed\": \"getHistory\"",
     "tests/fixtures/fantasy402-sport-catalog-2026-10-21.json:2-8": "\"provider\": \"fantasy402\"",
-    "docs/evidence/ledger.json:2412": "no response body has ever been seen, so no column set is documented",
     "services/sportsdesk_telegram_bot.ts:80-86": "export const REPORT_TYPES = [",
-    "services/sportsdesk_webview_server.ts:259-278": "): boolean {",
-    "services/sportsdesk_webview_server.ts:847-861": "] as const;",
-    "services/sportsdesk_webview_server.ts:3498-3507": "...(Object.keys(pipeline).length === 0 ? {} : { pipeline }),"
+    "services/sportsdesk_webview_server.ts:268-289": "function adminRejection(",
+    "services/sportsdesk_webview_server.ts:902-917": "const baseHeaders: Record<string, string> = {",
+    "services/sportsdesk_webview_server.ts:3303-3312": "...(Object.keys(pipeline).length === 0 ? {} : { pipeline }),",
+    "services/simulate_bettor_churn_suite.ts:139": "// NOTE: 'path' field is omitted by contract to prevent POISONED_PATH_500",
+    "docs/evidence/ledger.json:2389": "\"GET /assets/*\",",
+    "lib/f402_probe.ts:407-421": "operation: \"write\",",
+    "scripts/capture/f402_probe.ts:373-378": "return 2;",
+    "services/sportsdesk_webview_server.ts:3560-3594": "return Response.json(",
+    "services/sportsdesk_webview_server.ts:3597-3617": "body.action === \"set\"",
+    "services/sportsdesk_webview_server.ts:3780-3788": "const row = await findCustomerRow(id);",
+    "lib/combo_identity.ts:49-67": "// ============================================================================",
+    "services/sportsdesk_webview_server.ts:3447-3466": "headers: { ...cors, Allow: \"GET, HEAD\" },",
+    "services/sportsdesk_webview_server.ts:3509-3520": "//",
+    "services/sportsdesk_webview_server.ts:3522-3544": "if (update) {",
+    "services/sportsdesk_webview_server.ts:1142-1144": "decision: ExecutionDecision,",
+    "services/sportsdesk_webview_server.ts:1135-1139": "dailyPlannedUsd: plan.risk.dailyPlannedUsd,",
+    "services/sportsdesk_webview_server.ts:260-279": "const rejected = adminRejection(req);",
+    "services/sportsdesk_webview_server.ts:1126-3131": "readonly openIntents: number;",
+    "tests/capture_apply.test.ts:99": "\"/api/desk/auth/session\",",
+    "services/sportsdesk_webview_server.ts:1345-1591": "const { parseXmlDocument } =",
+    "services/sportsdesk_webview_server.ts:3310-3375": "// Agent lookup over the committed tree: the Analysis form needs names, not the forest.",
+    "services/sportsdesk_webview_server.ts:3196-3208": "return Response.json(",
+    "services/sportsdesk_webview_server.ts:3168-3193": "week: selection.week,",
+    "services/sportsdesk_webview_server.ts:3150-3165": "if (selection.agent !== \"\") {",
+    "services/sportsdesk_webview_server.ts:1917-2595": "\"application/javascript; charset=utf-8\",",
+    "services/sportsdesk_webview_server.ts:3035-3050": "const subSport = findSubSport(catalog, sportFilter, codeFilter);",
+    "services/sportsdesk_webview_server.ts:2677-2719": "mode: \"paper\",",
+    "services/sportsdesk_webview_server.ts:3247-3307": "{",
+    "services/sportsdesk_webview_server.ts:2888-2954": "new TextEncoder().encode(",
+    "services/sportsdesk_webview_server.ts:2957-3031": "{ status: 404, headers: cors },",
+    "services/sportsdesk_webview_server.ts:2846-2885": "const filtered = wagers.filter(",
+    "services/sportsdesk_webview_server.ts:692-741": "code: ImageErrorCode,",
+    "services/sportsdesk_webview_server.ts:3546-3558": "pathname === \"/api/telegram/status\" &&",
+    "services/sportsdesk_webview_server.ts:2786-2886": "if (pathname === \"/api/live-wagers\") {"
   }
 }

@@ -370,7 +370,7 @@ change on a controlled account — the repo's builder deliberately never calls i
 Ledger rows: the 11 `POST /cloud/api/...` operations tagged `Tracked Operational Domains` (all tier C,
 `candidate_url: true`, `ui_observed: true`). Their path+method come from hand-authored constants in
 `scripts/portal_tile_crawler.ts:55-206`; the crawler's CLI
-entry runs the `offline` branch (`scripts/portal_tile_crawler.ts:691,775`) and never records network traffic.
+entry runs the `offline` branch (`scripts/portal_tile_crawler.ts:687,771`) and never records network traffic.
 The former post-processor draft (`append_tracked_domains.mjs`) was removed: it mutated the generated
 spec and reference outside the ledger, duplicated this table, and failed the docs gate.
 The markdown table calls them "Target Wire Endpoint", which is an overclaim. **Contradicted, re-read 2026-11-02:** `docs/api-reference.md` no longer contains that label.
@@ -757,7 +757,7 @@ spec is missing parameters/response fields and should be corrected from source:
 
 | Operation                   | Handler                                                              | Spec drift to fix                                                         |
 | --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `GET /health`               | `services/sportsdesk_webview_server.ts:1707-1723`                    | add `url`, `timestamp` to the response                                    |
+| `GET /health`               | `services/sportsdesk_webview_server.ts:1767-1784`                    | add `url`, `timestamp` to the response                                    |
 | `GET /api/watchlist`        | `sportsdesk_webview_server.ts#GET /api/watchlist` + `adminRejection` | add 401/503 responses from `adminRejection`                               |
 | `POST /api/telegram/alert`  | `services/sportsdesk_webview_server.ts:3560-3594`                    | document the admin-token gate                                             |
 | `POST /api/telegram/report` | `services/sportsdesk_webview_server.ts:3597-3617`                    | add the `?type=` query parameter (enum `REPORT_TYPES`) and the `ok` field |
