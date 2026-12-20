@@ -1,9 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  DASHBOARD_API,
-  DASHBOARD_FRESHNESS,
-  DASHBOARD_PANELS,
-} from "../config/dashboard.ts";
+import { DASHBOARD_FRESHNESS } from "../config/dashboard.ts";
 import { styles } from "../dashboard_styles.ts";
 import {
   type CustomerCohortKpiCard,
@@ -261,9 +257,7 @@ export function CustomersTabPanel({
   onOpenTerminalRadar,
 }: CustomersTabPanelProps): React.ReactElement {
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(
-    DASHBOARD_PANELS.customers_page_size,
-  );
+  const [pageSize, setPageSize] = useState(100);
   useEffect(() => {
     setPage(0);
   }, [
@@ -294,7 +288,7 @@ export function CustomersTabPanel({
       ? {
           kind: "unavailable",
           label: cohortsError || "GET /api/customers failed",
-          sourcePath: DASHBOARD_API.customers,
+          sourcePath: "/api/customers",
           observedAt: "",
         }
       : (cohortsReport?.provenance ?? PENDING_COHORTS_PROVENANCE),
@@ -1126,10 +1120,7 @@ export function CustomersTabPanel({
                       <select
                         value={pageSize}
                         onChange={(e) =>
-                          setPageSize(
-                            Number(e.target.value) ||
-                              DASHBOARD_PANELS.customers_page_size,
-                          )
+                          setPageSize(Number(e.target.value) || 100)
                         }
                         style={{
                           backgroundColor: "var(--sd-palette-slate-900)",
@@ -1799,11 +1790,7 @@ export function CustomersTabPanel({
                       score={inspected.score}
                       components={RADAR_AXES.map((axis) => ({
                         key: axis.valueKey,
-                        label:
-                          axis.valueKey === "clvScore" &&
-                          inspected.source === "rankings"
-                            ? "Alert-Rate Signal (not CLV)"
-                            : axis.label,
+                        label: axis.label,
                         value: inspected[axis.valueKey],
                         cap: axis.max,
                       }))}

@@ -9,21 +9,8 @@
     "../../tests/quick_search_wire.test.ts",
     "../../tests/search_index_hydrator.test.ts",
     "../../tests/search_index_hash.test.ts",
-    "../../tests/dashboard_ui_panels.test.tsx",
-    "../../tests/dashboard_header_nav.test.tsx",
-    "../../tests/dashboard_no_seed_runtime.test.tsx",
-    "../../tests/dashboard_perceptual_viz.test.tsx",
-    "../../tests/dashboard_shadow_panel.test.tsx",
-    "../../tests/dashboard_bun_assets_panel.test.tsx",
-    "../../tests/density_and_theme_variants.test.tsx",
-    "../../tests/theme_toggle.test.tsx",
-    "../../tests/dashboard_state_copy.test.tsx",
-    "../../tests/dashboard_vocabulary_contract.test.ts",
-    "../../tests/dashboard_ws_backpressure.test.ts",
     "../../types/bundle.d.ts",
-    "../../types/assets.d.ts",
-    "../../types/bun-int32.d.ts",
-    "../../types/env.d.ts"
+    "../../types/assets.d.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

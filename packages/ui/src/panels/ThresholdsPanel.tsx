@@ -81,19 +81,6 @@ const API_ROUTE_ENTRIES: readonly (readonly [string, string])[] = [
   ["r2_pipeline", DASHBOARD_API.r2_pipeline],
   ["dns", DASHBOARD_API.dns],
   ["health", DASHBOARD_API.health],
-  ["build_matrix", DASHBOARD_API.build_matrix],
-  ["live_bets", DASHBOARD_API.live_bets],
-  ["rankings", DASHBOARD_API.rankings],
-  ["customer_profile", DASHBOARD_API.customer_profile],
-  ["customer_rating", DASHBOARD_API.customer_rating],
-  ["agent", DASHBOARD_API.agent],
-  ["alerts", DASHBOARD_API.alerts],
-  ["shift_summary", DASHBOARD_API.shift_summary],
-  ["terminal_exec", DASHBOARD_API.terminal_exec],
-  ["verify_tickets", DASHBOARD_API.verify_tickets],
-  ["ledger_status", DASHBOARD_API.ledger_status],
-  ["shadow_pricing", DASHBOARD_API.shadow_pricing],
-  ["image_assets", DASHBOARD_API.image_assets],
 ];
 
 const INK_BADGE: React.CSSProperties = {

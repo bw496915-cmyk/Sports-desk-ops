@@ -32,7 +32,6 @@ export interface DashboardThresholds {
   readonly sharp_score: number;
   readonly steam: number;
   readonly clv_alert_bps: number;
-  readonly alert_trigger_rate_pct: number;
   readonly conduit_concentration_pct: number;
   readonly high_risk_wager_usd: number;
 }
@@ -55,20 +54,6 @@ export interface DashboardApi {
   readonly dns: string;
   readonly health: string;
   readonly build_matrix: string;
-  readonly live_bets: string;
-  readonly rankings: string;
-  readonly customer_profile: string;
-  readonly customer_rating: string;
-  /** Agent detail prefix; consumers append `/${agentId}`. */
-  readonly agent: string;
-  /** Alerts prefix; consumers append query/status and `/:id/ack|retry|sweep`. */
-  readonly alerts: string;
-  readonly shift_summary: string;
-  readonly terminal_exec: string;
-  readonly verify_tickets: string;
-  readonly ledger_status: string;
-  readonly shadow_pricing: string;
-  readonly image_assets: string;
 }
 
 export interface DashboardFreshness {
@@ -96,14 +81,6 @@ export const DASHBOARD_LEAGUES = leagues as DashboardLeagues;
 export const DASHBOARD_API = api as DashboardApi;
 export const DASHBOARD_FRESHNESS = freshness as DashboardFreshness;
 export const DASHBOARD_PANELS = panels as DashboardPanelsConfig;
-
-/** Millisecond polling cadences derived from the schema's second-based values. */
-export const DASHBOARD_POLL_INTERVAL_MS = Object.freeze({
-  dashboard: DASHBOARD_FRESHNESS.poll_dashboard_seconds * 1_000,
-  wagers: DASHBOARD_FRESHNESS.poll_wagers_seconds * 1_000,
-  ticker: DASHBOARD_FRESHNESS.poll_ticker_seconds * 1_000,
-  dns: DASHBOARD_FRESHNESS.poll_dns_seconds * 1_000,
-});
 
 /** Validated default tab resolved from `dashboard.toml` `[panels].default_tab`. */
 export const DASHBOARD_DEFAULT_TAB: DashboardTabId = resolveDashboardTabId(

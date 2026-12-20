@@ -5,14 +5,13 @@
  */
 
 import {
-  gameIdentity,
+  hasWagerSourceIds,
   wagerChannelOf,
   type SlabPolicySummary,
   type WagerTier,
   type WagersWireContractSummary,
   type WagersWireViolation,
 } from "@sportsdesk-ops/contracts";
-import { DASHBOARD_API, dashboardApiUrl } from "./config/dashboard.ts";
 import type {
   CustomerRatingApiPayload,
   CustomersApiResponse,
@@ -27,18 +26,19 @@ import type {
   ShowcaseCustomer,
   TierStyleConfig,
 } from "./types.ts";
+import { tint } from "./style_primitives.ts";
 
 export const PENDING_WAGERS_PROVENANCE: DashboardSourceProvenance = {
   kind: "pending",
   label: "Pending Hydration",
-  sourcePath: DASHBOARD_API.wagers,
+  sourcePath: "/api/wagers",
   observedAt: "",
 };
 
 export const PENDING_COHORTS_PROVENANCE: DashboardSourceProvenance = {
   kind: "pending",
   label: "Pending Hydration",
-  sourcePath: DASHBOARD_API.customers,
+  sourcePath: "/api/customers",
   observedAt: "",
 };
 
@@ -190,27 +190,27 @@ export function formatProvenanceBadge(
     case "live":
       return {
         badgeText: `● LIVE CAPTURE${suffix}`,
-        fg: "#4ade80",
-        bg: "rgba(34, 197, 94, 0.14)",
-        border: "rgba(34, 197, 94, 0.4)",
+        fg: "var(--sd-state-ok)",
+        bg: tint("--sd-palette-green-500", 14),
+        border: tint("--sd-palette-green-500", 40),
         isLive: true,
         detail,
       };
     case "capture":
       return {
         badgeText: `● LOCAL CAPTURE${suffix}`,
-        fg: "#4ade80",
-        bg: "rgba(34, 197, 94, 0.14)",
-        border: "rgba(34, 197, 94, 0.4)",
+        fg: "var(--sd-state-ok)",
+        bg: tint("--sd-palette-green-500", 14),
+        border: tint("--sd-palette-green-500", 40),
         isLive: false,
         detail,
       };
     case "fixture":
       return {
         badgeText: `◐ FIXTURE [not live]${suffix}`,
-        fg: "#fbbf24",
-        bg: "rgba(245, 158, 11, 0.14)",
-        border: "rgba(245, 158, 11, 0.4)",
+        fg: "var(--sd-palette-amber-400)",
+        bg: tint("--sd-state-warn", 14),
+        border: tint("--sd-state-warn", 40),
         isLive: false,
         detail,
       };
@@ -218,27 +218,27 @@ export function formatProvenanceBadge(
     case "showcase":
       return {
         badgeText: `◌ SHOWCASE [not live]${suffix}`,
-        fg: "#fb923c",
-        bg: "rgba(251, 146, 60, 0.14)",
-        border: "rgba(251, 146, 60, 0.4)",
+        fg: "var(--sd-palette-orange-400)",
+        bg: tint("--sd-risk-elevated", 14),
+        border: tint("--sd-risk-elevated", 40),
         isLive: false,
         detail,
       };
     case "pending":
       return {
         badgeText: "⋯ PENDING",
-        fg: "#38bdf8",
-        bg: "rgba(56, 189, 248, 0.14)",
-        border: "rgba(56, 189, 248, 0.35)",
+        fg: "var(--sd-state-accent)",
+        bg: tint("--sd-state-accent", 14),
+        border: tint("--sd-state-accent", 35),
         isLive: false,
         detail,
       };
     case "unavailable":
       return {
         badgeText: "✕ UNAVAILABLE",
-        fg: "#f87171",
-        bg: "rgba(239, 68, 68, 0.15)",
-        border: "rgba(239, 68, 68, 0.45)",
+        fg: "var(--sd-palette-red-400)",
+        bg: tint("--sd-palette-red-500", 15),
+        border: tint("--sd-palette-red-500", 45),
         isLive: false,
         detail,
       };
@@ -271,24 +271,12 @@ export function normalizeHydratedWagerRow(
   const ticketWriter =
     typeof raw.ticketWriter === "string" ? raw.ticketWriter.trim() : "";
   const volumeUsd = Number(raw.volumeUsd);
-  const sport = raw.sport == null ? "" : String(raw.sport).toUpperCase();
-  const subSport =
-    raw.subSport == null || String(raw.subSport).trim() === ""
-      ? null
-      : String(raw.subSport).toUpperCase();
-  const event = String(raw.event ?? "Event Matchup");
-  const identity = gameIdentity({
-    sport,
-    subSport,
-    event,
-    awayTeam: raw.awayTeam ?? raw.team1,
-    homeTeam: raw.homeTeam ?? raw.team2,
-  });
-  const hasTeams =
-    identity.away.fullName !== "Unknown" ||
-    identity.home.fullName !== "Unknown";
   return {
     ticketId: String(raw.ticketId ?? `W-HYD-${idx}`),
+    ...(raw.displayOnlyIdentity === true ||
+    !hasWagerSourceIds(raw.ticketId, raw.customerId)
+      ? { displayOnlyIdentity: true as const }
+      : {}),
     timestamp: String(raw.timestamp ?? "—"),
     customerId: String(raw.customerId ?? `CUST-${idx}`),
     agentId: String(raw.agentId ?? "AG01"),
@@ -297,11 +285,13 @@ export function normalizeHydratedWagerRow(
     writer: wagerChannelOf(raw.writer ?? ticketWriter),
     ...(Number.isFinite(volumeUsd) ? { volumeUsd } : {}),
     ...(raw.vip === true ? { vip: true } : {}),
-    sport,
-    subSport,
-    ...(hasTeams ? { awayTeam: identity.away, homeTeam: identity.home } : {}),
+    sport: raw.sport == null ? "" : String(raw.sport).toUpperCase(),
+    subSport:
+      raw.subSport == null || String(raw.subSport).trim() === ""
+        ? null
+        : String(raw.subSport).toUpperCase(),
     betType: String(raw.betType ?? "Straight"),
-    event,
+    event: String(raw.event ?? "Event Matchup"),
     selection: String(raw.selection ?? "Selection"),
     lineDisplay: String(raw.lineDisplay ?? "ML"),
     oddsAmerican: String(raw.oddsAmerican ?? "-110"),
@@ -684,23 +674,16 @@ export function normalizeLiveBetsV2Summary(
   }
   const rec = raw as Record<string, unknown>;
   const summary =
-    typeof rec.summary === "object" &&
-    rec.summary !== null &&
-    !Array.isArray(rec.summary)
+    typeof rec.summary === "object" && rec.summary !== null
       ? (rec.summary as Record<string, unknown>)
       : null;
   if (summary === null) return null;
   const prov =
-    typeof rec.provenance === "object" &&
-    rec.provenance !== null &&
-    !Array.isArray(rec.provenance)
+    typeof rec.provenance === "object" && rec.provenance !== null
       ? (rec.provenance as Record<string, unknown>)
       : {};
   const num = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) ? v : 0;
-  const pendingWagerCount = num(
-    summary.pendingWagerCount ?? summary.totalPending ?? summary.totalGames,
-  );
   return {
     dataSource:
       typeof rec.dataSource === "string"
@@ -709,11 +692,8 @@ export function normalizeLiveBetsV2Summary(
           ? summary.dataSource
           : "unknown",
     fallbackUsed: rec.fallbackUsed === true,
-    pendingWagerCount,
-    totalPending: pendingWagerCount,
-    // summary.totalWagered / summary.totalToWin are sums of LiveBetGame.wagered /
-    // toWin, both documented as INTEGER CENTS in lib/live_bets.ts. Keep the Cents
-    // names and divide by 100 only at display time.
+    totalGames: num(summary.totalGames),
+    totalPending: num(summary.totalPending),
     totalWageredCents: num(summary.totalWagered),
     totalToWinCents: num(summary.totalToWin),
     capturedAt:
@@ -1058,26 +1038,26 @@ async function fetchJsonSlice<T>(
   }
 }
 
-/** Hydrate wagers, customers, and tiers in parallel using any `fetch` implementation. */
+/** Hydrate `/api/wagers`, `/api/customers`, and `/api/config/tiers` in parallel using any `fetch` implementation. */
 export async function hydrateDashboardFeeds(
   fetchImpl: (input: string) => Promise<Response>,
 ): Promise<DashboardFeedsHydrationBundle> {
   const [wagers, customers, tiers] = await Promise.all([
     fetchJsonSlice(
       fetchImpl,
-      dashboardApiUrl(DASHBOARD_API.wagers),
+      "/api/wagers",
       normalizeLiveWagersResponse,
       "LiveWagersApiResponse",
     ),
     fetchJsonSlice(
       fetchImpl,
-      dashboardApiUrl(DASHBOARD_API.customers),
+      "/api/customers",
       normalizeCustomersCohortResponse,
       "CustomersApiResponse",
     ),
     fetchJsonSlice<TierStyleConfig>(
       fetchImpl,
-      dashboardApiUrl(DASHBOARD_API.tiers),
+      "/api/config/tiers",
       (raw) => {
         if (typeof raw !== "object" || raw === null) return null;
         const rec = raw as { tiers?: unknown };
@@ -1105,7 +1085,7 @@ export function unavailableProvenance(
 }
 
 /** Endpoint the Downlines tab reads: `runBatchedRanking` over the F402 bets corpus. */
-export const RANKINGS_ENDPOINT = dashboardApiUrl(DASHBOARD_API.rankings);
+export const RANKINGS_ENDPOINT = "/api/rankings/all";
 
 export interface RankingsSummary {
   readonly generatedAtIso: string;
@@ -1197,8 +1177,7 @@ export function normalizeRankingsResponse(
       typeof row.scoreComponents === "object" && row.scoreComponents !== null
         ? (row.scoreComponents as Record<string, unknown>)
         : null;
-    // Legacy payloads named this alert-rate component clv; accept both names on read.
-    const scAlert = rawSc ? finiteOrNull(rawSc.alert ?? rawSc.clv) : null;
+    const scClv = rawSc ? finiteOrNull(rawSc.clv) : null;
     const scVolume = rawSc ? finiteOrNull(rawSc.volume) : null;
     const scSizing = rawSc ? finiteOrNull(rawSc.sizing) : null;
     const scTiming = rawSc ? finiteOrNull(rawSc.timing) : null;
@@ -1253,14 +1232,14 @@ export function normalizeRankingsResponse(
         ? { isHalfPointHookBuyer: true }
         : {}),
       ...(row.isMultiSeatCluster === true ? { isMultiSeatCluster: true } : {}),
-      ...(scAlert !== null &&
+      ...(scClv !== null &&
       scVolume !== null &&
       scSizing !== null &&
       scTiming !== null &&
       scCombo !== null
         ? {
             scoreComponents: {
-              alert: scAlert,
+              clv: scClv,
               volume: scVolume,
               sizing: scSizing,
               timing: scTiming,

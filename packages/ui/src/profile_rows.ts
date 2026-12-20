@@ -454,7 +454,7 @@ export function rankingsPlayersToProfiles(
 
     const sc = player.scoreComponents;
     const rawAxes: readonly [number, number, number, number, number] = sc
-      ? [sc.alert, sc.volume, sc.sizing, sc.timing, sc.combo]
+      ? [sc.clv, sc.volume, sc.sizing, sc.timing, sc.combo]
       : [
           round(clamp(player.alertRate / 40, 0, 3), 2),
           round(clamp(score * 0.26, 0, 2.5), 2),

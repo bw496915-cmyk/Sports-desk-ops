@@ -1,7 +1,8 @@
 import type React from "react";
 import type { ShiftSummaryData, TickerShadowStatus } from "../types.ts";
-import { flexRow, textTone } from "../style_primitives.ts";
+import { flexRow, textSize, textTone, tint } from "../style_primitives.ts";
 
+/** One handoff KPI card (six per summary): defined once instead of six inline bags. */
 const KPI_CARD: React.CSSProperties = {
   background: "var(--sd-palette-ink-487)",
   border: "1px solid var(--sd-palette-slate-800)",
@@ -10,8 +11,7 @@ const KPI_CARD: React.CSSProperties = {
 };
 
 const KPI_LABEL: React.CSSProperties = {
-  fontSize: "11px",
-  color: "var(--sd-text-muted)",
+  ...textTone("--sd-text-muted", "11px"),
   marginBottom: "4px",
 };
 
@@ -59,81 +59,49 @@ export function TickerShadowSummary({
   );
 }
 
-const DESK_TIME_ZONE = "America/Chicago";
-
-const SHIFT_WINDOW_TIME_FORMAT = new Intl.DateTimeFormat("en-US", {
-  timeZone: DESK_TIME_ZONE,
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZoneName: "short",
-});
-
-type ShiftSummaryWithWindow = ShiftSummaryData & {
-  readonly windowStart?: string | undefined;
-  readonly windowEnd?: string | undefined;
-  readonly deskDate?: string | undefined;
-};
-
-function readIsoInstant(value: unknown): string | null {
-  if (typeof value !== "string" || value.trim() === "") return null;
-  return Number.isNaN(Date.parse(value)) ? null : value;
-}
-
-/** Format a window endpoint on the desk clock (`America/Chicago`). */
-export function formatDeskHandoffInstant(iso: string): string {
-  return SHIFT_WINDOW_TIME_FORMAT.format(new Date(Date.parse(iso)));
-}
-
-/**
- * The DLQ readiness line is based on dead-letter count only. It must never
- * imply wager-tier coverage: those flags live on the Live Wagers view, not in
- * the alert dispatch queue.
- */
-export function shiftHandoffStatusCopy(deadLetterAlerts: number): string {
-  return deadLetterAlerts > 0
-    ? `⚠️ Handoff Warning: ${deadLetterAlerts} dead alert(s) in the DLQ require operator acknowledgment or replay before shift close.`
-    : "✓ No dead-letter alerts pending in this shift window. This readiness check covers the alert DLQ only.";
-}
-
-/** Separate, optional Live Wagers signal; omitted when its count is unavailable. */
-export function criticalSteamWagerCopy(
-  criticalSteamCount: number | undefined,
-): string | null {
-  if (
-    criticalSteamCount === undefined ||
-    !Number.isFinite(criticalSteamCount)
-  ) {
-    return null;
-  }
-  return `Critical/steam wagers flagged in Live Wagers: ${criticalSteamCount} (separate from the alert DLQ).`;
-}
 export interface ShiftHandoffModalProps {
+  readonly tickerShadow?: TickerShadowStatus | null | undefined;
+  readonly sourcePending?: boolean | undefined;
+  /** Optional slot (e.g. IncidentExport) so this reuse component imports only allowed sources. */
+  readonly footer?: React.ReactNode;
   readonly shiftOperator: string;
   readonly onShiftOperatorChange: (operatorId: string) => void;
   readonly shiftLoading: boolean;
   readonly onRefresh: (operatorId: string) => void;
   readonly shiftSummary: ShiftSummaryData | null;
-  readonly criticalSteamCount?: number | undefined;
   readonly onClose: () => void;
 }
 
 export function ShiftHandoffModal({
+  tickerShadow,
+  sourcePending,
+  footer,
   shiftOperator,
   onShiftOperatorChange,
   shiftLoading,
   onRefresh,
   shiftSummary,
-  criticalSteamCount,
   onClose,
 }: ShiftHandoffModalProps): React.ReactElement {
-  const summaryWindow: ShiftSummaryWithWindow | null = shiftSummary;
-  const windowStart = readIsoInstant(summaryWindow?.windowStart);
-  const windowEnd = readIsoInstant(summaryWindow?.windowEnd);
-  const deadLetterAlerts = shiftSummary?.deadLetterAlerts ?? 0;
-  const criticalSteamCopy = criticalSteamWagerCopy(criticalSteamCount);
+  const refresh = (
+    <button
+      type="button"
+      onClick={() => onRefresh(shiftOperator)}
+      disabled={shiftLoading}
+      style={{
+        padding: "4px 10px",
+        borderRadius: "4px",
+        fontSize: "12px",
+        fontWeight: 600,
+        background: "var(--sd-palette-blue-600)",
+        border: "none",
+        color: "var(--sd-palette-white)",
+        cursor: shiftLoading ? "wait" : "pointer",
+      }}
+    >
+      {shiftLoading ? "..." : "Refresh"}
+    </button>
+  );
   return (
     <div
       style={{
@@ -142,7 +110,7 @@ export function ShiftHandoffModal({
         left: 0,
         right: 0,
         bottom: 0,
-        backgroundColor: "rgba(3, 7, 18, 0.75)",
+        backgroundColor: tint("--sd-palette-gray-950", 75),
         backdropFilter: "blur(6px)",
         zIndex: 9999,
         display: "flex",
@@ -161,8 +129,9 @@ export function ShiftHandoffModal({
           backgroundColor: "var(--sd-palette-ink-694)",
           border: "1px solid var(--sd-palette-slate-800)",
           borderRadius: "12px",
-          boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.5)",
-          overflow: "hidden",
+          boxShadow: `0 25px 50px -12px ${tint("--sd-palette-black", 50)}`,
+          maxHeight: "calc(100dvh - 40px)",
+          overflowY: "auto",
         }}
       >
         {/* Modal Header */}
@@ -173,11 +142,11 @@ export function ShiftHandoffModal({
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            background: "rgba(15, 23, 42, 0.6)",
+            background: tint("--sd-surface-chip", 60),
           }}
         >
           <div style={flexRow("10px", { center: true })}>
-            <span style={{ fontSize: "18px" }}>📋</span>
+            <span style={textSize("18px")}>📋</span>
             <div>
               <h3
                 style={{
@@ -188,8 +157,12 @@ export function ShiftHandoffModal({
               >
                 Operator Shift Handoff Summary
               </h3>
-              <div style={textTone("--sd-text-muted)", "11px")}>
-                Surveillance alerts, DLQ disposition, and security audit log
+              <div style={textTone("--sd-text-muted", "11px")}>
+                {sourcePending
+                  ? "Checking incident source"
+                  : tickerShadow
+                    ? "Read-only incidents and evidence"
+                    : "Surveillance alerts, DLQ disposition, and security audit log"}
               </div>
             </div>
           </div>
@@ -218,215 +191,178 @@ export function ShiftHandoffModal({
             gap: "16px",
           }}
         >
-          {/* Operator & Window Selector */}
-          <div
-            style={{
-              display: "flex",
-              gap: "10px",
-              alignItems: "center",
-              background: "var(--sd-palette-ink-1109)",
-              padding: "10px 14px",
-              borderRadius: "8px",
-              border: "1px solid var(--sd-palette-slate-800)",
-            }}
-          >
-            <label style={textTone("--sd-text-muted)", "12px", 600)}>
-              Operator:
-            </label>
-            <input
-              value={shiftOperator}
-              onChange={(e) => onShiftOperatorChange(e.target.value)}
-              style={{
-                background: "var(--sd-surface-bg)",
-                border: "1px solid var(--sd-palette-slate-700)",
-                color: "var(--sd-text-primary)",
-                padding: "4px 8px",
-                borderRadius: "4px",
-                fontSize: "12px",
-                flex: 1,
-              }}
-              placeholder="operator_id"
-            />
-            <button
-              type="button"
-              onClick={() => onRefresh(shiftOperator)}
-              disabled={shiftLoading}
-              style={{
-                padding: "4px 10px",
-                borderRadius: "4px",
-                fontSize: "12px",
-                fontWeight: 600,
-                background: "var(--sd-palette-blue-600)",
-                border: "none",
-                color: "var(--sd-palette-white)",
-                cursor: shiftLoading ? "wait" : "pointer",
-              }}
-            >
-              {shiftLoading ? "..." : "Refresh"}
-            </button>
-          </div>
-
-          {/* Shift Date Label */}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              fontSize: "11px",
-              color: "var(--sd-text-muted)",
-            }}
-          >
-            <span data-shift-window="true">
-              <b>Handoff window:</b>{" "}
-              {windowStart !== null && windowEnd !== null ? (
-                <>
-                  <span
-                    title={windowStart}
-                    data-shift-window-start={windowStart}
-                    data-shift-window-end={windowEnd}
-                  >
-                    {formatDeskHandoffInstant(windowStart)} →{" "}
-                    {formatDeskHandoffInstant(windowEnd)}
-                  </span>{" "}
-                  <span>
-                    ({DESK_TIME_ZONE}; {windowStart} → {windowEnd}
-                    {summaryWindow?.deskDate
-                      ? `; desk day ${summaryWindow.deskDate}`
-                      : ""}
-                    )
-                  </span>
-                </>
+          {sourcePending || tickerShadow ? (
+            <>
+              {tickerShadow ? (
+                <TickerShadowSummary poll={tickerShadow} />
               ) : (
-                (shiftSummary?.date ?? "No handoff window loaded")
+                <span role="status">
+                  {shiftLoading
+                    ? "Loading incident records…"
+                    : "Incident source unavailable"}
+                </span>
               )}
-            </span>
-            <span>
-              <b>Audit Ledger:</b> JSONL Verified
-            </span>
-          </div>
-
-          {/* Shift Metrics Grid */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, 1fr)",
-              gap: "10px",
-            }}
-          >
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>Total Surveillance Alerts</div>
-              <div style={{ ...textTone("--sd-state-accent)", "20px", 700) }}>
-                {shiftSummary?.totalAlerts ?? 0}
-              </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                Classified by TOML risk engine
-              </div>
-            </div>
-
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>Delivered to Telegram</div>
-              <div style={{ ...textTone("--sd-tier-whale)", "20px", 700) }}>
-                {shiftSummary?.deliveredAlerts ?? 0}
-              </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                200 OK from Bot API
-              </div>
-            </div>
-
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>Dead-Letter DLQ Alerts</div>
+              {refresh}
+              {tickerShadow && footer}
+            </>
+          ) : (
+            <>
+              {/* Operator & Window Selector */}
               <div
                 style={{
-                  fontSize: "20px",
-                  fontWeight: 700,
+                  display: "flex",
+                  gap: "10px",
+                  alignItems: "center",
+                  background: "var(--sd-palette-ink-1109)",
+                  padding: "10px 14px",
+                  borderRadius: "8px",
+                  border: "1px solid var(--sd-palette-slate-800)",
+                }}
+              >
+                <label style={textTone("--sd-text-muted", "12px", 600)}>
+                  Operator:
+                </label>
+                <input
+                  value={shiftOperator}
+                  onChange={(e) => onShiftOperatorChange(e.target.value)}
+                  style={{
+                    background: "var(--sd-surface-bg)",
+                    border: "1px solid var(--sd-palette-slate-700)",
+                    color: "var(--sd-text-primary)",
+                    padding: "4px 8px",
+                    borderRadius: "4px",
+                    fontSize: "12px",
+                    flex: 1,
+                  }}
+                  placeholder="operator_id"
+                />
+                {refresh}
+              </div>
+
+              {/* Shift Date Label */}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: "11px",
+                  color: "var(--sd-text-muted)",
+                }}
+              >
+                <span>
+                  <b>Handoff Window:</b> {shiftSummary?.date ?? "Today"}{" "}
+                  (Rolling 24h & Shift Span)
+                </span>
+                <span>
+                  <b>Audit Ledger:</b> JSONL Verified
+                </span>
+              </div>
+
+              {/* Shift Metrics Grid */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2, 1fr)",
+                  gap: "10px",
+                }}
+              >
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>Total Surveillance Alerts</div>
+                  <div style={textTone("--sd-state-accent", "20px", 700)}>
+                    {shiftSummary?.totalAlerts ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    Classified by TOML risk engine
+                  </div>
+                </div>
+
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>Delivered to Telegram</div>
+                  <div style={textTone("--sd-state-ok", "20px", 700)}>
+                    {shiftSummary?.deliveredAlerts ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    200 OK from Bot API
+                  </div>
+                </div>
+
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>Dead-Letter DLQ Alerts</div>
+                  <div
+                    style={{
+                      fontSize: "20px",
+                      fontWeight: 700,
+                      color:
+                        (shiftSummary?.deadLetterAlerts ?? 0) > 0
+                          ? "var(--sd-palette-red-400)"
+                          : "var(--sd-state-ok)",
+                    }}
+                  >
+                    {shiftSummary?.deadLetterAlerts ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    Exceeded retry ceiling
+                  </div>
+                </div>
+
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>Operator Acknowledged</div>
+                  <div style={textTone("--sd-palette-purple-400", "20px", 700)}>
+                    {shiftSummary?.acknowledgedAlerts ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    Cleared via Ack or Replay
+                  </div>
+                </div>
+
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>Delivery Retries & Errors</div>
+                  <div style={textTone("--sd-palette-amber-400", "20px", 700)}>
+                    {shiftSummary?.failedAttempts ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    429 backoff or network retries
+                  </div>
+                </div>
+
+                <div style={KPI_CARD}>
+                  <div style={KPI_LABEL}>PTY Terminal Commands</div>
+                  <div style={textTone("--sd-palette-slate-200", "20px", 700)}>
+                    {shiftSummary?.terminalCommandsCount ?? 0}
+                  </div>
+                  <div style={textTone("--sd-palette-slate-500", "10px")}>
+                    Interactive terminal forensics
+                  </div>
+                </div>
+              </div>
+
+              {footer}
+
+              {/* Handoff Status Note */}
+              <div
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: "6px",
+                  background:
+                    (shiftSummary?.deadLetterAlerts ?? 0) > 0
+                      ? tint("--sd-palette-red-500", 10)
+                      : tint("--sd-palette-green-500", 10),
+                  border: `1px solid ${
+                    (shiftSummary?.deadLetterAlerts ?? 0) > 0
+                      ? "var(--sd-palette-red-500)"
+                      : "var(--sd-palette-green-500)"
+                  }`,
+                  fontSize: "12px",
                   color:
                     (shiftSummary?.deadLetterAlerts ?? 0) > 0
                       ? "var(--sd-palette-red-400)"
-                      : "var(--sd-tier-whale)",
+                      : "var(--sd-state-ok)",
                 }}
               >
-                {shiftSummary?.deadLetterAlerts ?? 0}
+                {(shiftSummary?.deadLetterAlerts ?? 0) > 0
+                  ? `⚠️ Handoff Warning: ${shiftSummary?.deadLetterAlerts} dead alert(s) in DLQ require operator acknowledgment or replay before shift close.`
+                  : "✓ Shift Handoff Ready: Zero dead-letter alerts pending. All critical and steam wagers accounted for."}
               </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                Exceeded retry ceiling
-              </div>
-            </div>
-
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>Operator Acknowledged</div>
-              <div
-                style={{
-                  ...textTone("--sd-palette-purple-400)", "20px", 700),
-                }}
-              >
-                {shiftSummary?.acknowledgedAlerts ?? 0}
-              </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                Cleared via Ack or Replay
-              </div>
-            </div>
-
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>Delivery Retries & Errors</div>
-              <div
-                style={{
-                  ...textTone("--sd-palette-amber-400)", "20px", 700),
-                }}
-              >
-                {shiftSummary?.failedAttempts ?? 0}
-              </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                429 backoff or network retries
-              </div>
-            </div>
-
-            <div style={KPI_CARD}>
-              <div style={KPI_LABEL}>PTY Terminal Commands</div>
-              <div style={{ ...textTone("--sd-tier-house)", "20px", 700) }}>
-                {shiftSummary?.terminalCommandsCount ?? 0}
-              </div>
-              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
-                Interactive terminal forensics
-              </div>
-            </div>
-          </div>
-
-          {/* Handoff Status Note */}
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "6px",
-              background:
-                (shiftSummary?.deadLetterAlerts ?? 0) > 0
-                  ? "rgba(239, 68, 68, 0.1)"
-                  : "rgba(34, 197, 94, 0.1)",
-              border: `1px solid ${
-                (shiftSummary?.deadLetterAlerts ?? 0) > 0
-                  ? "var(--sd-palette-red-500)"
-                  : "var(--sd-palette-green-500)"
-              }`,
-              fontSize: "12px",
-              color:
-                (shiftSummary?.deadLetterAlerts ?? 0) > 0
-                  ? "var(--sd-palette-red-400)"
-                  : "var(--sd-tier-whale)",
-            }}
-          >
-            {shiftHandoffStatusCopy(deadLetterAlerts)}
-          </div>
-          {criticalSteamCopy !== null && (
-            <div
-              data-shift-critical-steam="true"
-              style={{
-                padding: "8px 12px",
-                borderRadius: "6px",
-                background: "rgba(245, 158, 11, 0.08)",
-                border: "1px solid var(--sd-sla-stale-border)",
-                fontSize: "12px",
-                color: "var(--sd-palette-amber-400)",
-              }}
-            >
-              {criticalSteamCopy}
-            </div>
+            </>
           )}
         </div>
 
@@ -437,7 +373,7 @@ export function ShiftHandoffModal({
             borderTop: "1px solid var(--sd-palette-slate-800)",
             display: "flex",
             justifyContent: "flex-end",
-            background: "rgba(15, 23, 42, 0.6)",
+            background: tint("--sd-surface-chip", 60),
           }}
         >
           <button

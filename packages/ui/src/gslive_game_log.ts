@@ -7,12 +7,7 @@
  * from that string; an unparseable stamp is kept but sorts last instead of being guessed.
  */
 
-import {
-  gameIdentity,
-  type GameIdentity,
-  matchupLabel,
-  wagerChannelOf,
-} from "@sportsdesk-ops/contracts";
+import { wagerChannelOf } from "@sportsdesk-ops/contracts";
 import type { LiveWager } from "./types.ts";
 
 const GSLIVE = "gslive";
@@ -21,33 +16,9 @@ export function isGsliveWager(w: LiveWager): boolean {
   return (w.writer ?? wagerChannelOf(w.ticketWriter)) === GSLIVE;
 }
 
-/**
- * 4C-style identity for a wager's game: sport, league, and the two participants
- * with full name, shirt name, slug (logo key), and feed logo when one exists.
- */
-export function gameIdentityOf(w: LiveWager): GameIdentity {
-  return gameIdentity({
-    sport: w.sport,
-    subSport: w.subSport,
-    event: w.event,
-    awayTeam: w.awayTeam,
-    homeTeam: w.homeTeam,
-  });
-}
-
-/** Event label fallback: the parsed matchup when both sides are known, else the raw feed event. */
-export function eventLabelOf(w: LiveWager): string {
-  const identity = gameIdentityOf(w);
-  const parsed =
-    identity.away.fullName !== "Unknown" && identity.home.fullName !== "Unknown"
-      ? matchupLabel(identity)
-      : "";
-  return parsed || w.event;
-}
-
 /** `"HOCKEY · Philadelphia Flyers vs Edmonton Oilers"` — sport + event, the game identity. */
 export function gameKeyOf(w: LiveWager): string {
-  return `${w.sport.toUpperCase()} · ${eventLabelOf(w)}`;
+  return `${w.sport.toUpperCase()} · ${w.event}`;
 }
 
 /** `"7:45:03 PM ET"` or `"14:32:01 ET"` → seconds since midnight; null when unparseable. */
@@ -82,8 +53,6 @@ export interface GsliveGameRow {
   readonly gameKey: string;
   readonly sport: string;
   readonly event: string;
-  /** Sport logo, league, and away/home participants (full, shirt, slug, logo). */
-  readonly identity: GameIdentity;
   readonly tickets: number;
   readonly riskUsd: number;
   readonly toWinUsd: number;
@@ -120,7 +89,6 @@ interface GameAccumulator {
   readonly gameKey: string;
   readonly sport: string;
   readonly event: string;
-  readonly identity: GameIdentity;
   tickets: number;
   riskUsd: number;
   toWinUsd: number;
@@ -153,8 +121,7 @@ function addToGame(
     game = {
       gameKey: key,
       sport: w.sport.toUpperCase(),
-      event: eventLabelOf(w),
-      identity: gameIdentityOf(w),
+      event: w.event,
       tickets: 0,
       riskUsd: 0,
       toWinUsd: 0,
@@ -254,7 +221,6 @@ export function buildGsliveGameLog(
         gameKey: game.gameKey,
         sport: game.sport,
         event: game.event,
-        identity: game.identity,
         tickets: game.tickets,
         riskUsd: Math.round(game.riskUsd),
         toWinUsd: Math.round(game.toWinUsd),
@@ -320,7 +286,7 @@ export function buildGsliveEventLog(
       customerId: w.customerId,
       gameKey: key,
       sport: w.sport.toUpperCase(),
-      event: eventLabelOf(w),
+      event: w.event,
       betType: w.betType,
       selection: w.selection,
       lineDisplay: w.lineDisplay,
@@ -431,16 +397,6 @@ export function gsliveGameLogCsv(games: readonly GsliveGameRow[]): string {
     "recreational",
     "top_customer",
     "top_customer_risk_usd",
-    "league",
-    "sport_logo",
-    "away_full",
-    "away_short",
-    "away_slug",
-    "away_logo_url",
-    "home_full",
-    "home_short",
-    "home_slug",
-    "home_logo_url",
   ];
   const rows = games.map((game) => [
     game.sport,
@@ -462,16 +418,6 @@ export function gsliveGameLogCsv(games: readonly GsliveGameRow[]): string {
     game.alertCounts.recreational,
     game.topCustomerId,
     game.topCustomerRiskUsd,
-    game.identity.league,
-    game.identity.sport.logo,
-    game.identity.away.fullName,
-    game.identity.away.shortName,
-    game.identity.away.slug,
-    game.identity.away.logoUrl,
-    game.identity.home.fullName,
-    game.identity.home.shortName,
-    game.identity.home.slug,
-    game.identity.home.logoUrl,
   ]);
   return (
     [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n") + "\n"

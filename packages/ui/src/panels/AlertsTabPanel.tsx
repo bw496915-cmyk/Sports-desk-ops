@@ -8,15 +8,6 @@ import {
   formatAlertAuditJsonl,
 } from "../alert_audit.ts";
 import { copyText } from "../clipboard.ts";
-import { DASHBOARD_THRESHOLDS } from "../config/dashboard.ts";
-import { AlertsHourlyChart } from "./AlertsHourlyChart.tsx";
-import {
-  alertFilterHash,
-  alertMatchesHourlyFilter,
-  parseAlertHash,
-  type AlertSeverity,
-  type AlertSeverityFilter,
-} from "./alerts_hourly.ts";
 import { styles } from "../dashboard_styles.ts";
 import { formatRelativeAge } from "../relative_time.ts";
 import type {
@@ -77,9 +68,6 @@ export function AlertsTabPanel({
 }: AlertsTabPanelProps): React.ReactElement {
   const [query, setQuery] = useState<string>("");
   const [expanded, setExpanded] = useState<readonly string[]>([]);
-  const [severityFilter, setSeverityFilter] =
-    useState<AlertSeverityFilter>("ALL");
-  const [hourFilterStart, setHourFilterStart] = useState<number | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle",
@@ -91,17 +79,6 @@ export function AlertsTabPanel({
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(interval);
-  }, []);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const apply = () => {
-      const parsed = parseAlertHash(window.location.hash);
-      setSeverityFilter(parsed.severity);
-      setHourFilterStart(parsed.hourStartMs);
-    };
-    apply();
-    window.addEventListener("hashchange", apply);
-    return () => window.removeEventListener("hashchange", apply);
   }, []);
 
   useEffect(
@@ -120,13 +97,8 @@ export function AlertsTabPanel({
   const showShadow =
     shadowOnly || alertRecords.some((record) => record.status === "shadow");
   const visibleRecords = useMemo(
-    () =>
-      alertRecords.filter(
-        (alert) =>
-          alertMatchesQuery(alert, query) &&
-          alertMatchesHourlyFilter(alert, severityFilter, hourFilterStart),
-      ),
-    [alertRecords, query, severityFilter, hourFilterStart],
+    () => alertRecords.filter((alert) => alertMatchesQuery(alert, query)),
+    [alertRecords, query],
   );
   const visibleCounts = useMemo(
     () => countAlerts(visibleRecords),
@@ -139,34 +111,6 @@ export function AlertsTabPanel({
         ? prev.filter((id) => id !== deliveryId)
         : [...prev, deliveryId],
     );
-  };
-
-  const applyHourlyFilter = (severity: AlertSeverity, hourStartMs: number) => {
-    setSeverityFilter(severity);
-    setHourFilterStart(hourStartMs);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.hash = alertFilterHash(severity, hourStartMs);
-      window.history.replaceState(
-        null,
-        "",
-        url.pathname + url.search + url.hash,
-      );
-    }
-  };
-
-  const clearHourlyFilter = () => {
-    setSeverityFilter("ALL");
-    setHourFilterStart(null);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.hash = "#/alerts";
-      window.history.replaceState(
-        null,
-        "",
-        url.pathname + url.search + url.hash,
-      );
-    }
   };
 
   const copyAudit = () => {
@@ -313,16 +257,6 @@ export function AlertsTabPanel({
           </div>
         </div>
       )}
-
-      <AlertsHourlyChart
-        records={alertRecords}
-        nowMs={now}
-        thresholdPct={DASHBOARD_THRESHOLDS.alert_trigger_rate_pct}
-        selectedSeverity={severityFilter}
-        selectedHourStart={hourFilterStart}
-        onSelect={applyHourlyFilter}
-        onClear={clearHourlyFilter}
-      />
 
       {/* Filter and Action Bar */}
       <div style={styles.filterBar}>
