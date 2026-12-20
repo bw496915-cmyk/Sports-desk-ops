@@ -334,7 +334,11 @@ export async function writeContentAddressedChunkWithRetry(
 
   const chunkKey = `chunks/${merkleRootSha256}.bin`;
   const contentType = options?.contentType ?? "application/octet-stream";
-  const maxRetries = Math.max(0, Math.trunc(options?.maxRetries ?? 2));
+  // Bound retries so a bad caller config cannot loop unboundedly.
+  const maxRetries = Math.min(
+    3,
+    Math.max(0, Math.trunc(options?.maxRetries ?? 2)),
+  );
   const baseDelayMs = Math.max(0, Math.trunc(options?.baseDelayMs ?? 15));
 
   try {

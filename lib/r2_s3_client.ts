@@ -514,7 +514,11 @@ async function putObjectWithMetadata(
   const payloadHash = new Bun.CryptoHasher("sha256")
     .update(payload)
     .digest("hex");
-  const maxRetries = Math.max(0, Math.trunc(retryOptions.retry ?? 0));
+  // Bound retries so a bad caller config cannot loop unboundedly.
+  const maxRetries = Math.min(
+    3,
+    Math.max(0, Math.trunc(retryOptions.retry ?? 0)),
+  );
   const baseDelayMs = Math.max(
     0,
     Math.trunc(

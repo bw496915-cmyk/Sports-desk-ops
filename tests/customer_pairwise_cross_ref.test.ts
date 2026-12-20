@@ -1869,6 +1869,43 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     ).toBe(1);
   });
 
+  test("writeContentAddressedChunkWithRetry clamps maxRetries to 3 (4 attempts)", async () => {
+    let writes = 0;
+    const countingClient: CasR2ClientLike = {
+      async headEtag() {
+        return null;
+      },
+      async write() {
+        writes++;
+        throw new Error("simulated chunk S3 reset");
+      },
+      async writeWithMetadata() {
+        return 0;
+      },
+      file() {
+        return {
+          async text() {
+            return "";
+          },
+          async bytes() {
+            return new Uint8Array(0);
+          },
+        };
+      },
+      async stat() {
+        return {};
+      },
+    };
+    const err = await writeContentAddressedChunkWithRetry(
+      countingClient,
+      new Uint8Array([4, 5, 6]),
+      { maxRetries: 99, baseDelayMs: 0 },
+    ).catch((caught: unknown) => caught);
+    expect(writes).toBe(4);
+    expect((err as Error).message).toContain("after 4 attempt(s)");
+    expect((err as { exitCode?: number }).exitCode).toBe(74);
+  });
+
   test("PR #340 follow-up invariants (#341, #342, #344): header validation before alloc, f402-weblog generationPrefix, and self-comparison guard", async () => {
     // #342: f402-weblog generationPrefix matches generations/<sinkId>
     expect(BRIDGE_R2_SINK_SPECS["f402-weblog"].generationPrefix).toBe(
