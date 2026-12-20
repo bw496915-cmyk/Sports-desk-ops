@@ -119,7 +119,6 @@
           "gslive",
           "market-breakdown",
           "reconcile",
-          "hold",
           "mcp",
           "read-only"
         ]
