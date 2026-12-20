@@ -553,6 +553,23 @@ export async function flushLineTicksBatchToR2(
   );
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonNegFinite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isValidGeneration(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value < MAX_U32_GEN
+  );
+}
+
 export const PPM_CATALOG_MANIFEST_KEY = "manifests/ppm-catalog/latest";
 export const PPM_CATALOG_PREMATCH_MANIFEST_KEY =
   "manifests/ppm-catalog-prematch/latest";

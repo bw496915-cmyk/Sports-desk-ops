@@ -202,6 +202,7 @@ import {
   type WagerTickBroadcastResult,
   type WagerTickInput,
 } from "../lib/wager_telemetry_hub.ts";
+import { defineStateGraph } from "../lib/state_machine.ts";
 
 /** `null` when the request comes from the same machine; otherwise the admin gate applies. */
 export function isLoopbackAddress(address: string | null | undefined): boolean {

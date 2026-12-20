@@ -38,6 +38,12 @@ import { defineStateGraph } from "./state_machine.ts";
 
 export type F402ReplayTransportStateKind = "open" | "reminting_401" | "closed";
 
+export const F402_REPLAY_TRANSPORT_STATES = [
+  "open",
+  "reminting_401",
+  "closed",
+] as const;
+
 export const F402_REPLAY_TRANSPORT_GRAPH = defineStateGraph(
   "F402ReplayTransport",
   F402_REPLAY_TRANSPORT_STATES,

@@ -754,13 +754,7 @@ export const betReportRequestSchema = z
     fromTime: z.number().int().optional(),
     toTime: z.number().int().optional(),
     group: z.null().optional(),
-    dateFilterBy: z
-      .union([
-        z.literal("calcTime"),
-        z.literal("betTime"),
-        z.literal("logTime"),
-      ])
-      .optional(),
+    dateFilterBy: z.enum(BET_REPORT_DATE_FILTERS).optional(),
   })
   .passthrough();
 

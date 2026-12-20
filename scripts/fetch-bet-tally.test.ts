@@ -196,10 +196,10 @@ describe("buildBetReportPayload", () => {
     const payload = buildBetReportPayload({
       ...WINDOW,
       state: "cancel",
-      dateFilterBy: "betTime",
+      dateFilterBy: "logTime",
     });
     expect(payload.state).toBe("cancel");
-    expect(payload.dateFilterBy).toBe("betTime");
+    expect(payload.dateFilterBy).toBe("logTime");
   });
 });
 

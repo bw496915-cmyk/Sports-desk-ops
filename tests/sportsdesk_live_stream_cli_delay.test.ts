@@ -164,7 +164,7 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
       message:
         "WebSocket connection to 'wss://user:pass@desk.example:8443/api/live-bets?ticket=SECRET#frag' failed: Failed to connect",
       error: { code: "ECONNREFUSED" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(withCodeAndToken)).toBe(
       "bridge ws open failed (ECONNREFUSED): WebSocket connection to 'wss://desk.example:8443/api/live-bets' failed: Failed to connect",
     );
@@ -173,12 +173,15 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
       message:
         "WebSocket connection to 'ws://127.0.0.1:9999/api/live-bets?token=xyz' failed: Expected 101 status code: 403",
       error: {},
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(statusOnly)).toBe(
       "bridge ws open failed: WebSocket connection to 'ws://127.0.0.1:9999/api/live-bets' failed: Expected 101 status code: 403",
     );
 
-    const codeOnly = { error: { code: "ENOTFOUND" } } as unknown as Event;
+    const codeOnly = { error: { code: "ENOTFOUND" } } as unknown as {
+      readonly message?: unknown;
+      readonly error?: unknown;
+    };
     expect(formatBridgeWsOpenError(codeOnly)).toBe(
       "bridge ws open failed (ENOTFOUND)",
     );
@@ -191,7 +194,7 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
       message:
         "redirect \x1b[31mhttps://u:p/s@proxy.internal:8443/hop?k=SECRET#f\x1b[0m\r\nforged",
       error: { code: "ERR_TLS_CERT_ALTNAME_INVALID\n" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(httpsAndControls)).toBe(
       "bridge ws open failed (ERR_TLS_CERT_ALTNAME_INVALID): redirect https://proxy.internal:8443/hop forged",
     );
