@@ -102,6 +102,14 @@ describe("CFB event index cache", () => {
     expect(refetched).toEqual([]);
   });
 
+  // A full 100-game page so the pager actually advances to offset=100.
+  const fullPage = (offset: number) =>
+    Array.from({ length: 100 }, (_, i) => ({
+      ...GAMES[0],
+      id: `g${offset}-${i}`,
+      slug: `cfb-g${offset}-${i}`,
+    }));
+
   test("a gamma 422 offset-too-large page ends paging instead of failing", async () => {
     const pagedFetch = (async (input: Request | string | URL) => {
       const url = String(input);
@@ -114,13 +122,33 @@ describe("CFB event index cache", () => {
           { status: 422 },
         );
       }
-      return new Response(JSON.stringify(GAMES), { status: 200 });
+      return new Response(JSON.stringify(fullPage(0)), { status: 200 });
     }) as unknown as typeof fetch;
     const games = await loadCfbGames({
       fetchImpl: pagedFetch,
       includeClosedGames: false,
     });
-    expect(games.map((game) => game.slug)).toEqual(["cfb-g1"]);
+    expect(games).toHaveLength(100);
+    expect(games[0]?.slug).toBe("cfb-g0-0");
+  });
+
+  test("a non-EOF gamma 422 still fails instead of ending paging", async () => {
+    const pagedFetch = (async (input: Request | string | URL) => {
+      const url = String(input);
+      if (url.includes("offset=100")) {
+        return new Response(
+          JSON.stringify({
+            type: "validation error",
+            error: "invalid order_by parameter",
+          }),
+          { status: 422 },
+        );
+      }
+      return new Response(JSON.stringify(fullPage(0)), { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(
+      loadCfbGames({ fetchImpl: pagedFetch, includeClosedGames: false }),
+    ).rejects.toThrow("HTTP 422");
   });
 
   test("buildComboUniquenessReport in offline mode reuses fresh wallet caches and throws on expired or missing wallet caches", async () => {

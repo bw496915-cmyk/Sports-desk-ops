@@ -136,9 +136,14 @@ export async function loadCfbGames(
           : await getJson(url, options);
       } catch (error) {
         // Gamma answers 422 "offset too large, use /events/keyset for deeper
-        // pagination" once paging passes the series end; that is end-of-pages
-        // for this source, not a fetch failure.
-        if (error instanceof Error && error.message.startsWith("HTTP 422 ")) {
+        // pagination" once paging passes the series end; that specific body
+        // is end-of-pages for this source, not a fetch failure. Any other
+        // 422 (malformed query, bad parameter) still fails loudly.
+        if (
+          error instanceof Error &&
+          error.message.startsWith("HTTP 422 ") &&
+          error.message.includes("offset too large")
+        ) {
           break;
         }
         throw error;
