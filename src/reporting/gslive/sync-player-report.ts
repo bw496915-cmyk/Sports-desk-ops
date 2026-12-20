@@ -35,8 +35,7 @@ import type { GSLiveReportSearchBy } from "./routes.ts";
 export const GSLIVE_PLAYER_SYNC_DEFAULT_CRON = "0 * * * *" as const;
 
 export type GSLivePlayerSyncErrorCode =
-  | "ERR_R2_PUT_FAILED"
-  | "ERR_GSLIVE_PLAYER_TOTAL_OVERFLOW";
+  "ERR_R2_PUT_FAILED" | "ERR_GSLIVE_PLAYER_TOTAL_OVERFLOW";
 
 export class GSLivePlayerSyncError extends Error {
   readonly code: GSLivePlayerSyncErrorCode;
@@ -87,8 +86,7 @@ export interface GSLivePlayerCronScheduleOptions {
   readonly tz?: string;
   readonly keepAlive?: boolean;
   readonly resolveSyncOptions: () =>
-    | GSLivePlayerSyncOptions
-    | Promise<GSLivePlayerSyncOptions>;
+    GSLivePlayerSyncOptions | Promise<GSLivePlayerSyncOptions>;
   readonly onSuccess?: (result: GSLivePlayerSyncResult) => void;
   readonly onError?: (error: unknown) => void;
   /** Injectable scheduler seam for tests; defaults to `startInProcessCron` (`Bun.cron`). */

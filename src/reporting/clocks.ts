@@ -30,11 +30,7 @@ export class MonotonicClock {
 export class LazyCsprng {
   /** Generate a lowercase hex string from CSPRNG bytes lazily on invocation. */
   static randomHex(byteLength = 16): string {
-    if (
-      !Number.isInteger(byteLength) ||
-      byteLength < 1 ||
-      byteLength > 64
-    ) {
+    if (!Number.isInteger(byteLength) || byteLength < 1 || byteLength > 64) {
       throw new RangeError(
         `LazyCsprng.randomHex byteLength must be an integer in [1, 64], received ${String(byteLength)}`,
       );

@@ -3,8 +3,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import type { InProcessCronJob } from "../lib/bun_cron.ts";
-import { HoldPricingError, computeHoldPercent } from "../src/pricing/holdPercent.ts";
-import { LazyCsprng, MonotonicClock, WallClock } from "../src/reporting/clocks.ts";
+import {
+  HoldPricingError,
+  computeHoldPercent,
+} from "../src/pricing/holdPercent.ts";
+import {
+  LazyCsprng,
+  MonotonicClock,
+  WallClock,
+} from "../src/reporting/clocks.ts";
 import {
   GSLivePlayerReportError,
   assertPlayerReportReconciled,
@@ -139,8 +146,8 @@ describe("parseSignedCents and parseGSLivePlayerCsv", () => {
     const csv = [
       "\uFEFFPlayer,Profit,Bet,Hold %,Wager Count,To win",
       'player_ALPHA,"$1,234.56","$10,000.00",12.35%,42,"$8,500.25"',
-      'player_BETA,-500.25,-125.50,0%,3,0',
-      '  ,10.00,10.00,100%,1,10.00',
+      "player_BETA,-500.25,-125.50,0%,3,0",
+      "  ,10.00,10.00,100%,1,10.00",
     ].join("\r\n");
 
     const rows = parseGSLivePlayerCsv(csv);
@@ -181,10 +188,7 @@ describe("parseSignedCents and parseGSLivePlayerCsv", () => {
   });
 
   test("handles minimal 3-column CSV without optional Wager Count / To win", () => {
-    const csv = [
-      "Player,Profit,Bet",
-      "player_MIN,45.67,200.00",
-    ].join("\n");
+    const csv = ["Player,Profit,Bet", "player_MIN,45.67,200.00"].join("\n");
 
     const rows = parseGSLivePlayerCsv(csv);
     expect(rows).toEqual([
@@ -450,8 +454,7 @@ describe("clocks, lazy CSPRNG, and hourly cron scheduler", () => {
         partnerId: 118,
         fromIso: "2026-12-13T05:00:00.000Z",
         toIso: "2026-12-21T04:59:59.000Z",
-        fetchCsvText: async () =>
-          "Player,Profit,Bet\nplayer_CRON,10.00,100.00",
+        fetchCsvText: async () => "Player,Profit,Bet\nplayer_CRON,10.00,100.00",
         r2Put: async () => new Response(null, { status: 200 }),
       }),
       onSuccess: () => {

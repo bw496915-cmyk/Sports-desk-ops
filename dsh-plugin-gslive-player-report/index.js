@@ -2,14 +2,17 @@
  * GSLive Player Report (`#/reports/users`) — dependency-free, read-only DSH Host plugin.
  *
  * Exposes four concurrency-safe tools via raw `ctx.tools.register(...)` (no peer dependencies
- * so directory-linked installs work in Electron's Node Host and under Bun):
+ * so directory-linked installs work in Electron's Node Host and under Bun), plus four
+ * same-origin Host HTTP routes (`/api/gslive-player-report/*`) consumed by `client.js`,
+ * and exports `createToolDefinitions(rawConfig)` for the companion stdio MCP server (`mcp.mjs`):
+ *
  *   1. `gslive_player_report_url`       — builds canonical `#/reports/users` or `#/reports/summary` URLs
  *   2. `gslive_player_report_parse`     — parses Player report CSV to integer cents with zero-PII redaction
  *   3. `gslive_player_report_reconcile` — reconciles parsed CSV or totals against a Summary baseline
  *   4. `gslive_player_report_status`    — reports local reporting pipeline files, cadence, and key schema
  *
  * Strict isolation: zero cross-imports into other `dsh-plugin*` bundles, zero references to
- * external venue namespaces, zero raw player PII in tool outputs, and integer-cent math only.
+ * external venue namespaces, zero raw player PII in tool/HTTP outputs, and integer-cent math only.
  *
  * @module dsh-plugin-sportsdesk-gslive-player-report
  */
@@ -34,11 +37,19 @@ export const GSLIVE_REPORT_KINDS = Object.freeze([
 ]);
 export const GSLIVE_SEARCH_BY_MODES = Object.freeze(["agent", "player"]);
 export const DEFAULT_CRON = "0 * * * *";
+export const HTTP_PREFIX = "/api/gslive-player-report";
+export const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024;
 export const TOOL_NAMES = Object.freeze([
   "gslive_player_report_url",
   "gslive_player_report_parse",
   "gslive_player_report_reconcile",
   "gslive_player_report_status",
+]);
+export const HTTP_ROUTES = Object.freeze([
+  `${HTTP_PREFIX}/status`,
+  `${HTTP_PREFIX}/url`,
+  `${HTTP_PREFIX}/parse`,
+  `${HTTP_PREFIX}/reconcile`,
 ]);
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -186,6 +197,7 @@ export function buildGSLiveReportUrl(params) {
   ) {
     throw new Error("ERR_GSLIVE_INVALID_WINDOW: invalid or reversed ISO range");
   }
+  // ast-grep-ignore: perf-now-timing -- URL cache-buster requires Unix epoch ms.
   const cacheBusterMs = params.t ?? Date.now();
   if (!Number.isSafeInteger(cacheBusterMs) || cacheBusterMs < 0) {
     throw new Error(`ERR_GSLIVE_INVALID_TIMESTAMP: ${String(cacheBusterMs)}`);
@@ -237,7 +249,8 @@ export function parseSignedCents(raw, fieldName) {
   const sign = accountingNegative || explicitNegative ? -1n : 1n;
   const whole = BigInt(match[2] ?? "0");
   const fracRaw = match[3] ?? match[4] ?? "";
-  const thousandths = sign * (whole * 1_000n + BigInt(fracRaw.padEnd(3, "0").slice(0, 3)));
+  const thousandths =
+    sign * (whole * 1_000n + BigInt(fracRaw.padEnd(3, "0").slice(0, 3)));
   const quotient = thousandths / 10n;
   const remainder = thousandths % 10n;
   const centsBigInt =
@@ -432,7 +445,8 @@ export function reconcileWithSummary(totals, baseline) {
       ? totals.betCents - baseline.summaryBetCents
       : null;
   const playerCountDelta =
-    baseline.summaryPlayerCount !== undefined && totals.playerCount !== undefined
+    baseline.summaryPlayerCount !== undefined &&
+    totals.playerCount !== undefined
       ? totals.playerCount - baseline.summaryPlayerCount
       : null;
   const matched =
@@ -467,24 +481,16 @@ function toErrorResult(error) {
 }
 
 /**
- * Cordis plugin entrypoint: registers four read-only GSLive Player Report tools.
+ * Build the four canonical read-only tool definitions shared by the Cordis Host
+ * plugin (`apply`), same-origin HTTP routes (`/api/gslive-player-report/*`),
+ * and the standalone stdio MCP server (`mcp.mjs`).
  *
- * @param {{ tools?: { register?: (def: unknown) => (() => void) | void } }} ctx
  * @param {unknown} [rawConfig]
  */
-export function apply(ctx, rawConfig) {
+export function createToolDefinitions(rawConfig) {
   const config = normalizeConfig(rawConfig);
-  const disposers = [];
 
-  const registerTool = (def) => {
-    if (!ctx?.tools || typeof ctx.tools.register !== "function") return;
-    const dispose = ctx.tools.register(def);
-    if (typeof dispose === "function") {
-      disposers.push(dispose);
-    }
-  };
-
-  registerTool({
+  const urlTool = {
     name: "gslive_player_report_url",
     description:
       "Build a canonical GSLive Manager Tools #/reports/users or #/reports/summary URL with validated ISO bounds and deterministic query ordering.",
@@ -557,9 +563,9 @@ export function apply(ctx, rawConfig) {
         return toErrorResult(error);
       }
     },
-  });
+  };
 
-  registerTool({
+  const parseTool = {
     name: "gslive_player_report_parse",
     description:
       "Parse a GSLive Player report CSV into signed integer cents and hold %. Redacts every player identifier to sha256:<16> so zero raw PII leaves the tool.",
@@ -568,11 +574,13 @@ export function apply(ctx, rawConfig) {
       properties: {
         csvText: {
           type: "string",
-          description: "Raw CSV text exported from GS Manager Tools #/reports/users.",
+          description:
+            "Raw CSV text exported from GS Manager Tools #/reports/users.",
         },
         sampleLimit: {
           type: "integer",
-          description: "Max redacted sample rows to include (0..50, default 10).",
+          description:
+            "Max redacted sample rows to include (0..50, default 10).",
         },
       },
       required: ["csvText"],
@@ -580,7 +588,11 @@ export function apply(ctx, rawConfig) {
     },
     isConcurrencySafe: () => true,
     async execute(args) {
-      if (typeof args !== "object" || args === null || typeof args.csvText !== "string") {
+      if (
+        typeof args !== "object" ||
+        args === null ||
+        typeof args.csvText !== "string"
+      ) {
         return invalidArguments("csvText string is required");
       }
       const rawLimit = args.sampleLimit ?? 10;
@@ -589,7 +601,9 @@ export function apply(ctx, rawConfig) {
         rawLimit < 0 ||
         rawLimit > MAX_SAMPLE_ROWS
       ) {
-        return invalidArguments(`sampleLimit must be an integer in 0..${MAX_SAMPLE_ROWS}`);
+        return invalidArguments(
+          `sampleLimit must be an integer in 0..${MAX_SAMPLE_ROWS}`,
+        );
       }
       try {
         const parsed = parseGSLivePlayerCsvRedacted(args.csvText);
@@ -608,9 +622,9 @@ export function apply(ctx, rawConfig) {
         return toErrorResult(error);
       }
     },
-  });
+  };
 
-  registerTool({
+  const reconcileTool = {
     name: "gslive_player_report_reconcile",
     description:
       "Cross-check GSLive Player report totals (from csvText or integer-cent sums) against a Summary baseline (summary?searchBy=player). Fails closed on any 1-cent mismatch.",
@@ -619,15 +633,18 @@ export function apply(ctx, rawConfig) {
       properties: {
         csvText: {
           type: "string",
-          description: "Optional CSV export to parse and aggregate before reconciling.",
+          description:
+            "Optional CSV export to parse and aggregate before reconciling.",
         },
         profitCents: {
           type: "integer",
-          description: "Aggregated signed integer profit cents (when csvText is omitted).",
+          description:
+            "Aggregated signed integer profit cents (when csvText is omitted).",
         },
         betCents: {
           type: "integer",
-          description: "Aggregated signed integer bet cents (when csvText is omitted).",
+          description:
+            "Aggregated signed integer bet cents (when csvText is omitted).",
         },
         playerCount: {
           type: "integer",
@@ -709,9 +726,9 @@ export function apply(ctx, rawConfig) {
         return toErrorResult(error);
       }
     },
-  });
+  };
 
-  registerTool({
+  const statusTool = {
     name: "gslive_player_report_status",
     description:
       "Inspect local sportsdesk-ops checkout readiness for the GSLive Player report pipeline (files present, cron cadence, R2 key template, and read-only boundary).",
@@ -742,13 +759,236 @@ export function apply(ctx, rawConfig) {
         defaultPartnerId: config.partnerId,
         defaultSearchBy: config.defaultSearchBy,
         defaultBot: config.defaultBot,
-        r2KeyTemplate: "gslive/players/<partnerId>/<YYYY-MM-DD>-<searchBy>.json",
+        r2KeyTemplate:
+          "gslive/players/<partnerId>/<YYYY-MM-DD>-<searchBy>.json",
         repoResolved: repoPath !== null,
         repoError,
         files,
       };
     },
+  };
+
+  return [urlTool, parseTool, reconcileTool, statusTool];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Same-origin Host HTTP carrier (consumed by client.js in Harness Web UI)    */
+/* -------------------------------------------------------------------------- */
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
   });
+  res.end(payload);
+}
+
+function readOriginAllowed(expectedOrigin, req) {
+  const origin = req?.headers?.origin;
+  if (typeof origin !== "string" || origin.trim() === "") return true;
+  if (typeof expectedOrigin !== "string" || expectedOrigin.trim() === "") {
+    return false;
+  }
+  return origin.trim() === expectedOrigin.trim();
+}
+
+function readJsonBody(req, maxBytes = MAX_HTTP_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    if (typeof req?.body === "string") {
+      try {
+        resolve(JSON.parse(req.body));
+      } catch {
+        reject(new Error("ERR_INVALID_JSON: request body is not valid JSON"));
+      }
+      return;
+    }
+    if (typeof req?.body === "object" && req.body !== null) {
+      resolve(req.body);
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        reject(new Error(`ERR_BODY_TOO_LARGE: exceeds ${maxBytes} byte limit`));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (raw === "") {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("ERR_INVALID_JSON: request body is not valid JSON"));
+      }
+    });
+    req.on("error", (error) => reject(error));
+  });
+}
+
+function registerHttpRoute(webServer, originRef, method, path, handler) {
+  return webServer.register({
+    kind: "exact",
+    path,
+    handler: async (req, res) => {
+      if (req.method !== method) {
+        sendJson(res, 405, {
+          ok: false,
+          code: "ERR_METHOD_NOT_ALLOWED",
+          message: `${method} only`,
+        });
+        return;
+      }
+      if (!readOriginAllowed(originRef.value, req)) {
+        sendJson(res, 403, {
+          ok: false,
+          code: "ERR_ORIGIN_REFUSED",
+          message: "cross-origin request refused",
+        });
+        return;
+      }
+      try {
+        await handler(req, res);
+      } catch (error) {
+        const result = toErrorResult(error);
+        const status =
+          result.code === "ERR_BODY_TOO_LARGE"
+            ? 413
+            : result.code === "ERR_INVALID_JSON" ||
+                result.code === "ERR_INVALID_ARGUMENTS"
+              ? 400
+              : 500;
+        sendJson(res, status, result);
+      }
+    },
+  });
+}
+
+/**
+ * Cordis plugin entrypoint: registers four read-only Host tools and optional
+ * same-origin `/api/gslive-player-report/*` routes for the Harness Web UI.
+ *
+ * @param {{
+ *   tools?: { register?: (def: unknown) => (() => void) | void },
+ *   inject?: (deps: string[], cb: (subCtx: { webServer?: unknown }) => void) => void,
+ * }} ctx
+ * @param {unknown} [rawConfig]
+ */
+export function apply(ctx, rawConfig) {
+  const tools = createToolDefinitions(rawConfig);
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const disposers = [];
+
+  for (const tool of tools) {
+    if (!ctx?.tools || typeof ctx.tools.register !== "function") break;
+    const dispose = ctx.tools.register(tool);
+    if (typeof dispose === "function") {
+      disposers.push(dispose);
+    }
+  }
+
+  const originRef = { value: null };
+  if (typeof ctx?.inject === "function") {
+    ctx.inject(["webServer"], (serverCtx) => {
+      const webServer = serverCtx?.webServer;
+      if (!webServer || typeof webServer.register !== "function") return;
+      try {
+        originRef.value =
+          typeof webServer.getOrigin === "function"
+            ? webServer.getOrigin()
+            : null;
+      } catch {
+        // ignore: webServer may not report an origin in test doubles
+        originRef.value = null;
+      }
+
+      const statusTool = byName.get("gslive_player_report_status");
+      const urlTool = byName.get("gslive_player_report_url");
+      const parseTool = byName.get("gslive_player_report_parse");
+      const reconcileTool = byName.get("gslive_player_report_reconcile");
+
+      disposers.push(
+        registerHttpRoute(
+          webServer,
+          originRef,
+          "GET",
+          `${HTTP_PREFIX}/status`,
+          async (_req, res) => {
+            const payload = await statusTool.execute({});
+            sendJson(res, 200, payload);
+          },
+        ),
+        registerHttpRoute(
+          webServer,
+          originRef,
+          "GET",
+          `${HTTP_PREFIX}/url`,
+          async (req, res) => {
+            const rawUrl =
+              typeof req.url === "string" ? req.url : `${HTTP_PREFIX}/url`;
+            const params = new URL(rawUrl, "http://127.0.0.1").searchParams;
+            const args = {};
+            const kind = params.get("kind");
+            if (kind !== null && kind !== "") args.kind = kind;
+            const partnerId = params.get("partnerId");
+            if (partnerId !== null && partnerId !== "") {
+              args.partnerId = Number(partnerId);
+            }
+            const fromIso = params.get("fromIso");
+            if (fromIso !== null) args.fromIso = fromIso;
+            const toIso = params.get("toIso");
+            if (toIso !== null) args.toIso = toIso;
+            const searchBy = params.get("searchBy");
+            if (searchBy !== null && searchBy !== "") args.searchBy = searchBy;
+            const bot = params.get("bot");
+            if (bot === "true" || bot === "false") args.bot = bot === "true";
+            const eventId = params.get("eventId");
+            if (eventId !== null) args.eventId = eventId;
+            const t = params.get("t");
+            if (t !== null && t !== "") args.t = Number(t);
+
+            const payload = await urlTool.execute(args);
+            sendJson(res, payload.ok ? 200 : 400, payload);
+          },
+        ),
+        registerHttpRoute(
+          webServer,
+          originRef,
+          "POST",
+          `${HTTP_PREFIX}/parse`,
+          async (req, res) => {
+            const body = await readJsonBody(req);
+            const payload = await parseTool.execute(body);
+            sendJson(res, payload.ok ? 200 : 400, payload);
+          },
+        ),
+        registerHttpRoute(
+          webServer,
+          originRef,
+          "POST",
+          `${HTTP_PREFIX}/reconcile`,
+          async (req, res) => {
+            const body = await readJsonBody(req);
+            const payload = await reconcileTool.execute(body);
+            const status =
+              payload.ok ||
+              payload.code === "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH"
+                ? 200
+                : 400;
+            sendJson(res, status, payload);
+          },
+        ),
+      );
+    });
+  }
 
   return () => {
     for (const dispose of disposers) dispose();

@@ -1,11 +1,16 @@
 {
   "name": "dsh-plugin-sportsdesk-gslive-player-report",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Read-only GSLive Player report (#/reports/users) DSH Host plugin: canonical URL builder, header-aware integer-cent CSV parser with zero-PII redaction, Summary baseline reconciliation, and pipeline health checks.",
+  "description": "Read-only GSLive Player report (#/reports/users) DSH Host + Web UI + stdio MCP plugin: canonical URL builder, header-aware integer-cent CSV parser with zero-PII redaction, Summary baseline reconciliation, and pipeline health checks.",
+  "bin": {
+    "gslive-player-report-mcp": "./mcp.mjs"
+  },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
+    "./mcp": "./mcp.mjs",
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
@@ -13,6 +18,8 @@
   },
   "files": [
     "index.js",
+    "client.js",
+    "mcp.mjs",
     "repo_path_resolve.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -23,6 +30,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "engines": {

@@ -8,10 +8,7 @@
  */
 
 import { computeHoldPercent } from "../../pricing/holdPercent.ts";
-import {
-  buildGSLiveReportUrl,
-  type GSLiveReportSearchBy,
-} from "./routes.ts";
+import { buildGSLiveReportUrl, type GSLiveReportSearchBy } from "./routes.ts";
 
 export { computeHoldPercent };
 
@@ -164,16 +161,12 @@ function resolveCsvColumns(headerCols: readonly string[]): CsvColumnMap {
       (key === "wagercount" || key === "wagers" || key === "tickets")
     ) {
       wagerCount = i;
-    } else if (
-      toWin === null &&
-      (key === "towin" || key === "towinusd")
-    ) {
+    } else if (toWin === null && (key === "towin" || key === "towinusd")) {
       toWin = i;
     }
   }
 
-  const headerMatchedCore =
-    player !== null && profit !== null && bet !== null;
+  const headerMatchedCore = player !== null && profit !== null && bet !== null;
 
   if (headerMatchedCore) {
     return {
@@ -380,8 +373,7 @@ export class GSLivePlayerReport {
         colMap.wagerCount !== null ? cols[colMap.wagerCount] : undefined;
       const wagerCount = parseWagerCount(rawWagerCount, i);
 
-      const rawToWin =
-        colMap.toWin !== null ? cols[colMap.toWin] : undefined;
+      const rawToWin = colMap.toWin !== null ? cols[colMap.toWin] : undefined;
       const toWinCents =
         rawToWin !== undefined && rawToWin.trim() !== ""
           ? parseSignedCents(rawToWin, `row[${i}].toWin`)
