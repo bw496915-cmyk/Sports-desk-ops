@@ -225,7 +225,7 @@ describe("shared bridge WebSocket error and URL helpers", () => {
       message:
         "WebSocket connection to \x1b[31m'wss://gateway.example/ws/live-bets?ticket=SECRET'\x1b[0m failed: Expected 101 status code: 401",
       error: { code: "ECONNREFUSED" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(relayError)).toBe(
       "bridge ws open failed (ECONNREFUSED): WebSocket connection to 'wss://gateway.example/ws/live-bets' failed: Expected 101 status code: 401",
     );
@@ -248,21 +248,21 @@ describe("shared bridge WebSocket error and URL helpers", () => {
     const bearer = {
       message: "auth failed Authorization: Bearer eyJhbGciOi.payload.sig",
       error: null,
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(bearer)).toBe(
       "bridge ws open failed: auth failed Authorization: Bearer <redacted>",
     );
     const unixMsg = {
       message: "dial ws+unix:///tmp/secret.sock?token=S:/ws",
       error: "boom",
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     expect(formatBridgeWsOpenError(unixMsg)).toBe(
       "bridge ws open failed: dial ws+unix:///tmp/secret.sock",
     );
     const ipv6AndC1 = {
       message: "x \x9b31mwss://[2001:db8::1]:8443/ws?ticket=SECRET\x9b0m y",
       error: { code: "E".repeat(120) },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     const formatted = formatBridgeWsOpenError(ipv6AndC1);
     expect(formatted).toContain(`(${"E".repeat(63)}…):`);
     expect(formatted).toContain("wss://[2001:db8::1]:8443/ws");
@@ -270,7 +270,7 @@ describe("shared bridge WebSocket error and URL helpers", () => {
     const huge = {
       message: "x".repeat(2_000),
       error: { code: "EFAIL" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     const hugeFormatted = formatBridgeWsOpenError(huge);
     expect(hugeFormatted.length).toBe(
       "bridge ws open failed (EFAIL): ".length + 256,
@@ -283,7 +283,7 @@ describe("shared bridge WebSocket error and URL helpers", () => {
       message:
         "proxy Authorization: Basic dXNlcjpzZWNyZXQ= <wss://gw.example/ws?ticket=URL_SECRET> bare ticket=BARE_TICKET api_key=API_KEY_SECRET",
       error: { code: "ECONN wss://gw.example/?token=CODE_SECRET" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     const formatted = formatBridgeWsOpenError(basicAndBare);
     expect(formatted).toContain("Basic <redacted>");
     expect(formatted).toContain("<wss://gw.example/ws>");
@@ -318,7 +318,7 @@ describe("shared bridge WebSocket error and URL helpers", () => {
       message:
         "dial wss://u:p@ppm.example/socket.io/?token=SECRET failed X-Api-Key: KEY_SECRET X-Amz-Signature=SIG_SECRET",
       error: { code: "EFAIL" },
-    } as unknown as Event;
+    } as unknown as { readonly message?: unknown; readonly error?: unknown };
     const formatted = formatBridgeWsOpenError(withTrailingSlash);
     expect(formatted).toContain("wss://ppm.example/socket.io/ failed");
     expect(formatted).toContain("X-Api-Key: <redacted>");

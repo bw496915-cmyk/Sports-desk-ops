@@ -186,9 +186,7 @@ describe("Live Stream CLI Delay Evaluation & Clamp Dispatch Integration", () => 
       "bridge ws open failed (ENOTFOUND)",
     );
 
-    expect(formatBridgeWsOpenError(new Event("error"))).toBe(
-      "bridge ws open failed",
-    );
+    expect(formatBridgeWsOpenError({})).toBe("bridge ws open failed");
 
     const httpsAndControls = {
       message:
