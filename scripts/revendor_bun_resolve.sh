@@ -10,12 +10,30 @@
 #   tests/aot/**                                    <- test/aot/**
 # Repo-authored files (harness shim, UPSTREAM.md, HARNESS.md, manifest) are
 # preserved. Files in the manifest whose upstream source is gone are deleted.
-# Update PINNED_SHA in scripts/verify_vendor_sha.ts to the same SHA first,
-# review the diff, update wrapper pins, then commit.
+# Upstream files NOT in the manifest are printed as UNMANIFESTED (discovery
+# only — never silently dropped, never auto-copied; add them to the manifest
+# deliberately when bumping the pin).
+# Update PINNED_SHA in scripts/verify_vendor_sha.ts to the same SHA first —
+# this script refuses to run when $SHA does not match the pinned SHA, so a
+# mismatched run can never stamp the pinned SHA onto foreign bytes.
+# Review the diff, update wrapper pins, then commit.
 set -euo pipefail
 
 SHA="${1:?usage: revendor_bun_resolve.sh <sha>}"
 ROOT="$(git rev-parse --show-toplevel)"
+PINNED_SHA="$(grep -oE 'PINNED_SHA = "[0-9a-f]{40}"' "$ROOT/scripts/verify_vendor_sha.ts" | grep -oE '[0-9a-f]{40}')"
+case "$PINNED_SHA" in
+  "$SHA"*)
+    if [ "${#SHA}" -lt 7 ]; then
+      echo "ERR_REVENDOR_SHA: SHA prefix too short (${#SHA} chars, need >= 7)" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "ERR_REVENDOR_SHA: requested $SHA does not match pinned $PINNED_SHA in scripts/verify_vendor_sha.ts; update PINNED_SHA first (and this script's manifest expectations), then re-run" >&2
+    exit 1
+    ;;
+esac
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -71,6 +89,47 @@ for base in ["tests/fixtures/bun-resolve-upstream", "tests/aot"]:
         rel = path.relative_to(root).as_posix()
         if rel not in kept and not is_authored(rel):
             path.unlink()
+
+# Discovery: upstream files with no manifest entry, mapped through the local
+# layout. Printed only — never copied implicitly.
+manifest_paths = {e["path"] for e in manifest["files"]}
+ROOT_FILES_AT_VENDOR_ROOT = {
+    "esModule.test.ts",
+    "import-meta-resolve.test.mjs",
+    "an-empty-file-with-a-strange-extension.weird",
+}
+LOADER_DIRS = {"yaml", "xml", "json5", "png"}
+
+def local_rel_for(up_rel: str) -> str:
+    if up_rel.startswith("test/aot/"):
+        return "tests/aot/" + up_rel[len("test/aot/"):]
+    rest = up_rel[len("test/js/bun/resolve/"):]
+    first = rest.split("/", 1)[0]
+    if first in LOADER_DIRS or rest in ROOT_FILES_AT_VENDOR_ROOT:
+        return vendor_prefix + rest
+    return vendor_prefix + "resolve/" + rest
+
+unmanifested = []
+for upstream_rel in ["test/js/bun/resolve", "test/aot"]:
+    for path in (upstream / upstream_rel).rglob("*"):
+        if not path.is_file():
+            continue
+        up_rel = path.relative_to(upstream).as_posix()
+        local = local_rel_for(up_rel)
+        if local not in manifest_paths:
+            unmanifested.append(local)
+aot_unmanifested = sorted(r for r in unmanifested if r.startswith("tests/aot/"))
+vendor_unmanifested = sorted(r for r in unmanifested if not r.startswith("tests/aot/"))
+for rel in vendor_unmanifested[:50]:
+    print(f"UNMANIFESTED {rel}")
+if len(vendor_unmanifested) > 50:
+    print(f"UNMANIFESTED ... and {len(vendor_unmanifested) - 50} more under {vendor_prefix}")
+for rel in aot_unmanifested[:10]:
+    print(f"UNMANIFESTED {rel}")
+if aot_unmanifested:
+    print(f"UNMANIFESTED ... and {len(aot_unmanifested)} total under tests/aot/ (only the hardened chain is vendored)")
+if unmanifested:
+    print(f"revendor: {len(unmanifested)} upstream file(s) not in manifest (add deliberately when bumping the pin)")
 PY
 
 # Regenerate the manifest (verify_vendor_sha.ts must already pin $SHA).

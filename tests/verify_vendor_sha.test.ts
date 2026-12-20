@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -53,5 +53,35 @@ describe("verify_vendor_sha", () => {
     }
     const after = run();
     expect(after.exitCode, after.output).toBe(0);
+  });
+
+  test("a deleted tracked vendored file is structured drift, not a crash", () => {
+    const moved = `${PROBE}.bak`;
+    renameSync(PROBE, moved);
+    try {
+      const result = run();
+      expect(result.exitCode).toBe(1);
+      expect(result.output).toContain("ERR_VENDOR_DRIFT");
+      expect(result.output).toContain(
+        "- tests/fixtures/bun-resolve-upstream/resolve/baz.js",
+      );
+      expect(result.output).not.toContain("ENOENT");
+    } finally {
+      renameSync(moved, PROBE);
+    }
+    expect(run().exitCode).toBe(0);
+  });
+
+  test("a malformed manifest is a structured usage error", () => {
+    const original = readFileSync(MANIFEST);
+    try {
+      writeFileSync(MANIFEST, "{not json");
+      const result = run();
+      expect(result.exitCode).toBe(2);
+      expect(result.output).toContain("ERR_VENDOR_SHA");
+    } finally {
+      writeFileSync(MANIFEST, original);
+    }
+    expect(run().exitCode).toBe(0);
   });
 });
