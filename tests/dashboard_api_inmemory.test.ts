@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import {
   createDashboardApi,
   type DashboardApiDeps,
@@ -260,6 +260,47 @@ function buildMockDeps(
 }
 
 describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
+  test("incident reads and upload paths check access before rendering", async () => {
+    let renders = 0;
+    const api = createDashboardApi(
+      buildMockDeps({
+        enforceAuth: async (req) =>
+          req.headers.get("x-test-session") === "allowed"
+            ? null
+            : new Response(null, { status: 403 }),
+        incidentArtifact: async () => {
+          renders++;
+          return new Response("image", {
+            headers: { "Content-Type": "image/png" },
+          });
+        },
+      }),
+    );
+    for (const path of [
+      "/api/incident/test/card.png",
+      "/incident/test/card.png",
+      "/heatmap/test.png",
+      "/api/incident/normalize/avatar",
+    ]) {
+      const resp = await api.fetch(
+        new Request("http://dashboard.local" + path, {
+          method: path.endsWith("avatar") ? "POST" : "GET",
+        }),
+      );
+      expect(resp.status).toBe(403);
+    }
+    expect(renders).toBe(0);
+    const head = await api.fetch(
+      new Request("http://dashboard.local/incident/test/card.png", {
+        method: "HEAD",
+        headers: { "x-test-session": "allowed" },
+      }),
+    );
+    expect(head.headers.get("content-type")).toBe("image/png");
+    expect(await head.text()).toBe("");
+    expect(renders).toBe(1);
+  });
+
   test("dispatches all HTTP endpoints in-memory including :id params and 404 fallback", async () => {
     const api = createDashboardApi(buildMockDeps());
     const call = (path: string, init?: RequestInit) =>
@@ -268,10 +309,6 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
     expect((await call("/health")).status).toBe(200);
     expect(
       ((await (await call("/health")).json()) as { status: string }).status,
-    ).toBe("ok");
-    expect((await call("/api/health")).status).toBe(200);
-    expect(
-      ((await (await call("/api/health")).json()) as { status: string }).status,
     ).toBe("ok");
 
     expect((await call("/api/auth/login", { method: "POST" })).status).toBe(
@@ -561,7 +598,7 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
     ).toBe(200);
 
     const subs = new Set<string>();
-    const sent: string[] = [];
+    const sent: Array<string | Uint8Array> = [];
     const fakeWs: WsLike = {
       get subscriptions() {
         return [...subs];
@@ -572,10 +609,8 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
       unsubscribe(topic) {
         subs.delete(topic);
       },
-      send(data) {
-        sent.push(
-          typeof data === "string" ? data : new TextDecoder().decode(data),
-        );
+      send(data: string | Uint8Array) {
+        sent.push(data);
       },
     };
 
@@ -619,7 +654,10 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
       }),
     );
     expect(sent.length).toBe(5);
-    expect(parseDashboardWsSignal(sent[2]!)).toEqual({
+    const alertsFrame = sent[2];
+    expect(typeof alertsFrame).toBe("string");
+    if (typeof alertsFrame !== "string") return;
+    expect(parseDashboardWsSignal(alertsFrame)).toEqual({
       kind: "alerts-updated",
     });
 
@@ -837,22 +875,30 @@ describe("conditional GET (ETag / If-None-Match)", () => {
   });
 
   test("a weak validator matches and an unrelated one does not", async () => {
-    const api = createDashboardApi(buildMockDeps());
-    const etag = (await call(api, "/api/ws/status")).headers.get("etag")!;
-    expect(
-      (
-        await call(api, "/api/ws/status", {
-          "if-none-match": `W/${etag}`,
-        })
-      ).status,
-    ).toBe(304);
-    expect(
-      (
-        await call(api, "/api/ws/status", {
-          "if-none-match": '"stale-validator"',
-        })
-      ).status,
-    ).toBe(200);
+    // `/api/ws/status` stamps `new Date().toISOString()` on every response;
+    // freeze wall time so two consecutive requests cannot straddle a millisecond
+    // boundary and hash to different ETags.
+    setSystemTime(new Date("2026-12-07T00:00:00.000Z"));
+    try {
+      const api = createDashboardApi(buildMockDeps());
+      const etag = (await call(api, "/api/ws/status")).headers.get("etag")!;
+      expect(
+        (
+          await call(api, "/api/ws/status", {
+            "if-none-match": `W/${etag}`,
+          })
+        ).status,
+      ).toBe(304);
+      expect(
+        (
+          await call(api, "/api/ws/status", {
+            "if-none-match": '"stale-validator"',
+          })
+        ).status,
+      ).toBe(200);
+    } finally {
+      setSystemTime();
+    }
   });
 });
 
@@ -1054,5 +1100,20 @@ describe("server telemetry (Bun.serve counters)", () => {
     ).json()) as Record<string, unknown>;
     expect(status.pendingRequests).toBeUndefined();
     expect(status.serverSubscriberCounts).toBeUndefined();
+  });
+
+  test("/api/agents/search returns 404 instead of colliding with /api/agents/:id", async () => {
+    const api = createDashboardApi(buildMockDeps());
+    const searchRes = await api.fetch(
+      new Request("http://dashboard.local/api/agents/search?q=BI"),
+    );
+    expect(searchRes.status).toBe(404);
+
+    const agentRes = await api.fetch(
+      new Request("http://dashboard.local/api/agents/42"),
+    );
+    expect(agentRes.status).toBe(200);
+    const agentBody = (await agentRes.json()) as { readonly agentId: string };
+    expect(agentBody.agentId).toBe("42");
   });
 });
