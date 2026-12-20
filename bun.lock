@@ -98,7 +98,6 @@
         "bun-dts-snapshot": "./src/bin/bun-dts-snapshot.ts",
         "sql-query": "./bin/sql-query.ts",
         "desk-provenance": "./bin/desk-provenance.ts",
-        "desk-mcp": "./bin/desk-mcp.ts",
         "sportsdesk-assets": "./bin/sportsdesk-assets.ts",
       },
       "dependencies": {
