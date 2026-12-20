@@ -62,7 +62,7 @@
         "en": "Desk status, GSLive deep links, capture health, and verification gates. Read-only over capture artifacts."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin"
@@ -88,7 +88,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin"
           },
           "engines": {
@@ -103,10 +103,10 @@
         "en": "GSLive Player Report"
       },
       "description": {
-        "en": "Read-only GSLive Player report (#/reports/users) Host tools, Harness Web UI, and stdio MCP server with integer-cent CSV parsing and PII redaction."
+        "en": "Read-only GSLive Player report (#/reports/users) Host tools, Harness Web UI, and stdio MCP server with integer-cent CSV parsing, per-marketId breakdown, and PII redaction."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin-gslive-player-report",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin-gslive-player-report",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin-gslive-player-report"
@@ -117,6 +117,7 @@
         "keywords": [
           "player-report",
           "gslive",
+          "market-breakdown",
           "reconcile",
           "hold",
           "mcp",
@@ -124,16 +125,16 @@
         ]
       },
       "dist-tags": {
-        "latest": "0.2.1"
+        "latest": "0.3.0"
       },
       "versions": [
         {
-          "version": "0.2.1",
-          "publishTimestamp": 1797807500,
+          "version": "0.3.0",
+          "publishTimestamp": 1797809500,
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin-gslive-player-report"
           },
           "engines": {
@@ -152,7 +153,7 @@
         "en": "Fraud and risk read-only tools over GSLive and F402 artifacts. Surfaces integrity findings and provenance gaps."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin-security",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin-security",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin-security"
@@ -179,7 +180,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin-security"
           },
           "engines": {
@@ -198,7 +199,7 @@
         "en": "Live desk-status panel for the harness UI. At-a-glance state with drill-down into pending gates."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin-ui",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin-ui",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin-ui"
@@ -218,7 +219,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin-ui"
           },
           "engines": {
@@ -236,7 +237,7 @@
         "en": "Persistent sidebar for desk operations. Sticky access to frequently used desk tools and quick actions."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin-sidebar",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin-sidebar",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin-sidebar"
@@ -256,7 +257,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin-sidebar"
           },
           "engines": {
@@ -274,7 +275,7 @@
         "en": "Automated watchlist betting triggers with configurable rules. Watchlist-driven placement, policy-controlled."
       },
       "author": "Sportsdesk Ops",
-      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/1a1b34067c1256763578f624b05d49983d0ab0fa/dsh-plugin-watchlist-autobet",
+      "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops/tree/c36c0d415698b74fdb55fe559b9642cae21a6cce/dsh-plugin-watchlist-autobet",
       "repository": {
         "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
         "directory": "dsh-plugin-watchlist-autobet"
@@ -294,7 +295,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/bw496915-cmyk/Sports-desk-ops",
-            "commit": "1a1b34067c1256763578f624b05d49983d0ab0fa",
+            "commit": "c36c0d415698b74fdb55fe559b9642cae21a6cce",
             "path": "dsh-plugin-watchlist-autobet"
           },
           "engines": {
