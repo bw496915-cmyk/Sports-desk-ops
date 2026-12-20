@@ -35,6 +35,7 @@ import {
   sessionGateFromEnv,
   writeManagerSessionGate,
 } from "../lib/manager_session.ts";
+import { assertManagerRequestAllowed } from "../lib/manager_tools_allowlist.ts";
 import { isRecord, scalarTextOrNull } from "../lib/shared_primitives.ts";
 import {
   ERR_SD_RESULT_SIGN_MISMATCH,
@@ -587,7 +588,10 @@ async function postBetReport(opts: {
     ...(opts.sessionGate !== "" ? { sessionGate: opts.sessionGate } : {}),
   });
 
-  const response = await opts.fetchImpl(opts.url ?? AJAX_URL, {
+  const url = opts.url ?? AJAX_URL;
+  // Read-only allow-list before the request leaves the process: only action "getBetReport".
+  assertManagerRequestAllowed({ method: "POST", url, body: opts.payload });
+  const response = await opts.fetchImpl(url, {
     method: "POST",
     headers,
     body: JSON.stringify(opts.payload),
@@ -809,6 +813,13 @@ export interface BootstrapSessionOptions {
 export async function bootstrapGanchrowSession(
   opts: BootstrapSessionOptions,
 ): Promise<string> {
+  // Session probe only; a credential body would be refused by the allow-list.
+  const probeBody = { checkSession: true } as const;
+  assertManagerRequestAllowed({
+    method: "POST",
+    url: SIGNIN_URL,
+    body: probeBody,
+  });
   const response = await (opts.fetchImpl ?? fetch)(SIGNIN_URL, {
     method: "POST",
     headers: buildGsliveRequestHeaders({

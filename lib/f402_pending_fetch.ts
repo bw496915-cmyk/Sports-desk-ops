@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { deskDateAddDays, deskDateOf } from "./desk_clock.ts";
+import { firstF402AgentId, normalizeF402AgentId } from "./f402_agent_id.ts";
 import { isRecord } from "./shared_primitives.ts";
 import { readF402Session, type F402Session } from "./f402_session.ts";
 import {
@@ -239,16 +240,12 @@ export async function fetchF402Pending(
     "https://fantasy402.com"
   ).replace(/\/+$/, "");
   const url = `${base}/cloud/api/Manager/getPending`;
-  const explicitAgentId = (options.agentId ?? "").trim();
-  const envAgentId = (Bun.env.F402_AGENT_ID ?? "").trim();
   const agentId =
-    explicitAgentId !== ""
-      ? explicitAgentId
-      : envAgentId !== ""
-        ? envAgentId
-        : (
-            (await (options.resolveAgentId ?? defaultResolveAgentId)()) ?? ""
-          ).trim();
+    firstF402AgentId(options.agentId) ??
+    firstF402AgentId(Bun.env.F402_AGENT_ID) ??
+    normalizeF402AgentId(
+      await (options.resolveAgentId ?? defaultResolveAgentId)(),
+    );
   const explicitOwner = (options.agentOwner ?? "").trim();
   const envOwner = (Bun.env.F402_AGENT_OWNER ?? "").trim();
   const agentOwner =

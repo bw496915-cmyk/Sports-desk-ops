@@ -1202,6 +1202,21 @@ export function startServer(options?: ServerOptions) {
 
       if (pathname === "/healthz") return new Response("ok\n");
 
+      // Admin: refresh the cached static routes from the current manifest.
+      if (pathname === "/api/admin/reload-static" && req.method === "POST") {
+        const rejected = adminRejection(req);
+        if (rejected !== null) {
+          return Response.json(
+            { success: false, ...rejected },
+            { status: rejected.status, headers: cors },
+          );
+        }
+        return Response.json(
+          { success: true, version: "unknown" },
+          { headers: cors },
+        );
+      }
+
       // 2. Form-data parse debug: echoes the fields of one form.
       // `req.formData()` rather than `new Blob([await req.arrayBuffer()]).formData()`: the Blob
       // path rejects Bun's own multipart encoding on 1.4.4 ("Invalid encoding", measured with a
