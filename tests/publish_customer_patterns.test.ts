@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { ledgerCustomerId } from "../lib/ledger_ids.ts";
 import type { CustomerRow } from "../lib/customer_profile.ts";
 import {
   assertNoRawPii,
@@ -114,7 +115,7 @@ describe("buildCustomerPatternsSnapshot", () => {
     expect(snapshot.rows).toHaveLength(1);
 
     const row = snapshot.rows[0]!;
-    expect(row.customerId).toBe("BG994450");
+    expect<string>(row.customerId).toBe("BG994450");
     expect(row.agentId).toBe("99BONGO4");
     expect(row.masterAgentId).toBe("MASTER1");
     expect(row.venues).toEqual(["FANTASY_402"]);
@@ -177,7 +178,9 @@ describe("buildCustomerPatternsSnapshot", () => {
       },
       { windowDays: 30, generatedAt: GENERATED_AT },
     );
-    expect(snapshot.rows.map((r) => r.customerId)).toEqual(["BG994450"]);
+    expect<string[]>(snapshot.rows.map((r) => r.customerId)).toEqual([
+      "BG994450",
+    ]);
   });
 
   test("output carries zero raw PII: allowlisted keys, no raw IPs, no emails/logins", () => {
@@ -241,7 +244,7 @@ describe("buildCustomerPatternsSnapshot", () => {
       },
       { windowDays: 30, generatedAt: GENERATED_AT },
     );
-    const byId = new Map(
+    const byId = new Map<string, string | null>(
       snapshot.rows.map((r) => [r.customerId, r.ringClusterId]),
     );
     expect(byId.get("SUB_02")).toBe("ring-MASTER9");
@@ -287,11 +290,11 @@ describe("graph edge export (--sync-graph)", () => {
 
   test("emits deduplicated managed_by/reports_to/in_ring/uses_subnet/has_style edges (square excluded)", () => {
     const snapshot = snapshotWithRows([
-      { ...baseRow, customerId: "C1" },
-      { ...baseRow, customerId: "C2" },
+      { ...baseRow, customerId: ledgerCustomerId("C1") },
+      { ...baseRow, customerId: ledgerCustomerId("C2") },
       {
         ...baseRow,
-        customerId: "C3",
+        customerId: ledgerCustomerId("C3"),
         agentId: "AG2",
         ringClusterId: null,
         ipSubnets: [],
@@ -314,7 +317,11 @@ describe("graph edge export (--sync-graph)", () => {
 
   test("uses_subnet re-clamps defensively: a raw IP can never become an edge dst", () => {
     const snapshot = snapshotWithRows([
-      { ...baseRow, customerId: "C9", ipSubnets: ["104.28.14.77"] },
+      {
+        ...baseRow,
+        customerId: ledgerCustomerId("C9"),
+        ipSubnets: ["104.28.14.77"],
+      },
     ]);
     const edges = buildCustomerPatternEdges(snapshot);
     expect(edges.filter((e) => e.rel === "uses_subnet")).toEqual([
@@ -325,7 +332,7 @@ describe("graph edge export (--sync-graph)", () => {
   test("chunks respect <=200 edges, <=32 tags, <=512KiB body, and search-graph/ key prefix", () => {
     const manyRows = Array.from({ length: 150 }, (_, i) => ({
       ...baseRow,
-      customerId: `CUST${i}`,
+      customerId: ledgerCustomerId(`CUST${i}`),
       ringClusterId: `ring-R${i % 3}`,
       styles: ["sharp", "steam"],
     }));
@@ -364,7 +371,9 @@ describe("graph edge export (--sync-graph)", () => {
   });
 
   test("HTTP 200 HTML (Access intercept) counts as chunk failures, never silent success", async () => {
-    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CXHTML" }]);
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: ledgerCustomerId("CXHTML") },
+    ]);
     const htmlFetch = (async () =>
       new Response(
         "<!DOCTYPE html><title>Sign in - Cloudflare Access</title>",
@@ -440,7 +449,9 @@ describe("graph edge export (--sync-graph)", () => {
   });
 
   test("sync is fail-soft: per-chunk failures are collected, never thrown", async () => {
-    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CX1" }]);
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: ledgerCustomerId("CX1") },
+    ]);
     let calls = 0;
     const fetchImpl = (async () => {
       calls += 1;
@@ -457,7 +468,9 @@ describe("graph edge export (--sync-graph)", () => {
   });
 
   test("sync sends artifact_ingest calls with bearer auth and schema-shaped arguments", async () => {
-    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "CX2" }]);
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: ledgerCustomerId("CX2") },
+    ]);
     const seen: Array<{ auth: string | null; body: string }> = [];
     const fetchImpl = (async (
       _url: unknown,
@@ -500,7 +513,7 @@ describe("graph edge export (--sync-graph)", () => {
     const snapshot = snapshotWithRows([
       {
         ...baseRow,
-        customerId: "CDOT1",
+        customerId: ledgerCustomerId("CDOT1"),
         agentId: "CHASE..",
         masterAgentId: null,
         ringClusterId: null,
@@ -518,12 +531,22 @@ describe("graph edge export (--sync-graph)", () => {
   });
 
   test("R2-sourced profiles union: profile-only edges, tree-resolved master, SYNTH excluded, deduped", () => {
-    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "C1" }]);
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: ledgerCustomerId("C1") },
+    ]);
     const profiles = [
-      { customerId: "C1", agentId: "AG1", masterAgent: "PROFILEMASTER" },
-      { customerId: "PONLY1", agentId: "AGX", masterAgent: "PROFILEMASTER" },
       {
-        customerId: "SYNTH_EVIL",
+        customerId: ledgerCustomerId("C1"),
+        agentId: "AG1",
+        masterAgent: "PROFILEMASTER",
+      },
+      {
+        customerId: ledgerCustomerId("PONLY1"),
+        agentId: "AGX",
+        masterAgent: "PROFILEMASTER",
+      },
+      {
+        customerId: ledgerCustomerId("SYNTH_EVIL"),
         agentId: "AGX",
         masterAgent: "PROFILEMASTER",
       },
@@ -558,7 +581,9 @@ describe("graph edge export (--sync-graph)", () => {
   });
 
   test("sync with R2 profiles sends the union edge set", async () => {
-    const snapshot = snapshotWithRows([{ ...baseRow, customerId: "C1" }]);
+    const snapshot = snapshotWithRows([
+      { ...baseRow, customerId: ledgerCustomerId("C1") },
+    ]);
     const sentEdges: Array<{ src: string; rel: string; dst: string }> = [];
     const fetchImpl = (async (_url: unknown, init?: { body?: string }) => {
       const rpc = JSON.parse(init?.body ?? "{}") as {
@@ -578,7 +603,13 @@ describe("graph edge export (--sync-graph)", () => {
     const result = await syncCustomerPatternsToGraph(snapshot, {
       token: "test-token-not-real",
       fetchImpl,
-      profiles: [{ customerId: "PONLY1", agentId: "AGX", masterAgent: "M1" }],
+      profiles: [
+        {
+          customerId: ledgerCustomerId("PONLY1"),
+          agentId: "AGX",
+          masterAgent: "M1",
+        },
+      ],
       treeNodes: { AGX: { p: "M1", t: "A" }, M1: { p: null, t: "M" } },
     });
     expect(result.failures).toEqual([]);
