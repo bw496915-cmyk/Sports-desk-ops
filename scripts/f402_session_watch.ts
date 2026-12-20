@@ -20,6 +20,7 @@ import {
   evaluateSessionWatch,
 } from "../lib/f402_session_watch.ts";
 import { formatOpsLogLine } from "../lib/ops_console_log.ts";
+import { DEFAULT_TELEGRAM_TIMEOUT_MS } from "../lib/threshold_alert_engine.ts";
 import { resolveTelegramCredentials } from "../lib/telegram_alert_sender.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -110,6 +111,9 @@ export async function sendTelegram(
           text,
           disable_web_page_preview: true,
         }),
+        // Bound a hung Bot API call; only the error message is returned, never the error object
+        // (its `.path` carries the bot token).
+        signal: AbortSignal.timeout(DEFAULT_TELEGRAM_TIMEOUT_MS),
       },
     );
     const body = (await response.json()) as {
@@ -191,15 +195,17 @@ async function main(): Promise<number> {
   return EXIT.alert;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((error: unknown) => {
-    console.error(
-      formatOpsLogLine(
-        "ERROR",
-        "f402-session-watch",
-        error instanceof Error ? error.message : String(error),
-      ),
-    );
-    process.exit(EXIT.error);
-  });
+if (import.meta.main) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((error: unknown) => {
+      console.error(
+        formatOpsLogLine(
+          "ERROR",
+          "f402-session-watch",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+      process.exit(EXIT.error);
+    });
+}
