@@ -2,8 +2,8 @@
   "version": 1,
   "artifacts": {
     "docs/combo-uniqueness.json": {
-      "sha256": "2afe64b3c0a8ad4a144775c79f469f0072fc126cc93a53f0584dc98119528681",
-      "bytes": 3255
+      "sha256": "0fbd19fe0731ad1f32c449bc7a08e0e779a19e57d33637e0b17504f54f3c0c31",
+      "bytes": 3260
     },
     "docs/cross-domain-bridge.json": {
       "sha256": "61d67a8569a9c5a28147e7ae2e36c8193f988ba07966ec7746f6f97333635789",
@@ -11,7 +11,7 @@
     }
   },
   "inputs": {
-    "lib/cfb_events.ts": "932dccee38d6796f27a675e0a15da64b387e45b3c0baccb27fd63eae088405b3",
+    "lib/cfb_events.ts": "9b923033215ecfafae1edcfbaaaa430363a3895aa62866eb126edd49e0630f4b",
     "lib/combo_identity.ts": "42ef16c29dd6f8605045b41694320df2996233af222899cfd7a5d0259a362b82",
     "lib/combo_legs.ts": "501bf95656e67d468d096b64cc94c8852fbf4e13e7da3bd36de62cf8d245b8e5",
     "lib/combo_uniqueness.ts": "305e972fc3b1ac622c73e0f70d69e58356cd331568481249b510cda833656774",
