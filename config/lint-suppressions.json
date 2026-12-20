@@ -69,6 +69,11 @@
       "count": 2
     }
   },
+  "services/blob_and_live_bets_server.ts": {
+    "typescript/no-floating-promises": {
+      "count": 1
+    }
+  },
   "services/downline_risk_route.ts": {
     "bun/no-cast-to-brand": {
       "count": 1
@@ -127,11 +132,6 @@
   "tests/bun_directory_routes.test.ts": {
     "typescript/no-floating-promises": {
       "count": 1
-    }
-  },
-  "tests/bun_file_io_contract.test.ts": {
-    "typescript/no-floating-promises": {
-      "count": 4
     }
   },
   "tests/bun_file_routes.test.ts": {
@@ -273,11 +273,6 @@
     }
   },
   "tests/desk_risk_bridge.test.ts": {
-    "typescript/no-floating-promises": {
-      "count": 2
-    }
-  },
-  "tests/dev_dashboard_args.test.ts": {
     "typescript/no-floating-promises": {
       "count": 2
     }
