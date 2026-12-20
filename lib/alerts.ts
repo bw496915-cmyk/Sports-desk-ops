@@ -24,7 +24,6 @@ const ALERT_DELIVERY_STATES = [
   "dead",
   "acknowledged",
 ] as const;
-type AlertDeliveryStateKind = (typeof ALERT_DELIVERY_STATES)[number];
 
 /**
  * Monotonic alert delivery lifecycle:

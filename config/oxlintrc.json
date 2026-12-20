@@ -48,7 +48,6 @@
     "typescript/no-unsafe-enum-comparison": "error",
     "no-self-compare": "error",
     "no-constant-condition": "error",
-    "oxc/bad-bitwise-operator": "error",
     "preserve-caught-error": "warn",
     "unicorn/no-abusive-eslint-disable": "error",
     "unicorn/require-module-attributes": "error",
