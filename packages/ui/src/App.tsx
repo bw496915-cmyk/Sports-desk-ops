@@ -2370,7 +2370,7 @@ export function App(): React.ReactElement {
               color: "#94a3b8",
             }}
           >
-            <span style={textTone("var(--sd-state-accent)", undefined, 600)}>
+            <span style={textTone("--sd-state-accent)", undefined, 600)}>
               ● Local :4022 SPA
             </span>
             <span>·</span>

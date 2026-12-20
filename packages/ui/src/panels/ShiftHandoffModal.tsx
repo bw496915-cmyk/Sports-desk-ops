@@ -188,7 +188,7 @@ export function ShiftHandoffModal({
               >
                 Operator Shift Handoff Summary
               </h3>
-              <div style={textTone("var(--sd-text-muted)", "11px")}>
+              <div style={textTone("--sd-text-muted)", "11px")}>
                 Surveillance alerts, DLQ disposition, and security audit log
               </div>
             </div>
@@ -230,7 +230,7 @@ export function ShiftHandoffModal({
               border: "1px solid var(--sd-palette-slate-800)",
             }}
           >
-            <label style={textTone("var(--sd-text-muted)", "12px", 600)}>
+            <label style={textTone("--sd-text-muted)", "12px", 600)}>
               Operator:
             </label>
             <input
@@ -314,26 +314,20 @@ export function ShiftHandoffModal({
           >
             <div style={KPI_CARD}>
               <div style={KPI_LABEL}>Total Surveillance Alerts</div>
-              <div
-                style={{ ...textTone("var(--sd-state-accent)", "20px", 700) }}
-              >
+              <div style={{ ...textTone("--sd-state-accent)", "20px", 700) }}>
                 {shiftSummary?.totalAlerts ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 Classified by TOML risk engine
               </div>
             </div>
 
             <div style={KPI_CARD}>
               <div style={KPI_LABEL}>Delivered to Telegram</div>
-              <div style={{ ...textTone("var(--sd-tier-whale)", "20px", 700) }}>
+              <div style={{ ...textTone("--sd-tier-whale)", "20px", 700) }}>
                 {shiftSummary?.deliveredAlerts ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 200 OK from Bot API
               </div>
             </div>
@@ -352,9 +346,7 @@ export function ShiftHandoffModal({
               >
                 {shiftSummary?.deadLetterAlerts ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 Exceeded retry ceiling
               </div>
             </div>
@@ -363,14 +355,12 @@ export function ShiftHandoffModal({
               <div style={KPI_LABEL}>Operator Acknowledged</div>
               <div
                 style={{
-                  ...textTone("var(--sd-palette-purple-400)", "20px", 700),
+                  ...textTone("--sd-palette-purple-400)", "20px", 700),
                 }}
               >
                 {shiftSummary?.acknowledgedAlerts ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 Cleared via Ack or Replay
               </div>
             </div>
@@ -379,26 +369,22 @@ export function ShiftHandoffModal({
               <div style={KPI_LABEL}>Delivery Retries & Errors</div>
               <div
                 style={{
-                  ...textTone("var(--sd-palette-amber-400)", "20px", 700),
+                  ...textTone("--sd-palette-amber-400)", "20px", 700),
                 }}
               >
                 {shiftSummary?.failedAttempts ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 429 backoff or network retries
               </div>
             </div>
 
             <div style={KPI_CARD}>
               <div style={KPI_LABEL}>PTY Terminal Commands</div>
-              <div style={{ ...textTone("var(--sd-tier-house)", "20px", 700) }}>
+              <div style={{ ...textTone("--sd-tier-house)", "20px", 700) }}>
                 {shiftSummary?.terminalCommandsCount ?? 0}
               </div>
-              <div
-                style={{ ...textTone("var(--sd-palette-slate-500)", "10px") }}
-              >
+              <div style={{ ...textTone("--sd-palette-slate-500)", "10px") }}>
                 Interactive terminal forensics
               </div>
             </div>
