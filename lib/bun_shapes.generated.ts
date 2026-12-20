@@ -573,7 +573,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:examples/bun-profiled-terminal/bun-profiled-terminal.test.ts",
       "test:lib/dashboard_cookie_session.test.ts",
       "test:lib/f402_credentials_policy.test.ts",
-      "test:lib/wager_soa.test.ts",
+      "test:lib/mcp_linepros_stream.test.ts",
     ],
   },
   {
