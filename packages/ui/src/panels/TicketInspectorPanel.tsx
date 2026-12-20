@@ -4,12 +4,16 @@
  */
 
 import type React from "react";
+import { useMemo } from "react";
+import { alertReference } from "../alert_audit.ts";
+import { IncidentExport } from "./IncidentExport.tsx";
 import { styles } from "../dashboard_styles.ts";
 import { clvEdgeTone } from "../config/wagers.ts";
 import { DASHBOARD_THRESHOLDS } from "../config/dashboard.ts";
 import { sanitizeCaptureText } from "../capture_text.ts";
 import { formatWagerSelection } from "../wager_display.ts";
 import {
+  alertsForWager,
   buildAlertsTabTicketHref,
   buildBookdeskopsWeblogTraceHref,
   buildShadowSliceHrefFromWager,
@@ -35,11 +39,14 @@ import type {
   LiveWager,
   TierStyleConfig,
 } from "../types.ts";
+import { flexColumn, flexRow, textTone, tint } from "../style_primitives.ts";
+import { UI_COPY } from "../presentation_copy.ts";
 
 export interface TicketInspectorPanelProps {
   readonly wager: LiveWager;
   readonly relatedWagers?: readonly LiveWager[] | undefined;
   readonly matchedAlert?: DashboardAlertRecord | null | undefined;
+  readonly alertRecords?: readonly DashboardAlertRecord[] | undefined;
   readonly copiedTicketId: string | null;
   readonly onCopyText: (ticketId: string, text: string) => void;
   readonly onSelectCustomerById: (customerId: string) => void;
@@ -49,10 +56,22 @@ export interface TicketInspectorPanelProps {
   readonly tiersConfig: TierStyleConfig | null;
 }
 
+const LINK_ACTION_BTN: React.CSSProperties = {
+  ...styles.actionBtn,
+  textDecoration: "none",
+  color: "var(--sd-palette-slate-900)",
+};
+
+const ACTION_BTN_SM: React.CSSProperties = {
+  ...styles.actionBtn,
+  fontSize: "11px",
+};
+
 export function TicketInspectorPanel({
   wager,
   relatedWagers = [],
-  matchedAlert = null,
+  matchedAlert: singleAlert,
+  alertRecords,
   copiedTicketId,
   onCopyText,
   onSelectCustomerById,
@@ -61,6 +80,12 @@ export function TicketInspectorPanel({
   onRunPtyCommand,
   tiersConfig,
 }: TicketInspectorPanelProps): React.ReactElement {
+  const deliveries = useMemo(
+    () =>
+      alertsForWager(alertRecords ?? (singleAlert ? [singleAlert] : []), wager),
+    [alertRecords, singleAlert, wager],
+  );
+  const matchedAlert = deliveries[0];
   const shadowTax = mapWagerToShadowTaxonomy(wager);
   const shadowHref = buildShadowSliceHrefFromWager(wager);
   const regime = inferTicketInspectorRegime(wager);
@@ -102,7 +127,7 @@ export function TicketInspectorPanel({
               style={{
                 margin: 0,
                 fontSize: "18px",
-                color: "#f8fafc",
+                color: "var(--sd-palette-slate-50)",
               }}
             >
               Ticket Inspector: #{wager.ticketId}
@@ -120,7 +145,7 @@ export function TicketInspectorPanel({
               className="sd-pill"
               style={{
                 fontSize: "10px",
-                background: "rgba(148, 163, 184, 0.15)",
+                background: tint("--sd-text-muted", 15),
               }}
             >
               {regime === "live_in_play" ? "⚡ in-play" : "pregame"}
@@ -135,15 +160,11 @@ export function TicketInspectorPanel({
               : ""}
           </div>
         </div>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <div style={flexRow("8px", { wrap: true })}>
           {shadowHref ? (
             <a
               href={shadowHref}
-              style={{
-                ...styles.actionBtn,
-                textDecoration: "none",
-                color: "#0f172a",
-              }}
+              style={LINK_ACTION_BTN}
               title="Open shadow-pricing slice for this sport / subsport"
             >
               📊 Shadow slice
@@ -169,12 +190,8 @@ export function TicketInspectorPanel({
             href={bookdeskTrace}
             target="_blank"
             rel="noreferrer"
-            style={{
-              ...styles.actionBtn,
-              textDecoration: "none",
-              color: "#0f172a",
-            }}
-            title="BookDeskOps serve-local customer weblog join with traceTicket"
+            style={LINK_ACTION_BTN}
+            title={UI_COPY.weblogTraceLinkTitle}
           >
             📓 Weblog trace
           </a>
@@ -226,19 +243,13 @@ export function TicketInspectorPanel({
             style={{
               fontSize: "13px",
               fontWeight: 700,
-              color: "#f8fafc",
+              color: "var(--sd-palette-slate-50)",
               marginBottom: "4px",
             }}
           >
             {wager.event}
           </div>
-          <div
-            style={{
-              fontSize: "12px",
-              color: "#f59e0b",
-              fontWeight: 600,
-            }}
-          >
+          <div style={textTone("--sd-state-warn", "12px", 600)}>
             Pick: {formatWagerSelection(wager)}
           </div>
         </div>
@@ -246,22 +257,22 @@ export function TicketInspectorPanel({
         <div style={styles.radarCard}>
           <div style={styles.cardHeader}>FINANCIAL EXPOSURE & EDGE</div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Risk / To Win:</span>
-            <span style={{ fontWeight: 700, color: "#f8fafc" }}>
+            <span style={textTone("--sd-text-muted")}>Risk / To Win:</span>
+            <span style={textTone("--sd-palette-slate-50", undefined, 700)}>
               ${wager.riskUsd.toLocaleString()} / $
               {wager.toWinUsd.toLocaleString()}
             </span>
           </div>
           {typeof wager.volumeUsd === "number" ? (
             <div style={styles.radarRow}>
-              <span style={{ color: "#94a3b8" }}>Reported volume:</span>
-              <span style={{ fontWeight: 600, color: "#f8fafc" }}>
+              <span style={textTone("--sd-text-muted")}>Reported volume:</span>
+              <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
                 ${wager.volumeUsd.toLocaleString()}
               </span>
             </div>
           ) : null}
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>CLV Edge Delta:</span>
+            <span style={textTone("--sd-text-muted")}>CLV Edge Delta:</span>
             <span
               style={{
                 fontWeight: 700,
@@ -278,18 +289,20 @@ export function TicketInspectorPanel({
           {typeof wager.customerClvBps === "number" ||
           typeof wager.customerSharpScore === "number" ? (
             <div style={styles.radarRow}>
-              <span style={{ color: "#94a3b8" }}>Customer Book CLV:</span>
+              <span style={textTone("--sd-text-muted")}>
+                Customer Book CLV:
+              </span>
               <span
                 style={{
                   fontWeight: 700,
                   color:
                     typeof wager.customerClvBps === "number"
                       ? wager.customerClvBps > 0
-                        ? "#4ade80"
+                        ? "var(--sd-state-ok)"
                         : wager.customerClvBps < 0
-                          ? "#f87171"
-                          : "#e2e8f0"
-                      : "#e2e8f0",
+                          ? "var(--sd-palette-red-400)"
+                          : "var(--sd-palette-slate-200)"
+                      : "var(--sd-palette-slate-200)",
                 }}
               >
                 {typeof wager.customerClvBps === "number"
@@ -306,17 +319,19 @@ export function TicketInspectorPanel({
         <div style={styles.radarCard}>
           <div style={styles.cardHeader}>LINE, PRICE & TICKET HOLD</div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Implied win prob:</span>
-            <span style={{ fontWeight: 700, color: "#f8fafc" }}>{implied}</span>
+            <span style={textTone("--sd-text-muted")}>Implied win prob:</span>
+            <span style={textTone("--sd-palette-slate-50", undefined, 700)}>
+              {implied}
+            </span>
           </div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Quoted ticket hold:</span>
-            <span style={{ fontWeight: 700, color: "#f8fafc" }}>
+            <span style={textTone("--sd-text-muted")}>Quoted ticket hold:</span>
+            <span style={textTone("--sd-palette-slate-50", undefined, 700)}>
               {quotedHold === null ? "—" : `${quotedHold}%`}
             </span>
           </div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Line window / CLV:</span>
+            <span style={textTone("--sd-text-muted")}>Line window / CLV:</span>
             <span
               style={{
                 fontWeight: 700,
@@ -335,14 +350,14 @@ export function TicketInspectorPanel({
         <div style={styles.radarCard}>
           <div style={styles.cardHeader}>AGENT & SYNDICATE ROUTING</div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Customer Login:</span>
-            <span style={{ fontWeight: 700, color: "#38bdf8" }}>
+            <span style={textTone("--sd-text-muted")}>Customer Login:</span>
+            <span style={textTone("--sd-state-accent", undefined, 700)}>
               {wager.customerId}
             </span>
           </div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Sub-Agent / Master:</span>
-            <span style={{ fontWeight: 600, color: "#f8fafc" }}>
+            <span style={textTone("--sd-text-muted")}>Sub-Agent / Master:</span>
+            <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
               {wager.agentId} / {wager.masterAgent}
             </span>
           </div>
@@ -351,30 +366,35 @@ export function TicketInspectorPanel({
         <div style={styles.radarCard}>
           <div style={styles.cardHeader}>OPERATOR GUARDRAILS</div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Tier-review utilization:</span>
+            <span style={textTone("--sd-text-muted")}>Cap utilization:</span>
             <span
               style={{
                 fontWeight: 700,
-                color: capUse !== null && capUse > 100 ? "#f87171" : "#f8fafc",
+                color:
+                  capUse !== null && capUse > 100
+                    ? "var(--sd-palette-red-400)"
+                    : "var(--sd-palette-slate-50)",
               }}
             >
               {capUse === null
                 ? "—"
-                : `${capUse}% of $${wager.maxRecommendedStake.toLocaleString()} tier review threshold`}
+                : `${capUse}% of $${wager.maxRecommendedStake.toLocaleString()} cap`}
             </span>
           </div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Payout multiple:</span>
-            <span style={{ fontWeight: 600, color: "#f8fafc" }}>
+            <span style={textTone("--sd-text-muted")}>Payout multiple:</span>
+            <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
               {payoutMult === null ? "—" : `${payoutMult}x`}
             </span>
           </div>
           <div style={styles.radarRow}>
-            <span style={{ color: "#94a3b8" }}>Stake emphasis:</span>
+            <span style={textTone("--sd-text-muted")}>Stake emphasis:</span>
             <span
               style={{
                 fontWeight: 600,
-                color: highRisk ? "#f87171" : "#4ade80",
+                color: highRisk
+                  ? "var(--sd-palette-red-400)"
+                  : "var(--sd-state-ok)",
               }}
             >
               {highRisk
@@ -389,27 +409,31 @@ export function TicketInspectorPanel({
           {shadowTax ? (
             <>
               <div style={styles.radarRow}>
-                <span style={{ color: "#94a3b8" }}>Sport → SubSport:</span>
-                <span style={{ fontWeight: 700, color: "#f8fafc" }}>
+                <span style={textTone("--sd-text-muted")}>
+                  Sport → SubSport:
+                </span>
+                <span style={textTone("--sd-palette-slate-50", undefined, 700)}>
                   {shadowTax.sport} → {shadowTax.subSport}
                 </span>
               </div>
               <div style={styles.radarRow}>
-                <span style={{ color: "#94a3b8" }}>Market / period:</span>
-                <span style={{ fontWeight: 600, color: "#f8fafc" }}>
+                <span style={textTone("--sd-text-muted")}>
+                  Market / period:
+                </span>
+                <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
                   {marketKind}
                   {periodHint ? ` · ${periodHint}` : ""}
                 </span>
               </div>
               <div style={styles.radarRow}>
-                <span style={{ color: "#94a3b8" }}>Feed regime:</span>
-                <span style={{ fontWeight: 600, color: "#f8fafc" }}>
+                <span style={textTone("--sd-text-muted")}>Feed regime:</span>
+                <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
                   {shadowTax.regime.replace("_", " ")}
                 </span>
               </div>
             </>
           ) : (
-            <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+            <div style={textTone("--sd-text-muted", "12px")}>
               No shadow taxonomy mapping for this row.
             </div>
           )}
@@ -420,61 +444,73 @@ export function TicketInspectorPanel({
           {matchedAlert ? (
             <>
               <div style={styles.radarRow}>
-                <span style={{ color: "#94a3b8" }}>Delivery:</span>
-                <span style={{ fontWeight: 600, color: "#f8fafc" }}>
-                  {matchedAlert.status} · {matchedAlert.deliveryId.slice(0, 8)}…
+                <span style={textTone("--sd-text-muted")}>
+                  {matchedAlert.status === "shadow"
+                    ? "Ticker shadow"
+                    : "Delivery:"}
+                </span>
+                <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
+                  {matchedAlert.status === "shadow"
+                    ? "No send"
+                    : matchedAlert.status}{" "}
+                  · {alertReference(matchedAlert)}…
                 </span>
               </div>
               {matchedAlert.finalError ? (
-                <div style={{ fontSize: "11px", color: "#f87171" }}>
+                <div style={textTone("--sd-palette-red-400", "11px")}>
                   {matchedAlert.finalError}
                 </div>
               ) : null}
               <a
                 href={buildAlertsTabTicketHref(wager.ticketId)}
-                style={{ fontSize: "11px", color: "#38bdf8" }}
+                style={textTone("--sd-state-accent", "11px")}
               >
                 Open Alerts tab →
               </a>
             </>
           ) : (
-            <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+            <div style={textTone("--sd-text-muted", "12px")}>
               No DLQ / delivery row for this ticket in the current alert pool.
             </div>
           )}
-          <div style={{ marginTop: "8px", fontSize: "11px", color: "#64748b" }}>
-            BookDeskOps join hydrates Manager getWebLog + traceTicket for
-            forensic correlate (local serve-local).
+          <div
+            style={{
+              marginTop: "8px",
+              fontSize: "11px",
+              color: "var(--sd-palette-slate-500)",
+            }}
+          >
+            {UI_COPY.weblogJoinNote}
           </div>
         </div>
 
         <div style={styles.radarCard}>
           <div style={styles.cardHeader}>PTY TRACE (autoExecute: false)</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div style={flexColumn("6px")}>
             <button
               type="button"
-              style={{ ...styles.actionBtn, fontSize: "11px" }}
+              style={ACTION_BTN_SM}
               onClick={() => runPty(ticketPtyProfileCommand(wager.customerId))}
             >
               profile --radar
             </button>
             <button
               type="button"
-              style={{ ...styles.actionBtn, fontSize: "11px" }}
+              style={ACTION_BTN_SM}
               onClick={() => runPty(ticketPtyWagersCommand(wager.customerId))}
             >
               profile --wagers
             </button>
             <button
               type="button"
-              style={{ ...styles.actionBtn, fontSize: "11px" }}
+              style={ACTION_BTN_SM}
               onClick={() => runPty(ticketPtyFindCommand(wager.customerId))}
             >
               find {wager.customerId}
             </button>
             <button
               type="button"
-              style={{ ...styles.actionBtn, fontSize: "11px" }}
+              style={ACTION_BTN_SM}
               onClick={() =>
                 runPty(ticketPtyFindSportCommand(wager.subSport ?? wager.sport))
               }
@@ -497,7 +533,7 @@ export function TicketInspectorPanel({
                     style={{
                       background: "none",
                       border: "none",
-                      color: "#38bdf8",
+                      color: "var(--sd-state-accent)",
                       cursor: "pointer",
                       padding: 0,
                       fontWeight: 600,
@@ -524,17 +560,24 @@ export function TicketInspectorPanel({
               fontWeight: 700,
               color:
                 wager.alertTier === "CRITICAL" || wager.alertTier === "STEAM"
-                  ? "#f87171"
-                  : "#4ade80",
+                  ? "var(--sd-palette-red-400)"
+                  : "var(--sd-state-ok)",
               marginBottom: "4px",
             }}
           >
             {wager.operatorDirective}
           </div>
-          <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-            Tier review threshold: ${wager.maxRecommendedStake.toLocaleString()}
+          <div style={textTone("--sd-text-muted", "11px")}>
+            Max Recommended Stake: ${wager.maxRecommendedStake.toLocaleString()}
           </div>
         </div>
+        {matchedAlert && (
+          <IncidentExport
+            key={JSON.stringify([wager.ticketId, wager.customerId])}
+            alerts={deliveries}
+            scope="ticket"
+          />
+        )}
       </div>
 
       <div
@@ -543,16 +586,16 @@ export function TicketInspectorPanel({
           borderRadius: "6px",
           backgroundColor:
             wager.alertTier === "CRITICAL"
-              ? "rgba(239, 68, 68, 0.12)"
+              ? tint("--sd-palette-red-500", 12)
               : wager.alertTier === "STEAM"
-                ? "rgba(251, 146, 60, 0.12)"
-                : "rgba(34, 197, 94, 0.12)",
+                ? tint("--sd-risk-elevated", 12)
+                : tint("--sd-palette-green-500", 12),
           border: `1px solid ${
             wager.alertTier === "CRITICAL"
-              ? "rgba(239, 68, 68, 0.3)"
+              ? tint("--sd-palette-red-500", 30)
               : wager.alertTier === "STEAM"
-                ? "rgba(251, 146, 60, 0.3)"
-                : "rgba(34, 197, 94, 0.3)"
+                ? tint("--sd-risk-elevated", 30)
+                : tint("--sd-palette-green-500", 30)
           }`,
           display: "flex",
           justifyContent: "space-between",
@@ -561,19 +604,13 @@ export function TicketInspectorPanel({
           gap: "8px",
         }}
       >
-        <div style={{ fontSize: "12px", color: "#f1f5f9" }}>
+        <div style={textTone("--sd-text-primary", "12px")}>
           <b>Action Directive:</b> {wager.operatorDirective} · Safety Invariant:{" "}
           <code>autoExecute: false</code> (operator override in Fantasy402
           Manager)
         </div>
-        <span
-          style={{
-            fontSize: "11px",
-            color: "#94a3b8",
-            fontWeight: 600,
-          }}
-        >
-          Tier review threshold: ${wager.maxRecommendedStake.toLocaleString()}
+        <span style={textTone("--sd-text-muted", "11px", 600)}>
+          Cap: ${wager.maxRecommendedStake.toLocaleString()}
         </span>
       </div>
     </div>
