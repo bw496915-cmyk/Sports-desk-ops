@@ -8,7 +8,7 @@ def summarize(directory):
     log = (directory / "catalog.log").read_text()
     if "Failure to open event" in log:
         raise ValueError("Perf dropped a requested event")
-    launches = re.findall(r"^catalog-process pid=(\d+) revision=a7733435cf40429e3b35c36072769df2052b80f1$", log, re.M)
+    launches = re.findall(r"^catalog-process pid=(\d+) revision=9749a871ac9f4fec0bc51eea60116890314e5e37$", log, re.M)
     collectors = set(re.findall(r"\[GC<(0x[0-9a-f]+)>:", log))
     if len(launches) != 1 or "rendered catalog:" not in log or len(collectors) != 1:
         raise ValueError("Expected one successfully completed catalog render on pinned Bun")
