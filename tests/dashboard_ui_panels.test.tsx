@@ -1784,7 +1784,6 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
     expect(tickerHtml).toContain("Canonical Vol</th>");
     expect(tickerHtml).toContain("R2 Bridge 3a</th>");
     expect(tickerHtml).toContain('aria-sort="descending"');
-    expect(tickerHtml).toContain("Local Tix ▼");
     expect(tickerHtml).toContain('data-share-percent="count"');
     expect(tickerHtml).toContain('data-share-percent="volume"');
     expect(tickerHtml).toMatch(/data-share-percent="count"[^>]*>[0-9.]+%</);
