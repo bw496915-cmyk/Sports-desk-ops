@@ -671,7 +671,7 @@ export const TOKEN_GATES = {
 export const SOURCE_BRIDGE_IDS = {
   INGEST_STAGE1_DROP: 0,
   FANTASY_402_BRIDGE_3AB: 1,
-  PARTNER_118_BRIDGE_3C: 2,
+  GS_SKIN_BRIDGE_3C: 2,
 } as const;
 
 export type SourceBridgeId2 =
