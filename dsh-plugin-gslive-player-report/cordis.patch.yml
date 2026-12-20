@@ -1,0 +1,17 @@
+# Bundle layer: insert the GSLive Player Report read-only Host plugin into any DSH profile
+# that installs this package.
+#
+# READ-ONLY & ISOLATED: strictly separated from F402*. Exposes four concurrency-safe tools
+# for canonical #/reports/users route building, integer-cent CSV parsing with SHA-256 player
+# redaction, Summary baseline reconciliation, and local pipeline health inspection.
+- insert:
+    - id: sportsdesk-gslive-player-report
+      name: dsh-plugin-sportsdesk-gslive-player-report
+      config:
+        # repoPath: optional when installed inside sportsdesk-ops; required for git-pinned installs
+        partnerId: 118
+        defaultSearchBy: agent
+        defaultBot: false
+        cron: "0 * * * *"
+        bunPath: bun
+        timeoutMs: 30000

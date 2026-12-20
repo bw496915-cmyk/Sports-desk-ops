@@ -1,0 +1,756 @@
+/**
+ * GSLive Player Report (`#/reports/users`) — dependency-free, read-only DSH Host plugin.
+ *
+ * Exposes four concurrency-safe tools via raw `ctx.tools.register(...)` (no peer dependencies
+ * so directory-linked installs work in Electron's Node Host and under Bun):
+ *   1. `gslive_player_report_url`       — builds canonical `#/reports/users` or `#/reports/summary` URLs
+ *   2. `gslive_player_report_parse`     — parses Player report CSV to integer cents with zero-PII redaction
+ *   3. `gslive_player_report_reconcile` — reconciles parsed CSV or totals against a Summary baseline
+ *   4. `gslive_player_report_status`    — reports local reporting pipeline files, cadence, and key schema
+ *
+ * Strict isolation: zero cross-imports into other `dsh-plugin*` bundles, zero references to
+ * external venue namespaces, zero raw player PII in tool outputs, and integer-cent math only.
+ *
+ * @module dsh-plugin-sportsdesk-gslive-player-report
+ */
+
+import { createHash } from "node:crypto";
+// ast-grep-ignore: node-fs-read-write-file -- Host plugin runs in Node as well as Bun.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { resolveConfiguredRepoPath } from "./repo_path_resolve.js";
+
+export const name = "sportsdesk-gslive-player-report";
+export const inject = ["tools"];
+
+export const GSLIVE_REPORT_BASE_URL =
+  "https://plive.sportswidgets.pro/manager-tools/";
+export const GSLIVE_REPORT_KINDS = Object.freeze([
+  "users",
+  "summary",
+  "events",
+  "open-bet",
+  "bettor",
+]);
+export const GSLIVE_SEARCH_BY_MODES = Object.freeze(["agent", "player"]);
+export const DEFAULT_CRON = "0 * * * *";
+export const TOOL_NAMES = Object.freeze([
+  "gslive_player_report_url",
+  "gslive_player_report_parse",
+  "gslive_player_report_reconcile",
+  "gslive_player_report_status",
+]);
+
+const DEFAULT_CONFIG = Object.freeze({
+  repoPath: "",
+  partnerId: 118,
+  defaultSearchBy: "agent",
+  defaultBot: false,
+  cron: DEFAULT_CRON,
+  bunPath: "bun",
+  timeoutMs: 30_000,
+});
+
+const MONEY_DECIMAL_RE = /^([+-]?)(?:(\d+)(?:\.(\d+))?|\.(\d+))$/;
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const HASH_HEX_LEN = 16;
+const MAX_SAMPLE_ROWS = 50;
+
+const PIPELINE_FILES = Object.freeze([
+  "src/pricing/holdPercent.ts",
+  "src/reporting/clocks.ts",
+  "src/reporting/gslive/routes.ts",
+  "src/reporting/gslive/player-report.ts",
+  "src/reporting/gslive/sync-player-report.ts",
+  "tests/gslive_player_report.test.ts",
+]);
+
+/**
+ * Normalize bundle row config; malformed entries fall back safely to defaults.
+ *
+ * @param {unknown} raw
+ */
+export function normalizeConfig(raw) {
+  const given = typeof raw === "object" && raw !== null ? raw : {};
+  const partnerId =
+    Number.isSafeInteger(given.partnerId) && given.partnerId > 0
+      ? given.partnerId
+      : DEFAULT_CONFIG.partnerId;
+  const defaultSearchBy =
+    given.defaultSearchBy === "player" || given.defaultSearchBy === "agent"
+      ? given.defaultSearchBy
+      : DEFAULT_CONFIG.defaultSearchBy;
+  const defaultBot =
+    typeof given.defaultBot === "boolean"
+      ? given.defaultBot
+      : DEFAULT_CONFIG.defaultBot;
+  const cron =
+    typeof given.cron === "string" && given.cron.trim() !== ""
+      ? given.cron.trim()
+      : DEFAULT_CONFIG.cron;
+  const repoPath =
+    typeof given.repoPath === "string" ? given.repoPath.trim() : "";
+  const bunPath =
+    typeof given.bunPath === "string" && given.bunPath.trim() !== ""
+      ? given.bunPath.trim()
+      : DEFAULT_CONFIG.bunPath;
+  const timeoutMs =
+    Number.isSafeInteger(given.timeoutMs) &&
+    given.timeoutMs >= 1_000 &&
+    given.timeoutMs <= 300_000
+      ? given.timeoutMs
+      : DEFAULT_CONFIG.timeoutMs;
+  return {
+    repoPath,
+    partnerId,
+    defaultSearchBy,
+    defaultBot,
+    cron,
+    bunPath,
+    timeoutMs,
+  };
+}
+
+/**
+ * Pure integer-cent hold ratio (`betCents === 0 ? 0 : profitCents / betCents`).
+ *
+ * @param {number} profitCents
+ * @param {number} betCents
+ * @returns {number}
+ */
+export function computeHoldPercent(profitCents, betCents) {
+  if (!Number.isSafeInteger(profitCents) || !Number.isSafeInteger(betCents)) {
+    throw new Error("ERR_PRICING_INVALID_CENTS: cents must be safe integers");
+  }
+  if (betCents === 0 || profitCents === 0) return 0;
+  return profitCents / betCents;
+}
+
+/**
+ * Deterministic zero-PII player hash (`sha256:<16-hex>`).
+ *
+ * @param {string} player
+ * @returns {string}
+ */
+export function hashPlayerIdentifier(player) {
+  const digest = createHash("sha256")
+    .update(String(player))
+    .digest("hex")
+    .slice(0, HASH_HEX_LEN);
+  return `sha256:${digest}`;
+}
+
+/**
+ * Build canonical GSLive Manager Tools report route URL with deterministic query order.
+ *
+ * @param {{
+ *   kind?: string,
+ *   partnerId: number,
+ *   fromIso: string,
+ *   toIso: string,
+ *   searchBy: string,
+ *   bot: boolean,
+ *   eventId?: string,
+ *   t?: number,
+ *   baseUrl?: string,
+ * }} params
+ * @returns {string}
+ */
+export function buildGSLiveReportUrl(params) {
+  const kind = params.kind ?? "users";
+  if (!GSLIVE_REPORT_KINDS.includes(kind)) {
+    throw new Error(`ERR_GSLIVE_INVALID_ROUTE_KIND: ${String(kind)}`);
+  }
+  if (!Number.isSafeInteger(params.partnerId) || params.partnerId <= 0) {
+    throw new Error(
+      `ERR_GSLIVE_INVALID_PARTNER_ID: ${String(params.partnerId)}`,
+    );
+  }
+  if (!GSLIVE_SEARCH_BY_MODES.includes(params.searchBy)) {
+    throw new Error(`ERR_GSLIVE_INVALID_SEARCH_BY: ${String(params.searchBy)}`);
+  }
+  if (typeof params.bot !== "boolean") {
+    throw new Error("ERR_GSLIVE_INVALID_BOT: bot must be boolean");
+  }
+  const fromMs = Date.parse(params.fromIso);
+  const toMs = Date.parse(params.toIso);
+  if (
+    typeof params.fromIso !== "string" ||
+    typeof params.toIso !== "string" ||
+    params.fromIso.trim() === "" ||
+    params.toIso.trim() === "" ||
+    Number.isNaN(fromMs) ||
+    Number.isNaN(toMs) ||
+    fromMs > toMs
+  ) {
+    throw new Error("ERR_GSLIVE_INVALID_WINDOW: invalid or reversed ISO range");
+  }
+  const cacheBusterMs = params.t ?? Date.now();
+  if (!Number.isSafeInteger(cacheBusterMs) || cacheBusterMs < 0) {
+    throw new Error(`ERR_GSLIVE_INVALID_TIMESTAMP: ${String(cacheBusterMs)}`);
+  }
+  const base = (params.baseUrl ?? GSLIVE_REPORT_BASE_URL).replace(/\/+$/, "");
+  const query = new URLSearchParams([
+    ["bot", String(params.bot)],
+    ["eventId", params.eventId ?? ""],
+    ["from", params.fromIso],
+    ["partnerId", String(params.partnerId)],
+    ["searchBy", params.searchBy],
+    ["t", String(cacheBusterMs)],
+    ["to", params.toIso],
+  ]);
+  return `${base}/#/reports/${kind}?${query.toString()}`;
+}
+
+/**
+ * Exact decimal-to-signed-integer-cents parser (half-away-from-zero, zero float drift).
+ *
+ * @param {string} raw
+ * @param {string} fieldName
+ * @returns {number}
+ */
+export function parseSignedCents(raw, fieldName) {
+  const trimmed = String(raw).trim();
+  if (trimmed === "") {
+    throw new Error(`ERR_GSLIVE_PLAYER_INVALID_MONEY: ${fieldName} is empty`);
+  }
+  let accountingNegative = false;
+  let unwrapped = trimmed;
+  if (unwrapped.startsWith("(") && unwrapped.endsWith(")")) {
+    accountingNegative = true;
+    unwrapped = unwrapped.slice(1, -1).trim();
+  }
+  const cleaned = unwrapped.replace(/[$,\s]/g, "");
+  const match = MONEY_DECIMAL_RE.exec(cleaned);
+  if (match === null) {
+    throw new Error(
+      `ERR_GSLIVE_PLAYER_INVALID_MONEY: ${fieldName} is invalid ("${trimmed}")`,
+    );
+  }
+  const explicitNegative = match[1] === "-";
+  if (accountingNegative && explicitNegative) {
+    throw new Error(
+      `ERR_GSLIVE_PLAYER_INVALID_MONEY: ${fieldName} combines parens and minus`,
+    );
+  }
+  const sign = accountingNegative || explicitNegative ? -1n : 1n;
+  const whole = BigInt(match[2] ?? "0");
+  const fracRaw = match[3] ?? match[4] ?? "";
+  const thousandths = sign * (whole * 1_000n + BigInt(fracRaw.padEnd(3, "0").slice(0, 3)));
+  const quotient = thousandths / 10n;
+  const remainder = thousandths % 10n;
+  const centsBigInt =
+    (remainder >= 5n && thousandths >= 0n) ||
+    (remainder <= -5n && thousandths < 0n)
+      ? quotient + (thousandths >= 0n ? 1n : -1n)
+      : quotient;
+  if (centsBigInt > MAX_SAFE_BIGINT || centsBigInt < MIN_SAFE_BIGINT) {
+    throw new Error(`ERR_GSLIVE_PLAYER_INVALID_MONEY: ${fieldName} overflow`);
+  }
+  const cents = Number(centsBigInt);
+  return cents === 0 ? 0 : cents;
+}
+
+function splitCsvLine(line) {
+  const res = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      res.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  res.push(cur);
+  return res;
+}
+
+function resolveCsvColumns(headerCols) {
+  let player = null;
+  let profit = null;
+  let bet = null;
+  let wagerCount = null;
+  let toWin = null;
+  for (let i = 0; i < headerCols.length; i += 1) {
+    const key = headerCols[i]
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+    if (
+      player === null &&
+      (key === "player" ||
+        key === "playerid" ||
+        key === "login" ||
+        key === "user" ||
+        key === "userid")
+    ) {
+      player = i;
+    } else if (
+      profit === null &&
+      (key === "profit" || key === "profitusd" || key === "net")
+    ) {
+      profit = i;
+    } else if (
+      bet === null &&
+      (key === "bet" || key === "bets" || key === "risk" || key === "handle")
+    ) {
+      bet = i;
+    } else if (
+      wagerCount === null &&
+      (key === "wagercount" || key === "wagers" || key === "tickets")
+    ) {
+      wagerCount = i;
+    } else if (toWin === null && (key === "towin" || key === "towinusd")) {
+      toWin = i;
+    }
+  }
+  if (player !== null && profit !== null && bet !== null) {
+    return { player, profit, bet, wagerCount, toWin };
+  }
+  return {
+    player: 0,
+    profit: 1,
+    bet: 2,
+    wagerCount: headerCols.length > 4 ? 4 : null,
+    toWin: headerCols.length > 5 ? 5 : null,
+  };
+}
+
+/**
+ * Parse GSLive Player CSV into integer-cent records with SHA-256 redacted player tokens.
+ *
+ * @param {string} csvText
+ */
+export function parseGSLivePlayerCsvRedacted(csvText) {
+  const normalized = csvText.startsWith("\uFEFF") ? csvText.slice(1) : csvText;
+  const lines = normalized.split(/\r?\n/);
+  if (lines.length === 0 || lines[0].trim() === "") {
+    throw new Error("ERR_GSLIVE_PLAYER_CSV_EMPTY: CSV has no header row");
+  }
+  const headerCols = splitCsvLine(lines[0]);
+  if (headerCols.length < 3) {
+    throw new Error(
+      `ERR_GSLIVE_PLAYER_CSV_MALFORMED: expected >= 3 header columns, got ${headerCols.length}`,
+    );
+  }
+  const colMap = resolveCsvColumns(headerCols);
+  const rows = [];
+  let profitCents = 0;
+  let betCents = 0;
+  let toWinCents = 0;
+  let wagerCount = 0;
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line || line.trim() === "") continue;
+    const cols = splitCsvLine(line);
+    if (cols.length < 3) {
+      throw new Error(
+        `ERR_GSLIVE_PLAYER_CSV_MALFORMED: row ${i} has ${cols.length} columns`,
+      );
+    }
+    const rawPlayer = cols[colMap.player];
+    if (rawPlayer === undefined) continue;
+    const player = rawPlayer.trim();
+    if (player === "") continue;
+
+    const pCents = parseSignedCents(cols[colMap.profit], `row[${i}].profit`);
+    const bCents = parseSignedCents(cols[colMap.bet], `row[${i}].bet`);
+
+    let rowWagerCount = 0;
+    if (colMap.wagerCount !== null && cols[colMap.wagerCount] !== undefined) {
+      const trimmed = cols[colMap.wagerCount].trim();
+      if (trimmed !== "") {
+        const parsed = Number(trimmed.replace(/[,\s]/g, ""));
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          throw new Error(
+            `ERR_GSLIVE_PLAYER_INVALID_COUNT: row ${i} wagerCount "${trimmed}"`,
+          );
+        }
+        rowWagerCount = parsed === 0 ? 0 : parsed;
+      }
+    }
+
+    let rowToWinCents = 0;
+    if (colMap.toWin !== null && cols[colMap.toWin] !== undefined) {
+      const trimmed = cols[colMap.toWin].trim();
+      if (trimmed !== "") {
+        rowToWinCents = parseSignedCents(trimmed, `row[${i}].toWin`);
+      }
+    }
+
+    profitCents += pCents;
+    betCents += bCents;
+    toWinCents += rowToWinCents;
+    wagerCount += rowWagerCount;
+
+    rows.push({
+      playerHash: hashPlayerIdentifier(player),
+      profitCents: pCents,
+      betCents: bCents,
+      toWinCents: rowToWinCents,
+      wagerCount: rowWagerCount,
+      holdPercent: computeHoldPercent(pCents, bCents),
+    });
+  }
+
+  return {
+    playerCount: rows.length,
+    profitCents,
+    betCents,
+    toWinCents,
+    wagerCount,
+    holdPercent: computeHoldPercent(profitCents, betCents),
+    rows,
+  };
+}
+
+/**
+ * Reconcile aggregated integer-cent totals against a Summary baseline.
+ *
+ * @param {{ profitCents: number, betCents: number, playerCount?: number }} totals
+ * @param {{ summaryProfitCents?: number, summaryBetCents?: number, summaryPlayerCount?: number }} baseline
+ */
+export function reconcileWithSummary(totals, baseline) {
+  const profitDeltaCents =
+    baseline.summaryProfitCents !== undefined
+      ? totals.profitCents - baseline.summaryProfitCents
+      : null;
+  const betDeltaCents =
+    baseline.summaryBetCents !== undefined
+      ? totals.betCents - baseline.summaryBetCents
+      : null;
+  const playerCountDelta =
+    baseline.summaryPlayerCount !== undefined && totals.playerCount !== undefined
+      ? totals.playerCount - baseline.summaryPlayerCount
+      : null;
+  const matched =
+    (profitDeltaCents === null || profitDeltaCents === 0) &&
+    (betDeltaCents === null || betDeltaCents === 0) &&
+    (playerCountDelta === null || playerCountDelta === 0);
+  return {
+    matched,
+    code: matched ? "OK" : "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH",
+    profitDeltaCents,
+    betDeltaCents,
+    playerCountDelta,
+  };
+}
+
+function invalidArguments(message) {
+  return {
+    ok: false,
+    code: "ERR_INVALID_ARGUMENTS",
+    message,
+  };
+}
+
+function toErrorResult(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const colonIdx = message.indexOf(":");
+  const code =
+    colonIdx > 0 && message.startsWith("ERR_")
+      ? message.slice(0, colonIdx)
+      : "ERR_GSLIVE_PLAYER_REPORT";
+  return { ok: false, code, message };
+}
+
+/**
+ * Cordis plugin entrypoint: registers four read-only GSLive Player Report tools.
+ *
+ * @param {{ tools?: { register?: (def: unknown) => (() => void) | void } }} ctx
+ * @param {unknown} [rawConfig]
+ */
+export function apply(ctx, rawConfig) {
+  const config = normalizeConfig(rawConfig);
+  const disposers = [];
+
+  const registerTool = (def) => {
+    if (!ctx?.tools || typeof ctx.tools.register !== "function") return;
+    const dispose = ctx.tools.register(def);
+    if (typeof dispose === "function") {
+      disposers.push(dispose);
+    }
+  };
+
+  registerTool({
+    name: "gslive_player_report_url",
+    description:
+      "Build a canonical GSLive Manager Tools #/reports/users or #/reports/summary URL with validated ISO bounds and deterministic query ordering.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: {
+          type: "string",
+          enum: [...GSLIVE_REPORT_KINDS],
+          description: "Report route kind (default 'users').",
+        },
+        partnerId: {
+          type: "integer",
+          description: "Positive partner id (defaults to plugin config, 118).",
+        },
+        fromIso: {
+          type: "string",
+          description: "Window start ISO-8601 UTC timestamp.",
+        },
+        toIso: {
+          type: "string",
+          description: "Window end ISO-8601 UTC timestamp.",
+        },
+        searchBy: {
+          type: "string",
+          enum: [...GSLIVE_SEARCH_BY_MODES],
+          description: "Grouping mode: 'agent' or 'player'.",
+        },
+        bot: {
+          type: "boolean",
+          description: "Include bot report flag (default false).",
+        },
+        eventId: {
+          type: "string",
+          description: "Optional eventId filter (default '').",
+        },
+        t: {
+          type: "integer",
+          description: "Optional epoch-ms cache buster (default Date.now()).",
+        },
+      },
+      required: ["fromIso", "toIso"],
+      additionalProperties: false,
+    },
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      if (typeof args !== "object" || args === null) {
+        return invalidArguments("arguments must be an object");
+      }
+      try {
+        const searchBy = args.searchBy ?? config.defaultSearchBy;
+        const partnerId = args.partnerId ?? config.partnerId;
+        const bot = args.bot ?? config.defaultBot;
+        const url = buildGSLiveReportUrl({
+          kind: args.kind ?? "users",
+          partnerId,
+          fromIso: args.fromIso,
+          toIso: args.toIso,
+          searchBy,
+          bot,
+          eventId: typeof args.eventId === "string" ? args.eventId : "",
+          ...(args.t !== undefined ? { t: args.t } : {}),
+        });
+        return {
+          ok: true,
+          url,
+          r2Key: `gslive/players/${partnerId}/${String(args.fromIso).slice(0, 10)}-${searchBy}.json`,
+        };
+      } catch (error) {
+        return toErrorResult(error);
+      }
+    },
+  });
+
+  registerTool({
+    name: "gslive_player_report_parse",
+    description:
+      "Parse a GSLive Player report CSV into signed integer cents and hold %. Redacts every player identifier to sha256:<16> so zero raw PII leaves the tool.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        csvText: {
+          type: "string",
+          description: "Raw CSV text exported from GS Manager Tools #/reports/users.",
+        },
+        sampleLimit: {
+          type: "integer",
+          description: "Max redacted sample rows to include (0..50, default 10).",
+        },
+      },
+      required: ["csvText"],
+      additionalProperties: false,
+    },
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      if (typeof args !== "object" || args === null || typeof args.csvText !== "string") {
+        return invalidArguments("csvText string is required");
+      }
+      const rawLimit = args.sampleLimit ?? 10;
+      if (
+        !Number.isSafeInteger(rawLimit) ||
+        rawLimit < 0 ||
+        rawLimit > MAX_SAMPLE_ROWS
+      ) {
+        return invalidArguments(`sampleLimit must be an integer in 0..${MAX_SAMPLE_ROWS}`);
+      }
+      try {
+        const parsed = parseGSLivePlayerCsvRedacted(args.csvText);
+        return {
+          ok: true,
+          redaction: "sha256:16-hex (zero raw player identifiers)",
+          playerCount: parsed.playerCount,
+          profitCents: parsed.profitCents,
+          betCents: parsed.betCents,
+          toWinCents: parsed.toWinCents,
+          wagerCount: parsed.wagerCount,
+          holdPercent: parsed.holdPercent,
+          sampleRows: parsed.rows.slice(0, rawLimit),
+        };
+      } catch (error) {
+        return toErrorResult(error);
+      }
+    },
+  });
+
+  registerTool({
+    name: "gslive_player_report_reconcile",
+    description:
+      "Cross-check GSLive Player report totals (from csvText or integer-cent sums) against a Summary baseline (summary?searchBy=player). Fails closed on any 1-cent mismatch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        csvText: {
+          type: "string",
+          description: "Optional CSV export to parse and aggregate before reconciling.",
+        },
+        profitCents: {
+          type: "integer",
+          description: "Aggregated signed integer profit cents (when csvText is omitted).",
+        },
+        betCents: {
+          type: "integer",
+          description: "Aggregated signed integer bet cents (when csvText is omitted).",
+        },
+        playerCount: {
+          type: "integer",
+          description: "Optional record count (when csvText is omitted).",
+        },
+        summaryProfitCents: {
+          type: "integer",
+          description: "Expected Summary baseline profit in integer cents.",
+        },
+        summaryBetCents: {
+          type: "integer",
+          description: "Expected Summary baseline bet in integer cents.",
+        },
+        summaryPlayerCount: {
+          type: "integer",
+          description: "Optional expected Summary player count.",
+        },
+      },
+      additionalProperties: false,
+    },
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      if (typeof args !== "object" || args === null) {
+        return invalidArguments("arguments must be an object");
+      }
+      if (
+        args.summaryProfitCents === undefined &&
+        args.summaryBetCents === undefined &&
+        args.summaryPlayerCount === undefined
+      ) {
+        return invalidArguments(
+          "at least one of summaryProfitCents, summaryBetCents, or summaryPlayerCount is required",
+        );
+      }
+      try {
+        let totals;
+        if (typeof args.csvText === "string") {
+          const parsed = parseGSLivePlayerCsvRedacted(args.csvText);
+          totals = {
+            profitCents: parsed.profitCents,
+            betCents: parsed.betCents,
+            playerCount: parsed.playerCount,
+          };
+        } else {
+          if (
+            !Number.isSafeInteger(args.profitCents) ||
+            !Number.isSafeInteger(args.betCents)
+          ) {
+            return invalidArguments(
+              "provide either csvText or integer profitCents and betCents",
+            );
+          }
+          totals = {
+            profitCents: args.profitCents,
+            betCents: args.betCents,
+            ...(Number.isSafeInteger(args.playerCount)
+              ? { playerCount: args.playerCount }
+              : {}),
+          };
+        }
+        const reconciliation = reconcileWithSummary(totals, {
+          ...(args.summaryProfitCents !== undefined
+            ? { summaryProfitCents: args.summaryProfitCents }
+            : {}),
+          ...(args.summaryBetCents !== undefined
+            ? { summaryBetCents: args.summaryBetCents }
+            : {}),
+          ...(args.summaryPlayerCount !== undefined
+            ? { summaryPlayerCount: args.summaryPlayerCount }
+            : {}),
+        });
+        return {
+          ok: reconciliation.matched,
+          ...reconciliation,
+          totals,
+          holdPercent: computeHoldPercent(totals.profitCents, totals.betCents),
+        };
+      } catch (error) {
+        return toErrorResult(error);
+      }
+    },
+  });
+
+  registerTool({
+    name: "gslive_player_report_status",
+    description:
+      "Inspect local sportsdesk-ops checkout readiness for the GSLive Player report pipeline (files present, cron cadence, R2 key template, and read-only boundary).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    isConcurrencySafe: () => true,
+    async execute() {
+      let repoPath = null;
+      let repoError = null;
+      try {
+        repoPath = resolveConfiguredRepoPath(config.repoPath);
+      } catch (error) {
+        repoError = error instanceof Error ? error.message : String(error);
+      }
+      const files = PIPELINE_FILES.map((rel) => ({
+        path: rel,
+        present: repoPath !== null && existsSync(join(repoPath, rel)),
+      }));
+      const allPresent = files.every((entry) => entry.present);
+      return {
+        ok: repoError === null && allPresent,
+        plugin: name,
+        mode: "read-only",
+        cron: config.cron,
+        defaultPartnerId: config.partnerId,
+        defaultSearchBy: config.defaultSearchBy,
+        defaultBot: config.defaultBot,
+        r2KeyTemplate: "gslive/players/<partnerId>/<YYYY-MM-DD>-<searchBy>.json",
+        repoResolved: repoPath !== null,
+        repoError,
+        files,
+      };
+    },
+  });
+
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
+}

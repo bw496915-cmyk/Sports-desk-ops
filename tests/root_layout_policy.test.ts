@@ -73,6 +73,8 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   docs: "Evidence portal, operational runbooks, architecture docs, and artifacts.lock.json.",
   "dsh-plugin":
     "DSH Discover plugin (dsh-plugin-sportsdesk-ops) indexed in market/index.json and read by mcp_desk_server.",
+  "dsh-plugin-gslive-player-report":
+    "DSH Discover plugin (dsh-plugin-sportsdesk-gslive-player-report) for read-only GSLive #/reports/users parsing and Summary reconciliation.",
   "dsh-plugin-security":
     "DSH Discover plugin (dsh-plugin-sportsdesk-security) indexed in market/index.json and contract-tested.",
   "dsh-plugin-sidebar":
