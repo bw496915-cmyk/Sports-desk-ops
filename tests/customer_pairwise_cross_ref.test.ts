@@ -1478,6 +1478,30 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     const weblog = verified.sinks.find((s) => s.sink_id === "f402-weblog")!;
     expect(wagers.ok).toBe(false);
     expect(weblog.ok).toBe(true);
+
+    // Negative and fractional generations are malformed, not numeric:
+    // >>> 0 coercion must not launder them into healthy generations.
+    for (const badGeneration of [-1, 1.5]) {
+      await casHarness.client.write(
+        WAGERS_BY_STATE_MANIFEST_KEY,
+        JSON.stringify({
+          sink_id: "wagers-by-state",
+          generation_u32: badGeneration,
+          sha256: "d".repeat(64),
+          data_window_max_epoch_ms: baseMs,
+          r2_published_at_epoch_ms: baseMs,
+          circuit_state: "CLOSED",
+          unresolved_gap_cents: "0",
+        }),
+      );
+      const reverified = await verifyCanonicalR2Manifests({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+      });
+      expect(
+        reverified.sinks.find((s) => s.sink_id === "wagers-by-state")!.ok,
+      ).toBe(false);
+    }
   });
 
   test("promoteCanonicalManifestWithCas reconciles a self-landed write after a lost response", async () => {
