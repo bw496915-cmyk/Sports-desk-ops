@@ -379,6 +379,11 @@ function isTransientPutStatus(status: number): boolean {
   );
 }
 
+function throwIfSignalAborted(signal?: AbortSignal): void {
+  if (signal?.aborted)
+    throw signal.reason ?? new Error("AbortError: signal aborted");
+}
+
 const EMPTY_SHA256 =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -540,6 +545,7 @@ async function putObjectWithMetadata(
   let lastError: Error | undefined;
   let resignRetried = false;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    throwIfSignalAborted(retryOptions.signal);
     if (attempt > 0 && baseDelayMs > 0) {
       // Full jitter: uniform in [0, baseDelayMs * 2^attempt).
       const capMs = baseDelayMs * 2 ** attempt;
@@ -808,7 +814,7 @@ export class R2S3Client {
       return this.write(key, data, { type });
     }
     if (this.auth === undefined) {
-      throw new Error("R2S3Client: metadata upload requires auth options");
+      throw new Error("R2S3Client: signed upload requires auth options");
     }
     const payload = typeof data === "string" ? textEncoder.encode(data) : data;
     await putObjectWithMetadata(
@@ -868,6 +874,7 @@ export class R2S3Client {
     // Compression can turn an object ETag into W/"...", which is never valid for
     // If-Match's strong comparison. Read the identity representation for CAS.
     requestHeaders.set("accept-encoding", "identity");
+    throwIfSignalAborted(signal);
     const doFetch = fetchImpl ?? fetch;
     const response = await doFetch(`${endpoint.origin}${path}`, {
       method: "HEAD",
@@ -964,6 +971,7 @@ export class R2S3Client {
       payloadHash: EMPTY_SHA256,
       headers: R2_IDENTITY_GET_HEADERS,
     });
+    throwIfSignalAborted(options.signal);
     const doFetch = options.fetchImpl ?? fetch;
     const response = await doFetch(`${endpoint.origin}${path}`, {
       method: "GET",

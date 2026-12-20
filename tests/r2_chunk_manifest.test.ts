@@ -713,6 +713,55 @@ describe("R2S3Client.getObject and the CAS path over a local fetch stub", () => 
     expect(seenSignal).toBe(controller.signal);
   });
 
+  test("getObject fails fast on an already-aborted signal without fetching", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    controller.abort();
+    let fetched = false;
+    const capturing = (async () => {
+      fetched = true;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const err = await client
+      .getObject("k", { fetchImpl: capturing, signal: controller.signal })
+      .catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetched).toBe(false);
+  });
+
+  test("writeWithMetadata fails fast on an already-aborted signal without fetching", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    controller.abort();
+    let fetched = false;
+    const capturing = (async () => {
+      fetched = true;
+      return new Response(null, { status: 200 });
+    }) as unknown as typeof fetch;
+    const err = await client
+      .writeWithMetadata("k", "{}", {
+        metadata: { a: "b" },
+        fetchImpl: capturing,
+        signal: controller.signal,
+      })
+      .catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetched).toBe(false);
+  });
+
+  test("signal-only writeWithMetadata on an unauthenticated client fails with a signed-upload config error", async () => {
+    const backend = new NoopBackend();
+    const client = new R2S3Client(backend, "bucket", "https://pub.test");
+    const controller = new AbortController();
+    const err = await client
+      .writeWithMetadata("k", "{}", { signal: controller.signal })
+      .catch((caught: unknown) => caught);
+    expect((err as Error).message).toContain(
+      "signed upload requires auth options",
+    );
+    expect(backend.writes.size).toBe(0);
+  });
+
   test("a concurrent pointer write returns HTTP 412 and the CAS error", async () => {
     const stub = r2HttpStub();
     const client = stubbedClient();
