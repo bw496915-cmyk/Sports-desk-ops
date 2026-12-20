@@ -917,7 +917,7 @@ describe("native WebSocket closing handshake, errors, and Bun.serve websocket", 
       },
       tls: { ca: proxyCa, rejectUnauthorized: true },
     });
-    expect(swapped.ok).toBe(false);
+    if (swapped.ok) throw new Error("expected swapped-CA attempt to fail");
     expect(swapped.closeCode).toBe(1006);
     expect(swapped.hits).toBe(0);
     expect([
@@ -933,7 +933,8 @@ describe("native WebSocket closing handshake, errors, and Bun.serve websocket", 
       },
       tls: { ca: proxyCa, rejectUnauthorized: true },
     });
-    expect(wrongOrigin.ok).toBe(false);
+    if (wrongOrigin.ok)
+      throw new Error("expected wrong-origin-CA attempt to fail");
     expect(wrongOrigin.closeCode).toBe(1006);
     expect(wrongOrigin.hits).toBe(1);
     expect([
