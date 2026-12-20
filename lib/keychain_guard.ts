@@ -52,7 +52,6 @@ export const KEYCHAIN_GUARD_BASELINE: readonly KeychainGuardBaselineEntry[] = [
   { path: "tests/server_headers.test.ts", via: WEBVIEW_HEALTH },
   { path: "tests/server_ingress.test.ts", via: WEBVIEW_HEALTH },
   { path: "tests/server_port.test.ts", via: WEBVIEW_HEALTH },
-  { path: "tests/webview_bridge_ws.test.ts", via: WEBVIEW_HEALTH },
   {
     path: "tests/server_request_shape.test.ts",
     via: "services/sportsdesk_telegram_bot.ts TELEGRAM_* keychain reads",
