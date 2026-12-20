@@ -280,8 +280,43 @@ await check(
       `unexpected URL: ${res.url}`,
     );
     assert(
-      res.r2Key === "gslive/players/118/2026-12-13-agent.json",
-      `unexpected r2Key: ${res.r2Key}`,
+      /^gslive\/players\/118\/2026-12-13-agent-[0-9a-f]{16}\.json$/.test(
+        res.r2Key,
+      ),
+      `unexpected scoped r2Key: ${res.r2Key}`,
+    );
+
+    const diffTo = await tool.execute({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T05:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      eventId: "",
+      t: 1_797_802_622_325,
+    });
+    const diffBot = await tool.execute({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: true,
+      eventId: "",
+      t: 1_797_802_622_325,
+    });
+    const diffEvent = await tool.execute({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      eventId: "EV-42",
+      t: 1_797_802_622_325,
+    });
+    assert(
+      new Set([res.r2Key, diffTo.r2Key, diffBot.r2Key, diffEvent.r2Key])
+        .size === 4,
+      "distinct report scopes must produce distinct R2 snapshot keys",
     );
 
     const bad = await tool.execute({
@@ -293,7 +328,7 @@ await check(
 );
 
 await check(
-  "tool gslive_player_report_parse & reconcile: 2,515-row baseline & zero PII",
+  "tool gslive_player_report_parse & reconcile: 2,515-row baseline, strict counts & zero PII",
   async () => {
     const targetRecords = 2515;
     const targetProfitCents = 12_337_055;
@@ -338,6 +373,26 @@ await check(
       `unexpected playerHash: ${parsed.sampleRows[0].playerHash}`,
     );
 
+    const fractionalCount = await parseTool.execute({
+      csvText:
+        "Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_FRAC,10.00,20.00,50%,1.5,15.00",
+    });
+    assert(
+      fractionalCount.ok === false &&
+        fractionalCount.code === "ERR_GSLIVE_PLAYER_INVALID_COUNT",
+      `fractional wagerCount must fail closed: ${JSON.stringify(fractionalCount)}`,
+    );
+
+    const unsafeCount = await parseTool.execute({
+      csvText:
+        "Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_BIG,10.00,20.00,50%,9007199254740993,15.00",
+    });
+    assert(
+      unsafeCount.ok === false &&
+        unsafeCount.code === "ERR_GSLIVE_PLAYER_INVALID_COUNT",
+      `unsafe integer wagerCount must fail closed: ${JSON.stringify(unsafeCount)}`,
+    );
+
     const reconcileTool = registeredTools.get("gslive_player_report_reconcile");
     const okRec = await reconcileTool.execute({
       csvText,
@@ -361,6 +416,34 @@ await check(
         badRec.code === "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH" &&
         badRec.profitDeltaCents === -1,
       `1-cent mismatch must fail closed: ${JSON.stringify(badRec)}`,
+    );
+
+    const missingCountRec = await reconcileTool.execute({
+      profitCents: targetProfitCents,
+      betCents: targetBetCents,
+      summaryProfitCents: targetProfitCents,
+      summaryBetCents: targetBetCents,
+      summaryPlayerCount: targetRecords,
+    });
+    assert(
+      missingCountRec.ok === false &&
+        missingCountRec.code === "ERR_INVALID_ARGUMENTS",
+      `summaryPlayerCount without playerCount must fail closed: ${JSON.stringify(missingCountRec)}`,
+    );
+
+    const directMissingCount = mod.reconcileWithSummary(
+      { profitCents: targetProfitCents, betCents: targetBetCents },
+      {
+        summaryProfitCents: targetProfitCents,
+        summaryBetCents: targetBetCents,
+        summaryPlayerCount: targetRecords,
+      },
+    );
+    assert(
+      directMissingCount.matched === false &&
+        directMissingCount.code ===
+          "ERR_GSLIVE_PLAYER_RECONCILIATION_COUNT_MISSING",
+      `direct reconcileWithSummary must fail closed when playerCount is absent: ${JSON.stringify(directMissingCount)}`,
     );
   },
 );

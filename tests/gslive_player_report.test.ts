@@ -28,6 +28,7 @@ import {
 } from "../src/reporting/gslive/routes.ts";
 import {
   GSLIVE_PLAYER_SYNC_DEFAULT_CRON,
+  GSLivePlayerSync,
   GSLivePlayerSyncError,
   schedulePlayerReportSync,
   syncPlayerReport,
@@ -252,7 +253,7 @@ describe("parseSignedCents and parseGSLivePlayerCsv", () => {
     });
   });
 
-  test("fails closed on empty CSV, malformed money, or negative wager counts", () => {
+  test("fails closed on empty CSV, malformed money, or negative/fractional/unsafe wager counts", () => {
     expect(() => parseGSLivePlayerCsv("")).toThrow(GSLivePlayerReportError);
     expect(() =>
       parseGSLivePlayerCsv("Player,Profit,Bet\nplayer_BAD,not-money,10.00"),
@@ -260,6 +261,16 @@ describe("parseSignedCents and parseGSLivePlayerCsv", () => {
     expect(() =>
       parseGSLivePlayerCsv(
         "Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_BAD,10.00,20.00,50%,-1,15.00",
+      ),
+    ).toThrow(GSLivePlayerReportError);
+    expect(() =>
+      parseGSLivePlayerCsv(
+        "Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_FRAC,10.00,20.00,50%,1.5,15.00",
+      ),
+    ).toThrow(GSLivePlayerReportError);
+    expect(() =>
+      parseGSLivePlayerCsv(
+        "Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_BIG,10.00,20.00,50%,9007199254740993,15.00",
       ),
     ).toThrow(GSLivePlayerReportError);
   });
@@ -278,6 +289,14 @@ describe("syncPlayerReport (R2 append-only, reconciliation, clocks, redaction)",
     let putBody = "";
     let putHeaders: Record<string, string> = {};
     const logs: GSLivePlayerRedactedLogEntry[] = [];
+
+    const expectedKey = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+    });
 
     let nsTick = 1_000_000_000n;
     const result = await syncPlayerReport({
@@ -316,7 +335,10 @@ describe("syncPlayerReport (R2 append-only, reconciliation, clocks, redaction)",
     expect(capturedUrl).toBe(
       "https://plive.sportswidgets.pro/manager-tools/#/reports/users?bot=false&eventId=&from=2026-12-13T05%3A00%3A00.000Z&partnerId=118&searchBy=agent&t=1797802622325&to=2026-12-21T04%3A59%3A59.000Z",
     );
-    expect(putKey).toBe("gslive/players/118/2026-12-13-agent.json");
+    expect(putKey).toBe(expectedKey);
+    expect(putKey).toMatch(
+      /^gslive\/players\/118\/2026-12-13-agent-[0-9a-f]{16}\.json$/,
+    );
     expect(putHeaders["content-type"]).toBe("application/json");
     expect(putHeaders["if-none-match"]).toBe("*");
     expect(putHeaders["x-amz-meta-write-id"]).toMatch(/^[0-9a-f]{32}$/);
@@ -350,9 +372,52 @@ describe("syncPlayerReport (R2 append-only, reconciliation, clocks, redaction)",
       holdPercent: 7525 / 150_000,
       durationNs: "4250000",
       reconciled: true,
-      r2Key: "gslive/players/118/2026-12-13-agent.json",
+      r2Key: expectedKey,
       r2Status: 200,
     });
+  });
+
+  test("scopes R2 snapshot keys by full report identity so differing toIso/bot/eventId never collide", () => {
+    const base = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+    });
+    const replay = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      eventId: "",
+    });
+    const nextHour = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T05:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+    });
+    const withBot = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: true,
+    });
+    const withEvent = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      eventId: "EV-101",
+    });
+
+    expect(replay).toBe(base);
+    expect(new Set([base, nextHour, withBot, withEvent]).size).toBe(4);
   });
 
   test("treats HTTP 412 PreconditionFailed as idempotent replay and fails on HTTP 500", async () => {

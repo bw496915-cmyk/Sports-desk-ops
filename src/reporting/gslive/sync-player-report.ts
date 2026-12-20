@@ -107,14 +107,35 @@ function assertSafeTotal(value: number, fieldName: string): void {
   }
 }
 
+export interface GSLivePlayerSnapshotKeyParams {
+  readonly partnerId: number;
+  readonly fromIso: string;
+  readonly toIso: string;
+  readonly searchBy: GSLiveReportSearchBy;
+  readonly bot: boolean;
+  readonly eventId?: GSLiveEventFilter;
+}
+
 export class GSLivePlayerSync {
-  static buildSnapshotKey(
-    partnerId: number,
-    fromIso: string,
-    searchBy: GSLiveReportSearchBy,
-  ): string {
-    const dateKey = fromIso.slice(0, 10);
-    return `gslive/players/${partnerId}/${dateKey}-${searchBy}.json`;
+  /**
+   * Build a collision-free append-only R2 snapshot key scoped to the full report
+   * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`).
+   */
+  static buildSnapshotKey(params: GSLivePlayerSnapshotKeyParams): string {
+    const dateKey = params.fromIso.slice(0, 10);
+    const scopeDigest = Bun.CryptoHasher.hash(
+      "sha256",
+      JSON.stringify([
+        params.partnerId,
+        params.fromIso,
+        params.toIso,
+        params.searchBy,
+        params.bot,
+        params.eventId ?? "",
+      ]),
+      "hex",
+    ).slice(0, 16);
+    return `gslive/players/${params.partnerId}/${dateKey}-${params.searchBy}-${scopeDigest}.json`;
   }
 
   static async run(
@@ -156,6 +177,7 @@ export class GSLivePlayerSync {
     assertSafeTotal(profitCents, "profitCents");
     assertSafeTotal(betCents, "betCents");
     assertSafeTotal(toWinCents, "toWinCents");
+    assertSafeTotal(wagerCount, "wagerCount");
 
     const hasBaseline =
       opts.summaryProfitCents !== undefined ||
@@ -201,11 +223,14 @@ export class GSLivePlayerSync {
       rows,
     };
 
-    const r2Key = GSLivePlayerSync.buildSnapshotKey(
-      opts.partnerId,
-      opts.fromIso,
+    const r2Key = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: opts.partnerId,
+      fromIso: opts.fromIso,
+      toIso: opts.toIso,
       searchBy,
-    );
+      bot,
+      ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
+    });
     const durationNs = monotonicClock.nowNs() - startNs;
 
     const res = await opts.r2Put(r2Key, JSON.stringify(payload), {

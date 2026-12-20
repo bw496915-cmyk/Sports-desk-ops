@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { createToolDefinitions } from "./index.js";
 
 export const MCP_SERVER_NAME = "gslive-player-report";
-export const MCP_SERVER_VERSION = "0.2.0";
+export const MCP_SERVER_VERSION = "0.2.1";
 export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 
 /**

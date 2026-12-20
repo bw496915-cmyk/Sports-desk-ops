@@ -385,10 +385,16 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
     if (colMap.wagerCount !== null && cols[colMap.wagerCount] !== undefined) {
       const trimmed = cols[colMap.wagerCount].trim();
       if (trimmed !== "") {
-        const parsed = Number(trimmed.replace(/[,\s]/g, ""));
-        if (!Number.isFinite(parsed) || parsed < 0) {
+        const cleaned = trimmed.replace(/[,\s]/g, "");
+        if (!/^\d+$/.test(cleaned)) {
           throw new Error(
             `ERR_GSLIVE_PLAYER_INVALID_COUNT: row ${i} wagerCount "${trimmed}"`,
+          );
+        }
+        const parsed = Number(cleaned);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) {
+          throw new Error(
+            `ERR_GSLIVE_PLAYER_INVALID_COUNT: row ${i} unsafe wagerCount "${trimmed}"`,
           );
         }
         rowWagerCount = parsed === 0 ? 0 : parsed;
@@ -418,6 +424,17 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
     });
   }
 
+  if (
+    !Number.isSafeInteger(profitCents) ||
+    !Number.isSafeInteger(betCents) ||
+    !Number.isSafeInteger(toWinCents) ||
+    !Number.isSafeInteger(wagerCount)
+  ) {
+    throw new Error(
+      "ERR_GSLIVE_PLAYER_TOTAL_OVERFLOW: aggregated report totals exceed safe integer bounds",
+    );
+  }
+
   return {
     playerCount: rows.length,
     profitCents,
@@ -430,7 +447,40 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
 }
 
 /**
+ * Build a collision-free append-only R2 snapshot key scoped to the full report
+ * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`).
+ *
+ * @param {{
+ *   partnerId: number,
+ *   fromIso: string,
+ *   toIso: string,
+ *   searchBy: string,
+ *   bot: boolean,
+ *   eventId?: string,
+ * }} params
+ * @returns {string}
+ */
+export function buildSnapshotKey(params) {
+  const dateKey = String(params.fromIso).slice(0, 10);
+  const scopeDigest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        params.partnerId,
+        params.fromIso,
+        params.toIso,
+        params.searchBy,
+        params.bot,
+        params.eventId ?? "",
+      ]),
+    )
+    .digest("hex")
+    .slice(0, HASH_HEX_LEN);
+  return `gslive/players/${params.partnerId}/${dateKey}-${params.searchBy}-${scopeDigest}.json`;
+}
+
+/**
  * Reconcile aggregated integer-cent totals against a Summary baseline.
+ * Fails closed when `summaryPlayerCount` is requested without a current `playerCount`.
  *
  * @param {{ profitCents: number, betCents: number, playerCount?: number }} totals
  * @param {{ summaryProfitCents?: number, summaryBetCents?: number, summaryPlayerCount?: number }} baseline
@@ -444,18 +494,26 @@ export function reconcileWithSummary(totals, baseline) {
     baseline.summaryBetCents !== undefined
       ? totals.betCents - baseline.summaryBetCents
       : null;
+  const countCheckMissing =
+    baseline.summaryPlayerCount !== undefined &&
+    totals.playerCount === undefined;
   const playerCountDelta =
     baseline.summaryPlayerCount !== undefined &&
     totals.playerCount !== undefined
       ? totals.playerCount - baseline.summaryPlayerCount
       : null;
   const matched =
+    !countCheckMissing &&
     (profitDeltaCents === null || profitDeltaCents === 0) &&
     (betDeltaCents === null || betDeltaCents === 0) &&
     (playerCountDelta === null || playerCountDelta === 0);
   return {
     matched,
-    code: matched ? "OK" : "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH",
+    code: countCheckMissing
+      ? "ERR_GSLIVE_PLAYER_RECONCILIATION_COUNT_MISSING"
+      : matched
+        ? "OK"
+        : "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH",
     profitDeltaCents,
     betDeltaCents,
     playerCountDelta,
@@ -544,6 +602,7 @@ export function createToolDefinitions(rawConfig) {
         const searchBy = args.searchBy ?? config.defaultSearchBy;
         const partnerId = args.partnerId ?? config.partnerId;
         const bot = args.bot ?? config.defaultBot;
+        const eventId = typeof args.eventId === "string" ? args.eventId : "";
         const url = buildGSLiveReportUrl({
           kind: args.kind ?? "users",
           partnerId,
@@ -551,13 +610,20 @@ export function createToolDefinitions(rawConfig) {
           toIso: args.toIso,
           searchBy,
           bot,
-          eventId: typeof args.eventId === "string" ? args.eventId : "",
+          eventId,
           ...(args.t !== undefined ? { t: args.t } : {}),
         });
         return {
           ok: true,
           url,
-          r2Key: `gslive/players/${partnerId}/${String(args.fromIso).slice(0, 10)}-${searchBy}.json`,
+          r2Key: buildSnapshotKey({
+            partnerId,
+            fromIso: args.fromIso,
+            toIso: args.toIso,
+            searchBy,
+            bot,
+            eventId,
+          }),
         };
       } catch (error) {
         return toErrorResult(error);
@@ -697,6 +763,14 @@ export function createToolDefinitions(rawConfig) {
               "provide either csvText or integer profitCents and betCents",
             );
           }
+          if (
+            args.summaryPlayerCount !== undefined &&
+            (!Number.isSafeInteger(args.playerCount) || args.playerCount < 0)
+          ) {
+            return invalidArguments(
+              "non-negative integer playerCount is required when summaryPlayerCount is provided without csvText",
+            );
+          }
           totals = {
             profitCents: args.profitCents,
             betCents: args.betCents,
@@ -760,7 +834,7 @@ export function createToolDefinitions(rawConfig) {
         defaultSearchBy: config.defaultSearchBy,
         defaultBot: config.defaultBot,
         r2KeyTemplate:
-          "gslive/players/<partnerId>/<YYYY-MM-DD>-<searchBy>.json",
+          "gslive/players/<partnerId>/<YYYY-MM-DD>-<searchBy>-<scopeHash16>.json",
         repoResolved: repoPath !== null,
         repoError,
         files,

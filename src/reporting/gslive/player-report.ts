@@ -286,16 +286,25 @@ export function parseSignedCents(raw: string, fieldName: string): number {
   return cents === 0 ? 0 : cents;
 }
 
+const NON_NEGATIVE_INT_RE = /^\d+$/;
+
 function parseWagerCount(raw: string | undefined, rowIndex: number): number {
   if (raw === undefined) return 0;
   const trimmed = raw.trim();
   if (trimmed === "") return 0;
   const cleaned = trimmed.replace(/[,\s]/g, "");
-  const value = Number(cleaned);
-  if (!Number.isFinite(value) || value < 0) {
+  if (!NON_NEGATIVE_INT_RE.test(cleaned)) {
     throw new GSLivePlayerReportError(
       "ERR_GSLIVE_PLAYER_INVALID_COUNT",
       `Row ${rowIndex} has invalid wagerCount: "${trimmed}"`,
+      { rowIndex },
+    );
+  }
+  const value = Number(cleaned);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new GSLivePlayerReportError(
+      "ERR_GSLIVE_PLAYER_INVALID_COUNT",
+      `Row ${rowIndex} has unsafe wagerCount: "${trimmed}"`,
       { rowIndex },
     );
   }
