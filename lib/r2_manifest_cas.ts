@@ -126,6 +126,32 @@ export function assertZeroReconciliationGapCents(rawGap: unknown): void {
   }
 }
 
+/**
+ * Derive the next CAS generation from a probed payload generation.
+ * Fail closed on invalid values: a schema-failed probe returns the
+ * raw payload, where a missing generation field would otherwise
+ * derive generation 1 against a live etag and rewind the sink.
+ * The top u32 value is rejected because +1 would wrap to 0.
+ */
+export function deriveNextGenerationU32(
+  prevGenerationU32: unknown,
+  manifestKey: string,
+): number {
+  if (
+    typeof prevGenerationU32 !== "number" ||
+    !Number.isInteger(prevGenerationU32) ||
+    prevGenerationU32 < 0 ||
+    prevGenerationU32 >= 0xffff_ffff
+  ) {
+    throw new R2ManifestCasError(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+      `ERR_R2_MANIFEST_CAS_REJECTED: refusing to derive next generation from invalid generation ${String(prevGenerationU32)} on ${manifestKey}`,
+      74,
+    );
+  }
+  return ((prevGenerationU32 >>> 0) + 1) >>> 0;
+}
+
 export function resolveR2EndpointFromEnv(
   env: R2CasEnv = Bun.env,
 ): string | undefined {
@@ -700,7 +726,7 @@ export async function publishOpsSupervisorManifestToR2(options: {
     options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl },
   );
   const nextGenerationU32 = probe.exists
-    ? ((probe.payload.generation_u32 >>> 0) + 1) >>> 0
+    ? deriveNextGenerationU32(probe.payload.generation_u32, spec.manifestKey)
     : 1;
   const nowMs = options.nowMs ?? Date.now();
   const dataWindowMaxEpochMs = options.dataWindowMaxEpochMs ?? nowMs;
@@ -796,10 +822,12 @@ export async function publishEdgeTopologyManifestToR2(options: {
     spec.manifestKey,
     options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl },
   );
-  const prevGen = probe.exists
-    ? (probe.payload.snapshot_gen_u32 ?? probe.payload.generation_u32) >>> 0
-    : 0;
-  const nextGenerationU32 = (prevGen + 1) >>> 0;
+  const nextGenerationU32 = probe.exists
+    ? deriveNextGenerationU32(
+        probe.payload.snapshot_gen_u32 ?? probe.payload.generation_u32,
+        spec.manifestKey,
+      )
+    : 1;
   const nowMs = options.nowMs ?? Date.now();
   const dataWindowMaxEpochMs = options.dataWindowMaxEpochMs ?? nowMs;
   const accountScope =

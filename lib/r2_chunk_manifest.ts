@@ -333,6 +333,13 @@ export async function writeChunkManifest(
     }
     prevETag = current.etag;
     generation = current.pointer.generation_u32;
+    if (generation >= 0xffff_ffff) {
+      throw new ManifestStoreError("get", latestKey, {
+        cause: new Error(
+          "pointer generation_u32 exhausted at 0xffffffff; refusing to wrap",
+        ),
+      });
+    }
   }
 
   const pointer: LatestPointer = {

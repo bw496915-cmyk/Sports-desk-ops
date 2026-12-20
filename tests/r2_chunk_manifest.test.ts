@@ -327,6 +327,23 @@ describe("chunk manifests with a CAS latest pointer", () => {
     expect(r2.text(latestPointerKey(TICKER))).toBe("{not json");
   });
 
+  test("a pointer at generation 0xffffffff blocks the writer instead of wrapping to 0", async () => {
+    const r2 = new FakeR2();
+    await writeChunkManifest(r2, chunk({ timestamp_ns: "100" }));
+    const key = latestPointerKey(TICKER);
+    const pointer = JSON.parse(r2.text(key)!) as Record<string, unknown>;
+    pointer.generation_u32 = 0xffff_ffff;
+    r2.put(key, JSON.stringify(pointer));
+    const writesBefore = pointerWrites(r2).length;
+    const error = await writeChunkManifest(
+      r2,
+      chunk({ slot: "slot-8", timestamp_ns: "200" }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ManifestStoreError);
+    expect((error as Error).message).toContain("generation_u32 exhausted");
+    expect(pointerWrites(r2)).toHaveLength(writesBefore);
+  });
+
   test("backend failures surface as ManifestStoreError", async () => {
     const r2 = new FakeR2();
     r2.failGets = true;

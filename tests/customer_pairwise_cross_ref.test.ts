@@ -1370,6 +1370,59 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     );
   });
 
+  test("publishOpsSupervisorManifestToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badBytes = new TextEncoder().encode(
+      JSON.stringify({ sink_id: "ops-supervisor" }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([
+        [CANONICAL_R2_SINK_SPECS["ops-supervisor"].manifestKey, badBytes],
+      ]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishOpsSupervisorManifestToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+  });
+
+  test("publishEdgeTopologyManifestToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badBytes = new TextEncoder().encode(
+      JSON.stringify({ sink_id: "edge-topology" }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([
+        [CANONICAL_R2_SINK_SPECS["edge-topology"].manifestKey, badBytes],
+      ]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishEdgeTopologyManifestToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        driftExitCode: 0,
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+  });
+
   test("publishWagersByStateSnapshotToR2 surfaces stale legacy-summary freshness without blocking a fresh live-ticker data window", async () => {
     const casHarness = createInMemoryCasR2Client();
     const nowMs = Date.parse("2026-11-25T15:55:00.000Z");
