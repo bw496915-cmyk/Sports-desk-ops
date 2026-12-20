@@ -7,7 +7,7 @@
  *
  *   status   — is `manifests/xml-ingest/latest` published, and would `GET /api/xml-odds/soa`
  *              serve rows? Read through the credential-free public base, so it works anywhere.
- *   ingest   — run the shipped publisher (`packages/sportsdesk-ops/src/bin/xml-parse.ts`)
+ *   ingest   — run the shipped publisher (`packages/sportsdesk-ops/src/bin/xml-ingest.ts`)
  *              in-process. `--dry-run` parses the live feed and plans the snapshot without
  *              writing anything.
  *   parse    — the repo's XML parser (`bin/xml-parse.ts`), for inspecting a local file.
@@ -32,7 +32,7 @@ import { CliInspectCard, type CliInspectContext } from "../lib/cli_inspect.ts";
 import {
   run as runXmlIngest,
   xmlIngestExitCode,
-} from "../packages/sportsdesk-ops/src/bin/xml-parse.ts";
+} from "../packages/sportsdesk-ops/src/bin/xml-ingest.ts";
 
 const USAGE = `xml — canonical XML-ingest snapshot
 
@@ -54,6 +54,7 @@ Usage:
                                         --cursor <v>     resume cursor (default 0)
                                         --capacity <n>   SoA capacity (default 65536)
                                         --allow-empty    accept a zero-row frame
+                                        --trace-id <id>  run trace id recorded in the generation/manifest
                                       A successful publish prints the same status afterwards.
   ./bin/dx xml taxonomy <table.json> [--dry-run]
                                       Publish the portal-taxonomy manifest that xml:ingest reads.

@@ -414,8 +414,25 @@ async function fetchManifestWithETag<T>(
   return { etag, payload };
 }
 
-export async function run(): Promise<void> {
-  const help = Bun.argv.slice(2).some((a) => a === "-h" || a === "--help");
+/** Exit codes for the in-process dispatch (`scripts/xml_ingest_cli.ts`) and CLI main. */
+export function xmlIngestExitCode(message: string): number {
+  if (message.includes("ERR_XML_INGEST_USAGE")) return 2;
+  if (
+    message.includes("ERR_DOD_LEGACY_FALLBACK_REMOVED") ||
+    message.includes("ERR_OPS_LOCAL_JSON_FORBIDDEN")
+  ) {
+    return 78;
+  }
+  if (message.includes("ERR_CF_TOKEN_BLEED_10000")) return 77;
+  if (message.includes("ERR_R2_MANIFEST_CAS_REJECTED")) return 74;
+  if (message.includes("ERR_DOD_CSR_CONSERVATION_BREACH")) return 70;
+  return 65;
+}
+
+export async function run(
+  argv: readonly string[] = Bun.argv.slice(2),
+): Promise<void> {
+  const help = argv.some((a) => a === "-h" || a === "--help");
   if (help) {
     process.stdout.write(
       [
@@ -450,7 +467,7 @@ export async function run(): Promise<void> {
   }
 
   const { values } = parseArgs({
-    args: Bun.argv.slice(2),
+    args: [...argv],
     options: {
       url: { type: "string" },
       cursor: { type: "string", default: "0" },
@@ -616,18 +633,6 @@ if (import.meta.main) {
   run().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`${message}\n`);
-    const exitCode = message.includes("ERR_XML_INGEST_USAGE")
-      ? 2
-      : message.includes("ERR_DOD_LEGACY_FALLBACK_REMOVED") ||
-          message.includes("ERR_OPS_LOCAL_JSON_FORBIDDEN")
-        ? 78
-        : message.includes("ERR_CF_TOKEN_BLEED_10000")
-          ? 77
-          : message.includes("ERR_R2_MANIFEST_CAS_REJECTED")
-            ? 74
-            : message.includes("ERR_DOD_CSR_CONSERVATION_BREACH")
-              ? 70
-              : 65;
-    process.exit(exitCode);
+    process.exit(xmlIngestExitCode(message));
   });
 }
