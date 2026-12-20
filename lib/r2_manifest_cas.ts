@@ -532,6 +532,9 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
       params.fetchImpl,
     );
     if (reconciledETag !== null) {
+      console.warn(
+        `[r2_manifest_cas] reconciled self-landed CAS write for ${manifestKey} (write-id ${writeId})`,
+      );
       return {
         manifestKey,
         generationKey,
