@@ -479,7 +479,9 @@ export class PpmLiveTicksCollector {
     });
 
     ws.addEventListener("error", (event) => {
-      const { code, message } = parseWsOpenError(event as unknown as Event);
+      const { code, message } = parseWsOpenError(
+        event as unknown as { message?: unknown; error?: unknown },
+      );
       const label = code ?? "socket_error";
       this.reportError(
         new Error(

@@ -97,8 +97,6 @@ export type DateFilterBy = (typeof BET_REPORT_DATE_FILTERS)[number];
 
 export { isDateFilterBy } from "../lib/plive_date_filter.ts";
 
-export { isDateFilterBy } from "../lib/plive_date_filter.ts";
-
 const STATE_FIELD_CANDIDATES = ["state", "status", "betState", "betStatus"];
 
 /** Chrome major shared by the UA and the client hints below. */
@@ -471,19 +469,19 @@ export function selectStateField(rows: readonly unknown[]): string {
 }
 
 /** Map one state cell to a label. Numeric codes resolve through the observed map. */
-export function stateLabel(row: unknown, field: string): string {
+export function stateLabel(
+  row: unknown,
+  preferred: string,
+  sharedTicket = false,
+): string {
   const parsed = rowSchema.safeParse(row);
   if (!parsed.success) return "(non-object row)";
+  const field = rowStateField(parsed.data, preferred);
   const value = parsed.data[field];
   if (value === undefined || value === null) return "(missing)";
-  // Partner 118's lifecycle code is a different field from the generic outcome enumeration.
+  // GSLIVE's lifecycle code is a different field from the generic outcome enumeration.
   if (field === "state" && String(parsed.data.partnerID) === "118") {
-    if (isOpenGsliveBet(parsed.data)) return "pending";
-    const result = parsed.data.betGroupResult;
-    if (String(value) !== "2" || result == null || result === "")
-      return "other";
-    const cents = parseCentsStrict(result);
-    return cents > 0n ? "win" : cents < 0n ? "lose" : "push";
+    return resolvePartner118Leg(parsed.data, sharedTicket).state;
   }
   if (typeof value === "number") {
     return GSLIVE_NUMERIC_STATE_MAP[value] ?? `(code ${value})`;

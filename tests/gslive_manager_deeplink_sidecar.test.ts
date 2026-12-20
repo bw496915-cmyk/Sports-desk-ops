@@ -300,12 +300,13 @@ describe("GSLive Manager 7-Param Deep-Link Builder & Live Bet-History Sidecar", 
     expect(
       buildGsLiveGetBetReportPayload({ customerLogin: "AF12" }).dateFilterBy,
     ).toBe("calcTime");
-    expect(
+    expect(() =>
       buildGsLiveGetBetReportPayload({
         customerLogin: "AF12",
+        // @ts-expect-error betTime is outside the plive DateFilterBy contract
         dateFilterBy: "betTime",
-      }).dateFilterBy,
-    ).toBe("betTime");
+      }),
+    ).toThrow();
     const dated = buildGsLiveGetBetReportPayload({
       customerLogin: "AF12",
       dateYmd: "2026-11-01",

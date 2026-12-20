@@ -1223,7 +1223,7 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseFantasy402AjaxXml: parse } =
+          const { parseXmlDocument: parse } =
             await import("../lib/customer_profile.ts");
           return Response.json(parse(xml), { headers: cors });
         } catch (err) {
@@ -1244,8 +1244,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseAjaxXml } = await import("../lib/customer_profile.ts");
-          return Response.json(parseAjaxXml(xml), { headers: cors });
+          const { parseXmlDocument } =
+            await import("../lib/customer_profile.ts");
+          return Response.json(parseXmlDocument(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
