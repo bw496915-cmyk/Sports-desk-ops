@@ -228,10 +228,20 @@ describe("GSLIVE lifecycle through the report builder", () => {
       true,
     );
   });
+  test("a pending ticket with a decided group result is unresolved, not a contradiction", () => {
+    // Measured 2026-12-20 (partner 118): state=1, result=null,
+    // betGroupResult=-stake once a parlay leg has lost. Decided but
+    // ungraded — the report resolves it as "other" instead of aborting.
+    const rows = toLiveWagers([
+      { ...straight, state: "1", betGroupResult: "-2", result: null },
+    ]);
+    expect(rows.map((r) => r.state)).toEqual(["other"]);
+    expect(toLiveWagerLegs(rows).legs.map((l) => l.state)).toEqual(["other"]);
+    expect(() => buildLiveWagerReport(rows, window)).not.toThrow();
+  });
   test("contradictions and malformed amounts stop the report before aggregation", () => {
     for (const change of [
       { state: "1", betGroupResult: null, result: 2 },
-      { state: "1", betGroupResult: "-2", result: null },
       { isWin: 0, result: "1.00" },
       { isWin: 1, result: "-1.00" },
       { isWin: -1, result: 1 },

@@ -433,6 +433,25 @@ describe("state labels", () => {
     expect(stateLabel({ ...lifecycle, state: "3" }, "state")).toBe("other");
   });
 
+  test("pending parlay with a decided group result is unresolved, not a sign failure", () => {
+    // Measured 2026-12-20 on partner 118: state=1, result=null,
+    // betGroupResult=-stake once one parlay leg has lost. The ticket is
+    // decided but ungraded; capture must not abort on the sign check.
+    const decided = {
+      partnerID: "118",
+      state: 1,
+      result: null,
+      betGroupResult: "-50",
+      isWin: "0",
+      type: 1,
+      sequenceNumber: "1",
+    };
+    expect(stateLabel(decided, "state")).toBe("other");
+    expect(stateLabel({ ...decided, betGroupResult: "120" }, "state")).toBe(
+      "other",
+    );
+  });
+
   test("numeric map covers the observed vocabulary", () => {
     expect(Object.values(GSLIVE_NUMERIC_STATE_MAP)).toEqual([
       "pending",
