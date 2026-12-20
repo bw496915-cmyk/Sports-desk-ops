@@ -24,6 +24,7 @@ const ALERT_DELIVERY_STATES = [
   "dead",
   "acknowledged",
 ] as const;
+type AlertDeliveryStateKind = (typeof ALERT_DELIVERY_STATES)[number];
 
 /**
  * Monotonic alert delivery lifecycle:
@@ -200,6 +201,14 @@ export interface ReconstructedAlertState {
  * Replays recent audit log entries to recover in-flight queue state.
  * Survives process restarts without dropping alerts or duplicate-sending delivered alerts.
  */
+function advanceDeliveryStatus(
+  current: AlertDeliveryStateKind | undefined,
+  next: AlertDeliveryStateKind,
+): AlertDeliveryStateKind {
+  if (current === undefined) return next;
+  return ALERT_DELIVERY_GRAPH.canTransition(current, next) ? next : current;
+}
+
 export function recoverAlertState(now = new Date()): ReconstructedAlertState {
   const delivered = new Set<string>();
   const dead = new Set<string>();
@@ -207,6 +216,7 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
   const failCounts = new Map<string, number>();
   const retrySchedules = new Map<string, number>();
   const queued = new Map<string, QueuedAlert>();
+  const statusByDelivery = new Map<string, AlertDeliveryStateKind>();
   const surveilledWagers = new Set<string>();
 
   const daysToScan = Math.max(2, Math.ceil(RECOVERY_WINDOW_SEC / 86400));
@@ -241,15 +251,37 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
     if (!deliveryId) continue;
 
     if (entry.category === "alert_delivered") {
-      delivered.add(deliveryId);
-      queued.delete(deliveryId);
+      const next = advanceDeliveryStatus(
+        statusByDelivery.get(deliveryId),
+        "delivered",
+      );
+      statusByDelivery.set(deliveryId, next);
+      if (next === "delivered") {
+        delivered.add(deliveryId);
+        queued.delete(deliveryId);
+      }
     } else if (entry.category === "alert_dead") {
-      dead.add(deliveryId);
-      queued.delete(deliveryId);
+      const next = advanceDeliveryStatus(
+        statusByDelivery.get(deliveryId),
+        "dead",
+      );
+      statusByDelivery.set(deliveryId, next);
+      if (next === "dead") {
+        dead.add(deliveryId);
+        queued.delete(deliveryId);
+      }
     } else if (entry.category === "alert_acknowledged") {
-      acknowledged.add(deliveryId);
-      dead.delete(deliveryId);
-      queued.delete(deliveryId);
+      const next = advanceDeliveryStatus(
+        statusByDelivery.get(deliveryId),
+        "acknowledged",
+      );
+      statusByDelivery.set(deliveryId, next);
+      if (next === "acknowledged") {
+        acknowledged.add(deliveryId);
+        dead.delete(deliveryId);
+        delivered.delete(deliveryId);
+        queued.delete(deliveryId);
+      }
     } else if (entry.category === "alert_delivery_failed") {
       const attemptN = Number(details?.attemptN ?? 1);
       failCounts.set(
@@ -268,6 +300,7 @@ export function recoverAlertState(now = new Date()): ReconstructedAlertState {
         !dead.has(deliveryId) &&
         !acknowledged.has(deliveryId)
       ) {
+        statusByDelivery.set(deliveryId, "queued");
         queued.set(deliveryId, {
           deliveryId,
           tier: (details?.tier as AlertTier) ?? "CRITICAL",

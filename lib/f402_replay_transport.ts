@@ -122,7 +122,9 @@ export async function createF402ReplayTransport(
         : { journalPath: overrides.journalPath }),
     });
     return {
-      label: transport.label,
+      get label() {
+        return transport.label;
+      },
       get state() {
         return transport.state;
       },
@@ -171,10 +173,30 @@ export async function createF402ReplayTransport(
     options?.fetchImpl ??
     ((url: string, init: RequestInit) => bunSession.fetch(url, init));
 
-  async function fetchOnce(url: string, init: RequestInit): Promise<Response> {
+  let transportState: F402ReplayTransportStateKind = "open";
+  let remintFlight: Promise<void> | null = null;
+  let hasObservedSessionFile = initial !== null;
+
+  async function fetchOnce(
+    url: string,
+    init: RequestInit,
+    retryAfterRemint = false,
+  ): Promise<Response> {
+    if (transportState === "closed") {
+      throw new Error("F402ReplayTransport is closed");
+    }
     const headers = new Headers(init.headers);
+    if (retryAfterRemint) {
+      // The retry must carry the reminted session, not the caller's stale
+      // credentials: callers (e.g. the ticker probe) pre-set cookie/auth
+      // from the session the portal just rejected, and the injection below
+      // only fills absent headers.
+      headers.delete("cookie");
+      headers.delete("authorization");
+    }
     const session = readSession();
     if (session !== null) {
+      hasObservedSessionFile = true;
       if (!headers.has("cookie")) headers.set("cookie", session.cookieHeader);
       if (
         !headers.has("authorization") &&
@@ -188,24 +210,42 @@ export async function createF402ReplayTransport(
     return wireFetch(url, { ...init, headers });
   }
 
-  async function remintAfterUnauthorized(): Promise<void> {
+  async function runRemintOnce(): Promise<void> {
     if (options?.refreshSession !== undefined) {
       await options.refreshSession();
+      if (readSession() !== null) hasObservedSessionFile = true;
       return;
     }
     const fresh = await refreshF402Session({ env });
     writeF402Session(fresh);
+    hasObservedSessionFile = true;
   }
 
-  let transportState: F402ReplayTransportStateKind = "open";
+  function remintAfterUnauthorizedSingleflight(): Promise<void> {
+    if (transportState === "closed") {
+      return Promise.reject(new Error("F402ReplayTransport is closed"));
+    }
+    if (remintFlight !== null) {
+      return remintFlight;
+    }
+    transportState = "reminting_401";
+    remintFlight = runRemintOnce().finally(() => {
+      remintFlight = null;
+      if (transportState === "reminting_401") {
+        transportState = "open";
+      }
+    });
+    return remintFlight;
+  }
 
   return limitTransport({
-    label:
-      initial !== null
+    get label() {
+      return hasObservedSessionFile
         ? "session-file"
         : deprecatedCookie !== ""
           ? "deprecated-cookie"
-          : "datastore-fetch-session",
+          : "datastore-fetch-session";
+    },
     get state() {
       return transportState;
     },
@@ -214,16 +254,14 @@ export async function createF402ReplayTransport(
       if (response.status !== 401 || options?.remintOn401 === false) {
         return response;
       }
-      transportState = "reminting_401";
       try {
-        await remintAfterUnauthorized();
+        await remintAfterUnauthorizedSingleflight();
       } catch {
         transportState = "open";
         // ignore: fail-closed fallback return (response) when the guarded operation throws
         return response;
       }
-      transportState = "open";
-      response = await fetchOnce(url, init);
+      response = await fetchOnce(url, init, true);
       return response;
     },
     async close(): Promise<void> {

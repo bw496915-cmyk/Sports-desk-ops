@@ -670,13 +670,16 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
           url.searchParams.get("status") ?? "all"
         ).toLowerCase();
         const alerts = deps.alerts.list(statusParam);
-        return Response.json({
-          alerts,
-          total: alerts.length,
-          tickerShadow: deps.alerts.tickerShadow?.(),
-          status: statusParam,
-          timestamp: new Date().toISOString(),
-        });
+        return Response.json(
+          {
+            alerts,
+            total: alerts.length,
+            tickerShadow: deps.alerts.tickerShadow?.(),
+            status: statusParam,
+            timestamp: new Date().toISOString(),
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
       },
     },
 
