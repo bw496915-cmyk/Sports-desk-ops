@@ -28,6 +28,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import { readF402Session } from "../lib/f402_session.ts";
+import { canRenewSession } from "../lib/f402_session_renew.ts";
 import {
   DEFAULT_REFRESH_GRACE_MS,
   DEFAULT_REFRESH_TTL_MINUTES,
@@ -245,7 +246,7 @@ async function main(): Promise<RefreshExit> {
     };
     await appendJournal(options.journalPath, journalLine(outcome));
     process.stdout.write(
-      `dry-run: would refresh (${decision.reason}); grace=${options.graceMs}ms, ttl=${options.ttlMinutes}min\n`,
+      `dry-run: would refresh (${decision.reason}); renew-eligible=${canRenewSession(session, nowMs)}; grace=${options.graceMs}ms, ttl=${options.ttlMinutes}min\n`,
     );
     return REFRESH_EXIT.ok;
   }
