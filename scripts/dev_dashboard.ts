@@ -45,10 +45,10 @@ import {
 } from "../lib/alerts.ts";
 import { containedAssetPath, isSafeAssetName } from "../lib/asset_path.ts";
 import {
-  buildIncidentManifest,
   formatLedgerStatusChip,
   readLedgerLenient,
 } from "../lib/audit-ledger.ts";
+import { IncidentArtifacts } from "../lib/incident_artifacts.ts";
 import { bunImageAssetSnapshot } from "../lib/bun_image_asset_snapshot.ts";
 import { buildAutomationsSnapshot } from "../lib/automations_status.ts";
 import {
@@ -680,8 +680,19 @@ export function startDashboardServer(
     return inflightLegacyBundle;
   };
 
+  const operatorRecords = (status: string) =>
+    shadow
+      ? status === "all" || status === "shadow"
+        ? listShadowIncidents(shadow)
+        : []
+      : listAlerts(status);
+  const artifacts = new IncidentArtifacts(
+    () => operatorRecords("all"),
+    shadow ? "ticker-shadow" : "alert-ledger",
+  );
   const api = createDashboardApi<ServerWebSocket<undefined>>(
     {
+      incidentArtifact: (req) => artifacts.handle(req),
       enforceAuth: async (req) => {
         if (shadow) {
           const origin = req.headers.get("origin");
@@ -1360,7 +1371,7 @@ export function startDashboardServer(
     string,
     {
       GET: (
-        req: BunRequest<"/api/incident/:id/manifest.json">,
+        req: BunRequest<"/api/incident/ledger-status">,
       ) => Promise<Response>;
     }
   > = {
@@ -1385,25 +1396,6 @@ export function startDashboardServer(
           },
           { headers: { "cache-control": "no-store" } },
         );
-      },
-    },
-    "/api/incident/:id/manifest.json": {
-      GET: async (req: BunRequest<"/api/incident/:id/manifest.json">) => {
-        if (isDashboardAuthRequired()) {
-          const authRes = await requireSession(
-            req,
-            async () => new Response("OK"),
-          );
-          if (authRes.status !== 200) return authRes;
-        }
-        const manifest = await buildIncidentManifest(
-          req.params.id,
-          options.auditLedgerPath,
-        );
-        return Response.json(manifest.body, {
-          status: manifest.status,
-          headers: { "cache-control": "no-store" },
-        });
       },
     },
   };

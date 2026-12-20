@@ -1199,6 +1199,8 @@ export function startServer(options?: ServerOptions) {
         return new Response(null, { status: 204, headers: cors });
       }
 
+      if (pathname === "/healthz") return new Response("ok\n");
+
       // 2. Form-data parse debug: echoes the fields of one form.
       // `req.formData()` rather than `new Blob([await req.arrayBuffer()]).formData()`: the Blob
       // path rejects Bun's own multipart encoding on 1.4.4 ("Invalid encoding", measured with a

@@ -4,9 +4,9 @@
  *              Integration Module (`player_[customerlogin]` Widget & `getBetReport` Contract).
  *
  * Enforces the 4-Part Identity Tuple on every Watchlist Entity:
- *   1. `customerLogin`    : Exact Fantasy402 Customer Login ID (`Login` / `CustomerID`, e.g., `"BGD101"`, `"MJ102"`, `"CB112_1"`, `"BB5127"`)
- *   2. `agentId`          : Direct owning Fantasy402 Sub-Agent (`AgentID`, e.g., `"BIGDAD"`, `"MJ2026"`, `"CUB22HR"`, `"ATEAM"`)
- *   3. `gsLivePlayerId`   : GSLive Manager Partner 118 Widget Identifier (`player_[customerlogin]`, e.g., `"player_BGD101"`, `"player_MJ102"`, `"player_CB112_1"`)
+ *   1. `customerLogin`    : Fantasy402 customer login (`Login` / `CustomerID`)
+ *   2. `agentId`          : direct owning Fantasy402 sub-agent (`AgentID`), an exact code
+ *   3. `gsLivePlayerId`   : GSLive Manager widget identifier (`player_[customerlogin]`)
  *   4. `proxyWallet`      : Bridged Polymarket CTF `0x` Proxy Wallet (or `null` for internal-only F402 sharp accounts)
  */
 
@@ -33,7 +33,6 @@ export const GSLIVE_MANAGER_ORIGIN = CANONICAL_GSLIVE_MANAGER_BASE_URL.replace(
   /\/manager-tools\/$/,
   "",
 ) as "https://plive.sportswidgets.pro";
-export const GSLIVE_PARTNER_ID = "118" as const;
 
 export interface GsLiveManagerUrls {
   readonly gsLivePlayerId: string;
@@ -84,7 +83,7 @@ export function toGsLivePlayerId(customerLogin: string): string {
 }
 
 /**
- * Extracts the raw Fantasy402 `customerLogin` from either `"MJ102"` or `"player_MJ102"`.
+ * Extracts the raw Fantasy402 `customerLogin` from either `"SYNTH_CUST_1"` or `"player_SYNTH_CUST_1"`.
  */
 export function fromGsLivePlayerId(input: string): string {
   return input
@@ -157,7 +156,7 @@ export function buildGsLiveGetBetReportPayload(options: {
     eventId: options.eventId ?? "",
     freeBetId: "",
     state: "",
-    sId: options.sId ?? "2",
+    sId: options.sId ?? "",
     minVolume: "0",
     maxTimeUntilScore: "0",
     mId: "",
