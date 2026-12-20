@@ -907,37 +907,39 @@ describe("native WebSocket closing handshake, errors, and Bun.serve websocket", 
     ).toEqual({ ok: true, data: "echo:ping", hits: 1 });
 
     // Swapped CAs fail at the proxy TLS handshake (0 secure connections accepted).
-    // Both fixtures use CN=Test CA, so OpenSSL reports CERT_SIGNATURE_FAILURE on the mismatched signer.
-    expect(
-      await attempt({
-        proxy: {
-          url: proxyUrl,
-          tls: { ca: originCa, rejectUnauthorized: true },
-        },
-        tls: { ca: proxyCa, rejectUnauthorized: true },
-      }),
-    ).toEqual({
-      ok: false,
-      errCode: "CERT_SIGNATURE_FAILURE",
-      closeCode: 1006,
-      hits: 0,
+    // Both fixtures use CN=Test CA, so OpenSSL reports a signature-verification failure on the
+    // mismatched signer; the code string is platform-specific (macOS CERT_SIGNATURE_FAILURE,
+    // Linux UNABLE_TO_VERIFY_LEAF_SIGNATURE), so the invariant is failure + close + no hits.
+    const swapped = await attempt({
+      proxy: {
+        url: proxyUrl,
+        tls: { ca: originCa, rejectUnauthorized: true },
+      },
+      tls: { ca: proxyCa, rejectUnauthorized: true },
     });
+    expect(swapped.ok).toBe(false);
+    expect(swapped.closeCode).toBe(1006);
+    expect(swapped.hits).toBe(0);
+    expect([
+      "CERT_SIGNATURE_FAILURE",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    ]).toContain(swapped.errCode);
 
     // Trusted proxy + wrong origin CA completes proxy CONNECT (1 hit), then fails at origin TLS.
-    expect(
-      await attempt({
-        proxy: {
-          url: proxyUrl,
-          tls: { ca: proxyCa, rejectUnauthorized: true },
-        },
+    const wrongOrigin = await attempt({
+      proxy: {
+        url: proxyUrl,
         tls: { ca: proxyCa, rejectUnauthorized: true },
-      }),
-    ).toEqual({
-      ok: false,
-      errCode: "CERT_SIGNATURE_FAILURE",
-      closeCode: 1006,
-      hits: 1,
+      },
+      tls: { ca: proxyCa, rejectUnauthorized: true },
     });
+    expect(wrongOrigin.ok).toBe(false);
+    expect(wrongOrigin.closeCode).toBe(1006);
+    expect(wrongOrigin.hits).toBe(1);
+    expect([
+      "CERT_SIGNATURE_FAILURE",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    ]).toContain(wrongOrigin.errCode);
   });
 });
 
