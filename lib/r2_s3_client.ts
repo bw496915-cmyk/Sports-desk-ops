@@ -540,7 +540,9 @@ async function putObjectWithMetadata(
   let resignRetried = false;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0 && baseDelayMs > 0) {
-      await Bun.sleep(baseDelayMs * attempt);
+      // Full jitter: uniform in [0, baseDelayMs * 2^attempt).
+      const capMs = baseDelayMs * 2 ** attempt;
+      await Bun.sleep(Math.floor(Math.random() * capMs));
     }
     const headers: Record<string, string> = {
       "content-length": String(payload.byteLength),

@@ -371,8 +371,9 @@ export async function writeContentAddressedChunkWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0 && baseDelayMs > 0) {
-      const jitterMs = Math.floor(Math.random() * 5);
-      await Bun.sleep(baseDelayMs * attempt + jitterMs);
+      // Full jitter: uniform in [0, baseDelayMs * 2^attempt).
+      const capMs = baseDelayMs * 2 ** attempt;
+      await Bun.sleep(Math.floor(Math.random() * capMs));
     }
     try {
       const written = await client.write(chunkKey, chunkBytes, {
