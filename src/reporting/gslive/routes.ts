@@ -15,6 +15,7 @@ export const GSLIVE_REPORT_BASE_URL =
 export const GSLIVE_REPORT_KINDS = [
   "users",
   "summary",
+  "markets",
   "events",
   "open-bet",
   "bettor",
@@ -23,6 +24,7 @@ export const GSLIVE_REPORT_KINDS = [
 export type GSLiveReportKind = (typeof GSLIVE_REPORT_KINDS)[number];
 export type GSLiveReportSearchBy = "agent" | "player";
 export type GSLiveEventFilter = string;
+export type GSLiveMarketKey = string;
 
 export type GSLiveRouteErrorCode =
   | "ERR_GSLIVE_INVALID_ROUTE_KIND"
@@ -49,6 +51,7 @@ export interface GSLiveReportUrlParams {
   readonly searchBy: GSLiveReportSearchBy;
   readonly bot: boolean;
   readonly eventId?: GSLiveEventFilter;
+  readonly marketId?: GSLiveMarketKey;
   /** Epoch-millisecond cache-buster; defaults to `WallClock.nowMs()`. */
   readonly t?: number;
   readonly baseUrl?: string;
@@ -105,15 +108,23 @@ export class GSLiveReportRoutes {
     }
 
     const base = (params.baseUrl ?? GSLIVE_REPORT_BASE_URL).replace(/\/+$/, "");
-    const query = new URLSearchParams([
+    const marketId =
+      params.marketId !== undefined ? params.marketId.trim() : "";
+    const pairs: [string, string][] = [
       ["bot", String(params.bot)],
       ["eventId", params.eventId ?? ""],
       ["from", params.fromIso],
+    ];
+    if (marketId !== "") {
+      pairs.push(["marketId", marketId]);
+    }
+    pairs.push(
       ["partnerId", String(params.partnerId)],
       ["searchBy", params.searchBy],
       ["t", String(cacheBusterMs)],
       ["to", params.toIso],
-    ]);
+    );
+    const query = new URLSearchParams(pairs);
 
     return `${base}/#/reports/${params.kind}?${query.toString()}`;
   }

@@ -3,11 +3,12 @@
  *
  * Registers:
  *   - `sidebar.panellist` entry (`id: "sportsdesk-gslive-player-report"`, `order: 145`)
- *   - `main` page (`key: "sportsdesk-gslive-player-report"`) with 4 interactive tabs:
- *       1. Status    — GET  /api/gslive-player-report/status
- *       2. Route URL — GET  /api/gslive-player-report/url
- *       3. CSV Parse — POST /api/gslive-player-report/parse (SHA-256 zero-PII redaction)
- *       4. Reconcile — POST /api/gslive-player-report/reconcile (Summary baseline gate)
+ *   - `main` page (`key: "sportsdesk-gslive-player-report"`) with 5 interactive tabs:
+ *       1. Status           — GET  /api/gslive-player-report/status
+ *       2. Route URL        — GET  /api/gslive-player-report/url
+ *       3. CSV Parse        — POST /api/gslive-player-report/parse (SHA-256 zero-PII redaction)
+ *       4. Market Breakdown — POST /api/gslive-player-report/market-breakdown (per-marketId rollup)
+ *       5. Reconcile        — POST /api/gslive-player-report/reconcile (Summary baseline gate)
  *
  * Safety rules preserved:
  *   - Zero external dependencies; React comes from Harness `require("react")`.
@@ -31,10 +32,17 @@ window.__ModuleLoader__.load({
       status: "/api/gslive-player-report/status",
       url: "/api/gslive-player-report/url",
       parse: "/api/gslive-player-report/parse",
+      markets: "/api/gslive-player-report/market-breakdown",
       reconcile: "/api/gslive-player-report/reconcile",
     });
 
-    const TAB_ORDER = Object.freeze(["status", "url", "parse", "reconcile"]);
+    const TAB_ORDER = Object.freeze([
+      "status",
+      "url",
+      "parse",
+      "markets",
+      "reconcile",
+    ]);
     const FETCH_TIMEOUT_MS = 15_000;
 
     const DICTS = Object.freeze({
@@ -42,11 +50,12 @@ window.__ModuleLoader__.load({
         panel: "Player Report",
         title: "GSLive Player Report",
         subtitle:
-          "Read-only #/reports/users route builder, integer-cent CSV parser (SHA-256 PII redaction), and Summary reconciliation.",
+          "Read-only #/reports/users route builder, integer-cent CSV parser (SHA-256 PII redaction), per-marketId breakdown, and Summary reconciliation.",
         tabsLabel: "GSLive Player Report sections",
         tabStatus: "Status",
         tabUrl: "Route Builder",
         tabParse: "CSV Parse",
+        tabMarkets: "Market Breakdown",
         tabReconcile: "Reconcile",
         refresh: "Refresh",
         loading: "Loading...",
@@ -57,6 +66,19 @@ window.__ModuleLoader__.load({
         r2KeyLabel: "R2 snapshot key",
         urlLabel: "Canonical route URL",
         csvLabel: "Exported CSV text",
+        marketIdLabel: "marketId filter (optional)",
+        sortByLabel: "Sort markets by",
+        conservationOk:
+          "CONSERVATION VERIFIED — market sums match report totals",
+        conservationFail: "CONSERVATION MISMATCH",
+        colMarketId: "marketId",
+        colPlayers: "Players",
+        colRows: "Rows",
+        colProfitCents: "Profit (¢)",
+        colBetCents: "Bet (¢)",
+        colHoldPct: "Hold %",
+        colBetShare: "Bet Share",
+        colWagers: "Wagers",
         profitLabel: "Profit cents",
         betLabel: "Bet cents",
         countLabel: "Player count",
@@ -71,11 +93,12 @@ window.__ModuleLoader__.load({
         panel: "玩家报表",
         title: "GSLive 玩家报表",
         subtitle:
-          "只读 #/reports/users 路由构建、整数分 CSV 解析（SHA-256 脱敏）与汇总基线对账。",
+          "只读 #/reports/users 路由构建、整数分 CSV 解析（SHA-256 脱敏）、按市场 ID 维度细分与汇总基线对账。",
         tabsLabel: "GSLive 玩家报表分区",
         tabStatus: "状态",
         tabUrl: "路由构建",
         tabParse: "CSV 解析",
+        tabMarkets: "市场细分",
         tabReconcile: "基线对账",
         refresh: "刷新",
         loading: "加载中...",
@@ -86,6 +109,18 @@ window.__ModuleLoader__.load({
         r2KeyLabel: "R2 快照键",
         urlLabel: "规范路由 URL",
         csvLabel: "导出的 CSV 文本",
+        marketIdLabel: "marketId 过滤（可选）",
+        sortByLabel: "市场排序字段",
+        conservationOk: "守恒校验通过 — 各市场合计与总报表完全一致",
+        conservationFail: "守恒校验不一致",
+        colMarketId: "市场 ID",
+        colPlayers: "玩家数",
+        colRows: "记录数",
+        colProfitCents: "盈亏（分）",
+        colBetCents: "投注额（分）",
+        colHoldPct: "留存率",
+        colBetShare: "流水占比",
+        colWagers: "注单数",
         profitLabel: "盈亏（分）",
         betLabel: "投注额（分）",
         countLabel: "玩家数",
@@ -102,6 +137,7 @@ window.__ModuleLoader__.load({
       status: "tabStatus",
       url: "tabUrl",
       parse: "tabParse",
+      markets: "tabMarkets",
       reconcile: "tabReconcile",
     });
 
@@ -143,6 +179,7 @@ window.__ModuleLoader__.load({
       }
       .gpr-tabs {
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
         border-bottom: 1px solid var(--dsw-alias-border-subtle);
         padding-bottom: 8px;
@@ -202,6 +239,27 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-text-primary);
         cursor: pointer;
       }
+      .gpr-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--dsw-alias-border-subtle);
+        border-radius: 6px;
+      }
+      .gpr-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        font-family: monospace;
+      }
+      .gpr-table th, .gpr-table td {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--dsw-alias-border-subtle);
+        text-align: left;
+      }
+      .gpr-table th {
+        color: var(--dsw-alias-text-secondary);
+        background: var(--dsw-alias-bg-base);
+      }
+      .gpr-num { text-align: right; }
       .gpr-pre {
         margin: 0;
         padding: 10px;
@@ -289,13 +347,23 @@ window.__ModuleLoader__.load({
       const [bot, setBot] = React.useState("false");
       const [fromIso, setFromIso] = React.useState("2026-12-13T05:00:00.000Z");
       const [toIso, setToIso] = React.useState("2026-12-21T04:59:59.000Z");
+      const [urlMarketId, setUrlMarketId] = React.useState("");
       const [urlResult, setUrlResult] = React.useState(null);
 
-      // CSV Parse state
+      // CSV Parse & Market Breakdown shared CSV state
       const [csvText, setCsvText] = React.useState(
-        'Player,Profit,Bet,Hold %,Wager Count,To win\nplayer_SAMPLE,"$1,234.56","$10,000.00",12.35%,42,"$8,500.25"',
+        [
+          "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+          'player_ALPHA,MKT-101,"$1,234.56","$10,000.00",12.35%,42,"$8,500.25"',
+          'player_BETA,MKT-101,-250.00,"$4,500.00",-5.56%,18,"$4,050.00"',
+          'player_ALPHA,MKT-204,"$3,410.20","$22,000.00",15.50%,64,"$19,800.00"',
+          'player_GAMMA,MKT-308,"$980.00","$8,000.00",12.25%,21,"$7,200.00"',
+        ].join("\n"),
       );
       const [parseResult, setParseResult] = React.useState(null);
+      const [marketSortBy, setMarketSortBy] = React.useState("bet");
+      const [marketFilterId, setMarketFilterId] = React.useState("");
+      const [marketResult, setMarketResult] = React.useState(null);
 
       // Reconcile state
       const [profitCents, setProfitCents] = React.useState("12337055");
@@ -340,6 +408,9 @@ window.__ModuleLoader__.load({
           fromIso,
           toIso,
         });
+        if (urlMarketId.trim() !== "") {
+          params.set("marketId", urlMarketId.trim());
+        }
         try {
           const { data } = await requestJson(
             `${ROUTES.url}?${params.toString()}`,
@@ -364,6 +435,32 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ csvText, sampleLimit: 15 }),
           });
           if (!disposed) setParseResult(data);
+        } catch (error) {
+          if (!disposed) {
+            setErrorText(
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        }
+      };
+
+      const runMarketBreakdown = async () => {
+        setErrorText(null);
+        try {
+          const payload = {
+            csvText,
+            sortBy: marketSortBy,
+            limit: 100,
+            ...(marketFilterId.trim() !== ""
+              ? { marketId: marketFilterId.trim() }
+              : {}),
+          };
+          const { data } = await requestJson(ROUTES.markets, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!disposed) setMarketResult(data);
         } catch (error) {
           if (!disposed) {
             setErrorText(
@@ -439,6 +536,7 @@ window.__ModuleLoader__.load({
                 },
                 h("option", { value: "users" }, "users"),
                 h("option", { value: "summary" }, "summary"),
+                h("option", { value: "markets" }, "markets"),
               ),
             ),
             h(
@@ -501,6 +599,16 @@ window.__ModuleLoader__.load({
                 onChange: (e) => setToIso(e.target.value),
               }),
             ),
+            h(
+              "label",
+              { className: "gpr-field" },
+              t("marketIdLabel"),
+              h("input", {
+                className: "gpr-input",
+                value: urlMarketId,
+                onChange: (e) => setUrlMarketId(e.target.value),
+              }),
+            ),
           ),
           h(
             "button",
@@ -538,6 +646,151 @@ window.__ModuleLoader__.load({
             { className: "gpr-pre" },
             parseResult
               ? JSON.stringify(parseResult, null, 2)
+              : t("emptyPrompt"),
+          ),
+        );
+      } else if (tab === "markets") {
+        const marketRows = Array.isArray(marketResult?.markets)
+          ? marketResult.markets
+          : [];
+        body = h(
+          "div",
+          { className: "gpr-card" },
+          h(
+            "div",
+            { className: "gpr-grid" },
+            h(
+              "label",
+              { className: "gpr-field" },
+              t("sortByLabel"),
+              h(
+                "select",
+                {
+                  className: "gpr-input",
+                  value: marketSortBy,
+                  onChange: (e) => setMarketSortBy(e.target.value),
+                },
+                h("option", { value: "bet" }, "bet"),
+                h("option", { value: "profit" }, "profit"),
+                h("option", { value: "hold" }, "hold"),
+                h("option", { value: "wagers" }, "wagers"),
+                h("option", { value: "players" }, "players"),
+                h("option", { value: "marketId" }, "marketId"),
+              ),
+            ),
+            h(
+              "label",
+              { className: "gpr-field" },
+              t("marketIdLabel"),
+              h("input", {
+                className: "gpr-input",
+                value: marketFilterId,
+                onChange: (e) => setMarketFilterId(e.target.value),
+              }),
+            ),
+          ),
+          h(
+            "label",
+            { className: "gpr-field" },
+            t("csvLabel"),
+            h("textarea", {
+              className: "gpr-textarea",
+              rows: 6,
+              value: csvText,
+              onChange: (e) => setCsvText(e.target.value),
+            }),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "gpr-btn",
+              onClick: runMarketBreakdown,
+            },
+            t("run"),
+          ),
+          marketResult && marketResult.ok
+            ? h(
+                "div",
+                {
+                  className: marketResult.conservationVerified
+                    ? "gpr-ok"
+                    : "gpr-err",
+                },
+                marketResult.conservationVerified
+                  ? t("conservationOk")
+                  : t("conservationFail"),
+              )
+            : null,
+          marketRows.length > 0
+            ? h(
+                "div",
+                { className: "gpr-table-wrap" },
+                h(
+                  "table",
+                  { className: "gpr-table" },
+                  h(
+                    "thead",
+                    null,
+                    h(
+                      "tr",
+                      null,
+                      h("th", null, t("colMarketId")),
+                      h("th", { className: "gpr-num" }, t("colPlayers")),
+                      h("th", { className: "gpr-num" }, t("colRows")),
+                      h("th", { className: "gpr-num" }, t("colProfitCents")),
+                      h("th", { className: "gpr-num" }, t("colBetCents")),
+                      h("th", { className: "gpr-num" }, t("colHoldPct")),
+                      h("th", { className: "gpr-num" }, t("colBetShare")),
+                      h("th", { className: "gpr-num" }, t("colWagers")),
+                    ),
+                  ),
+                  h(
+                    "tbody",
+                    null,
+                    marketRows.map((row) =>
+                      h(
+                        "tr",
+                        { key: row.marketId },
+                        h("td", null, row.marketId),
+                        h(
+                          "td",
+                          { className: "gpr-num" },
+                          String(row.playerCount),
+                        ),
+                        h("td", { className: "gpr-num" }, String(row.rowCount)),
+                        h(
+                          "td",
+                          { className: "gpr-num" },
+                          String(row.profitCents),
+                        ),
+                        h("td", { className: "gpr-num" }, String(row.betCents)),
+                        h(
+                          "td",
+                          { className: "gpr-num" },
+                          `${(row.holdPercent * 100).toFixed(2)}%`,
+                        ),
+                        h(
+                          "td",
+                          { className: "gpr-num" },
+                          `${(row.betShare * 100).toFixed(2)}%`,
+                        ),
+                        h(
+                          "td",
+                          { className: "gpr-num" },
+                          String(row.wagerCount),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+          h(
+            "pre",
+            { className: "gpr-pre" },
+            marketResult
+              ? JSON.stringify(marketResult, null, 2)
               : t("emptyPrompt"),
           ),
         );

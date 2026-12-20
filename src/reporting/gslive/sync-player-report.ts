@@ -24,13 +24,18 @@ import {
   assertPlayerReportReconciled,
   buildPlayerReportUrl,
   buildRedactedPlayerSyncLog,
+  computeMarketBreakdown,
   parseGSLivePlayerCsv,
   type GSLivePlayerReconciliationBaseline,
   type GSLivePlayerRedactedLogEntry,
   type GSLivePlayerSyncResult,
   type GSLiveTraceToken,
 } from "./player-report.ts";
-import type { GSLiveEventFilter, GSLiveReportSearchBy } from "./routes.ts";
+import type {
+  GSLiveEventFilter,
+  GSLiveMarketKey,
+  GSLiveReportSearchBy,
+} from "./routes.ts";
 
 /** Default hourly cadence for the 2,515-row 7-day Player report snapshot. */
 export const GSLIVE_PLAYER_SYNC_DEFAULT_CRON = "0 * * * *" as const;
@@ -62,6 +67,7 @@ export interface GSLivePlayerSyncOptions {
   readonly searchBy?: GSLiveReportSearchBy;
   readonly bot?: boolean;
   readonly eventId?: GSLiveEventFilter;
+  readonly marketId?: GSLiveMarketKey;
   readonly r2Put: (
     key: string,
     body: string,
@@ -114,25 +120,41 @@ export interface GSLivePlayerSnapshotKeyParams {
   readonly searchBy: GSLiveReportSearchBy;
   readonly bot: boolean;
   readonly eventId?: GSLiveEventFilter;
+  readonly marketId?: GSLiveMarketKey;
 }
 
 export class GSLivePlayerSync {
   /**
    * Build a collision-free append-only R2 snapshot key scoped to the full report
-   * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`).
+   * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`,
+   * plus optional `marketId`).
    */
   static buildSnapshotKey(params: GSLivePlayerSnapshotKeyParams): string {
     const dateKey = params.fromIso.slice(0, 10);
+    const trimmedMarketId =
+      params.marketId !== undefined ? params.marketId.trim() : "";
+    const scopeTuple: readonly (string | number | boolean)[] =
+      trimmedMarketId !== ""
+        ? [
+            params.partnerId,
+            params.fromIso,
+            params.toIso,
+            params.searchBy,
+            params.bot,
+            params.eventId ?? "",
+            trimmedMarketId,
+          ]
+        : [
+            params.partnerId,
+            params.fromIso,
+            params.toIso,
+            params.searchBy,
+            params.bot,
+            params.eventId ?? "",
+          ];
     const scopeDigest = Bun.CryptoHasher.hash(
       "sha256",
-      JSON.stringify([
-        params.partnerId,
-        params.fromIso,
-        params.toIso,
-        params.searchBy,
-        params.bot,
-        params.eventId ?? "",
-      ]),
+      JSON.stringify(scopeTuple),
       "hex",
     ).slice(0, 16);
     return `gslive/players/${params.partnerId}/${dateKey}-${params.searchBy}-${scopeDigest}.json`;
@@ -155,6 +177,7 @@ export class GSLivePlayerSync {
       bot,
       t: wallClock.nowMs(),
       ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
+      ...(opts.marketId !== undefined ? { marketId: opts.marketId } : {}),
     });
 
     const csvText = await opts.fetchCsvText(url, opts.session);
@@ -178,6 +201,8 @@ export class GSLivePlayerSync {
     assertSafeTotal(betCents, "betCents");
     assertSafeTotal(toWinCents, "toWinCents");
     assertSafeTotal(wagerCount, "wagerCount");
+
+    const breakdown = computeMarketBreakdown(rows);
 
     const hasBaseline =
       opts.summaryProfitCents !== undefined ||
@@ -220,6 +245,7 @@ export class GSLivePlayerSync {
       betCents,
       toWinCents,
       wagerCount,
+      marketBreakdown: breakdown.markets,
       rows,
     };
 
@@ -230,6 +256,7 @@ export class GSLivePlayerSync {
       searchBy,
       bot,
       ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
+      ...(opts.marketId !== undefined ? { marketId: opts.marketId } : {}),
     });
     const durationNs = monotonicClock.nowNs() - startNs;
 

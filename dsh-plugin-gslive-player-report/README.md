@@ -12,22 +12,23 @@ Player report (`#/reports/users`)** reporting pipeline.
 
 ## Surfaces
 
-1. **Cordis Host tools** (`index.js`) — four concurrency-safe read-only tools.
+1. **Cordis Host tools** (`index.js`) — five concurrency-safe read-only tools.
 2. **Harness Web UI** (`client.js`) — left-sidebar entry (`order: 145`) +
-   4-tab operator console backed by same-origin `/api/gslive-player-report/*`
+   5-tab operator console backed by same-origin `/api/gslive-player-report/*`
    Host routes (origin-checked, `cache-control: no-store`).
 3. **Stdio MCP server** (`mcp.mjs`) — dependency-free JSON-RPC 2.0 MCP server
-   exposing the exact same four tools over stdin/stdout with read-only
+   exposing the exact same five tools over stdin/stdout with read-only
    annotations.
 
 ## Tools & HTTP Routes
 
-| Tool                             | Host HTTP Route                            | Purpose                                                                                             |
-| :------------------------------- | :----------------------------------------- | :-------------------------------------------------------------------------------------------------- |
-| `gslive_player_report_url`       | `GET /api/gslive-player-report/url`        | Builds canonical `#/reports/users` or `#/reports/summary` SPA route URLs + expected R2 key.         |
-| `gslive_player_report_parse`     | `POST /api/gslive-player-report/parse`     | Header-aware RFC-4180 CSV parser to integer cents and `holdPercent`, hashing player IDs to sha256.  |
-| `gslive_player_report_reconcile` | `POST /api/gslive-player-report/reconcile` | Cross-checks CSV or integer-cent totals against a `summary?searchBy=player` baseline (fail-closed). |
-| `gslive_player_report_status`    | `GET /api/gslive-player-report/status`     | Verifies checkout readiness (`src/pricing/holdPercent.ts`, `src/reporting/gslive/*`), cron, R2 key. |
+| Tool                                    | Host HTTP Route                                   | Purpose                                                                                                    |
+| :-------------------------------------- | :------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- |
+| `gslive_player_report_url`              | `GET /api/gslive-player-report/url`               | Builds canonical `#/reports/users`, `#/reports/summary`, or `#/reports/markets` URLs + scoped R2 key.      |
+| `gslive_player_report_parse`            | `POST /api/gslive-player-report/parse`            | Header-aware RFC-4180 CSV parser to integer cents, `holdPercent`, market rollup, and sha256 redaction.     |
+| `gslive_player_report_market_breakdown` | `POST /api/gslive-player-report/market-breakdown` | Aggregates per-`marketId` cents, hold %, bet share, and distinct player counts with verified conservation. |
+| `gslive_player_report_reconcile`        | `POST /api/gslive-player-report/reconcile`        | Cross-checks CSV or integer-cent totals against a `summary?searchBy=player` baseline (fail-closed).        |
+| `gslive_player_report_status`           | `GET /api/gslive-player-report/status`            | Verifies checkout readiness (`src/pricing/holdPercent.ts`, `src/reporting/gslive/*`), cron, R2 key.        |
 
 ## Launching the Stdio MCP Server
 

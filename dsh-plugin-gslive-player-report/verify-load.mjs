@@ -241,11 +241,15 @@ const dispose = mod.apply(fakeCtx, {
   defaultSearchBy: "agent",
 });
 
-await check("host apply(): registers all 4 tools and 4 HTTP routes", () => {
+await check("host apply(): registers all 5 tools and 5 HTTP routes", () => {
   assert(mod.name === PLUGIN_ID, `unexpected plugin name: ${mod.name}`);
   assert(
     Array.isArray(mod.inject) && mod.inject.includes("tools"),
     "inject must include 'tools'",
+  );
+  assert(
+    mod.TOOL_NAMES.length === 5 && mod.HTTP_ROUTES.length === 5,
+    `expected 5 tools & 5 routes, got ${mod.TOOL_NAMES.length}/${mod.HTTP_ROUTES.length}`,
   );
   for (const toolName of mod.TOOL_NAMES) {
     const def = registeredTools.get(toolName);
@@ -261,7 +265,7 @@ await check("host apply(): registers all 4 tools and 4 HTTP routes", () => {
 });
 
 await check(
-  "tool gslive_player_report_url: matches exact #/reports/users URL",
+  "tool gslive_player_report_url: matches exact #/reports/users URL and marketId scoping",
   async () => {
     const tool = registeredTools.get("gslive_player_report_url");
     const res = await tool.execute({
@@ -313,10 +317,32 @@ await check(
       eventId: "EV-42",
       t: 1_797_802_622_325,
     });
+    const diffMarket = await tool.execute({
+      kind: "markets",
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      eventId: "",
+      marketId: "MKT-101",
+      t: 1_797_802_622_325,
+    });
     assert(
-      new Set([res.r2Key, diffTo.r2Key, diffBot.r2Key, diffEvent.r2Key])
-        .size === 4,
-      "distinct report scopes must produce distinct R2 snapshot keys",
+      diffMarket.ok === true &&
+        diffMarket.url.includes("#/reports/markets?") &&
+        diffMarket.url.includes("&marketId=MKT-101&partnerId=118"),
+      `unexpected markets URL: ${JSON.stringify(diffMarket)}`,
+    );
+    assert(
+      new Set([
+        res.r2Key,
+        diffTo.r2Key,
+        diffBot.r2Key,
+        diffEvent.r2Key,
+        diffMarket.r2Key,
+      ]).size === 5,
+      "distinct report scopes (including marketId) must produce distinct R2 snapshot keys",
     );
 
     const bad = await tool.execute({
@@ -449,6 +475,69 @@ await check(
 );
 
 await check(
+  "tool gslive_player_report_market_breakdown: per-marketId rollup, conservation, sort, filter & zero PII",
+  async () => {
+    const tool = registeredTools.get("gslive_player_report_market_breakdown");
+    const multiCsv = [
+      "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+      "player_SECRET_A,MKT-101,100.00,1000.00,10%,10,900.00",
+      "player_SECRET_A,MKT-101,50.00,500.00,10%,5,450.00",
+      "player_SECRET_B,MKT-101,-25.00,500.00,-5%,4,450.00",
+      "player_SECRET_A,MKT-204,400.00,4000.00,10%,20,3600.00",
+      "player_SECRET_C,,10.00,100.00,10%,1,90.00",
+    ].join("\n");
+
+    const res = await tool.execute({ csvText: multiCsv });
+    assert(res.ok === true, `market breakdown failed: ${JSON.stringify(res)}`);
+    assert(
+      res.conservationVerified === true &&
+        res.totalMarketCount === 3 &&
+        res.totalRowCount === 5 &&
+        res.totalPlayerCount === 3 &&
+        res.totalProfitCents === 53_500 &&
+        res.totalBetCents === 610_000,
+      `unexpected totals: ${JSON.stringify(res)}`,
+    );
+    assert(
+      !JSON.stringify(res).includes("player_SECRET_"),
+      "raw player identifiers must never appear in market breakdown output",
+    );
+    // Default sortBy="bet": MKT-204 ($4000) > MKT-101 ($2000) > UNASSIGNED ($100)
+    assert(
+      res.markets[0].marketId === "MKT-204" &&
+        res.markets[1].marketId === "MKT-101" &&
+        res.markets[1].playerCount === 2 &&
+        res.markets[1].rowCount === 3 &&
+        res.markets[1].profitCents === 12_500 &&
+        res.markets[2].marketId === "UNASSIGNED",
+      `unexpected market buckets: ${JSON.stringify(res.markets)}`,
+    );
+
+    const filtered = await tool.execute({
+      csvText: multiCsv,
+      marketId: "MKT-101",
+      sortBy: "marketId",
+    });
+    assert(
+      filtered.ok === true &&
+        filtered.marketCount === 1 &&
+        filtered.totalMarketCount === 3 &&
+        filtered.markets[0].marketId === "MKT-101",
+      `marketId filter failed: ${JSON.stringify(filtered)}`,
+    );
+
+    const badSort = await tool.execute({
+      csvText: multiCsv,
+      sortBy: "invalid",
+    });
+    assert(
+      badSort.ok === false && badSort.code === "ERR_INVALID_ARGUMENTS",
+      `invalid sortBy must fail closed: ${JSON.stringify(badSort)}`,
+    );
+  },
+);
+
+await check(
   "HTTP routes: enforce method (405), origin (403), validation (400), and live 200 responses",
   async () => {
     const statusRoute = registeredRoutes.get(
@@ -456,6 +545,9 @@ await check(
     );
     const urlRoute = registeredRoutes.get("/api/gslive-player-report/url");
     const parseRoute = registeredRoutes.get("/api/gslive-player-report/parse");
+    const marketRoute = registeredRoutes.get(
+      "/api/gslive-player-report/market-breakdown",
+    );
     const reconcileRoute = registeredRoutes.get(
       "/api/gslive-player-report/reconcile",
     );
@@ -495,10 +587,15 @@ await check(
 
     const okUrl = await invokeHttp(urlRoute, {
       method: "GET",
-      url: "/api/gslive-player-report/url?fromIso=2026-12-13T05:00:00.000Z&toIso=2026-12-21T04:59:59.000Z&t=1797802622325",
+      url: "/api/gslive-player-report/url?kind=markets&marketId=MKT-101&fromIso=2026-12-13T05:00:00.000Z&toIso=2026-12-21T04:59:59.000Z&t=1797802622325",
       origin: HTTP_ORIGIN,
     });
-    assert(okUrl.status === 200 && okUrl.json.ok === true, "url route failed");
+    assert(
+      okUrl.status === 200 &&
+        okUrl.json.ok === true &&
+        okUrl.json.url.includes("&marketId=MKT-101&"),
+      "url route with marketId failed",
+    );
 
     const badUrl = await invokeHttp(urlRoute, {
       method: "GET",
@@ -515,15 +612,37 @@ await check(
       url: "/api/gslive-player-report/parse",
       origin: HTTP_ORIGIN,
       body: {
-        csvText: "Player,Profit,Bet\nplayer_HTTP_SECRET,10.00,100.00",
+        csvText:
+          "Player,Market ID,Profit,Bet\nplayer_HTTP_SECRET,MKT-9,10.00,100.00",
         sampleLimit: 5,
       },
     });
     assert(
       okParse.status === 200 &&
         okParse.json.profitCents === 1000 &&
+        okParse.json.marketCount === 1 &&
+        okParse.json.marketBreakdown[0].marketId === "MKT-9" &&
         !JSON.stringify(okParse.json).includes("player_HTTP_SECRET"),
-      "parse route must redact PII and parse cents",
+      "parse route must redact PII, parse cents, and return marketBreakdown",
+    );
+
+    const okMarkets = await invokeHttp(marketRoute, {
+      method: "POST",
+      url: "/api/gslive-player-report/market-breakdown",
+      origin: HTTP_ORIGIN,
+      body: {
+        csvText:
+          "Player,Market ID,Profit,Bet\nplayer_HTTP_M1,MKT-10,20.00,200.00\nplayer_HTTP_M2,MKT-20,50.00,500.00",
+        sortBy: "profit",
+      },
+    });
+    assert(
+      okMarkets.status === 200 &&
+        okMarkets.json.ok === true &&
+        okMarkets.json.conservationVerified === true &&
+        okMarkets.json.markets[0].marketId === "MKT-20" &&
+        !JSON.stringify(okMarkets.json).includes("player_HTTP_M"),
+      `market-breakdown route failed: ${JSON.stringify(okMarkets)}`,
     );
 
     const okReconcile = await invokeHttp(reconcileRoute, {
@@ -672,6 +791,19 @@ await check(
         id: 4,
         method: "tools/call",
         params: {
+          name: "gslive_player_report_market_breakdown",
+          arguments: {
+            csvText:
+              "Player,Market ID,Profit,Bet\nplayer_MCP_M1,MKT-101,10.00,100.00\nplayer_MCP_M2,MKT-204,40.00,400.00",
+            sortBy: "bet",
+          },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
           name: "gslive_player_report_reconcile",
           arguments: {
             profitCents: 1234,
@@ -694,29 +826,38 @@ await check(
       .split("\n")
       .map((line) => JSON.parse(line));
     assert(
-      responses.length === 4,
-      `expected 4 replies, got ${responses.length}`,
+      responses.length === 5,
+      `expected 5 replies, got ${responses.length}`,
     );
 
-    const [initRes, listRes, parseRes, recRes] = responses;
+    const [initRes, listRes, parseRes, marketRes, recRes] = responses;
     assert(
-      initRes.result?.serverInfo?.name === "gslive-player-report",
+      initRes.result?.serverInfo?.name === "gslive-player-report" &&
+        initRes.result?.serverInfo?.version === manifest.version,
       "unexpected MCP serverInfo",
     );
     assert(
-      listRes.result?.tools?.length === 4 &&
+      listRes.result?.tools?.length === 5 &&
         listRes.result.tools.every(
           (t) =>
             t.annotations?.readOnlyHint === true &&
             t.annotations?.destructiveHint === false,
         ),
-      "tools/list must expose 4 read-only tools",
+      "tools/list must expose 5 read-only tools",
     );
     assert(
       parseRes.result?.isError === false &&
         parseRes.result?.structuredContent?.profitCents === 1234 &&
         !JSON.stringify(parseRes).includes("player_MCP_SECRET"),
       "MCP tools/call parse must parse integer cents and redact PII",
+    );
+    assert(
+      marketRes.result?.isError === false &&
+        marketRes.result?.structuredContent?.conservationVerified === true &&
+        marketRes.result?.structuredContent?.markets?.[0]?.marketId ===
+          "MKT-204" &&
+        !JSON.stringify(marketRes).includes("player_MCP_M"),
+      "MCP tools/call market_breakdown must aggregate markets with zero PII",
     );
     assert(
       recRes.result?.isError === true &&

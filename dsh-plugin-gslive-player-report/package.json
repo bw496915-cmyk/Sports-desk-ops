@@ -1,9 +1,9 @@
 {
   "name": "dsh-plugin-sportsdesk-gslive-player-report",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Read-only GSLive Player report (#/reports/users) DSH Host + Web UI + stdio MCP plugin: canonical URL builder, header-aware integer-cent CSV parser with zero-PII redaction, Summary baseline reconciliation, and pipeline health checks.",
+  "description": "Read-only GSLive Player report (#/reports/users) DSH Host + Web UI + stdio MCP plugin: canonical URL builder, header-aware integer-cent CSV parser with zero-PII redaction, per-marketId breakdown, Summary baseline reconciliation, and pipeline health checks.",
   "bin": {
     "gslive-player-report-mcp": "./mcp.mjs"
   },

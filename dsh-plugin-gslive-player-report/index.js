@@ -1,15 +1,16 @@
 /**
  * GSLive Player Report (`#/reports/users`) — dependency-free, read-only DSH Host plugin.
  *
- * Exposes four concurrency-safe tools via raw `ctx.tools.register(...)` (no peer dependencies
- * so directory-linked installs work in Electron's Node Host and under Bun), plus four
+ * Exposes five concurrency-safe tools via raw `ctx.tools.register(...)` (no peer dependencies
+ * so directory-linked installs work in Electron's Node Host and under Bun), plus five
  * same-origin Host HTTP routes (`/api/gslive-player-report/*`) consumed by `client.js`,
  * and exports `createToolDefinitions(rawConfig)` for the companion stdio MCP server (`mcp.mjs`):
  *
- *   1. `gslive_player_report_url`       — builds canonical `#/reports/users` or `#/reports/summary` URLs
- *   2. `gslive_player_report_parse`     — parses Player report CSV to integer cents with zero-PII redaction
- *   3. `gslive_player_report_reconcile` — reconciles parsed CSV or totals against a Summary baseline
- *   4. `gslive_player_report_status`    — reports local reporting pipeline files, cadence, and key schema
+ *   1. `gslive_player_report_url`              — builds canonical `#/reports/users`, `#/reports/summary`, or `#/reports/markets` URLs
+ *   2. `gslive_player_report_parse`            — parses Player report CSV to integer cents with zero-PII redaction + market rollup
+ *   3. `gslive_player_report_market_breakdown` — computes per-`marketId` breakdown with cent conservation, sorting, and filtering
+ *   4. `gslive_player_report_reconcile`        — reconciles parsed CSV or totals against a Summary baseline
+ *   5. `gslive_player_report_status`           — reports local reporting pipeline files, cadence, and key schema
  *
  * Strict isolation: zero cross-imports into other `dsh-plugin*` bundles, zero references to
  * external venue namespaces, zero raw player PII in tool/HTTP outputs, and integer-cent math only.
@@ -31,17 +32,28 @@ export const GSLIVE_REPORT_BASE_URL =
 export const GSLIVE_REPORT_KINDS = Object.freeze([
   "users",
   "summary",
+  "markets",
   "events",
   "open-bet",
   "bettor",
 ]);
 export const GSLIVE_SEARCH_BY_MODES = Object.freeze(["agent", "player"]);
+export const GSLIVE_UNASSIGNED_MARKET_ID = "UNASSIGNED";
+export const GSLIVE_MARKET_SORT_KEYS = Object.freeze([
+  "bet",
+  "profit",
+  "hold",
+  "wagers",
+  "players",
+  "marketId",
+]);
 export const DEFAULT_CRON = "0 * * * *";
 export const HTTP_PREFIX = "/api/gslive-player-report";
 export const MAX_HTTP_BODY_BYTES = 8 * 1024 * 1024;
 export const TOOL_NAMES = Object.freeze([
   "gslive_player_report_url",
   "gslive_player_report_parse",
+  "gslive_player_report_market_breakdown",
   "gslive_player_report_reconcile",
   "gslive_player_report_status",
 ]);
@@ -49,6 +61,7 @@ export const HTTP_ROUTES = Object.freeze([
   `${HTTP_PREFIX}/status`,
   `${HTTP_PREFIX}/url`,
   `${HTTP_PREFIX}/parse`,
+  `${HTTP_PREFIX}/market-breakdown`,
   `${HTTP_PREFIX}/reconcile`,
 ]);
 
@@ -67,6 +80,7 @@ const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const HASH_HEX_LEN = 16;
 const MAX_SAMPLE_ROWS = 50;
+const MAX_MARKET_LIMIT = 500;
 
 const PIPELINE_FILES = Object.freeze([
   "src/pricing/holdPercent.ts",
@@ -203,15 +217,23 @@ export function buildGSLiveReportUrl(params) {
     throw new Error(`ERR_GSLIVE_INVALID_TIMESTAMP: ${String(cacheBusterMs)}`);
   }
   const base = (params.baseUrl ?? GSLIVE_REPORT_BASE_URL).replace(/\/+$/, "");
-  const query = new URLSearchParams([
+  const marketId =
+    typeof params.marketId === "string" ? params.marketId.trim() : "";
+  const pairs = [
     ["bot", String(params.bot)],
     ["eventId", params.eventId ?? ""],
     ["from", params.fromIso],
+  ];
+  if (marketId !== "") {
+    pairs.push(["marketId", marketId]);
+  }
+  pairs.push(
     ["partnerId", String(params.partnerId)],
     ["searchBy", params.searchBy],
     ["t", String(cacheBusterMs)],
     ["to", params.toIso],
-  ]);
+  );
+  const query = new URLSearchParams(pairs);
   return `${base}/#/reports/${kind}?${query.toString()}`;
 }
 
@@ -295,6 +317,7 @@ function resolveCsvColumns(headerCols) {
   let bet = null;
   let wagerCount = null;
   let toWin = null;
+  let marketId = null;
   for (let i = 0; i < headerCols.length; i += 1) {
     const key = headerCols[i]
       .trim()
@@ -326,10 +349,18 @@ function resolveCsvColumns(headerCols) {
       wagerCount = i;
     } else if (toWin === null && (key === "towin" || key === "towinusd")) {
       toWin = i;
+    } else if (
+      marketId === null &&
+      (key === "marketid" ||
+        key === "market" ||
+        key === "marketcode" ||
+        key === "marketkey")
+    ) {
+      marketId = i;
     }
   }
   if (player !== null && profit !== null && bet !== null) {
-    return { player, profit, bet, wagerCount, toWin };
+    return { player, profit, bet, wagerCount, toWin, marketId };
   }
   return {
     player: 0,
@@ -337,11 +368,204 @@ function resolveCsvColumns(headerCols) {
     bet: 2,
     wagerCount: headerCols.length > 4 ? 4 : null,
     toWin: headerCols.length > 5 ? 5 : null,
+    marketId,
+  };
+}
+
+function compareMarketBreakdownRows(a, b, sortBy) {
+  let diff = 0;
+  switch (sortBy) {
+    case "bet":
+      diff = b.betCents - a.betCents;
+      break;
+    case "profit":
+      diff = b.profitCents - a.profitCents;
+      break;
+    case "hold":
+      diff = b.holdPercent - a.holdPercent;
+      break;
+    case "wagers":
+      diff = b.wagerCount - a.wagerCount;
+      break;
+    case "players":
+      diff = b.playerCount - a.playerCount;
+      break;
+    case "marketId":
+      diff = a.marketId.localeCompare(b.marketId);
+      break;
+    default:
+      break;
+  }
+  if (diff !== 0) return diff;
+  const absProfitDiff = Math.abs(b.profitCents) - Math.abs(a.profitCents);
+  if (absProfitDiff !== 0) return absProfitDiff;
+  return a.marketId.localeCompare(b.marketId);
+}
+
+/**
+ * Compute per-`marketId` breakdown from redacted Player report rows with exact
+ * signed integer-cent conservation and zero raw player identifiers.
+ *
+ * @param {readonly {
+ *   playerHash: string,
+ *   profitCents: number,
+ *   betCents: number,
+ *   toWinCents: number,
+ *   wagerCount: number,
+ *   marketId?: string,
+ * }[]} rows
+ * @param {{ sortBy?: string, marketId?: string, limit?: number }} [options]
+ */
+export function computeMarketBreakdown(rows, options = {}) {
+  const sortBy = options.sortBy ?? "bet";
+  if (!GSLIVE_MARKET_SORT_KEYS.includes(sortBy)) {
+    throw new Error(
+      `ERR_GSLIVE_PLAYER_INVALID_SORT: unsupported sortBy "${String(sortBy)}"`,
+    );
+  }
+  if (
+    options.limit !== undefined &&
+    (!Number.isSafeInteger(options.limit) ||
+      options.limit < 0 ||
+      options.limit > MAX_MARKET_LIMIT)
+  ) {
+    throw new Error(
+      `ERR_GSLIVE_PLAYER_INVALID_COUNT: limit must be an integer in 0..${MAX_MARKET_LIMIT}`,
+    );
+  }
+
+  const buckets = new Map();
+  const allPlayers = new Set();
+  let totalProfitCents = 0;
+  let totalBetCents = 0;
+  let totalToWinCents = 0;
+  let totalWagerCount = 0;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const key =
+      typeof row.marketId === "string" && row.marketId.trim() !== ""
+        ? row.marketId.trim()
+        : GSLIVE_UNASSIGNED_MARKET_ID;
+    let bucket = buckets.get(key);
+    if (bucket === undefined) {
+      bucket = {
+        players: new Set(),
+        rowCount: 0,
+        profitCents: 0,
+        betCents: 0,
+        toWinCents: 0,
+        wagerCount: 0,
+      };
+      buckets.set(key, bucket);
+    }
+
+    bucket.players.add(row.playerHash);
+    bucket.rowCount += 1;
+    bucket.profitCents += row.profitCents;
+    bucket.betCents += row.betCents;
+    bucket.toWinCents += row.toWinCents;
+    bucket.wagerCount += row.wagerCount;
+
+    allPlayers.add(row.playerHash);
+    totalProfitCents += row.profitCents;
+    totalBetCents += row.betCents;
+    totalToWinCents += row.toWinCents;
+    totalWagerCount += row.wagerCount;
+  }
+
+  if (
+    !Number.isSafeInteger(totalProfitCents) ||
+    !Number.isSafeInteger(totalBetCents) ||
+    !Number.isSafeInteger(totalToWinCents) ||
+    !Number.isSafeInteger(totalWagerCount)
+  ) {
+    throw new Error(
+      "ERR_GSLIVE_PLAYER_TOTAL_OVERFLOW: aggregated market breakdown totals exceed safe integer bounds",
+    );
+  }
+
+  let checkProfitCents = 0;
+  let checkBetCents = 0;
+  let checkToWinCents = 0;
+  let checkWagerCount = 0;
+  let checkRowCount = 0;
+
+  const allMarkets = [];
+  for (const [marketId, bucket] of buckets) {
+    if (
+      !Number.isSafeInteger(bucket.profitCents) ||
+      !Number.isSafeInteger(bucket.betCents) ||
+      !Number.isSafeInteger(bucket.toWinCents) ||
+      !Number.isSafeInteger(bucket.wagerCount)
+    ) {
+      throw new Error(
+        `ERR_GSLIVE_PLAYER_TOTAL_OVERFLOW: market "${marketId}" totals exceed safe integer bounds`,
+      );
+    }
+    checkProfitCents += bucket.profitCents;
+    checkBetCents += bucket.betCents;
+    checkToWinCents += bucket.toWinCents;
+    checkWagerCount += bucket.wagerCount;
+    checkRowCount += bucket.rowCount;
+
+    allMarkets.push({
+      marketId,
+      playerCount: bucket.players.size,
+      rowCount: bucket.rowCount,
+      profitCents: bucket.profitCents,
+      betCents: bucket.betCents,
+      toWinCents: bucket.toWinCents,
+      wagerCount: bucket.wagerCount,
+      holdPercent: computeHoldPercent(bucket.profitCents, bucket.betCents),
+      betShare:
+        totalBetCents === 0 || bucket.betCents === 0
+          ? 0
+          : bucket.betCents / totalBetCents,
+    });
+  }
+
+  const conservationVerified =
+    checkProfitCents === totalProfitCents &&
+    checkBetCents === totalBetCents &&
+    checkToWinCents === totalToWinCents &&
+    checkWagerCount === totalWagerCount &&
+    checkRowCount === rows.length;
+
+  allMarkets.sort((a, b) => compareMarketBreakdownRows(a, b, sortBy));
+
+  const filterMarketId =
+    typeof options.marketId === "string" && options.marketId.trim() !== ""
+      ? options.marketId.trim()
+      : null;
+  const filtered =
+    filterMarketId !== null
+      ? allMarkets.filter((m) => m.marketId === filterMarketId)
+      : allMarkets;
+  const markets =
+    options.limit !== undefined ? filtered.slice(0, options.limit) : filtered;
+
+  return {
+    totalMarketCount: allMarkets.length,
+    marketCount: markets.length,
+    truncated: markets.length < filtered.length,
+    conservationVerified,
+    totalRowCount: rows.length,
+    totalPlayerCount: allPlayers.size,
+    totalProfitCents,
+    totalBetCents,
+    totalToWinCents,
+    totalWagerCount,
+    holdPercent: computeHoldPercent(totalProfitCents, totalBetCents),
+    sortBy,
+    filterMarketId,
+    markets,
   };
 }
 
 /**
- * Parse GSLive Player CSV into integer-cent records with SHA-256 redacted player tokens.
+ * Parse GSLive Player CSV into integer-cent records with SHA-256 redacted player tokens
+ * and per-`marketId` breakdown.
  *
  * @param {string} csvText
  */
@@ -409,6 +633,14 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
       }
     }
 
+    let marketId;
+    if (colMap.marketId !== null && cols[colMap.marketId] !== undefined) {
+      const trimmed = cols[colMap.marketId].trim();
+      if (trimmed !== "") {
+        marketId = trimmed;
+      }
+    }
+
     profitCents += pCents;
     betCents += bCents;
     toWinCents += rowToWinCents;
@@ -421,6 +653,7 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
       toWinCents: rowToWinCents,
       wagerCount: rowWagerCount,
       holdPercent: computeHoldPercent(pCents, bCents),
+      ...(marketId !== undefined ? { marketId } : {}),
     });
   }
 
@@ -435,6 +668,8 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
     );
   }
 
+  const breakdown = computeMarketBreakdown(rows);
+
   return {
     playerCount: rows.length,
     profitCents,
@@ -442,13 +677,16 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
     toWinCents,
     wagerCount,
     holdPercent: computeHoldPercent(profitCents, betCents),
+    marketCount: breakdown.totalMarketCount,
+    marketBreakdown: breakdown.markets,
     rows,
   };
 }
 
 /**
  * Build a collision-free append-only R2 snapshot key scoped to the full report
- * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`).
+ * identity (`partnerId`, `fromIso`, `toIso`, `searchBy`, `bot`, `eventId`,
+ * plus optional `marketId`).
  *
  * @param {{
  *   partnerId: number,
@@ -457,22 +695,35 @@ export function parseGSLivePlayerCsvRedacted(csvText) {
  *   searchBy: string,
  *   bot: boolean,
  *   eventId?: string,
+ *   marketId?: string,
  * }} params
  * @returns {string}
  */
 export function buildSnapshotKey(params) {
   const dateKey = String(params.fromIso).slice(0, 10);
+  const trimmedMarketId =
+    typeof params.marketId === "string" ? params.marketId.trim() : "";
+  const scopeTuple =
+    trimmedMarketId !== ""
+      ? [
+          params.partnerId,
+          params.fromIso,
+          params.toIso,
+          params.searchBy,
+          params.bot,
+          params.eventId ?? "",
+          trimmedMarketId,
+        ]
+      : [
+          params.partnerId,
+          params.fromIso,
+          params.toIso,
+          params.searchBy,
+          params.bot,
+          params.eventId ?? "",
+        ];
   const scopeDigest = createHash("sha256")
-    .update(
-      JSON.stringify([
-        params.partnerId,
-        params.fromIso,
-        params.toIso,
-        params.searchBy,
-        params.bot,
-        params.eventId ?? "",
-      ]),
-    )
+    .update(JSON.stringify(scopeTuple))
     .digest("hex")
     .slice(0, HASH_HEX_LEN);
   return `gslive/players/${params.partnerId}/${dateKey}-${params.searchBy}-${scopeDigest}.json`;
@@ -539,7 +790,7 @@ function toErrorResult(error) {
 }
 
 /**
- * Build the four canonical read-only tool definitions shared by the Cordis Host
+ * Build the five canonical read-only tool definitions shared by the Cordis Host
  * plugin (`apply`), same-origin HTTP routes (`/api/gslive-player-report/*`),
  * and the standalone stdio MCP server (`mcp.mjs`).
  *
@@ -551,7 +802,7 @@ export function createToolDefinitions(rawConfig) {
   const urlTool = {
     name: "gslive_player_report_url",
     description:
-      "Build a canonical GSLive Manager Tools #/reports/users or #/reports/summary URL with validated ISO bounds and deterministic query ordering.",
+      "Build a canonical GSLive Manager Tools #/reports/users, #/reports/summary, or #/reports/markets URL with validated ISO bounds and deterministic query ordering.",
     inputSchema: {
       type: "object",
       properties: {
@@ -585,6 +836,11 @@ export function createToolDefinitions(rawConfig) {
           type: "string",
           description: "Optional eventId filter (default '').",
         },
+        marketId: {
+          type: "string",
+          description:
+            "Optional marketId filter (omitted from query when blank).",
+        },
         t: {
           type: "integer",
           description: "Optional epoch-ms cache buster (default Date.now()).",
@@ -603,6 +859,8 @@ export function createToolDefinitions(rawConfig) {
         const partnerId = args.partnerId ?? config.partnerId;
         const bot = args.bot ?? config.defaultBot;
         const eventId = typeof args.eventId === "string" ? args.eventId : "";
+        const marketId =
+          typeof args.marketId === "string" ? args.marketId.trim() : "";
         const url = buildGSLiveReportUrl({
           kind: args.kind ?? "users",
           partnerId,
@@ -611,6 +869,7 @@ export function createToolDefinitions(rawConfig) {
           searchBy,
           bot,
           eventId,
+          ...(marketId !== "" ? { marketId } : {}),
           ...(args.t !== undefined ? { t: args.t } : {}),
         });
         return {
@@ -623,6 +882,7 @@ export function createToolDefinitions(rawConfig) {
             searchBy,
             bot,
             eventId,
+            ...(marketId !== "" ? { marketId } : {}),
           }),
         };
       } catch (error) {
@@ -634,7 +894,7 @@ export function createToolDefinitions(rawConfig) {
   const parseTool = {
     name: "gslive_player_report_parse",
     description:
-      "Parse a GSLive Player report CSV into signed integer cents and hold %. Redacts every player identifier to sha256:<16> so zero raw PII leaves the tool.",
+      "Parse a GSLive Player report CSV into signed integer cents, hold %, and per-marketId breakdown. Redacts every player identifier to sha256:<16> so zero raw PII leaves the tool.",
     inputSchema: {
       type: "object",
       properties: {
@@ -647,6 +907,11 @@ export function createToolDefinitions(rawConfig) {
           type: "integer",
           description:
             "Max redacted sample rows to include (0..50, default 10).",
+        },
+        marketLimit: {
+          type: "integer",
+          description:
+            "Max per-marketId breakdown rows to include (0..500, default 50).",
         },
       },
       required: ["csvText"],
@@ -671,18 +936,113 @@ export function createToolDefinitions(rawConfig) {
           `sampleLimit must be an integer in 0..${MAX_SAMPLE_ROWS}`,
         );
       }
+      const rawMarketLimit = args.marketLimit ?? 50;
+      if (
+        !Number.isSafeInteger(rawMarketLimit) ||
+        rawMarketLimit < 0 ||
+        rawMarketLimit > MAX_MARKET_LIMIT
+      ) {
+        return invalidArguments(
+          `marketLimit must be an integer in 0..${MAX_MARKET_LIMIT}`,
+        );
+      }
       try {
         const parsed = parseGSLivePlayerCsvRedacted(args.csvText);
+        const marketBreakdown = parsed.marketBreakdown.slice(0, rawMarketLimit);
         return {
           ok: true,
           redaction: "sha256:16-hex (zero raw player identifiers)",
           playerCount: parsed.playerCount,
+          marketCount: parsed.marketCount,
           profitCents: parsed.profitCents,
           betCents: parsed.betCents,
           toWinCents: parsed.toWinCents,
           wagerCount: parsed.wagerCount,
           holdPercent: parsed.holdPercent,
+          marketBreakdownTruncated:
+            marketBreakdown.length < parsed.marketBreakdown.length,
+          marketBreakdown,
           sampleRows: parsed.rows.slice(0, rawLimit),
+        };
+      } catch (error) {
+        return toErrorResult(error);
+      }
+    },
+  };
+
+  const marketBreakdownTool = {
+    name: "gslive_player_report_market_breakdown",
+    description:
+      "Aggregate a GSLive Player report CSV into a per-marketId breakdown (profitCents, betCents, toWinCents, wagerCount, distinct playerCount, holdPercent, betShare) with verified integer-cent conservation and zero raw player PII.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        csvText: {
+          type: "string",
+          description:
+            "Raw CSV text exported from GS Manager Tools (optional Market ID / Market column; rows without one roll into 'UNASSIGNED').",
+        },
+        marketId: {
+          type: "string",
+          description:
+            "Optional exact marketId filter to inspect a single market.",
+        },
+        sortBy: {
+          type: "string",
+          enum: [...GSLIVE_MARKET_SORT_KEYS],
+          description:
+            "Sort order: 'bet' (default), 'profit', 'hold', 'wagers', 'players', or 'marketId'.",
+        },
+        limit: {
+          type: "integer",
+          description: "Max market rows to return (0..500, default 100).",
+        },
+      },
+      required: ["csvText"],
+      additionalProperties: false,
+    },
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      if (
+        typeof args !== "object" ||
+        args === null ||
+        typeof args.csvText !== "string"
+      ) {
+        return invalidArguments("csvText string is required");
+      }
+      const sortBy = args.sortBy ?? "bet";
+      if (
+        typeof sortBy !== "string" ||
+        !GSLIVE_MARKET_SORT_KEYS.includes(sortBy)
+      ) {
+        return invalidArguments(
+          `sortBy must be one of: ${GSLIVE_MARKET_SORT_KEYS.join(", ")}`,
+        );
+      }
+      const limit = args.limit ?? 100;
+      if (
+        !Number.isSafeInteger(limit) ||
+        limit < 0 ||
+        limit > MAX_MARKET_LIMIT
+      ) {
+        return invalidArguments(
+          `limit must be an integer in 0..${MAX_MARKET_LIMIT}`,
+        );
+      }
+      if (args.marketId !== undefined && typeof args.marketId !== "string") {
+        return invalidArguments("marketId must be a string when provided");
+      }
+      try {
+        const parsed = parseGSLivePlayerCsvRedacted(args.csvText);
+        const breakdown = computeMarketBreakdown(parsed.rows, {
+          sortBy,
+          limit,
+          ...(args.marketId !== undefined ? { marketId: args.marketId } : {}),
+        });
+        return {
+          ok: true,
+          redaction: "sha256:16-hex (zero raw player identifiers)",
+          ...breakdown,
         };
       } catch (error) {
         return toErrorResult(error);
@@ -842,7 +1202,7 @@ export function createToolDefinitions(rawConfig) {
     },
   };
 
-  return [urlTool, parseTool, reconcileTool, statusTool];
+  return [urlTool, parseTool, marketBreakdownTool, reconcileTool, statusTool];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -947,7 +1307,7 @@ function registerHttpRoute(webServer, originRef, method, path, handler) {
 }
 
 /**
- * Cordis plugin entrypoint: registers four read-only Host tools and optional
+ * Cordis plugin entrypoint: registers five read-only Host tools and optional
  * same-origin `/api/gslive-player-report/*` routes for the Harness Web UI.
  *
  * @param {{
@@ -987,6 +1347,9 @@ export function apply(ctx, rawConfig) {
       const statusTool = byName.get("gslive_player_report_status");
       const urlTool = byName.get("gslive_player_report_url");
       const parseTool = byName.get("gslive_player_report_parse");
+      const marketBreakdownTool = byName.get(
+        "gslive_player_report_market_breakdown",
+      );
       const reconcileTool = byName.get("gslive_player_report_reconcile");
 
       disposers.push(
@@ -1026,6 +1389,8 @@ export function apply(ctx, rawConfig) {
             if (bot === "true" || bot === "false") args.bot = bot === "true";
             const eventId = params.get("eventId");
             if (eventId !== null) args.eventId = eventId;
+            const marketId = params.get("marketId");
+            if (marketId !== null && marketId !== "") args.marketId = marketId;
             const t = params.get("t");
             if (t !== null && t !== "") args.t = Number(t);
 
@@ -1041,6 +1406,17 @@ export function apply(ctx, rawConfig) {
           async (req, res) => {
             const body = await readJsonBody(req);
             const payload = await parseTool.execute(body);
+            sendJson(res, payload.ok ? 200 : 400, payload);
+          },
+        ),
+        registerHttpRoute(
+          webServer,
+          originRef,
+          "POST",
+          `${HTTP_PREFIX}/market-breakdown`,
+          async (req, res) => {
+            const body = await readJsonBody(req);
+            const payload = await marketBreakdownTool.execute(body);
             sendJson(res, payload.ok ? 200 : 400, payload);
           },
         ),

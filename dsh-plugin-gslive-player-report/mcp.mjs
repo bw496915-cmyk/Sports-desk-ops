@@ -2,7 +2,7 @@
 /**
  * Zero-dependency stdio MCP server for `dsh-plugin-sportsdesk-gslive-player-report`.
  *
- * Exposes the exact four read-only tools from `./index.js` (`createToolDefinitions`)
+ * Exposes the exact five read-only tools from `./index.js` (`createToolDefinitions`)
  * over newline-delimited JSON-RPC 2.0 stdio transport (MCP 2024-11-05 / 2025-03-26).
  *
  * Runs directly under either Bun or plain Node >= 20 with no `node_modules` required:
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { createToolDefinitions } from "./index.js";
 
 export const MCP_SERVER_NAME = "gslive-player-report";
-export const MCP_SERVER_VERSION = "0.2.1";
+export const MCP_SERVER_VERSION = "0.3.0";
 export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 
 /**

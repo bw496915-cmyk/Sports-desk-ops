@@ -13,9 +13,11 @@ import {
   WallClock,
 } from "../src/reporting/clocks.ts";
 import {
+  GSLIVE_UNASSIGNED_MARKET_ID,
   GSLivePlayerReportError,
   assertPlayerReportReconciled,
   buildPlayerReportUrl,
+  computeMarketBreakdown,
   hashPlayerIdentifier,
   parseGSLivePlayerCsv,
   parseSignedCents,
@@ -365,6 +367,7 @@ describe("syncPlayerReport (R2 append-only, reconciliation, clocks, redaction)",
       searchBy: "agent",
       bot: false,
       playerCount: 2,
+      marketCount: 1,
       profitCents: 7525,
       betCents: 150_000,
       toWinCents: 143_000,
@@ -673,6 +676,259 @@ describe("CSV edge cases and route kind coverage", () => {
         t: -1,
       }),
     ).toThrow(GSLiveRouteError);
+  });
+});
+
+describe("per-marketId breakdown & conservation", () => {
+  test("parses optional Market ID headers and omits marketId when absent", () => {
+    const csvWithMarkets = [
+      "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+      'player_A,MKT-101,"$1,200.00","$10,000.00",12.00%,15,"$8,500.00"',
+      'player_B,MKT-204,-300.50,"$5,000.00",-6.01%,8,"$4,500.00"',
+      'player_C,,"$100.00","$1,000.00",10.00%,2,"$900.00"',
+    ].join("\n");
+
+    const rows = parseGSLivePlayerCsv(csvWithMarkets);
+    expect(rows).toEqual([
+      {
+        player: "player_A",
+        marketId: "MKT-101",
+        profitCents: 120_000,
+        betCents: 1_000_000,
+        wagerCount: 15,
+        toWinCents: 850_000,
+      },
+      {
+        player: "player_B",
+        marketId: "MKT-204",
+        profitCents: -30_050,
+        betCents: 500_000,
+        wagerCount: 8,
+        toWinCents: 450_000,
+      },
+      {
+        player: "player_C",
+        profitCents: 10_000,
+        betCents: 100_000,
+        wagerCount: 2,
+        toWinCents: 90_000,
+      },
+    ]);
+
+    const snakeCaseCsv = [
+      "login,market_id,net,handle,tickets,to_win",
+      "user_1,MKT-900,25.00,250.00,3,200.00",
+    ].join("\n");
+    expect(parseGSLivePlayerCsv(snakeCaseCsv)[0]?.marketId).toBe("MKT-900");
+  });
+
+  test("aggregates per-marketId with exact integer-cent conservation and player deduplication", () => {
+    const csv = [
+      "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+      "player_SECRET_1,MKT-101,100.00,1000.00,10%,10,900.00",
+      "player_SECRET_1,MKT-101,50.00,500.00,10%,5,450.00",
+      "player_SECRET_2,MKT-101,-25.00,500.00,-5%,4,450.00",
+      "player_SECRET_1,MKT-204,400.00,4000.00,10%,20,3600.00",
+      "player_SECRET_3,,10.00,100.00,10%,1,90.00",
+    ].join("\n");
+
+    const rows = parseGSLivePlayerCsv(csv);
+    const summary = computeMarketBreakdown(rows);
+
+    expect(summary.conservationVerified).toBe(true);
+    expect(summary.totalMarketCount).toBe(3);
+    expect(summary.marketCount).toBe(3);
+    expect(summary.truncated).toBe(false);
+    expect(summary.totalRowCount).toBe(5);
+    expect(summary.totalPlayerCount).toBe(3);
+    expect(summary.totalProfitCents).toBe(53_500);
+    expect(summary.totalBetCents).toBe(610_000);
+    expect(summary.totalToWinCents).toBe(549_000);
+    expect(summary.totalWagerCount).toBe(40);
+    expect(JSON.stringify(summary)).not.toContain("player_SECRET_");
+
+    // Default sortBy="bet" descending: MKT-204 (400k) > MKT-101 (200k) > UNASSIGNED (10k)
+    expect(summary.markets.map((m) => m.marketId)).toEqual([
+      "MKT-204",
+      "MKT-101",
+      GSLIVE_UNASSIGNED_MARKET_ID,
+    ]);
+
+    const m101 = summary.markets[1];
+    expect(m101?.playerCount).toBe(2);
+    expect(m101?.rowCount).toBe(3);
+    expect(m101?.profitCents).toBe(12_500);
+    expect(m101?.betCents).toBe(200_000);
+    expect(m101?.wagerCount).toBe(19);
+    expect(m101?.holdPercent).toBeCloseTo(12_500 / 200_000, 12);
+    expect(m101?.betShare).toBeCloseTo(200_000 / 610_000, 12);
+
+    // Sum of market betShares equals 1.0 when bets are positive
+    const betShareSum = summary.markets.reduce((acc, m) => acc + m.betShare, 0);
+    expect(betShareSum).toBeCloseTo(1, 12);
+  });
+
+  test("supports all sortBy modes, marketId filtering, limit truncation, and fail-closed validation", () => {
+    const rows = parseGSLivePlayerCsv(
+      [
+        "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+        "p1,MKT-A,300.00,1000.00,30%,5,800.00",
+        "p2,MKT-B,200.00,5000.00,4%,50,4500.00",
+        "p3,MKT-B,100.00,500.00,20%,5,400.00",
+        "p4,MKT-C,50.00,500.00,10%,1,450.00",
+      ].join("\n"),
+    );
+
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "bet" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-B", "MKT-A", "MKT-C"]);
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "profit" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-A", "MKT-B", "MKT-C"]);
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "hold" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-A", "MKT-C", "MKT-B"]);
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "wagers" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-B", "MKT-A", "MKT-C"]);
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "players" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-B", "MKT-A", "MKT-C"]);
+    expect(
+      computeMarketBreakdown(rows, { sortBy: "marketId" }).markets.map(
+        (m) => m.marketId,
+      ),
+    ).toEqual(["MKT-A", "MKT-B", "MKT-C"]);
+
+    const limited = computeMarketBreakdown(rows, { sortBy: "bet", limit: 2 });
+    expect(limited.totalMarketCount).toBe(3);
+    expect(limited.marketCount).toBe(2);
+    expect(limited.truncated).toBe(true);
+
+    const filtered = computeMarketBreakdown(rows, { marketId: "MKT-A" });
+    expect(filtered.totalMarketCount).toBe(3);
+    expect(filtered.marketCount).toBe(1);
+    expect(filtered.markets[0]?.marketId).toBe("MKT-A");
+
+    expect(() =>
+      computeMarketBreakdown(rows, {
+        sortBy: "bogus" as unknown as "bet",
+      }),
+    ).toThrow(GSLivePlayerReportError);
+    expect(() => computeMarketBreakdown(rows, { limit: -1 })).toThrow(
+      GSLivePlayerReportError,
+    );
+  });
+
+  test("syncPlayerReport emits 2,515-row multi-market breakdown, marketCount log, and marketId-scoped URL/R2 key", async () => {
+    const marketIds = [
+      "MKT-ML",
+      "MKT-SPREAD",
+      "MKT-TOTAL",
+      "MKT-PROP",
+      "MKT-LIVE",
+    ];
+    const targetRecords = 2515;
+    const targetProfitCents = 12_337_055;
+    const targetBetCents = 269_566_411;
+    const baseProfit = Math.floor(targetProfitCents / targetRecords);
+    const remProfit = targetProfitCents - baseProfit * targetRecords;
+    const baseBet = Math.floor(targetBetCents / targetRecords);
+    const remBet = targetBetCents - baseBet * targetRecords;
+
+    const lines = ["Player,Market ID,Profit,Bet,Hold %,Wager Count,To win"];
+    for (let i = 0; i < targetRecords; i += 1) {
+      const pCents = baseProfit + (i === 0 ? remProfit : 0);
+      const bCents = baseBet + (i === 0 ? remBet : 0);
+      const marketId = marketIds[i % marketIds.length];
+      lines.push(
+        `sensitive_login_${i},${marketId},${(pCents / 100).toFixed(2)},${(bCents / 100).toFixed(2)},0%,2,${(bCents / 100).toFixed(2)}`,
+      );
+    }
+    const csvText = lines.join("\n");
+
+    const logs: GSLivePlayerRedactedLogEntry[] = [];
+    let capturedUrl = "";
+    let capturedKey = "";
+
+    const result = await syncPlayerReport({
+      session: makeFakeFetchSession(),
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      marketId: "MKT-ML",
+      summaryProfitCents: targetProfitCents,
+      summaryBetCents: targetBetCents,
+      summaryPlayerCount: targetRecords,
+      wallClock: { nowMs: () => 1_797_802_622_325 },
+      monotonicClock: { nowNs: () => 10_000n },
+      fetchCsvText: async (url) => {
+        capturedUrl = url;
+        return csvText;
+      },
+      r2Put: async (key) => {
+        capturedKey = key;
+        return new Response("ok", { status: 200 });
+      },
+      onLog: (entry) => logs.push(entry),
+    });
+
+    expect(capturedUrl).toContain("&marketId=MKT-ML&partnerId=118");
+    const unfilteredKey = GSLivePlayerSync.buildSnapshotKey({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+    });
+    expect(capturedKey).not.toBe(unfilteredKey);
+
+    expect(result.marketBreakdown).toHaveLength(5);
+    const sumProfit = result.marketBreakdown.reduce(
+      (acc, m) => acc + m.profitCents,
+      0,
+    );
+    const sumBet = result.marketBreakdown.reduce(
+      (acc, m) => acc + m.betCents,
+      0,
+    );
+    const sumRows = result.marketBreakdown.reduce(
+      (acc, m) => acc + m.rowCount,
+      0,
+    );
+    expect(sumProfit).toBe(targetProfitCents);
+    expect(sumBet).toBe(targetBetCents);
+    expect(sumRows).toBe(targetRecords);
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.marketCount).toBe(5);
+    expect(JSON.stringify(logs[0])).not.toContain("sensitive_login_");
+
+    const marketsRouteUrl = buildGSLiveReportUrl({
+      kind: "markets",
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      marketId: "MKT-LIVE",
+      t: 1_797_802_622_325,
+    });
+    expect(marketsRouteUrl).toBe(
+      "https://plive.sportswidgets.pro/manager-tools/#/reports/markets?bot=false&eventId=&from=2026-12-13T05%3A00%3A00.000Z&marketId=MKT-LIVE&partnerId=118&searchBy=agent&t=1797802622325&to=2026-12-21T04%3A59%3A59.000Z",
+    );
   });
 });
 
