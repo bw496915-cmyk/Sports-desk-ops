@@ -40,7 +40,7 @@
     "@hughescr/stryker-bun-runner": "1.8.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@stryker-mutator/core": "10.1.1",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/react": "18.3.31",
     "@types/react-dom": "18.3.7",
     "cytoscape": "3.35.0",
@@ -525,9 +525,9 @@
     "url": "https://github.com/bw496915-cmyk/Sports-desk-ops/issues"
   },
   "homepage": "https://github.com/bw496915-cmyk/Sports-desk-ops#readme",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": "1.4.5"
+    "bun": "1.5.0"
   },
   "dependencies": {
     "@ganchrowsci/gs-sdk": "catalog:",

@@ -321,10 +321,10 @@ export const BUN_SHAPES: readonly BunShape[] = [
     subsystem: "process",
     heading: "Bun.resolveSync",
     evidence: [
-      "test:tests/bun_resolve_loaders.test.ts",
       "test:tests/bun_shapes_coverage.test.ts",
       "test:tests/fixtures/bun-resolve-upstream/resolve/import-query.test.ts",
       "test:tests/fixtures/bun-resolve-upstream/resolve/resolve-autoinstall-invalid-name.test.ts",
+      "test:tests/fixtures/bun-resolve-upstream/resolve/resolve-error.test.ts",
     ],
   },
   {

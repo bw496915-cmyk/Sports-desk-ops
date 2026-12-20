@@ -37,7 +37,7 @@ describe("check-innerhtml 5-case meta-test suite", () => {
       );
 
       return {
-        exitCode: proc.exitCode,
+        exitCode: proc.exitCode ?? 1,
         stdout: proc.stdout.toString(),
       };
     } finally {
@@ -118,7 +118,7 @@ describe("check-innerhtml Bun.markdown sink coverage", () => {
         ],
         { env: { PATH: Bun.env.PATH ?? "", HOME: Bun.env.HOME ?? "" } },
       );
-      return { exitCode: proc.exitCode, stdout: proc.stdout.toString() };
+      return { exitCode: proc.exitCode ?? 1, stdout: proc.stdout.toString() };
     } finally {
       await rm(root, { recursive: true, force: true });
     }

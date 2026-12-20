@@ -20,6 +20,7 @@
 import { describe, expect, it, onTestFinished } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -69,18 +70,18 @@ describe("Bun Native Loaders & Import Attributes", () => {
       //   TS 5.9.3      toml-from-.txt -> string   text-from-.json -> { answer: number }
       //   TS 7.0.2      identical (extension still wins)
       //   TS 7.1.0-beta toml-from-.txt -> any      text-from-.json -> string
-      // so the switch lands at 7.1, and the toml side becomes "any" rather than
-      // the parsed object. The IsAny guard keeps that from passing silently.
+      // bun-types 1.5.0 already types by attribute: the toml side is "any"
+      // and the text side is string. The IsAny guard keeps that explicit.
       type Assignable<From, To> = From extends To ? true : false;
       type IsAny<T> = 0 extends 1 & T ? true : false;
+      const tomlIsAny: IsAny<typeof tomlFromTxt> = true;
       const tomlIsString: Assignable<typeof tomlFromTxt, string> = true;
-      const tomlIsNotAny: IsAny<typeof tomlFromTxt> = false;
       const jsonIsObject: Assignable<typeof textFromJson, { answer: number }> =
-        true;
-      expect([tomlIsString, tomlIsNotAny, jsonIsObject]).toEqual([
+        false;
+      expect([tomlIsAny, tomlIsString, jsonIsObject]).toEqual([
+        true,
         true,
         false,
-        true,
       ]);
     });
   });
@@ -312,7 +313,7 @@ describe("Bun Native Loaders & Import Attributes", () => {
       );
     });
 
-    it("rejects CSS loader override names unavailable on this pin", () => {
+    it("accepts CSS loader override names on 1.5.0 (rejected on 1.4.5)", () => {
       const dir = buildFixture(
         {
           "style.css": ".root { color: red; }\n",
@@ -321,44 +322,51 @@ describe("Bun Native Loaders & Import Attributes", () => {
         "bun-loader-css",
       );
       for (const loader of ["empty", "local-css", "global-css"]) {
-        const result = runBuild(dir, join(dir, `out-${loader}`), [
-          "--loader",
-          `.css:${loader}`,
-        ]);
-        expect(result.exitCode, loader).not.toBe(0);
-        expect(result.output).toContain(`invalid loader "${loader}"`);
+        const out = join(dir, `out-${loader}`);
+        const result = runBuild(dir, out, ["--loader", `.css:${loader}`]);
+        expect(result.exitCode, `${loader}: ${result.output}`).toBe(0);
+        // empty drops the CSS entirely; local/global emit entry.css.
+        expect(existsSync(join(out, "entry.css")), loader).toBe(
+          loader !== "empty",
+        );
       }
       const moduleResult = runBuild(dir, join(dir, "out-module"), [
         "--loader",
         ".module.css:global-css",
       ]);
-      expect(moduleResult.exitCode).not.toBe(0);
-      expect(moduleResult.output).toContain('invalid loader "global-css"');
+      expect(moduleResult.exitCode, moduleResult.output).toBe(0);
     });
 
-    it("pins the 1.4.5 dataurl/base64 build override empty-string behavior", () => {
+    it("pins 1.5.0 dataurl/base64 build override behavior (emits values, was empty string on 1.4.5)", () => {
+      const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>';
       const dir = buildFixture(
         {
-          "logo.svg":
-            '<svg xmlns="http://www.w3.org/2000/svg"><text>hi</text></svg>',
+          "logo.svg": svg,
           "entry.ts":
             'import svg from "./logo.svg";\nconsole.log(JSON.stringify(svg));\n',
         },
         "bun-loader-dataurl",
       );
+      const expectedByLoader: Record<string, string> = {
+        dataurl: `data:image/svg+xml,${svg}`,
+        base64: Buffer.from(svg).toString("base64"),
+      };
       for (const loader of ["dataurl", "base64"]) {
         const out = join(dir, `out-${loader}`);
         const build = runBuild(dir, out, ["--loader", `.svg:${loader}`]);
         expect(build.exitCode, build.output).toBe(0);
         const code = readFileSync(join(out, "entry.js"), "utf8");
-        expect(code).not.toContain("data:image");
+        expect(code, loader).toContain(expectedByLoader[loader]!);
         const run = Bun.spawnSync([process.execPath, join(out, "entry.js")], {
           cwd: dir,
           stdout: "pipe",
           stderr: "pipe",
         });
         expect(run.exitCode).toBe(0);
-        expect(run.stdout.toString().trim(), loader).toBe('""');
+        expect(run.stdout.toString().trim(), loader).toBe(
+          JSON.stringify(expectedByLoader[loader]),
+        );
       }
     });
   });

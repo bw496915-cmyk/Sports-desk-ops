@@ -23,9 +23,9 @@ import { listSourceFiles } from "./source_files.ts";
 
 /** The exact upstream artifacts this table is written against. */
 export const BUN_SHAPE_PINS = {
-  bunVersion: "1.4.5",
-  bunCommit: "a7733435cf40429e3b35c36072769df2052b80f1",
-  typesVersion: "1.4.5",
+  bunVersion: "1.5.0",
+  bunCommit: "9749a871ac9f4fec0bc51eea60116890314e5e37",
+  typesVersion: "1.5.0",
 } as const;
 
 export const SHAPE_SUBSYSTEMS = [

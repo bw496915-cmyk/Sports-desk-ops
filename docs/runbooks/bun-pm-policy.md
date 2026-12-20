@@ -1,6 +1,6 @@
 # Bun package manager policy
 
-**Runtime:** Bun 1.4.5 only. **Upstream doc routing:** [bun-upstream-reference.md](../bun-upstream-reference.md) (types, JSC, oven-sh pins).
+**Runtime:** Bun 1.5.0 only. **Upstream doc routing:** [bun-upstream-reference.md](../bun-upstream-reference.md) (types, JSC, oven-sh pins).
 
 Procedural SSOT for installs, `bun.lock`, machine bunfig, and `bun-deps`. Implementation SSOT: `lib/pm_policy.ts`, `scripts/pm_doctor.ts`, tests in [Automated gates](#automated-gates).
 
@@ -152,7 +152,7 @@ Implementation: `scripts/pm_doctor.ts`. Exit **1** if any selected check has sta
 
 | Check                      | Fail / warn | What it proves                                                                    |
 | -------------------------- | ----------- | --------------------------------------------------------------------------------- |
-| `runtime pin`              | fail        | `Bun.version`, `engines.bun`, and `packageManager` agree on **1.4.5**             |
+| `runtime pin`              | fail        | `Bun.version`, `engines.bun`, and `packageManager` agree on **1.5.0**             |
 | `lifecycle scripts`        | fail        | `trustedDependencies` is exactly `[]`                                             |
 | `global bunfig`            | fail        | Live global config file exists (`globalBunfigPath`)                               |
 | `inert bunfig`             | warn        | A second `~/.bunfig.toml` path exists but is not the live file                    |
@@ -236,7 +236,7 @@ So **`[run] noOrphans`** applies to test/runtime commands even though install po
 **A. Fresh clone**
 
 ```sh
-bun --version    # 1.4.5
+bun --version    # 1.5.0
 bun install --frozen-lockfile
 bun run pm:doctor
 bun test tests/bun_config_policy.test.ts
@@ -277,7 +277,7 @@ bun run pm:doctor --only patches,lock
 
 **E. New maintainer machine**
 
-1. Install **Bun 1.4.5** (match `.bun-version`).
+1. Install **Bun 1.5.0** (match `.bun-version`).
 2. Link **`~/dotfiles/bun/bunfig.toml`** → live global path (`$XDG_CONFIG_HOME/.bunfig.toml` when XDG is set).
 3. Put **`bun-deps`** on `PATH` (`~/dotfiles/shell/bin/bun-deps` → `~/.local/bin`).
 4. Confirm **`~/dotfiles/bun/unfrozen.bunfig.toml`** exists (only `frozenLockfile = false`).
@@ -637,7 +637,7 @@ Shape consumed by `./bin/dx deps check --json`:
     {
       "name": "runtime pin",
       "status": "ok",
-      "detail": "bun 1.4.5; engines 1.4.5; packageManager bun@1.4.5"
+      "detail": "bun 1.5.0; engines 1.5.0; packageManager bun@1.5.0"
     },
     {
       "name": "lock versions",
@@ -652,7 +652,7 @@ Only **`fail`** status sets exit code **1**; **`warn`** is informational.
 
 ## Bun pin upgrade checklist
 
-When moving off **1.4.5** ( deliberate repo event):
+When moving off **1.5.0** ( deliberate repo event):
 
 1. Update `.bun-version`, `engines.bun`, `packageManager`, `@types/bun` together.
 2. **`./bin/dx bun --strict`** and **`bun run probe:bun`** vs `tests/bun_baseline.json`.
@@ -662,7 +662,7 @@ When moving off **1.4.5** ( deliberate repo event):
 
 ## VPS / production deploy (non-parity)
 
-[`deploy_to_vps.sh`](../../scripts/deploy/deploy_to_vps.sh) pins **`BUN_VERSION=1.4.5`** when installing Bun on the server. It **copies a subset** of the repo (`cli/`, `services/`, `lib/`, …) and **`package.json`** — it does **not** replay maintainer machine bunfig, **`bun-deps`**, or **`bun install --frozen-lockfile`** on the VPS tree. Production runtime there is not the same shape as a dev monorepo checkout with isolated `node_modules`. For desk development and CI, use this runbook instead.
+[`deploy_to_vps.sh`](../../scripts/deploy/deploy_to_vps.sh) pins **`BUN_VERSION=1.5.0`** when installing Bun on the server. It **copies a subset** of the repo (`cli/`, `services/`, `lib/`, …) and **`package.json`** — it does **not** replay maintainer machine bunfig, **`bun-deps`**, or **`bun install --frozen-lockfile`** on the VPS tree. Production runtime there is not the same shape as a dev monorepo checkout with isolated `node_modules`. For desk development and CI, use this runbook instead.
 
 ## Known 1.4.4 behavior vs upstream docs (install)
 

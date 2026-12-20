@@ -184,7 +184,7 @@ describe('check-innerhtml: markdown sinks through the "bun" module', () => {
         [process.execPath, path.join(ROOT, "bin/check-innerhtml.ts"), root],
         { env: { PATH: Bun.env.PATH ?? "", HOME: Bun.env.HOME ?? "" } },
       );
-      return proc.exitCode;
+      return proc.exitCode ?? 1;
     } finally {
       await rm(root, { recursive: true, force: true });
     }

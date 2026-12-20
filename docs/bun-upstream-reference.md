@@ -1,57 +1,57 @@
 # Bun docs & `bun-types` (upstream canonical index)
 
-Canonical commit links for the pinned runtime (`Bun 1.4.5`, `a7733435cf40429e3b35c36072769df2052b80f1`) and its TypeScript declarations. Features first shipped in the [bun-v1.4.4](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.4) release (and notes at bun.com/blog/bun-v1.4.4) are still cited below as historical provenance; the pin itself is 1.4.5. Do not hand-maintain symbol counts or API prose here — derive them from the binary and `bun-types` with `./bin/dx bun`, `./bin/dx bun --strict`, `bun run probe:bun`, and `bun scripts/bun_shape_contracts.ts --check`. `--types` is a slow compiler inventory, not that check.
+Canonical commit links for the pinned runtime (`Bun 1.5.0`, `9749a871ac9f4fec0bc51eea60116890314e5e37`) and its TypeScript declarations. Features first shipped in the [bun-v1.4.4](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.4) release (and notes at bun.com/blog/bun-v1.4.4) are still cited below as historical provenance; the pin itself is 1.5.0. Do not hand-maintain symbol counts or API prose here — derive them from the binary and `bun-types` with `./bin/dx bun`, `./bin/dx bun --strict`, `bun run probe:bun`, and `bun scripts/bun_shape_contracts.ts --check`. `--types` is a slow compiler inventory, not that check.
 
 ## Runtime & `bun-types` SSOT
 
 | Surface           | Canonical pin                                                                                                                                   | Local verification                                                                                    |
 | :---------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| Release tag       | [`bun-v1.4.5`](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5) (`2026-11-19`)                                                           | `package.json` `engines.bun` / `.bun-version`                                                         |
-| Release commit    | [`a7733435cf40429e3b35c36072769df2052b80f1`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/package.json)         | `Bun.revision` (`bun run probe:bun` vs `tests/bun_baseline.json`)                                     |
-| `bun-types` root  | [`packages/bun-types` @ `a7733435`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/index.d.ts) | `@types/bun@1.4.5` (`./bin/dx bun --strict`)                                                          |
+| Release tag       | [`bun-v1.5.0`](https://github.com/oven-sh/bun/releases/tag/bun-v1.5.0) (`2026-12-18`)                                                           | `package.json` `engines.bun` / `.bun-version`                                                         |
+| Release commit    | [`9749a871ac9f4fec0bc51eea60116890314e5e37`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/package.json)         | `Bun.revision` (`bun run probe:bun` vs `tests/bun_baseline.json`)                                     |
+| `bun-types` root  | [`packages/bun-types` @ `9749a871`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/index.d.ts) | `@types/bun@1.5.0` (`./bin/dx bun --strict`)                                                          |
 | Shape catalog     | `docs/runbooks/bun_shape_contracts_runbook.md` (gitignored)                                                                                     | `bun scripts/bun_shape_contracts.ts --write` renders it; `tests/bun_shapes_coverage.test.ts` gates it |
 | Docs MCP baseline | `bun.sh/docs/mcp` (scheme-less; transport endpoint, not a `bun-types` blob)                                                                     | `bun run bun:docs-mcp surfaces --check tests/bun_docs_surface_baseline.json`                          |
 
-## Canonical `bun-types` files (`a7733435cf40429e3b35c36072769df2052b80f1`)
+## Canonical `bun-types` files (`9749a871ac9f4fec0bc51eea60116890314e5e37`)
 
 | Declaration file     | Canonical upstream link                                                                                                                                       | Scope                                                                                                                                                                          |
 | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.d.ts`         | [`packages/bun-types/index.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/index.d.ts)                 | Entry reference order                                                                                                                                                          |
-| `bun.d.ts`           | [`packages/bun-types/bun.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/bun.d.ts)                     | `Bun.*` namespace, `serve`, `spawn`, `file`, `write`, `build`, `TOML`, `YAML`, `JSONL`, `JSON5`, `JSONC`, `XML`, `markdown`, `cron`, `secrets`, `Image`, `WebView`, `Terminal` |
-| `globals.d.ts`       | [`packages/bun-types/globals.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/globals.d.ts)             | Global constructors (`WebSocket`, `Worker`, `Blob`, `Request`, `Response`, `ImportMeta`)                                                                                       |
-| `extensions.d.ts`    | [`packages/bun-types/extensions.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/extensions.d.ts)       | Module loader wildcards (`*.toml`, `*.yaml`, `*.yml`, `*.jsonc`, `*.json5`, `*.xml`, `*/bun.lock`, `*.html`, `*.txt`)                                                          |
-| `overrides.d.ts`     | [`packages/bun-types/overrides.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/overrides.d.ts)         | `ReadableStream` / `Blob` consumer methods, `NodeJS.Process` (`memoryPressure`), `node:fs/promises` `exists`, `node:tls`                                                       |
-| `s3.d.ts`            | [`packages/bun-types/s3.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/s3.d.ts)                       | `Bun.S3Client`, `Bun.s3`, `S3File`, `S3Options`, `S3Stats`                                                                                                                     |
-| `sqlite.d.ts`        | [`packages/bun-types/sqlite.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/sqlite.d.ts)               | `bun:sqlite` (`Database`, `Statement`, `Changes`)                                                                                                                              |
-| `sql.d.ts`           | [`packages/bun-types/sql.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/sql.d.ts)                     | `Bun.SQL`, `Bun.sql` tagged template                                                                                                                                           |
-| `redis.d.ts`         | [`packages/bun-types/redis.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/redis.d.ts)                 | `Bun.RedisClient`, `Bun.redis`                                                                                                                                                 |
-| `shell.d.ts`         | [`packages/bun-types/shell.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/shell.d.ts)                 | `Bun.$`, `ShellPromise`, `ShellOutput`, `ShellError`                                                                                                                           |
-| `test.d.ts`          | [`packages/bun-types/test.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/test.d.ts)                   | `bun:test` (`describe`, `test`, `expect`, `expectTypeOf`, `mock`, `spyOn`, `onTestFinished`, `setSystemTime`)                                                                  |
-| `ffi.d.ts`           | [`packages/bun-types/ffi.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/ffi.d.ts)                     | `bun:ffi` (`dlopen`, `ptr`, `CString`, `FFIType`)                                                                                                                              |
-| `jsc.d.ts`           | [`packages/bun-types/jsc.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/jsc.d.ts)                     | `bun:jsc` heap/GC diagnostics                                                                                                                                                  |
-| `security.d.ts`      | [`packages/bun-types/security.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/security.d.ts)           | `Bun.Security` scanner hooks                                                                                                                                                   |
-| `html-rewriter.d.ts` | [`packages/bun-types/html-rewriter.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/html-rewriter.d.ts) | `HTMLRewriter`                                                                                                                                                                 |
+| `index.d.ts`         | [`packages/bun-types/index.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/index.d.ts)                 | Entry reference order                                                                                                                                                          |
+| `bun.d.ts`           | [`packages/bun-types/bun.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/bun.d.ts)                     | `Bun.*` namespace, `serve`, `spawn`, `file`, `write`, `build`, `TOML`, `YAML`, `JSONL`, `JSON5`, `JSONC`, `XML`, `markdown`, `cron`, `secrets`, `Image`, `WebView`, `Terminal` |
+| `globals.d.ts`       | [`packages/bun-types/globals.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/globals.d.ts)             | Global constructors (`WebSocket`, `Worker`, `Blob`, `Request`, `Response`, `ImportMeta`)                                                                                       |
+| `extensions.d.ts`    | [`packages/bun-types/extensions.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/extensions.d.ts)       | Module loader wildcards (`*.toml`, `*.yaml`, `*.yml`, `*.jsonc`, `*.json5`, `*.xml`, `*/bun.lock`, `*.html`, `*.txt`)                                                          |
+| `overrides.d.ts`     | [`packages/bun-types/overrides.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/overrides.d.ts)         | `ReadableStream` / `Blob` consumer methods, `NodeJS.Process` (`memoryPressure`), `node:fs/promises` `exists`, `node:tls`                                                       |
+| `s3.d.ts`            | [`packages/bun-types/s3.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/s3.d.ts)                       | `Bun.S3Client`, `Bun.s3`, `S3File`, `S3Options`, `S3Stats`                                                                                                                     |
+| `sqlite.d.ts`        | [`packages/bun-types/sqlite.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/sqlite.d.ts)               | `bun:sqlite` (`Database`, `Statement`, `Changes`)                                                                                                                              |
+| `sql.d.ts`           | [`packages/bun-types/sql.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/sql.d.ts)                     | `Bun.SQL`, `Bun.sql` tagged template                                                                                                                                           |
+| `redis.d.ts`         | [`packages/bun-types/redis.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/redis.d.ts)                 | `Bun.RedisClient`, `Bun.redis`                                                                                                                                                 |
+| `shell.d.ts`         | [`packages/bun-types/shell.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/shell.d.ts)                 | `Bun.$`, `ShellPromise`, `ShellOutput`, `ShellError`                                                                                                                           |
+| `test.d.ts`          | [`packages/bun-types/test.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/test.d.ts)                   | `bun:test` (`describe`, `test`, `expect`, `expectTypeOf`, `mock`, `spyOn`, `onTestFinished`, `setSystemTime`)                                                                  |
+| `ffi.d.ts`           | [`packages/bun-types/ffi.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/ffi.d.ts)                     | `bun:ffi` (`dlopen`, `ptr`, `CString`, `FFIType`)                                                                                                                              |
+| `jsc.d.ts`           | [`packages/bun-types/jsc.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/jsc.d.ts)                     | `bun:jsc` heap/GC diagnostics                                                                                                                                                  |
+| `security.d.ts`      | [`packages/bun-types/security.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/security.d.ts)           | `Bun.Security` scanner hooks                                                                                                                                                   |
+| `html-rewriter.d.ts` | [`packages/bun-types/html-rewriter.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/html-rewriter.d.ts) | `HTMLRewriter`                                                                                                                                                                 |
 
 ### Declaration vs runtime drift (`./bin/dx bun`)
 
 Do not hardcode member counts. `./bin/dx bun` reports the runtime surface and does not load the TypeScript compiler. It reads the installed `bun.d.ts` for `dns-resolve`. `./bin/dx bun --json` is that report as JSON. `./bin/dx bun --strict` exits 1 when `@types/bun` does not match `Bun.version`. `--types` remains a slow compiler inventory; it is not the check. The two drift IDs below are asserted in [`tests/bun_surface_cli.test.ts`](../tests/bun_surface_cli.test.ts). The `#L` fragments were carried onto the pinned commit and were not re-audited.
 
-- **`dns-resolve`**: the installed [`dns` namespace](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/bun.d.ts#L2503) declares `lookup`, `prefetch`, and `getCacheStats`. On Bun 1.4.5 the own runtime functions that declaration omits are `getServers`, `lookupService`, `resolve`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTxt`, `reverse`, and `setServers`. `resolve4` and `resolve6` are not own functions. `types/bun_dns.d.ts` declares those 15 functions locally; `./bin/dx bun` still reads the installed declaration and reports the gap.
-- **`websocket-global`**: [`WebSocket`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/bun.d.ts#L5178) and [`Worker`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/bun.d.ts#L714) are filed under the `bun` module page, but `Bun.WebSocket` and `Bun.Worker` are `undefined` at runtime — the constructors live on `globalThis`.
+- **`dns-resolve`**: the installed [`dns` namespace](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/bun.d.ts#L2503) declares `lookup`, `prefetch`, and `getCacheStats`. On Bun 1.4.5 the own runtime functions that declaration omits are `getServers`, `lookupService`, `resolve`, `resolveAny`, `resolveCaa`, `resolveCname`, `resolveMx`, `resolveNaptr`, `resolveNs`, `resolvePtr`, `resolveSoa`, `resolveSrv`, `resolveTxt`, `reverse`, and `setServers`. `resolve4` and `resolve6` are not own functions. `types/bun_dns.d.ts` declares those 15 functions locally; `./bin/dx bun` still reads the installed declaration and reports the gap.
+- **`websocket-global`**: [`WebSocket`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/bun.d.ts#L5178) and [`Worker`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/bun.d.ts#L714) are filed under the `bun` module page, but `Bun.WebSocket` and `Bun.Worker` are `undefined` at runtime — the constructors live on `globalThis`.
 
-## `Bun.diff` — documented namespace, absent from the pin (measured 2026-12-07)
+## `Bun.diff` — documented namespace, present since the 1.5.0 pin (measured 2026-12-07 on 1.4.5; re-verified 2026-12-20 on 1.5.0)
 
 [`Bun.diff`](https://bun.com/reference/bun/diff#:~:text=namespace%20diff,array%20for%20arrays) is a documented namespace: `lines`, `words`, `chars` and `arrays` return `Change` runs; `hunks` groups them into unified-diff hunks; `createPatch`, `parsePatch` and `applyPatch` move unified diffs in and out. In a `Change` run the `value` is the joined text for the text functions and the token **array** for `arrays`, `added`/`removed` say which side the run belongs to, `count` is its token count, and `maxEditLength` returns `undefined` past the budget.
 
-The reference page is generated from upstream docs, not from this pin: it shows `1.4.5` in the install selector, yet the pinned `1.4.5+a7733435c` binary does not expose `Bun.diff`. Measured 2026-12-07:
+The reference page is generated from upstream docs, not from this pin: it used to show `1.4.5` in the install selector while the pinned `1.4.5+a7733435c` binary did not expose `Bun.diff`. The 1.5.0 pin (cut from `9749a871a`) ships it. Measured 2026-12-07 on 1.4.5, re-verified 2026-12-20 on 1.5.0:
 
-| Check                | `1.4.5+a7733435c` (pin)   | `1.4.6` (canary)                                                                        |
-| :------------------- | :------------------------ | :-------------------------------------------------------------------------------------- |
-| `typeof Bun.diff`    | `"undefined"`             | `"object"`                                                                              |
-| `Bun.diff` functions | absent                    | `applyPatch`, `arrays`, `chars`, `createPatch`, `hunks`, `lines`, `parsePatch`, `words` |
-| `@types/bun@1.4.5`   | no `Bun.diff` declaration | — (no canary `@types/bun`)                                                              |
+| Check                | `1.4.5+a7733435c` (pin)                 | `1.4.6` (canary)                                                                        |
+| :------------------- | :-------------------------------------- | :-------------------------------------------------------------------------------------- |
+| `typeof Bun.diff`    | `"object"` (was `"undefined"` on 1.4.5) | `"object"`                                                                              |
+| `Bun.diff` functions | absent                                  | `applyPatch`, `arrays`, `chars`, `createPatch`, `hunks`, `lines`, `parsePatch`, `words` |
+| `@types/bun@1.5.0`   | declared (`namespace diff`)             | — (no canary `@types/bun`)                                                              |
 
-Do not migrate gate evidence to `Bun.diff` on this pin. [`lib/metadata_gate.ts`](../lib/metadata_gate.ts) feature-detects `Bun.diff.arrays` and renders its documented `Change` runs as the same `  keep` / `- expected` / `+ actual` lines as the deterministic LCS fallback; an over-budget or malformed native result falls back too. Diff output is evidence only, never merge authority.
+Gate evidence may use `Bun.diff` on this pin (it is present and declared); the fallback below still guards malformed native results. [`lib/metadata_gate.ts`](../lib/metadata_gate.ts) feature-detects `Bun.diff.arrays` and renders its documented `Change` runs as the same `  keep` / `- expected` / `+ actual` lines as the deterministic LCS fallback; an over-budget or malformed native result falls back too. Diff output is evidence only, never merge authority.
 
 ## Documented reference pages behind the pin (measured 2026-12-08)
 
@@ -59,18 +59,17 @@ Three `reference/bun` pages document surfaces the pinned stable build does not s
 canonical link targets and are registered in [`lib/bun_urls.ts`](../lib/bun_urls.ts); only the first
 is usable on the pin today.
 
-| Page                                                                           | Documented                                                                                  | `bun-types@1.4.5`                                                         | pinned `1.4.5+a7733435c`                                                 | `1.4.6-canary.1`                 |
-| :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------ | :----------------------------------------------------------------------- | :------------------------------- |
-| [`FormDataEntryValue`](https://bun.com/reference/bun/FormDataEntryValue)       | `type FormDataEntryValue = File \| string`                                                  | declared as `Bun.FormDataEntryValue`; `FormData.get` / `getAll` return it | type only (erases)                                                       | type only (erases)               |
-| [`ArchiveOptions.format`](https://bun.com/reference/bun/ArchiveOptions/format) | `format?: "tar"`; `Archive.write` infers zip from a `.zip` path                             | not declared (no `format`, no `ZipArchive*`)                              | no effect: `format: "zip"` still writes a tar payload (10240 B, `ustar`) | same                             |
-| [`test.Test.for`](https://bun.com/reference/bun/test/Test/for)                 | `test.for()` parameterised rows: the row array is one argument and `TestContext` the second | not declared (`for` absent from `test.d.ts`)                              | `typeof test.for === "undefined"`                                        | `typeof test.for === "function"` |
+| Page                                                                           | Documented                                                                                  | `bun-types@1.5.0`                                                         | pinned `1.5.0+9749a871a`                                                                                   | `1.4.6-canary.1`                 |
+| :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- | :------------------------------- |
+| [`FormDataEntryValue`](https://bun.com/reference/bun/FormDataEntryValue)       | `type FormDataEntryValue = File \| string`                                                  | declared as `Bun.FormDataEntryValue`; `FormData.get` / `getAll` return it | type only (erases)                                                                                         | type only (erases)               |
+| [`ArchiveOptions.format`](https://bun.com/reference/bun/ArchiveOptions/format) | `format?: "tar"`; `Archive.write` infers zip from a `.zip` path                             | declared (`ArchiveOptions` + `ZipArchiveOptions`)                         | still no effect on 1.5.0: `format: "zip"` writes identical tar bytes (10240 B), `Bun.ZipArchive` undefined | same                             |
+| [`test.Test.for`](https://bun.com/reference/bun/test/Test/for)                 | `test.for()` parameterised rows: the row array is one argument and `TestContext` the second | declared (`for` in `test.d.ts`)                                           | `typeof test.for === "function"` (was `"undefined"` on 1.4.5)                                              | `typeof test.for === "function"` |
 
 - **`FormDataEntryValue` is adoptable now.** Prefer it over a hand-written `string | File` in
   form-data code; it is a type alias, so it erases like the rest of the `"bun"` module types.
-- **`test.for` is a pin-bump migration, not a current API.** `test.each` is the pinned surface
-  ([`tests/bun_test_api.test.ts`](../tests/bun_test_api.test.ts)); a canary exposing `for` is not a
-  reason to use it before the pin moves.
-- **`ArchiveOptions.format` / zip archives are docs-ahead of both measured builds.** The `.tar.gz`
+- **`test.for` is a current API on the 1.5.0 pin** (declared and live; verified by
+  [`tests/bun_test_api.test.ts`](../tests/bun_test_api.test.ts)). `test.each` remains the established surface.
+- **`ArchiveOptions.format` is declared but still inert on the 1.5.0 pin** (runtime identical to 1.4.5; `Bun.ZipArchive` undefined). The `.tar.gz`
   writers keep `ArchiveCompression` (`"gzip"`) until a build honours the option; do not pass
   `format` expecting either a rejection or a zip payload.
 
@@ -108,7 +107,7 @@ so this list is not maintained by hand.
   misreported as an entity bomb and no raw `SyntaxError` leaks through.
 - Docs coverage: `tests/bun_docs_surface_baseline.json` marks `XML` documented — the docs
   page is `bun.com/docs/runtime/xml`, pinned upstream at
-  [`docs/runtime/xml.mdx`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/runtime/xml.mdx)
+  [`docs/runtime/xml.mdx`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/runtime/xml.mdx)
   — and the generated row is `#### Bun.XML` in the
   shape catalog (render it with `bun scripts/bun_shape_contracts.ts --write`).
 - Evidence: `bun test tests/xml_feed_spine_hydrator.test.ts tests/xml_parse_sportsdesk_ops_cli.test.ts`.
@@ -195,7 +194,7 @@ plain mutable install instead of failing.
 
 ## `Bun.semver.satisfies` — wildcards and the 2^64 ceiling (measured 2026-11-18)
 
-Pinned docs: [`docs/runtime/semver.mdx`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/runtime/semver.mdx).
+Pinned docs: [`docs/runtime/semver.mdx`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/runtime/semver.mdx).
 The API exposes two functions — `satisfies(version, range)` and `order(a, b)` — and `satisfies`
 takes no options object: a third argument is ignored, so node-semver's
 `{ includePrerelease: true }` has no effect. Use the npm `semver` dependency where that option
@@ -504,7 +503,7 @@ Unrecognized algorithm name`; `node:crypto.generateKeyPairSync("ml-kem-512")` an
 ## `bun:test` API surface (measured 2026-11-18)
 
 The pinned declaration is
-[`packages/bun-types/test.d.ts`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/test.d.ts);
+[`packages/bun-types/test.d.ts`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/test.d.ts);
 the live reference section is `reference/bun/test`.
 
 - Measured exports (`import * as bunTest from "bun:test"`): `afterAll`, `afterEach`, `beforeAll`,
@@ -982,7 +981,7 @@ Measured on stable Bun `1.4.5+a7733435c`:
 ## Bundler tree-shakes dynamic `import()`/`require()` results (measured 2026-12-07)
 
 Pinned-upstream docs: [`docs/bundler/index.mdx` — "Tree-shaking `import()` and `require()`
-results"](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/bundler/index.mdx).
+results"](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/bundler/index.mdx).
 The deployed `bun.com` page and `https://bun.sh/llms.txt` (fetched 2026-12-07) still omit this
 section, so the pinned commit's docs are the contract. Tree shaking is on by default; pass
 `treeShaking: false` to keep every export.
@@ -1007,10 +1006,10 @@ its exports, and `treeShaking: false` keeps every export (measured). Evidence:
 
 | Pin                                                                                                                      | Tree                               | Use                                                                       |
 | :----------------------------------------------------------------------------------------------------------------------- | :--------------------------------- | :------------------------------------------------------------------------ |
-| [`a7733435`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/README.md)                | `oven-sh/bun/docs` at `bun-v1.4.5` | Baseline runtime docs for the pinned binary                               |
-| [`6cdb3835`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/project/contributing.mdx) | `docs#contributing`                | MDX voice (same audited commit; tag `6cdb3835` is historical metadata)    |
-| [`6a380492`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/snippets)                 | `docs/snippets`                    | `guides.jsx` (guide index), `cli/*.mdx` (CLI flag blocks)                 |
-| [`b6e7b9cd`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/docs/runtime/s3.mdx)           | `docs/runtime/s3.mdx`              | `Bun.S3Client`, `S3File`, `new Response(s3file)` 302 redirect, `ERR_S3_*` |
+| [`a7733435`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/README.md)                | `oven-sh/bun/docs` at `bun-v1.4.5` | Baseline runtime docs for the pinned binary                               |
+| [`6cdb3835`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/project/contributing.mdx) | `docs#contributing`                | MDX voice (same audited commit; tag `6cdb3835` is historical metadata)    |
+| [`6a380492`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/snippets)                 | `docs/snippets`                    | `guides.jsx` (guide index), `cli/*.mdx` (CLI flag blocks)                 |
+| [`b6e7b9cd`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/runtime/s3.mdx)           | `docs/runtime/s3.mdx`              | `Bun.S3Client`, `S3File`, `new Response(s3file)` 302 redirect, `ERR_S3_*` |
 
 The first row's previous label (`38afee6c`, `bun-v1.4.4`) is retired. Its blob URL was already the 1.4.5 pin. The rows under it keep a short historical tag in the label and point the blob at that same audited commit.
 
@@ -1116,7 +1115,7 @@ The repo uses `Bun.JSONL.parse()` / `Bun.JSONL.parseChunk()` by default on JSONL
 
 ## `Bun.$` — available, but argv-only for credentials (2026-11-04 audit)
 
-[`Bun.$`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/shell.d.ts#L23) is pinned in [`bin/bun_surface.ts`](../bin/bun_surface.ts) and [`tests/bun_capabilities.test.ts`](../tests/bun_capabilities.test.ts), but [`lib/f402_credentials_policy.ts`](../lib/f402_credentials_policy.ts) enforces **argv-only (`Bun.spawn([argv…])`) for anything that touches a credential**:
+[`Bun.$`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/shell.d.ts#L23) is pinned in [`bin/bun_surface.ts`](../bin/bun_surface.ts) and [`tests/bun_capabilities.test.ts`](../tests/bun_capabilities.test.ts), but [`lib/f402_credentials_policy.ts`](../lib/f402_credentials_policy.ts) enforces **argv-only (`Bun.spawn([argv…])`) for anything that touches a credential**:
 
 | Scenario                                                              | Use                                                   | Why                                                                                             |
 | :-------------------------------------------------------------------- | :---------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
@@ -1129,7 +1128,7 @@ token `"null"`. Validate the type before escaping, and never use escape as a cre
 
 ## When to use `Bun.allocUnsafe` (and when NOT to) — 2026-11-04 audit
 
-[`Bun.allocUnsafe(size)`](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-types/bun.d.ts#L4954) returns an unzeroed `Uint8Array`. Every call site must guarantee that only written bytes are exposed to callers (pinned in [`tests/bun_capabilities.test.ts`](../tests/bun_capabilities.test.ts)):
+[`Bun.allocUnsafe(size)`](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/packages/bun-types/bun.d.ts#L4954) returns an unzeroed `Uint8Array`. Every call site must guarantee that only written bytes are exposed to callers (pinned in [`tests/bun_capabilities.test.ts`](../tests/bun_capabilities.test.ts)):
 
 | File:line                            | Fill pattern                                    | Why it is safe                                                                                  |
 | :----------------------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------------------------- |

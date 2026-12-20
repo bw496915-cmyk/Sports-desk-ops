@@ -67,6 +67,7 @@ export function probeBunLintBin(
   try {
     const res = spawnSyncBounded([bin, "lint", "--help"], {
       cwd: probeDir,
+      env: { ...Bun.env, NO_COLOR: "1", FORCE_COLOR: "0" },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

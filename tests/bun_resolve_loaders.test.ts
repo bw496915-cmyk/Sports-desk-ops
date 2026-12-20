@@ -139,14 +139,10 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
-  test("require-esm-transitive-tla pins 1.4.5 missing error code", () => {
+  test("require-esm-transitive-tla passes verbatim on 1.5.0", () => {
     const result = runVendored("require-esm-transitive-tla.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("2 pass");
-    expect(result.output).toContain("1 fail");
-    expect(result.output).toContain(
-      "(fail) require(esm) of a module with top-level await throws Node's code",
-    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("resolve-from-many-threads passes verbatim", () => {
@@ -156,29 +152,22 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("resolver-permission-denied pins 1.4.5 error wording divergence", () => {
+  test("resolver-permission-denied passes verbatim on 1.5.0", () => {
     const result = runVendored("resolver-permission-denied-ancestor.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("1 pass");
-    expect(result.output).toContain("1 fail");
-    expect(result.output).toContain("CouldntReadCurrentDirectory");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("require-esm-while-loading pins 1.4.5 settle divergences", () => {
+  test("require-esm-while-loading passes verbatim on 1.5.0", () => {
     const result = runVendored("require-esm-while-loading.test.ts");
-    expect(result.exitCode).toBe(1);
-    // Counts vary run-to-run on this pin (timing-sensitive settle cases);
-    // pin the divergence signatures instead of an exact pass/fail tally.
-    expect(result.output).toContain("fail");
-    expect(result.output).toContain("require() async module");
-    expect(result.output).toContain('"e undefined"');
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   }, 60_000);
 
-  test("import-of-a-module-being-evaluated pins 1.4.5 divergences", () => {
+  test("import-of-a-module-being-evaluated passes verbatim on 1.5.0", () => {
     const result = runVendored("import-of-a-module-being-evaluated.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("7 pass");
-    expect(result.output).toContain("10 fail");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("resolve-autoinstall suites pass verbatim", () => {
@@ -192,42 +181,39 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     }
   });
 
-  test("import-custom-condition pins 1.4.5 divergences (9 pass / 3 fail)", () => {
+  test("import-custom-condition passes verbatim on 1.5.0", () => {
     const result = runVendored("import-custom-condition.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("9 pass");
-    expect(result.output).toContain("3 fail");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("import-query pins 1.4.5 divergences (15 pass / 7 fail)", () => {
+  test("import-query passes verbatim on 1.5.0", () => {
     const result = runVendored("import-query.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("15 pass");
-    expect(result.output).toContain("7 fail");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("query-with-a-slash pins 1.4.5 divergences (2 pass / 19 fail)", () => {
+  test("query-with-a-slash passes verbatim on 1.5.0", () => {
     const result = runVendored("query-with-a-slash.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("2 pass");
-    expect(result.output).toContain("19 fail");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("build-error pins 1.4.5 divergences (7 pass / 12 fail)", () => {
+  test("build-error pins remaining 1.5.0 divergences (17 pass / 2 fail)", () => {
     const result = runVendored("build-error.test.ts");
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("7 pass");
-    expect(result.output).toContain("12 fail");
+    expect(result.output).toContain("17 pass");
+    expect(result.output).toContain("2 fail");
     expect(result.output).toContain("(fail) BuildError is modifiable");
+    expect(result.output).toContain(
+      "(fail) JSX next to module.exports is not blamed on a runtime import",
+    );
   });
 
-  test("commonjs-file-runs-once pins 1.4.5 double-run divergences", () => {
+  test("commonjs-file-runs-once passes verbatim on 1.5.0", () => {
     const result = runVendored("commonjs-file-runs-once.test.ts");
-    expect(result.exitCode).toBe(1);
-    // Pass/fail tallies vary run-to-run on this pin; pin the signature of
-    // the divergence (CJS file evaluated twice across require/import).
-    expect(result.output).toContain('"2 object 0"');
-    expect(result.output).toContain("(fail) a .cjs file without exports");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("import-meta is blocked on this pin (bun:internal-for-testing missing)", () => {
@@ -244,26 +230,30 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("commonjs-import-order pins 1.4.5 divergences (counts vary)", () => {
+  test("commonjs-import-order passes verbatim on 1.5.0", () => {
     const result = runVendored("commonjs-import-order.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("(fail)");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("import-meta-glob pins missing import.meta.glob on this pin", () => {
+  test("import-meta-glob pins remaining 1.5.0 divergences (400 pass / 2 fail)", () => {
     const result = runVendored("import-meta-glob.test.ts");
     expect(result.exitCode).toBe(1);
-    // Tallies differ by platform (isLinux/isMacOS cases): macOS measured
-    // 110 fail, Linux fewer. Pin the divergence signature, not the count.
-    expect(result.output).toContain("fail");
-    expect(result.output).toContain("import.meta.glob is not a function");
+    // import.meta.glob landed in 1.5.0 (400 pass); two long-path/root cases remain.
+    expect(result.output).toContain("400 pass");
+    expect(result.output).toContain("2 fail");
+    expect(result.output).toContain(
+      "(fail) import.meta.glob > a match whose relative path would be too long throws",
+    );
+    expect(result.output).toContain(
+      "(fail) import.meta.glob > in a module whose directory is /",
+    );
   }, 60_000);
 
-  test("import-of-a-file-url-with-a-query pins 1.4.5 divergences (12 pass / 18 fail)", () => {
+  test("import-of-a-file-url-with-a-query passes verbatim on 1.5.0", () => {
     const result = runVendored("import-of-a-file-url-with-a-query.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("12 pass");
-    expect(result.output).toContain("18 fail");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("resolve-error pins 1.4.5 divergences (signatures; tallies are timing-adjacent)", () => {
@@ -276,48 +266,32 @@ describe("vendored upstream resolve suites via local harness shim", () => {
       "(fail) ResolveMessage > carries what the resolver logged while failing as notes",
     );
     expect(result.output).toContain(
-      "(fail) a file of an installed package is found after it was moved away and back",
-    );
-    expect(result.output).toContain(
-      "(fail) a failed require() is asked again after the folder has changed",
+      "(fail) candidate paths longer than a path buffer > throws MODULE_NOT_FOUND for a missing file whose path length is near the limit",
     );
   }, 60_000);
 
-  test("resolve pins 1.4.5 divergences (signatures; tallies are platform-dependent)", () => {
+  test("resolve pins remaining 1.5.0 divergences (195 pass / 61 fail)", () => {
     const result = runVendored("resolve.test.ts");
     expect(result.exitCode).toBe(1);
-    // macOS measured 167 pass / 7 skip / 89 fail; Linux CI lands elsewhere.
+    // 1.5.0 (cut from the pinned upstream commit) closes many 1.4.5
+    // divergences but resolve.test.ts still has 61 failures; pin signatures
+    // rather than the platform-sensitive tally.
     expect(result.output).toContain("fail");
-    expect(result.output).toContain(
-      "(fail) Bun.resolveSync takes undefined for its third argument",
-    );
+    expect(result.output).toContain("(fail) import.meta.resolveSync");
     expect(result.output).toContain("(fail) import override to bun");
     expect(result.output).toContain("(fail) import override to bun:test");
   }, 60_000);
 
-  test("import-defer pins missing phase imports on this pin (signatures; tallies are timing-adjacent)", () => {
+  test("import-defer passes verbatim on 1.5.0", () => {
     const result = runVendored("import-defer.test.ts");
-    expect(result.exitCode).toBe(1);
-    // Inner --hot/--watch cases run to their own long timeouts, so tallies
-    // vary with runner load; pin the phase-import divergence signatures.
-    expect(result.output).toContain("fail");
-    expect(result.output).toContain(
-      '(fail) import defer > transpiler preserves "import source x from \\"x\\";"',
-    );
-    expect(result.output).toContain("(fail) import defer > import.defer()");
-    expect(result.output).toContain(
-      "(fail) import source > binds the WebAssembly.Module of the file",
-    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   }, 120_000);
 
-  test("lower-using-bun-target pins 1.4.5 divergence (10 pass / 1 fail)", () => {
+  test("lower-using-bun-target passes verbatim on 1.5.0", () => {
     const result = runVendored("lower-using-bun-target.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("10 pass");
-    expect(result.output).toContain("1 fail");
-    expect(result.output).toContain(
-      "(fail) using / await using is not lowered when targeting bun > top-level using in a lazily-wrapped ESM module still disposes when bundled",
-    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("esModule-annotation, import-empty, jsonc, non-english pass verbatim", () => {
@@ -347,17 +321,10 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("module-type-by-extension pins 1.4.5 commonjs divergence (5 pass / 2 fail)", () => {
+  test("module-type-by-extension passes verbatim on 1.5.0", () => {
     const result = runVendored("module-type-by-extension.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("5 pass");
-    expect(result.output).toContain("2 fail");
-    expect(result.output).toContain(
-      '(fail) file.mjs below a package.json with "type": "commonjs"',
-    );
-    expect(result.output).toContain(
-      '(fail) file.mts below a package.json with "type": "commonjs"',
-    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("yaml/xml/json5/png loader suites pass verbatim", () => {
@@ -412,14 +379,10 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("import-after-typed-require pins 1.4.5 typed-require cache divergence", () => {
+  test("import-after-typed-require passes verbatim on 1.5.0", () => {
     const result = runVendored("import-after-typed-require.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("1 pass");
-    expect(result.output).toContain("1 fail");
-    expect(result.output).toContain(
-      "(fail) import() runs a CommonJS file with exports that was require()d as a path",
-    );
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
   test("tsconfig-extends-leak passes (debug-alloc case skips on release pin)", () => {
@@ -430,49 +393,21 @@ describe("vendored upstream resolve suites via local harness shim", () => {
     expect(result.output).toContain(" 0 fail");
   });
 
-  test("import-below-a-refused-require pins 1.4.5 settle divergences", () => {
+  test("import-below-a-refused-require passes verbatim on 1.5.0", () => {
     const result = runVendored("import-below-a-refused-require.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("0 pass");
-    expect(result.output).toContain("8 fail");
-    expect(result.output).toContain(
-      "(fail) an import() below a require() settles > a module of a cycle that isn't refused",
-    );
-    expect(result.output).toContain("timed out after 5000ms");
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   }, 30_000);
 
-  test("tsconfig-extends pins 1.4.5 decorator/jsxImportSource divergences", () => {
+  test("tsconfig-extends passes verbatim on 1.5.0", () => {
     const result = runVendored("tsconfig-extends.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("64 pass");
-    expect(result.output).toContain("12 fail");
-    for (const name of [
-      "experimentalDecorators: true > of its own, where that has none",
-      "experimentalDecorators: false > of its own, over another",
-      "emitDecoratorMetadata: false > of a file between",
-      "jsxImportSource: preact > of its own, over another",
-      "jsxImportSource: react > of a file between",
-    ]) {
-      expect(result.output, name).toContain(`(fail) ${name}`);
-    }
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 
-  test("commonjs-by-module-require pins 1.4.5 detection divergences", () => {
+  test("commonjs-by-module-require passes verbatim on 1.5.0", () => {
     const result = runVendored("commonjs-by-module-require.test.ts");
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain("8 pass");
-    expect(result.output).toContain("6 fail");
-    for (const name of [
-      "module.require() is a CommonJS module",
-      "module.require() in a function is a CommonJS module",
-      "module.require() of a name is a CommonJS module",
-      "module['require']() is a CommonJS module",
-      "module.require?.() is a CommonJS module",
-      "require.main is a CommonJS module",
-    ]) {
-      expect(result.output, name).toContain(
-        `(fail) a file whose only CommonJS syntax is ${name}`,
-      );
-    }
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain(" 0 fail");
   });
 });

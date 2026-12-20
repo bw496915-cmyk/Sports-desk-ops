@@ -163,7 +163,7 @@ describe('import type { int32 } from "bun" under bun check', () => {
       { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     return {
-      code: proc.exitCode,
+      code: proc.exitCode ?? 1,
       out: `${proc.stdout.toString()}${proc.stderr.toString()}`,
     };
   }
