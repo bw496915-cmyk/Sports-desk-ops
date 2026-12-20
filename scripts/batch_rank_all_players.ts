@@ -220,6 +220,7 @@ export interface MasterAgentRollup {
 
 export interface SubAgentRollup {
   agentId: string;
+  agentKey: string;
   masterAgent: string;
   totalHandleUsd: number;
   totalWagers: number;
@@ -325,6 +326,7 @@ function rollupSubAgents(
         : 0;
     out.push({
       agentId: g.agentKey,
+      agentKey: g.agentKey,
       masterAgent:
         g.masterByHandle.sort((a, b) => b.handleUsd - a.handleUsd)[0]
           ?.masterAgent ?? "UNKNOWN",
@@ -818,6 +820,7 @@ function topKey(record: Record<string, number>): string {
 }
 
 export interface CompositeScoreComponents {
+  readonly alert: number;
   readonly clv: number;
   readonly volume: number;
   readonly sizing: number;
@@ -901,6 +904,7 @@ export function calculateCompositeScore(acc: CustomerAccumulator): {
     }
   }
   const components: CompositeScoreComponents = {
+    alert: clv,
     clv,
     volume,
     sizing,

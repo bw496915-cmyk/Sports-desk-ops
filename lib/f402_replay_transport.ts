@@ -39,7 +39,7 @@ export type F402ReplayTransportStateKind = "open" | "reminting_401" | "closed";
 export interface F402ReplayTransport {
   readonly label:
     "datastore-fetch-session" | "session-file" | "proxy" | "deprecated-cookie";
-  readonly state?: F402ReplayTransportStateKind;
+  readonly state: F402ReplayTransportStateKind | undefined;
   fetch(url: string, init: RequestInit): Promise<Response>;
   close(): Promise<void>;
 }

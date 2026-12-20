@@ -40,6 +40,10 @@ import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
 import { normalizeCanonicalPeriod } from "../lib/leg_taxonomy.ts";
 import { splitWireLegs } from "../lib/wager_composition.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
+import {
+  verifyGradingReceipt,
+  type GradingReceipt,
+} from "../lib/ledger_report.ts";
 import { getSecretBounded } from "../lib/secrets.ts";
 import {
   buildCustomerPatternsSnapshot,
@@ -2456,6 +2460,31 @@ export function parseIntFlag(
     if (arg === flag) return Number(args[i + 1]);
   }
   return fallback;
+}
+
+export async function publishGradedTickets(
+  batchId: string,
+  rows: readonly LedgerGradedRow[],
+  receipt: GradingReceipt | undefined,
+  post: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
+) {
+  const batches = Math.max(
+    Math.ceil(rows.length / BATCH_SIZE),
+    receipt ? 1 : 0,
+  );
+  for (let i = 0; i < batches; i++) {
+    const final = i === batches - 1 && receipt !== undefined;
+    const reply = await post({
+      batchId,
+      customers: [],
+      subnets: [],
+      wagers: [],
+      gradedWagers: rows.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE),
+      ...(final ? { gradingReceipt: receipt } : {}),
+    });
+    if (final) verifyGradingReceipt(receipt, batchId, reply.gradingReceipt);
+  }
+  return batches;
 }
 
 async function main(): Promise<void> {

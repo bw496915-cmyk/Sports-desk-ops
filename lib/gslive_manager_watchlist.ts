@@ -19,6 +19,11 @@ import {
   formatGsLivePlayerToken,
   resolveDeskDateYmd,
 } from "./gslive_manager_deeplink_sidecar.ts";
+import {
+  DEFAULT_BET_REPORT_DATE_FILTER,
+  assertDateFilterBy,
+  type DateFilterBy,
+} from "./plive_date_filter.ts";
 
 export const GSLIVE_MANAGER_BASE_URL = CANONICAL_GSLIVE_MANAGER_BASE_URL;
 export const GSLIVE_MANAGER_ORIGIN = CANONICAL_GSLIVE_MANAGER_BASE_URL.replace(
@@ -125,10 +130,15 @@ export function buildGsLiveGetBetReportPayload(options: {
   fromEpochSec?: number;
   toEpochSec?: number;
   period?: string | null;
-  dateFilterBy?: "calcTime" | "betTime" | "logTime";
+  dateFilterBy?: DateFilterBy;
   /** Desk date (America/Chicago) for a historical window; defaults to today. */
   dateYmd?: string;
 }) {
+  const dateFilterBy = assertDateFilterBy(
+    options.dateFilterBy,
+    "getBetReport",
+    DEFAULT_BET_REPORT_DATE_FILTER,
+  );
   const dateYmd = options.dateYmd?.trim() || resolveDeskDateYmd();
   const dayStartEpoch = computeDeskDayStartEpochSeconds(dateYmd);
   const dayEndEpoch =
@@ -155,7 +165,7 @@ export function buildGsLiveGetBetReportPayload(options: {
     betId: "",
     betGroupId: options.betGroupId ?? "",
     group: null,
-    dateFilterBy: options.dateFilterBy ?? "calcTime",
+    dateFilterBy,
     partnerIds: "",
     period: options.period === undefined ? null : options.period,
   };

@@ -272,11 +272,17 @@ export type TypographyToml = Readonly<Record<string, string>>;
 /** `[z_index]`: integer stacking scale emitted as `--sd-z-<name>`. */
 export type ZIndexToml = Readonly<Record<string, number>>;
 
+/** `[themes.<name>]`: opt-in theme overrides, `<token> = "--sd-palette-<name>"`. */
+export type ThemesToml = {
+  readonly light?: Readonly<Record<string, string>>;
+};
+
 export type TokensSsot = {
   meta: TokensMeta;
   palette?: PaletteToml;
   typography?: TypographyToml;
   z_index?: ZIndexToml;
+  themes?: ThemesToml;
   gates: TokensGatesToml;
   layout?: TokensLayoutToml;
   motion?: TokensMotionToml;

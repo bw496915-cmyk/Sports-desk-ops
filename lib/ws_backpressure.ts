@@ -189,11 +189,11 @@ export interface ParsedWsOpenError {
 }
 
 /** Extracts sanitized, length-capped `code` and `message` from a WebSocket error event. */
-export function parseWsOpenError(event: Event): ParsedWsOpenError {
-  const errEvent = event as {
-    readonly message?: unknown;
-    readonly error?: unknown;
-  };
+export function parseWsOpenError(event: {
+  readonly message?: unknown;
+  readonly error?: unknown;
+}): ParsedWsOpenError {
+  const errEvent = event;
   const errObj = errEvent.error as { readonly code?: unknown } | undefined;
   const rawCode =
     typeof errObj?.code === "string" && errObj.code.length > 0

@@ -89,6 +89,8 @@ export const BET_REPORT_DATE_FILTERS = [
 
 export type DateFilterBy = (typeof BET_REPORT_DATE_FILTERS)[number];
 
+export { isDateFilterBy } from "../lib/plive_date_filter.ts";
+
 const STATE_FIELD_CANDIDATES = ["state", "status", "betState", "betStatus"];
 
 /** Chrome major shared by the UA and the client hints below. */
