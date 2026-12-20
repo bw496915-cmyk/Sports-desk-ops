@@ -1188,12 +1188,20 @@ export async function verifyCanonicalR2Manifests(options: {
     const driftExitCode = Number(probe.payload.drift_exit_code ?? 0);
     const merkleRoot =
       probe.payload.merkle_root_sha256 ?? probe.payload.sha256 ?? null;
+    // Canonical sinks must carry a real numeric generation; the
+    // sha256-shaped gen-1 fallback in parseManifestGapAndGeneration
+    // is legacy bridge tolerance only.
+    const isBridgeSink = spec.sinkId in BRIDGE_R2_SINK_SPECS;
+    const hasNumericGeneration =
+      typeof probe.payload.generation_u32 === "number" ||
+      typeof probe.payload.snapshot_gen_u32 === "number";
     const sinkOk =
       gapValid &&
       circuitState === "CLOSED" &&
       poisonBit === 0 &&
       driftExitCode === 0 &&
-      generationU32 > 0;
+      generationU32 > 0 &&
+      (isBridgeSink || hasNumericGeneration);
 
     sinks.push({
       sink_id: spec.sinkId,

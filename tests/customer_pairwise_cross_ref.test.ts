@@ -1445,6 +1445,41 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect(casHarness.conditionalPuts).toHaveLength(0);
   });
 
+  test("verifyCanonicalR2Manifests fails a canonical sink whose manifest fabricates generation from sha256 shape", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const baseMs = Date.parse("2026-11-17T20:00:00.000Z");
+    await casHarness.client.write(
+      WAGERS_BY_STATE_MANIFEST_KEY,
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+        circuit_state: "CLOSED",
+        unresolved_gap_cents: "0",
+      }),
+    );
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+      }),
+    );
+    const verified = await verifyCanonicalR2Manifests({
+      client: casHarness.client,
+      env: makeLiveEnv(),
+      includeBridges: true,
+    });
+    const wagers = verified.sinks.find((s) => s.sink_id === "wagers-by-state")!;
+    const weblog = verified.sinks.find((s) => s.sink_id === "f402-weblog")!;
+    expect(wagers.ok).toBe(false);
+    expect(weblog.ok).toBe(true);
+  });
+
   test("promoteCanonicalManifestWithCas reconciles a self-landed write after a lost response", async () => {
     const casHarness = createInMemoryCasR2Client();
     const promo1 = await promoteCanonicalManifestWithCas({
