@@ -573,7 +573,9 @@ describe("@sportsdesk-ops/api in-memory router (zero port bind)", () => {
         subs.delete(topic);
       },
       send(data) {
-        sent.push(data);
+        sent.push(
+          typeof data === "string" ? data : new TextDecoder().decode(data),
+        );
       },
     };
 

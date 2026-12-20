@@ -86,16 +86,16 @@ export const GSLIVE_NUMERIC_STATE_MAP: Readonly<Record<number, string>> = {
   8: "half lose",
 };
 
-/** `dateFilterBy` values the endpoint accepts. `logTime` is the desk's report-link default. */
-export const BET_REPORT_DATE_FILTERS = [
-  "calcTime",
-  "betTime",
-  "logTime",
-] as const;
+import {
+  BET_REPORT_DATE_FILTERS,
+  isDateFilterBy,
+  type DateFilterBy,
+} from "../lib/plive_date_filter.ts";
 
-export type DateFilterBy = (typeof BET_REPORT_DATE_FILTERS)[number];
+export { BET_REPORT_DATE_FILTERS, isDateFilterBy, type DateFilterBy };
 
-export { isDateFilterBy } from "../lib/plive_date_filter.ts";
+/** CLI default when `--date-filter-by` is omitted (desk-live `logTime`). */
+export const DEFAULT_CLI_DATE_FILTER: DateFilterBy = "logTime";
 
 const STATE_FIELD_CANDIDATES = ["state", "status", "betState", "betStatus"];
 
@@ -243,17 +243,13 @@ export function buildBetReportPayload(opts: {
   };
 }
 
-/** Normalise the `--date-filter-by` flag; unknown values default to desk-live `betTime`. */
+/** Normalise the `--date-filter-by` flag; unknown values are rejected. */
 export function parseDateFilterBy(value: string | undefined): DateFilterBy {
-  for (const filter of BET_REPORT_DATE_FILTERS) {
-    if (value === filter) return filter;
-  }
-  if (value !== undefined && value !== "") {
-    console.warn(
-      `bet-report: unknown --date-filter-by ${JSON.stringify(value)}; using betTime`,
-    );
-  }
-  return "betTime";
+  if (value === undefined || value === "") return DEFAULT_CLI_DATE_FILTER;
+  if (isDateFilterBy(value)) return value;
+  throw new Error(
+    `bet-report: unknown --date-filter-by ${JSON.stringify(value)}; expected ${BET_REPORT_DATE_FILTERS.join(" | ")}`,
+  );
 }
 
 /** Mixed exports may also carry a display label. The raw lifecycle takes precedence. */

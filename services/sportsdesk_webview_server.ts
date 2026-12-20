@@ -197,6 +197,11 @@ import {
   type LiveRefreshOptions,
   type LiveTickerServerOptions,
 } from "../lib/desk_live_reads.ts";
+import {
+  WagerTelemetryHub,
+  type WagerTickBroadcastResult,
+  type WagerTickInput,
+} from "../lib/wager_telemetry_hub.ts";
 
 /** `null` when the request comes from the same machine; otherwise the admin gate applies. */
 export function isLoopbackAddress(address: string | null | undefined): boolean {
@@ -336,10 +341,19 @@ async function fileResponse(
   });
 }
 
+/** Bun.serve's own TLS option (cert/key/CA and ALPNProtocols), passed through verbatim. */
+type ServeTlsOptions = Parameters<typeof Bun.serve>[0] extends {
+  readonly tls?: infer T;
+}
+  ? T
+  : never;
+
 export interface ServerOptions {
   readonly port?: number;
   readonly hostname?: string;
   readonly unix?: string;
+  /** Opt in to a TLS listener; omit for the existing plain-HTTP/unix behavior. */
+  readonly tls?: ServeTlsOptions;
   readonly development?: boolean | { readonly hmr?: boolean };
   /** Where `bet-ticker.json` and `live-wagers.json` live; defaults to the repo's `data/`. */
   readonly wagerListDir?: string;
@@ -791,6 +805,36 @@ export function resolveAllowedOrigins(
   return allowedOrigins;
 }
 
+export const BRIDGE_RELAY_STATES = [
+  "detached",
+  "attached_idle",
+  "acquiring_ticket",
+  "connecting_ws",
+  "connected",
+  "backoff",
+] as const;
+
+export const BRIDGE_RELAY_GRAPH = defineStateGraph(
+  "BridgeWsRelay",
+  BRIDGE_RELAY_STATES,
+  {
+    detached: ["attached_idle", "detached"],
+    attached_idle: ["acquiring_ticket", "attached_idle", "detached"],
+    acquiring_ticket: ["connecting_ws", "backoff", "detached"],
+    connecting_ws: ["connected", "backoff", "detached"],
+    connected: ["connected", "backoff", "detached"],
+    backoff: ["acquiring_ticket", "detached"],
+  },
+);
+
+const wagerTelemetryHub = new WagerTelemetryHub();
+
+export function publishWagerTick(
+  input: WagerTickInput,
+): WagerTickBroadcastResult {
+  return wagerTelemetryHub.broadcastTick(input);
+}
+
 export function startServer(options?: ServerOptions) {
   const telegramService = new SportsDeskTelegramService();
   const scheduler = new ReportingSchedulerService(telegramService);
@@ -1128,6 +1172,7 @@ export function startServer(options?: ServerOptions) {
     // request is buffered in full by `req.json()` / `arrayBuffer()` (measured: a 6 MiB POST to
     // /api/telegram/alert was accepted), which is a memory DoS on an unauthenticated port.
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+    ...(options?.tls === undefined ? {} : { tls: options.tls }),
 
     async fetch(req) {
       const url = new URL(req.url);
@@ -1265,9 +1310,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseTransactionsXml } =
+          const { parseXmlDocument } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseTransactionsXml(xml), { headers: cors });
+          return Response.json(parseXmlDocument(xml), { headers: cors });
         } catch (err) {
           return Response.json(
             { error: String(err) },
@@ -1289,9 +1334,9 @@ export function startServer(options?: ServerOptions) {
               { status: 400, headers: cors },
             );
           }
-          const { parseCustomerPerformanceXml } =
+          const { parseXmlDocument } =
             await import("../lib/customer_profile.ts");
-          return Response.json(parseCustomerPerformanceXml(xml), {
+          return Response.json(parseXmlDocument(xml), {
             headers: cors,
           });
         } catch (err) {

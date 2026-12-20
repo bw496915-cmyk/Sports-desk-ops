@@ -650,7 +650,7 @@ function parseCentsInt(value: unknown): number {
   return n === null ? 0 : Math.round(n);
 }
 
-function computeLeadTimeHours(
+export function computeLeadTimeHours(
   postedDateTime: string,
   dailyFigureDate: string,
 ): number | null {

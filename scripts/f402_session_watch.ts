@@ -94,7 +94,7 @@ async function readJournal(
 }
 
 /** POST one plain-text message to Telegram. Never throws; the caller classifies the result. */
-async function sendTelegram(
+export async function sendTelegram(
   botToken: string,
   chatId: string,
   text: string,

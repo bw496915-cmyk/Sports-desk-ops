@@ -13,6 +13,7 @@
  */
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type { StreamTelemetryEntry } from "../lib/r2_chunk_manifest.ts";
 import { z } from "zod";
 import type { BunRequest, ServerWebSocket } from "bun";
 
@@ -143,6 +144,8 @@ export interface BlobLiveBetsOptions {
   readonly nowSec?: () => number;
   /** Visibility tier applied by `GET ?attributes=1` and the PUT attribute block. Default RISK_MANAGER. */
   readonly diagnosticVisibility?: InspectVisibility;
+  /** Stream telemetry entries mirrored on `GET /health` when provided. */
+  readonly streamTelemetry?: readonly StreamTelemetryEntry[];
   /** Optional non-blocking UDP telemetry sink mirrored on every live-bets publish. */
   readonly udpTelemetry?: Pick<
     UdpTelemetryPublisher,
@@ -260,6 +263,10 @@ function authorized(request: Request, apiToken: string): boolean {
 
 function validKey(key: string): boolean {
   return KEY_PATTERN.test(key) && !key.includes("..");
+}
+
+export function wsTicketMacBytes(secret: string, payload: string): Buffer {
+  return new Bun.CryptoHasher("sha256", secret).update(payload).digest();
 }
 
 function createTicket(
@@ -514,6 +521,9 @@ export function createBlobLiveBetsServer(options: BlobLiveBetsOptions): {
             status: "ok",
             bunRevision: Bun.revision,
             uptimeNs: Bun.nanoseconds(),
+            ...(options.streamTelemetry === undefined
+              ? {}
+              : { streams: options.streamTelemetry }),
           };
           if (options.udpTelemetry === undefined) return Response.json(base);
           return Response.json({

@@ -16,6 +16,46 @@ import { loadTomlConfig, type WagerTiersConfig } from "./wager_config.ts";
 
 export type AlertTier = "CRITICAL" | "STEAM" | "LATENCY" | "RECREATIONAL";
 
+import { defineStateGraph } from "./state_machine.ts";
+
+const ALERT_DELIVERY_STATES = [
+  "queued",
+  "delivered",
+  "dead",
+  "acknowledged",
+] as const;
+type AlertDeliveryStateKind = (typeof ALERT_DELIVERY_STATES)[number];
+
+/**
+ * Monotonic alert delivery lifecycle:
+ * - `queued` -> `delivered` | `dead` | `acknowledged` (or idempotent `queued`)
+ * - `delivered` -> `acknowledged` (cannot regress to `dead` or `queued`)
+ * - `dead` -> `acknowledged` (cannot transition to `delivered` or `queued`; DLQ replay mints a new UUID)
+ * - `acknowledged` is terminal (only idempotent `acknowledged`)
+ */
+export const ALERT_DELIVERY_GRAPH = defineStateGraph(
+  "AlertDelivery",
+  ALERT_DELIVERY_STATES,
+  {
+    queued: ["queued", "delivered", "dead", "acknowledged"],
+    delivered: ["delivered", "acknowledged"],
+    dead: ["dead", "acknowledged"],
+    acknowledged: ["acknowledged"],
+  },
+);
+
+const ALERT_DISPATCHER_STATES = ["stopped", "idle", "sweeping"] as const;
+
+export const ALERT_DISPATCHER_GRAPH = defineStateGraph(
+  "AlertDispatcher",
+  ALERT_DISPATCHER_STATES,
+  {
+    stopped: ["idle", "sweeping", "stopped"],
+    idle: ["sweeping", "stopped"],
+    sweeping: ["sweeping", "idle", "stopped"],
+  },
+);
+
 export interface AlertPayload {
   customerId: string;
   sport?: string | undefined;

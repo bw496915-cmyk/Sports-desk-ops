@@ -17,6 +17,9 @@ import {
   type XmlIngestR2ManifestPut,
 } from "../src/lib/xml_ingest_r2_publish.ts";
 import { packSubSportComboKey15 } from "../src/lib/portal_taxonomy_normalizer.ts";
+import { traceId } from "../lib/trace_id.ts";
+
+const TRACE = traceId("0190a6e4-3c5b-7d2e-9f10-123456789abc");
 
 // The sample feed carries decimal lines only; a moneyline price belongs in a price
 // field, not `@line`, and is covered by the malformed-line tests below.
@@ -453,6 +456,8 @@ describe("xml ingest R2 publish", () => {
     const res = await publishXmlIngestSnapshotToR2({
       client,
       prevManifestETag: '"etag-1"',
+      prevGenerationKey: null,
+      traceId: TRACE,
       nextGenerationU32: 9,
       watermarkCursor: "cursor-9",
       dataWindowMaxEpochMs: 1_700_000_000_000,
@@ -517,6 +522,8 @@ describe("xml ingest R2 publish", () => {
       publishXmlIngestSnapshotToR2({
         client,
         prevManifestETag: '"stale"',
+        prevGenerationKey: null,
+        traceId: TRACE,
         nextGenerationU32: 1,
         watermarkCursor: "c",
         dataWindowMaxEpochMs: 1,
@@ -534,6 +541,12 @@ describe("xml ingest R2 publish", () => {
         writes += 1;
         return 0;
       },
+      async writeImmutable() {
+        return "written" as const;
+      },
+      async readBytes() {
+        return new Uint8Array(0);
+      },
       async fetch() {
         fetches += 1;
         return new Response(null, { status: 200 });
@@ -542,6 +555,8 @@ describe("xml ingest R2 publish", () => {
     const res = await publishXmlIngestSnapshotToR2({
       client,
       prevManifestETag: '"etag-1"',
+      prevGenerationKey: null,
+      traceId: TRACE,
       nextGenerationU32: 9,
       watermarkCursor: "cursor-9",
       dataWindowMaxEpochMs: 1_700_000_000_000,

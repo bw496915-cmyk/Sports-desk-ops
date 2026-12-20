@@ -2487,6 +2487,56 @@ export async function publishGradedTickets(
   return batches;
 }
 
+export function indexRosterAgents(roster: readonly RosterEntry[]) {
+  const keys = roster.map((entry) => entry.customerId.toUpperCase());
+  const order = new Uint32Array(roster.length);
+  for (let i = 0; i < order.length; i++) order[i] = i;
+  order.sort((i, j) => {
+    const a = keys[i]!;
+    const b = keys[j]!;
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+  return {
+    get(customerId: string) {
+      let low = 0;
+      let high = order.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (keys[order[mid]!]! <= customerId) low = mid + 1;
+        else high = mid;
+      }
+      const index = order[low - 1];
+      return index !== undefined && keys[index] === customerId
+        ? roster[index]!.agentId
+        : undefined;
+    },
+  };
+}
+
+export function changedGradedTickets(
+  current: readonly LedgerGradedRow[],
+  prior: readonly LedgerGradedRow[],
+  priorEventLabelsPublished = true,
+) {
+  let index = 0;
+  return current.filter((ticket) => {
+    while (
+      index < prior.length &&
+      prior[index]!.ticketNumber.localeCompare(ticket.ticketNumber) < 0
+    )
+      index++;
+    const before = prior[index];
+    // Re-parsing old source files with today's parser invents a previous
+    // label even when that field was never sent to the ledger.
+    return (
+      (!priorEventLabelsPublished && ticket.eventLabel !== null) ||
+      !before ||
+      before.ticketNumber !== ticket.ticketNumber ||
+      JSON.stringify(before) !== JSON.stringify(ticket)
+    );
+  });
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");

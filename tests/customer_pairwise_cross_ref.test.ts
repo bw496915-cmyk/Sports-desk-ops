@@ -1557,7 +1557,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     });
     expect(promo2.reconciled).toBe(true);
     expect(promo2.newETag).toBe(
-      casHarness.etags.get(WAGERS_BY_STATE_MANIFEST_KEY),
+      casHarness.etags.get(WAGERS_BY_STATE_MANIFEST_KEY)!,
     );
     const stored = JSON.parse(
       await casHarness.client.file(WAGERS_BY_STATE_MANIFEST_KEY).text(),

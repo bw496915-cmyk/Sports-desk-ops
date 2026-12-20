@@ -278,7 +278,10 @@ export function matchBridgeWsEndpoint(rawUrl: string): BridgeWsEndpoint | null {
 }
 
 /** Formats a WebSocket error event using `event.error?.code` and sanitized `event.message`. */
-export function formatBridgeWsOpenError(event: Event): string {
+export function formatBridgeWsOpenError(event: {
+  readonly message?: unknown;
+  readonly error?: unknown;
+}): string {
   const { code, message } = parseWsOpenError(event);
   if (code !== undefined && message.length > 0) {
     return `bridge ws open failed (${code}): ${message}`;

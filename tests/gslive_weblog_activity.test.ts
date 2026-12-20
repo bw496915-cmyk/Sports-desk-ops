@@ -559,16 +559,19 @@ describe("scripts/gslive_weblog_refresh.ts --dry-run", () => {
     const planned = planRefresh(
       [
         "--date-filter-by",
-        "betTime",
+        "logTime",
         "--date-ymd",
         "2026-11-01",
         "--no-history",
       ],
       new Date(0),
     );
-    expect(planned.plan.dateFilterBy).toBe("betTime");
+    expect(planned.plan.dateFilterBy).toBe("logTime");
     expect(planned.plan.dateYmd).toBe("2026-11-01");
     expect(planned.plan.historyPath).toBeNull();
+    expect(() =>
+      planRefresh(["--date-filter-by", "betTime"], new Date(0)),
+    ).toThrow(/unknown dateFilterBy "betTime"/);
     expect(() =>
       planRefresh(["--date-filter-by", "nope"], new Date(0)),
     ).toThrow(/date-filter-by/);

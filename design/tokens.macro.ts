@@ -26,7 +26,7 @@ import {
 
 const HEX_RGBA = /^#[0-9A-Fa-f]{8}$/;
 
-function assertPow2Int32(n: number, name: string): number {
+export function assertPow2Int32(n: number, name: string): number {
   const value = n | 0;
   if (!Number.isInteger(n) || value <= 0 || (value & (value - 1)) !== 0) {
     throw new Error(
@@ -36,7 +36,7 @@ function assertPow2Int32(n: number, name: string): number {
   return value;
 }
 
-function assertPositiveInt32(n: number, name: string): number {
+export function assertPositiveInt32(n: number, name: string): number {
   const value = n | 0;
   if (!Number.isInteger(n) || value <= 0) {
     throw new Error(
