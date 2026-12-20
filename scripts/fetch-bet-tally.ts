@@ -414,10 +414,32 @@ export function sharedPartner118Tickets(
   return (i) => ((shared[i >>> 5] ?? 0) & (1 << (i & 31))) !== 0;
 }
 
+/**
+ * Classification is decoupled from integrity enforcement: a sign or parse
+ * fault in one leg resolves as unresolved (counted downstream as an
+ * unverified result) instead of aborting the whole capture. The checked
+ * resolver still throws WagerIntegrityError for direct callers that assert.
+ */
+export function resolvePartner118Leg(
+  row: Readonly<Record<string, unknown>>,
+  sharedTicket = false,
+): {
+  readonly state: string;
+  readonly resultCents: number | null;
+} {
+  try {
+    return resolvePartner118LegChecked(row, sharedTicket);
+  } catch (err) {
+    if (err instanceof WagerIntegrityError)
+      return { state: "other", resultCents: null };
+    throw err;
+  }
+}
+
 /** GSLIVE carries lifecycle in state and the individual leg decision in isWin.
  * See docs/evidence/manager-betreport-field-contract.md. Never copy a parlay's
  * repeated ticket result onto its legs. */
-export function resolvePartner118Leg(
+function resolvePartner118LegChecked(
   row: Readonly<Record<string, unknown>>,
   sharedTicket = false,
 ): {

@@ -124,14 +124,20 @@ describe("GSLIVE lifecycle through the report builder", () => {
     expect(report.quality.numericStateCodes).toEqual([1, 2]);
     expect(report.states.map((r) => r.state)).toEqual(expected);
   });
-  test("a display label cannot bypass the per-leg sign check", () => {
+  test("a display label cannot bypass the per-leg sign check: contradiction resolves unverified", () => {
     const mixed = [
       { State: "win" },
       { State: "win" },
       { ...straight, State: "win", state: 2, isWin: 1, result: "-1.00" },
     ];
-    expect(() => toLiveWagers(mixed)).toThrow(ERR_SD_RESULT_SIGN_MISMATCH);
-    expect(() => tallyRows(mixed)).toThrow(ERR_SD_RESULT_SIGN_MISMATCH);
+    // Decoupled: classification never aborts on an integrity fault; the
+    // contradictory leg resolves as "other" instead of inheriting "win".
+    expect(toLiveWagers(mixed).map((r) => r.state)).toEqual([
+      "win",
+      "win",
+      "other",
+    ]);
+    expect(tallyRows(mixed).counts).toEqual({ win: 2, other: 1 });
   });
   test("preserves pending, both signs of completed tickets, zero and unclassified cashout", () => {
     const rows = toLiveWagers([
@@ -239,9 +245,13 @@ describe("GSLIVE lifecycle through the report builder", () => {
     expect(toLiveWagerLegs(rows).legs.map((l) => l.state)).toEqual(["other"]);
     expect(() => buildLiveWagerReport(rows, window)).not.toThrow();
   });
-  test("contradictions and malformed amounts stop the report before aggregation", () => {
+  test("contradictions and malformed amounts resolve unverified instead of stopping the report", () => {
+    // Decoupled classification: every contradiction or malformed amount on a
+    // partner-118 leg resolves as "other" (unverified downstream); only the
+    // direct verifyWagerResult/classify unit tests above still throw.
     for (const change of [
       { state: "1", betGroupResult: null, result: 2 },
+      { state: "1", betGroupResult: "not-money", result: null },
       { isWin: 0, result: "1.00" },
       { isWin: 1, result: "-1.00" },
       { isWin: -1, result: 1 },
@@ -249,12 +259,9 @@ describe("GSLIVE lifecycle through the report builder", () => {
       { betGroupResult: "not-money" },
       { betGroupResult: "90071992547409.92" },
     ]) {
-      expect(() =>
-        buildLiveWagerReport(
-          toLiveWagers([{ ...straight, ...change }]),
-          window,
-        ),
-      ).toThrow(ERR_SD_RESULT_SIGN_MISMATCH);
+      const rows = toLiveWagers([{ ...straight, ...change }]);
+      expect(rows.map((r) => r.state)).toEqual(["other"]);
+      expect(() => buildLiveWagerReport(rows, window)).not.toThrow();
     }
   });
 });
