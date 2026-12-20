@@ -228,7 +228,7 @@ export async function createF402ReplayTransport(
     },
     async close(): Promise<void> {
       transportState = "closed";
-      await bunSession.close();
+      bunSession.close();
     },
   });
 }

@@ -353,7 +353,7 @@ describe("daemon hub relay error redaction and gateway scheme guard", () => {
     const warnCalls: string[] = [];
     const warnSpy = spyOn(console, "warn").mockImplementation(
       (...args: unknown[]) => {
-        warnCalls.push(args.map((arg) => String(arg)).join(" "));
+        warnCalls.push(args.map(String).join(" "));
       },
     );
     const hub = startServer({ port: 0, hostname: "127.0.0.1" });
@@ -396,7 +396,7 @@ describe("daemon hub relay error redaction and gateway scheme guard", () => {
     const warnCalls: string[] = [];
     const warnSpy = spyOn(console, "warn").mockImplementation(
       (...args: unknown[]) => {
-        warnCalls.push(args.map((arg) => String(arg)).join(" "));
+        warnCalls.push(args.map(String).join(" "));
       },
     );
     const hub = startServer({ port: 0, hostname: "127.0.0.1" });

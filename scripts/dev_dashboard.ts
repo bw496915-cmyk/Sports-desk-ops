@@ -1636,20 +1636,28 @@ export function startDashboardServer(
       }
 
       watchers.push(
-        watch(wagerTiersTomlPath, async () => {
-          try {
-            const { reloadTomlConfigIfChanged } =
-              await import("../lib/wager_config.ts");
-            const { changed, config } = await reloadTomlConfigIfChanged();
-            if (changed) {
-              api.publishTopic(
-                "tiers-updated",
-                JSON.stringify({ type: "tiers-updated", tiers: config.tiers }),
+        watch(wagerTiersTomlPath, () => {
+          void (async () => {
+            try {
+              const { reloadTomlConfigIfChanged } =
+                await import("../lib/wager_config.ts");
+              const { changed, config } = await reloadTomlConfigIfChanged();
+              if (changed) {
+                api.publishTopic(
+                  "tiers-updated",
+                  JSON.stringify({
+                    type: "tiers-updated",
+                    tiers: config.tiers,
+                  }),
+                );
+              }
+            } catch (err) {
+              console.warn(
+                "File watch reload failed for wager_tiers.toml:",
+                err,
               );
             }
-          } catch (err) {
-            console.warn("File watch reload failed for wager_tiers.toml:", err);
-          }
+          })();
         }),
       );
     } catch (err) {

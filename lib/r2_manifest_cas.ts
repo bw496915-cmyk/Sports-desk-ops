@@ -512,7 +512,7 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
     callerWriteId !== undefined && callerWriteId !== ""
       ? callerWriteId
       : crypto.randomUUID();
-  const casMetadata = { ...(params.metadata ?? {}), "write-id": writeId };
+  const casMetadata = { ...params.metadata, "write-id": writeId };
 
   try {
     await params.client.writeWithMetadata(manifestKey, serialized, {

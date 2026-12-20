@@ -136,8 +136,10 @@ describe("Shadow-Pricing Harness", () => {
 describe("Shadow-Pricing path resolution", () => {
   it("prefers SHADOW_PRICE_DB and otherwise resolves the canonical 4c snapshot", () => {
     expect(
-      resolveShadowPriceDbPath({ SHADOW_PRICE_DB: " /tmp/custom-shadow.db " }),
-    ).toBe("/tmp/custom-shadow.db");
+      resolveShadowPriceDbPath({
+        SHADOW_PRICE_DB: ` ${join(tmpdir(), "custom-shadow.db")} `,
+      }),
+    ).toBe(join(tmpdir(), "custom-shadow.db"));
 
     const root = mkdtempSync(join(tmpdir(), "sd-shadow-path-"));
     try {

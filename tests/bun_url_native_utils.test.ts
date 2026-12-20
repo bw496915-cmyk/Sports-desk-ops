@@ -4,6 +4,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath as nodeFileURLToPath } from "node:url";
 import {
   BUN_UTILS_DOC_PATH,
@@ -87,7 +89,11 @@ describe("source_location_url (pathToFileURL, fileURLToPath, openInEditor)", () 
   test("blocks forbidden local snapshot extensions with ERR_OPS_LOCAL_JSON_FORBIDDEN", () => {
     for (const ext of ["json", "jsonl", "sqlite", "dodbin"]) {
       expect(() =>
-        createSourceLocationUrl(`/tmp/sportsdesk/data.${ext}`, 10, 2),
+        createSourceLocationUrl(
+          join(tmpdir(), "sportsdesk", `data.${ext}`),
+          10,
+          2,
+        ),
       ).toThrow("ERR_OPS_LOCAL_JSON_FORBIDDEN");
     }
   });

@@ -172,19 +172,21 @@ describe("rot_color_encoder", () => {
     expect(resolveDefaultRotYamlPath({})).toMatch(/\/bun\.yaml$/);
     expect(resolveDefaultRotYamlPath({})).not.toContain("/src/lib/bun.yaml");
     expect(
-      resolveDefaultRotYamlPath({ BUN_YAML_PATH: "/tmp/custom.yaml" }),
-    ).toBe("/tmp/custom.yaml");
+      resolveDefaultRotYamlPath({
+        BUN_YAML_PATH: join(tmpdir(), "custom.yaml"),
+      }),
+    ).toBe(join(tmpdir(), "custom.yaml"));
     expect(resolveRotYamlOverridePath(undefined, {})).toBeUndefined();
     expect(
       resolveRotYamlOverridePath(undefined, {
-        BUN_YAML_PATH: "/tmp/custom.yaml",
+        BUN_YAML_PATH: join(tmpdir(), "custom.yaml"),
       }),
-    ).toBe("/tmp/custom.yaml");
+    ).toBe(join(tmpdir(), "custom.yaml"));
     expect(
-      resolveRotYamlOverridePath("/tmp/explicit.yaml", {
-        BUN_YAML_PATH: "/tmp/custom.yaml",
+      resolveRotYamlOverridePath(join(tmpdir(), "explicit.yaml"), {
+        BUN_YAML_PATH: join(tmpdir(), "custom.yaml"),
       }),
-    ).toBe("/tmp/explicit.yaml");
+    ).toBe(join(tmpdir(), "explicit.yaml"));
   });
 
   test('embeds repo-root bun.yaml via with { type: "text" } and exports its SHA-256', async () => {
