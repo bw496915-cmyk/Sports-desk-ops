@@ -1202,6 +1202,12 @@ export function startServer(options?: ServerOptions) {
 
       if (pathname === "/healthz") return new Response("ok\n");
 
+      if (pathname === "/.well-known/mcp.json") {
+        const { SportsdeskMcpDiscovery } =
+          await import("../lib/sportsdesk_mcp_server.ts");
+        return SportsdeskMcpDiscovery.respond(req);
+      }
+
       // Admin: refresh the cached static routes from the current manifest.
       if (pathname === "/api/admin/reload-static" && req.method === "POST") {
         const rejected = adminRejection(req);
