@@ -34,9 +34,12 @@ export function warnIfDeprecatedCookieEnv(
   );
 }
 
+export type F402ReplayTransportStateKind = "open" | "reminting_401" | "closed";
+
 export interface F402ReplayTransport {
   readonly label:
     "datastore-fetch-session" | "session-file" | "proxy" | "deprecated-cookie";
+  readonly state?: F402ReplayTransportStateKind;
   fetch(url: string, init: RequestInit): Promise<Response>;
   close(): Promise<void>;
 }
@@ -102,6 +105,9 @@ export async function createF402ReplayTransport(
     });
     return {
       label: transport.label,
+      get state() {
+        return transport.state;
+      },
       fetch: (url: string, init: RequestInit) => limiter.fetch(url, init),
       close: () => limiter.close(),
     };
@@ -113,8 +119,12 @@ export async function createF402ReplayTransport(
     ""
   ).replace(/\/$/, "");
   if (proxy !== "") {
+    let proxyClosed = false;
     return limitTransport({
       label: "proxy",
+      get state() {
+        return proxyClosed ? "closed" : "open";
+      },
       async fetch(url: string, init: RequestInit): Promise<Response> {
         const target = new URL(url);
         const proxyUrl = `${proxy}${target.pathname}${target.search}`;
@@ -125,7 +135,9 @@ export async function createF402ReplayTransport(
           headers,
         });
       },
-      async close(): Promise<void> {},
+      async close(): Promise<void> {
+        proxyClosed = true;
+      },
     });
   }
 
@@ -167,6 +179,8 @@ export async function createF402ReplayTransport(
     writeF402Session(fresh);
   }
 
+  let transportState: F402ReplayTransportStateKind = "open";
+
   return limitTransport({
     label:
       initial !== null
@@ -174,21 +188,28 @@ export async function createF402ReplayTransport(
         : deprecatedCookie !== ""
           ? "deprecated-cookie"
           : "datastore-fetch-session",
+    get state() {
+      return transportState;
+    },
     async fetch(url: string, init: RequestInit): Promise<Response> {
       let response = await fetchOnce(url, init);
       if (response.status !== 401 || options?.remintOn401 === false) {
         return response;
       }
+      transportState = "reminting_401";
       try {
         await remintAfterUnauthorized();
       } catch {
+        transportState = "open";
         // ignore: fail-closed fallback return (response) when the guarded operation throws
         return response;
       }
+      transportState = "open";
       response = await fetchOnce(url, init);
       return response;
     },
     async close(): Promise<void> {
+      transportState = "closed";
       await bunSession.close();
     },
   });

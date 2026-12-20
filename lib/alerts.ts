@@ -305,6 +305,8 @@ export interface AlertDispatcherOptions {
  * Periodically drains queued alerts, handles retry backoff on failure,
  * enforces chat rate limits, and dead-letters alerts exceeding max attempts.
  */
+export type AlertDispatcherStateKind = "stopped" | "idle" | "sweeping";
+
 export class AlertDispatcher {
   private sender: AlertSender;
   private maxAttempts: number;
@@ -313,6 +315,7 @@ export class AlertDispatcher {
   private backoffFn: (attemptN: number, customRetryAfterSec?: number) => number;
   private timer: Timer | null = null;
   private isSweeping = false;
+  private stateKind: AlertDispatcherStateKind = "stopped";
   private lastSendTime = 0;
   private retrySchedule = new Map<string, number>();
 
@@ -335,6 +338,7 @@ export class AlertDispatcher {
   async sweepOnce(): Promise<{ sent: number; failed: number; dead: number }> {
     if (this.isSweeping) return { sent: 0, failed: 0, dead: 0 };
     this.isSweeping = true;
+    this.stateKind = "sweeping";
 
     let sent = 0;
     let failed = 0;
@@ -448,6 +452,7 @@ export class AlertDispatcher {
       }
     } finally {
       this.isSweeping = false;
+      this.stateKind = this.timer ? "idle" : "stopped";
       this.lastMetricsSync = 0;
     }
 
@@ -492,6 +497,10 @@ export class AlertDispatcher {
     this.lastMetricsSync = 0;
   }
 
+  get state(): AlertDispatcherStateKind {
+    return this.stateKind;
+  }
+
   /**
    * Starts the background sweep timer with an unref'd handle.
    */
@@ -506,6 +515,7 @@ export class AlertDispatcher {
       });
     }, this.sweepIntervalMs);
     (this.timer as unknown as { unref?: () => void }).unref?.();
+    this.stateKind = "idle";
   }
 
   /**
