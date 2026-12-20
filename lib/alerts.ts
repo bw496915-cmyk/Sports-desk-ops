@@ -803,19 +803,24 @@ export function listAlerts(
     if (!deliveryId) continue;
 
     if (entry.category === "alert_queued") {
-      alertMap.set(deliveryId, {
-        deliveryId,
-        wagerId: (details?.wagerId as string) ?? entry.target ?? "",
-        tier: (details?.tier as AlertTier) ?? "CRITICAL",
-        status: "queued",
-        payload: (details?.payload as AlertPayload) ?? {
-          customerId: "UNKNOWN",
-        },
-        createdAt: (details?.createdAt as string) ?? entry.ts,
-        updatedAt: entry.ts,
-        retriedFrom: details?.retriedFrom as string | undefined,
-        attempts: 0,
-      });
+      const existing = alertMap.get(deliveryId);
+      if (!existing) {
+        alertMap.set(deliveryId, {
+          deliveryId,
+          wagerId: (details?.wagerId as string) ?? entry.target ?? "",
+          tier: (details?.tier as AlertTier) ?? "CRITICAL",
+          status: "queued",
+          payload: (details?.payload as AlertPayload) ?? {
+            customerId: "UNKNOWN",
+          },
+          createdAt: (details?.createdAt as string) ?? entry.ts,
+          updatedAt: entry.ts,
+          retriedFrom: details?.retriedFrom as string | undefined,
+          attempts: 0,
+        });
+      } else {
+        existing.status = advanceDeliveryStatus(existing.status, "queued");
+      }
     } else if (entry.category === "alert_delivery_failed") {
       const existing = alertMap.get(deliveryId);
       const record: AlertRecord = existing ?? {
@@ -844,9 +849,12 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      record.status = "delivered";
-      record.messageId = details?.messageId as number | undefined;
-      record.updatedAt = entry.ts;
+      const next = advanceDeliveryStatus(existing?.status, "delivered");
+      if (next === "delivered") {
+        record.status = "delivered";
+        record.messageId = details?.messageId as number | undefined;
+        record.updatedAt = entry.ts;
+      }
       alertMap.set(deliveryId, record);
     } else if (entry.category === "alert_dead") {
       const existing = alertMap.get(deliveryId);
@@ -859,10 +867,16 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      record.status = "dead";
-      record.attempts = Number(details?.afterAttempts ?? record.attempts ?? 1);
-      record.finalError = (details?.finalError as string) ?? record.finalError;
-      record.updatedAt = entry.ts;
+      const next = advanceDeliveryStatus(existing?.status, "dead");
+      if (next === "dead") {
+        record.status = "dead";
+        record.attempts = Number(
+          details?.afterAttempts ?? record.attempts ?? 1,
+        );
+        record.finalError =
+          (details?.finalError as string) ?? record.finalError;
+        record.updatedAt = entry.ts;
+      }
       alertMap.set(deliveryId, record);
     } else if (entry.category === "alert_acknowledged") {
       const existing = alertMap.get(deliveryId);
@@ -875,11 +889,14 @@ export function listAlerts(
         createdAt: entry.ts,
         updatedAt: entry.ts,
       };
-      record.status = "acknowledged";
-      record.acknowledgedBy =
-        (details?.acknowledgedBy as string) ?? entry.actor?.username;
-      record.acknowledgedNotes = details?.notes as string | undefined;
-      record.updatedAt = entry.ts;
+      const next = advanceDeliveryStatus(existing?.status, "acknowledged");
+      if (next === "acknowledged") {
+        record.status = "acknowledged";
+        record.acknowledgedBy =
+          (details?.acknowledgedBy as string) ?? entry.actor?.username;
+        record.acknowledgedNotes = details?.notes as string | undefined;
+        record.updatedAt = entry.ts;
+      }
       alertMap.set(deliveryId, record);
     }
   }
