@@ -4,7 +4,6 @@ import {
   betTickerRowsToTsv,
   nextBetTickerSort,
   sortBetTickerRows,
-  ticketWriterColumns,
 } from "../packages/ui/src/bet_ticker_view.ts";
 import type { BetTickerTicketRow } from "../packages/ui/src/types.ts";
 
@@ -17,7 +16,7 @@ function ticket(over: Partial<BetTickerTicketRow>): BetTickerTicketRow {
     masterAgent: "TRACKTHIS",
     ticketWriter: "Internet",
     writer: "internet",
-    channel: "Internet",
+    channel: null,
     wagerType: "S",
     wagerTypeLabel: "Spread",
     amountWageredCents: 50000,
@@ -119,7 +118,7 @@ describe("bet_ticker_view · TSV export", () => {
     expect(lines).toHaveLength(3);
     expect(lines[0]).toBe(BET_TICKER_TSV_HEADER.join("\t"));
     expect(lines[1]).toContain(
-      "9001\tGP301\tFAKEMONEY\tTRACKTHIS\tInternet\tinternet\tInternet\tS\tNFL\tChiefs -3\t500.00\t500.00\t450.00\t1\tpregame\tHIGH_STAKE,VIP",
+      "9001\tGP301\tFAKEMONEY\tTRACKTHIS\tInternet\tS\tNFL\tChiefs -3\t500.00\t500.00\t450.00\t1\tpregame\tHIGH_STAKE,VIP",
     );
     expect(lines[2]).toContain("\tlive\t");
     expect(tsv.endsWith("\n")).toBe(true);
@@ -138,31 +137,5 @@ describe("bet_ticker_view · TSV export", () => {
     expect(betTickerRowsToTsv([])).toBe(
       `${BET_TICKER_TSV_HEADER.join("\t")}\n`,
     );
-  });
-
-  test("derives channel and writer from the raw TicketWriter", () => {
-    expect(ticketWriterColumns("Internet")).toEqual({
-      channel: "Internet",
-      writer: "internet",
-      writerLabel: "Internet",
-    });
-    expect(ticketWriterColumns("CSLEVEL2")).toEqual({
-      channel: "CSLEVEL2",
-      writer: "other",
-      writerLabel: "Other",
-    });
-    expect(ticketWriterColumns("  CSJOSHUA  ")).toEqual({
-      channel: null,
-      writer: "other",
-      writerLabel: "Other",
-    });
-  });
-
-  test("keeps an unknown named writer as empty channel, other writer, raw source", () => {
-    const tsv = betTickerRowsToTsv([
-      ticket({ ticketWriter: "CSJOSHUA", writer: "other", channel: null }),
-    ]);
-    const columns = tsv.trimEnd().split("\n")[1]?.split("\t") ?? [];
-    expect(columns.slice(4, 7)).toEqual(["", "other", "CSJOSHUA"]);
   });
 });

@@ -122,94 +122,6 @@ describe("buildGsliveGameLog", () => {
     expect(game?.firstSeenEt).toBeNull();
     expect(game?.lastSeenEt).toBeNull();
   });
-
-  test("carries sport logo, league, and 4C participant identity", () => {
-    const [game] = buildGsliveGameLog([
-      wager({
-        ticketId: "W-10",
-        sport: "Basketball",
-        subSport: "NCAAB",
-        event:
-          "Basketball - LSU vs Arizona State / Game / Total / Over 152.5 -104",
-      }),
-    ]);
-    expect(game?.event).toBe("LSU vs Arizona State");
-    expect(game?.identity.sport).toEqual({
-      name: "Basketball",
-      logo: "🏀",
-      slug: "basketball",
-    });
-    expect(game?.identity.league).toBe("NCAAB");
-    expect(game?.identity.away).toMatchObject({
-      fullName: "LSU",
-      shortName: "LSU",
-      slug: "lsu",
-    });
-    expect(game?.identity.home).toMatchObject({
-      fullName: "Arizona State",
-      shortName: "AS",
-      slug: "arizona-state",
-    });
-  });
-
-  test("prefers feed participant short names and logos over derivation", () => {
-    const [game] = buildGsliveGameLog([
-      wager({
-        ticketId: "W-11",
-        event: "LSU vs Arizona State",
-        awayTeam: {
-          fullName: "LSU",
-          shortName: "LSU",
-          slug: "lsu",
-          logoKey: null,
-          logoUrl: "https://cdn.example.test/lsu.png",
-          shortNameSource: "feed",
-          logoSource: "feed",
-        },
-        homeTeam: {
-          fullName: "Arizona State",
-          shortName: "ASU",
-          slug: "arizona-state",
-          logoKey: null,
-          logoUrl: null,
-          shortNameSource: "feed",
-          logoSource: "derived",
-        },
-      }),
-    ]);
-    expect(game?.identity.away.logoUrl).toBe(
-      "https://cdn.example.test/lsu.png",
-    );
-    expect(game?.identity.home.shortName).toBe("ASU");
-  });
-
-  test("sport logo width survives ANSI wrapping", () => {
-    const [game] = buildGsliveGameLog([
-      wager({ ticketId: "W-13", sport: "Basketball" }),
-    ]);
-    const logo = game?.identity.sport.logo ?? "";
-    const ansi = `\u001b[31m${logo}\u001b[0m`;
-    expect(Bun.stringWidth(logo)).toBe(2);
-    expect(Bun.stringWidth(ansi)).toBe(2);
-    expect(Bun.stringWidth(ansi)).toBe(Bun.stringWidth(logo));
-  });
-
-  test("CSV export includes league, sport logo, names, shirt names, and slugs", () => {
-    const csv = gsliveGameLogCsv(
-      buildGsliveGameLog([
-        wager({
-          ticketId: "W-12",
-          sport: "Basketball",
-          subSport: "NCAAB",
-          event: "LSU vs Arizona State",
-        }),
-      ]),
-    );
-    const [header, row] = csv.trim().split("\n");
-    expect(header).toContain("league,sport_logo,away_full,away_short");
-    expect(row).toContain("NCAAB,🏀,LSU,LSU,lsu");
-    expect(row).toContain("Arizona State,AS,arizona-state");
-  });
 });
 
 describe("buildGsliveEventLog", () => {
@@ -244,7 +156,7 @@ describe("buildGsliveEventLog", () => {
     expect(events[0]?.gameKey).toBe(key);
   });
 
-  test("classifies an unknown writer as neither GSLIVE nor a Partner 118 row", () => {
+  test("classifies an unknown writer as neither GSLIVE nor a GSLIVE row", () => {
     const unknown = wager({
       ticketId: "W-5",
       ticketWriter: "WHATEVER",

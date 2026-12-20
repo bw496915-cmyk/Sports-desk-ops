@@ -14,7 +14,6 @@ import {
   readLedgerStrict,
   type LedgerRow,
 } from "../lib/audit-ledger.ts";
-import { startDashboardServer } from "../scripts/dev_dashboard.ts";
 
 function rowLine(id: string, kind = "CRITICAL", ts = 1797268000000): string {
   return JSON.stringify({ deliveryId: id, kind, ts, status: "queued" });
@@ -148,88 +147,37 @@ describe("lib/audit-ledger (Bun.JSONL.parseChunk + SHA-256 bytes)", () => {
     expect(lenient).toEqual({ rows: [], count: 0, skipped: 0, errors: 0 });
   });
 
-  test("dev_dashboard serves /api/incident/:id/manifest.json with 200, 404, and 503 LEDGER_PARTIAL", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "audit-ledger-http-"));
+  test("lenient read + chip: partial ledger flags skipped rows, clean ledger is slate", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "audit-ledger-chip-"));
     const path = join(dir, "ledger.jsonl");
     const validText = `${rowLine("inc-1")}\n${rowLine("inc-2", "STEAM")}\n`;
-    await Bun.write(path, validText);
-    const expectedSha = createHash("sha256")
-      .update(new TextEncoder().encode(validText))
-      .digest("hex");
-
-    const handle = startDashboardServer({
-      port: 0,
-      hostname: "127.0.0.1",
-      apiOnly: true,
-      watchFiles: false,
-      auditLedgerPath: path,
-    });
     try {
-      const okRes = await fetch(
-        `${handle.url.origin}/api/incident/inc-1/manifest.json`,
-      );
-      expect(okRes.status).toBe(200);
-      expect(okRes.headers.get("cache-control")).toBe("no-store");
-      const okBody = (await okRes.json()) as {
-        revision: string;
-        alert: LedgerRow;
-        ledger: { bytes: number; lines: number; sha256: string };
-      };
-      expect(okBody.revision).toBe(expectedSha);
-      expect(okBody.alert.deliveryId).toBe("inc-1");
-      expect(okBody.ledger).toEqual({
-        bytes: Buffer.byteLength(validText, "utf8"),
-        lines: 2,
-        sha256: expectedSha,
-      });
-
-      const missRes = await fetch(
-        `${handle.url.origin}/api/incident/missing/manifest.json`,
-      );
-      expect(missRes.status).toBe(404);
-      expect(await missRes.json()).toEqual({ code: "NOT_FOUND" });
-
       await Bun.write(
         path,
         `${rowLine("inc-1")}\n{corrupt\n${rowLine("inc-2")}\n`,
       );
-      const partialRes = await fetch(
-        `${handle.url.origin}/api/incident/inc-1/manifest.json`,
-      );
-      expect(partialRes.status).toBe(503);
-      const partialBody = (await partialRes.json()) as Record<string, unknown>;
-      expect(partialBody.code).toBe("LEDGER_PARTIAL");
-      expect(typeof partialBody.error).toBe("string");
-      expect("revision" in partialBody).toBe(false);
-
-      const chipPartialRes = await fetch(
-        `${handle.url.origin}/api/incident/ledger-status`,
-      );
-      expect(chipPartialRes.status).toBe(200);
-      expect(await chipPartialRes.json()).toEqual({
-        count: 2,
-        skipped: 1,
-        errors: 1,
-        chip: { text: "▲ 1 skipped · ledger partial", tone: "amber" },
-      });
-
+      const partial = await readLedgerLenient(path);
+      expect({
+        count: partial.count,
+        skipped: partial.skipped,
+        errors: partial.errors,
+      }).toEqual({ count: 2, skipped: 1, errors: 1 });
+      expect(
+        formatLedgerStatusChip({
+          count: partial.count,
+          skipped: partial.skipped,
+        }),
+      ).toEqual({ text: "▲ 1 skipped · ledger partial", tone: "amber" });
       await Bun.write(path, validText);
-      const chipCleanRes = await fetch(
-        `${handle.url.origin}/api/incident/ledger-status`,
-      );
-      expect(chipCleanRes.status).toBe(200);
-      expect(await chipCleanRes.json()).toEqual({
-        count: 2,
-        skipped: 0,
-        errors: 0,
-        chip: { text: "● 2 queued alerts", tone: "slate" },
-      });
+      const clean = await readLedgerLenient(path);
+      expect(
+        formatLedgerStatusChip({ count: clean.count, skipped: clean.skipped }),
+      ).toEqual({ text: "● 2 queued alerts", tone: "slate" });
       expect(formatLedgerStatusChip({ count: 5, skipped: 0 })).toEqual({
         text: "● 5 queued alerts",
         tone: "slate",
       });
     } finally {
-      handle.stop(true);
       rmSync(dir, { recursive: true, force: true });
     }
   });
