@@ -32,6 +32,7 @@ import {
   sanitizeWsText,
   sanitizeWsUrl,
 } from "./ws_backpressure.ts";
+import { isRecord } from "./shared_primitives.ts";
 
 export const PPM_PROD_FEED_URL =
   "wss://pandora.ganchrow.com/socket.io/?EIO=4&transport=websocket";
@@ -68,10 +69,6 @@ export interface DecodedSpandoraFrame {
 const GZIP_MAGIC_0 = 0x1f;
 const GZIP_MAGIC_1 = 0x8b;
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Decode a gzip-compressed binary Socket.IO attachment from Pandora/Spandora.

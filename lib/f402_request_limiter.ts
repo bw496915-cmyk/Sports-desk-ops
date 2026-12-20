@@ -83,7 +83,7 @@ export function createRequestLimiter(
   const minIntervalMs =
     options.minIntervalMs ?? envInt(Bun.env.F402_MIN_INTERVAL_MS, 250);
   const maxRetries = options.maxRetries ?? 2;
-  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const sleep = options.sleep ?? Bun.sleep;
   const label = options.label ?? "f402";
   const journalPath =
     options.journalPath ??

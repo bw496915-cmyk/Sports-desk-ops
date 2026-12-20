@@ -10,6 +10,7 @@
 
 import { YAML, enableANSIColors, stripANSI } from "bun";
 import rawYaml from "../../bun.yaml" with { type: "text" };
+import { isRecord } from "../../lib/shared_primitives.ts";
 
 /**
  * Repo-root `bun.yaml` embedded via `with { type: "text" }` (works in `bun run`,
@@ -101,10 +102,6 @@ export interface RotColorEncoder {
 export const ERR_ROT_COLOR_CONFIG = "ERR_ROT_COLOR_CONFIG" as const;
 export const ERR_UNKNOWN_MICRO_STRUCTURE =
   "ERR_UNKNOWN_MICRO_STRUCTURE" as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function isByte(value: unknown): value is number {
   return (

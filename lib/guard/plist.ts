@@ -15,6 +15,7 @@ import { XML } from "bun";
 
 import type { GuardConfig, UtiType } from "./config.ts";
 import { GuardPlistError } from "./errors.ts";
+import { isRecord } from "../shared_primitives.ts";
 
 export const UTI_PLIST_PATH = "apple/UTExportedTypeDeclarations.plist";
 export const SOURCE_DIGEST_KEY = "SportsDeskSourceDigest";
@@ -98,10 +99,6 @@ export function buildUtiPlist(
     body,
     "",
   ].join("\n");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toElement(value: unknown, where: string): XmlElement {

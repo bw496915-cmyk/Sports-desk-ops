@@ -18,6 +18,7 @@ import {
   normalizeUsersReportPlayerParam,
   parseGsliveTruthyFlag,
 } from "./gslive_users_report.ts";
+import { asRecord } from "./json_fetch.ts";
 
 export const GSLIVE_USERS_LIST_URL =
   "https://plive.sportswidgets.pro/manager-tools/usersList/";
@@ -142,12 +143,6 @@ export interface GsliveUserDetailFetchOptions {
   readonly fetchImpl?: GsliveDirectoryFetch;
   readonly timeoutMs?: number;
   readonly baseUrl?: string;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function textOrEmpty(value: unknown): string {

@@ -25,6 +25,7 @@ import {
   computeDeskDayStartEpochSeconds,
   resolveDeskDateYmd,
 } from "../lib/gslive_manager_deeplink_sidecar.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
 
 export const DEFAULT_BACKFILL_DAYS = 7;
 export const MAX_BACKFILL_DAYS = 90;
@@ -97,10 +98,6 @@ Options:
 
 The refresh is invoked as a child process per day, so a day's failure cannot corrupt the cursor or
 the live latest.json artifact. Delete a cursor entry to re-run only that day.`;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Newest-first desk-day windows; `to` is the last second of the desk day. */
 export function planBackfillWindows(options: {

@@ -25,6 +25,7 @@ import {
   type GuardEnvSet,
 } from "./env.ts";
 import { GuardConfigError } from "./errors.ts";
+import { isRecord } from "../shared_primitives.ts";
 
 export const GUARD_SOURCE_SCHEMA = "sportsdesk.guard-source/v1";
 
@@ -37,10 +38,6 @@ export interface GuardSourceModel {
 export interface GuardSourceSnapshot extends GuardSourceModel {
   /** `sha256:<64 lowercase hex chars>` over the canonical semantic model. */
   readonly digest: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Recursively sort object keys; arrays keep their order (array order is semantic). */

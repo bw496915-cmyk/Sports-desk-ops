@@ -26,6 +26,7 @@ import {
   planStep,
   type PlanLog,
 } from "../lib/dry_run_plan.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
 
 export interface CdnAssetPin {
   readonly sha256: string;
@@ -35,10 +36,6 @@ export interface CdnAssetPin {
 export interface CdnManifestShape {
   readonly vendorVersion: string | null;
   readonly assets: ReadonlyMap<string, CdnAssetPin>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Validate/normalize a parsed CDN manifest at the file boundary. */

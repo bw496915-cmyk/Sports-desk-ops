@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { absurd } from "../lib/exhaustive.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -116,10 +117,6 @@ export interface AuditResult {
   readonly violations: LicenseEntry[];
   readonly staleExceptions: StaleException[];
   readonly diskMismatches: readonly DiskMismatch[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 interface ReportedPackage {

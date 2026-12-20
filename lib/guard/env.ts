@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { GuardConfigError } from "./errors.ts";
+import { isRecord } from "../shared_primitives.ts";
 
 export const GUARD_ENV_PATH = "config/guard.env.yaml";
 export const GUARD_ENV_NAMES = [
@@ -83,10 +84,6 @@ export interface GuardEnvSet {
   readonly development: GuardEnv;
   readonly staging: GuardEnv;
   readonly production: GuardEnv;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isGuardEnvName(value: string): value is GuardEnvName {

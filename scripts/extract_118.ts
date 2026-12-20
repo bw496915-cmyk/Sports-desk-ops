@@ -29,6 +29,7 @@ import {
   planStep,
   type PlanLog,
 } from "../lib/dry_run_plan.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
 
 export interface AgentTreeNode {
   readonly l?: number;
@@ -44,10 +45,6 @@ export interface AgentTreeShape {
 export interface AgentIndexShape {
   /** Agent codes (canonical login keys). */
   readonly codes: readonly string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Validate/normalize a parsed agent-tree document at the file boundary. */

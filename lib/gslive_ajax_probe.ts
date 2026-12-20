@@ -18,6 +18,7 @@ import {
   type ManagerSession,
   type SecretReader,
 } from "./manager_session.ts";
+import { isRecord } from "./shared_primitives.ts";
 
 export const GSLIVE_AJAX_URL =
   "https://plive.sportswidgets.pro/manager-tools/ajax.php" as const;
@@ -124,10 +125,6 @@ export interface ProbeActionOptions extends LoadManagerSessionOptions {
 
 const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
 const NOT_PERMITTED_PATTERN = /not permitted|not authorized/i;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isErrorCode(value: unknown): boolean {
   return value !== undefined && value !== 0 && value !== "0" && value !== false;

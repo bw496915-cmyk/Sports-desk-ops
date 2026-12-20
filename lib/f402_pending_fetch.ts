@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { deskDateAddDays, deskDateOf } from "./desk_clock.ts";
+import { isRecord } from "./shared_primitives.ts";
 import { readF402Session, type F402Session } from "./f402_session.ts";
 import {
   F402_KEYCHAIN_NAMES,
@@ -208,9 +209,6 @@ export interface PendingFetchResult {
   readonly url: string;
   readonly body: Readonly<Record<string, string | number>>;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Class A guard: reject auth traps and require a bare array or `{ LIST: [...] }`. */
 export function extractPendingLegs(

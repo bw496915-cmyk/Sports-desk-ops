@@ -2,6 +2,7 @@
 import { deskDateOf } from "./desk_clock.ts";
 import { parseAccessMs } from "./f402_weblog.ts";
 import { parseWebLogListPayload } from "./f402_weblog_fetch.ts";
+import { isRecord } from "./shared_primitives.ts";
 
 /** Hard ceiling for one capture run: provider concurrency + the 120 s capture budget. */
 export const WEBLOG_CAPTURE_SCOPE_LIMIT = 200;
@@ -37,10 +38,6 @@ export interface WeblogAccountCoverage {
   readonly activityRows: number;
   /** Present only for a rotating slice: the snapshot had more accounts than one run may request. */
   readonly slice?: WeblogAccountSlice | undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** Reconstruct count-only public coverage; never forward private capture fields. */

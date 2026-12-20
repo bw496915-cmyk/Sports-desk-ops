@@ -55,6 +55,7 @@ import {
 import type { ParsedMarket } from "./bet_market_parse.ts";
 import { parseShortDesc } from "./live_wagers.ts";
 import { portalIso } from "./portal_clock.ts";
+import { isRecord } from "./shared_primitives.ts";
 
 export type FlagSeverity = "info" | "low" | "medium" | "high" | "critical";
 
@@ -331,10 +332,6 @@ export type RuleLoadResult =
 // -------------------------------------------------------------------------------------------------
 // Scalar helpers
 // -------------------------------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);

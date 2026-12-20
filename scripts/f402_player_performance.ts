@@ -65,6 +65,7 @@ import {
 } from "../lib/f402_player_performance_reconcile.ts";
 import { createF402ReplayTransport } from "../lib/f402_replay_transport.ts";
 import { createRequestLimiter } from "../lib/f402_request_limiter.ts";
+import { isRecord } from "../lib/shared_primitives.ts";
 
 const PERFORMANCE_PATH = "/cloud/api/Manager/getPerformancePlayer";
 const INFO_PLAYER_PATH = "/cloud/api/Manager/getInfoPlayer";
@@ -187,10 +188,6 @@ const USAGE_EXAMPLE =
 
 const WATCHLIST_EXAMPLE =
   "bun run performance:player --acc-file <watchlist.txt> --agent <agentID>";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function requirePositiveInt(
   raw: string,

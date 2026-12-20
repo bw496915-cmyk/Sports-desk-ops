@@ -50,8 +50,6 @@ const ALLOWED_LOCAL_DEFINITIONS: Readonly<Record<string, string>> = {
     "Hashes a file path on disk (reads Bun.file(target)), not raw content.",
   "scripts/f402_session_doctor.ts::isRecord":
     "Session/credential boundary intentionally left untouched.",
-  "scripts/f402_session_refresh.ts::isRecord":
-    "Session/credential boundary intentionally left untouched.",
   "scripts/live_positions_cron.ts::sha256Hex":
     "Cron/schedule module intentionally left untouched.",
   "src/live_bets/resolve.ts::isRecord":

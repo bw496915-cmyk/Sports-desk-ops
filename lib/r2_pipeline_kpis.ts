@@ -18,6 +18,7 @@ import {
   type StalenessState,
   type StalenessTarget,
 } from "./r2_staleness.ts";
+import { isRecord } from "./shared_primitives.ts";
 
 /** Data older than this is surfaced as `dataStale` (distinct from publish SLA stale). */
 export const R2_DATA_STALE_SECONDS = 86_400;
@@ -48,10 +49,6 @@ export type R2PipelineFetcher = (
 export type R2HeadFetcher = R2PipelineFetcher;
 
 const SINK_ID = (key: string) => key.replace(/\/latest\.json$/, "");
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Best-effort end-of-window ms from a rollup body or inline latest artifact. */
 export function parseDataWindowEndMs(value: unknown): number | null {
