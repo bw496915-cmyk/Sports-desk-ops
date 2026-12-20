@@ -28,6 +28,8 @@ case "$PINNED_SHA" in
       echo "ERR_REVENDOR_SHA: SHA prefix too short (${#SHA} chars, need >= 7)" >&2
       exit 1
     fi
+    # git fetch cannot resolve short SHAs; expand to the pinned full SHA.
+    SHA="$PINNED_SHA"
     ;;
   *)
     echo "ERR_REVENDOR_SHA: requested $SHA does not match pinned $PINNED_SHA in scripts/verify_vendor_sha.ts; update PINNED_SHA first (and this script's manifest expectations), then re-run" >&2
@@ -88,6 +90,7 @@ for base in ["tests/fixtures/bun-resolve-upstream", "tests/aot"]:
             continue
         rel = path.relative_to(root).as_posix()
         if rel not in kept and not is_authored(rel):
+            print(f"PRUNED {rel}")
             path.unlink()
 
 # Discovery: upstream files with no manifest entry, mapped through the local

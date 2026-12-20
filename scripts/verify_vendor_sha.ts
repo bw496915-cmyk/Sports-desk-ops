@@ -88,6 +88,14 @@ function computeManifest(): Manifest {
 const WRITE = Bun.argv.includes("--write");
 
 if (WRITE) {
+  const missing = listVendored().filter(
+    (rel) => !existsSync(path.join(ROOT, rel)),
+  );
+  if (missing.length > 0) {
+    console.error(
+      `vendor-sha: warning: ${missing.length} tracked vendored file(s) missing from worktree, excluded from manifest: ${missing.join(", ")}`,
+    );
+  }
   const manifest = computeManifest();
   writeFileSync(
     path.join(ROOT, MANIFEST_PATH),
