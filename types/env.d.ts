@@ -34,6 +34,7 @@ declare module "bun" {
     readonly SPORTSDESK_AUTH_REQUIRED?: string;
     readonly SPORTSDESK_AUTH_DISABLED?: string;
     readonly SPORTSDESK_CSRF_SECRET?: string;
+    readonly SPORTSDESK_CURSOR_SECRET?: string;
     readonly SPORTSDESK_AUDIT_DIR?: string;
     readonly SPORTSDESK_AUDIT_MAX_BYTES?: string;
     readonly SPORTSDESK_AUDIT_RETENTION_DAYS?: string;
@@ -65,6 +66,7 @@ declare module "bun" {
     readonly F402_BEARER_TOKEN?: string;
     readonly F402_WEBVIEW_PROFILE?: string;
     readonly F402_REPLAY_PROXY_URL?: string;
+    readonly F402_REPLAY_PROXY_TOKEN?: string;
     readonly F402_PORTAL_DRIFT_CRON?: string;
     readonly PRETEST_SKIP?: string;
     readonly DEBUG_TRACE?: string;
@@ -134,6 +136,10 @@ declare module "bun" {
     readonly BLOB_TICKET_SECRET?: string;
     /** Bearer token for BookLedgerDO / `bookdeskops-mcp` write and timing-ring routes. */
     readonly LEDGER_WRITE_TOKEN?: string;
+    /** Customer-pattern graph sync token (environment or own keychain service). */
+    readonly SEARCH_MCP_TOKEN?: string;
+    /** Shared token for the F402 replay proxy host/daemon env. */
+    readonly DOCPROXY_API_TOKEN?: string;
     readonly BLOB_MAX_UPLOAD_BYTES?: string;
     readonly BLOB_MAX_PIXELS?: string;
     readonly BLOB_PORT?: string;
@@ -146,6 +152,8 @@ declare module "bun" {
     readonly TELEGRAM_BOT_TOKEN?: string;
     readonly TELEGRAM_BOT_USERNAME?: string;
     readonly TELEGRAM_CHAT_ID?: string;
+    readonly TELEGRAM_TICKER_BOT_TOKEN?: string;
+    readonly TELEGRAM_TICKER_CHAT_ID?: string;
     readonly TELEGRAM_ADMIN_CHAT_IDS?: string;
     readonly SPORTSDESK_ADMIN_TOKEN?: string;
     readonly TELEGRAM_MINIAPP_URL?: string;
