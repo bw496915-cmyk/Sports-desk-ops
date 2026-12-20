@@ -1074,7 +1074,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/live_provenance.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_ingest.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_transport.test.ts",
-      "test:scripts/fetch_manual_agent_pdf.test.ts",
+      "test:scripts/r2_manifest_cas_promote.test.ts",
     ],
   },
   {
