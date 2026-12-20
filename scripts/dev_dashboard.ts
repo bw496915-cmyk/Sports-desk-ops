@@ -90,6 +90,12 @@ import {
 import { inspectWagersWireContract } from "../lib/wagers_wire_contract.ts";
 import { loadWagersTabPolicyStamp } from "../lib/wagers_tab_policy.ts";
 import { SUBSPORT_TAXONOMY_CATALOG } from "../lib/market_taxonomy_catalog.ts";
+import { LoopbackAddress } from "../lib/loopback.ts";
+import {
+  listShadowIncidents,
+  readShadowStatus,
+  shadowWagersPayload,
+} from "../lib/ticker_shadow.ts";
 import { runShadowPricingDashboard } from "../lib/shadow_pricing_engine.ts";
 import {
   createSportsdeskMcpHttpHandler,
@@ -113,6 +119,8 @@ export interface DashboardServerOptions {
   readonly development?:
     boolean | DashboardServerDevelopmentOptions | undefined;
   readonly shadowDbPath?: string | undefined;
+  /** Local replay only. Replaces the delivery list and disables alert mutations. */
+  readonly tickerShadowDirectory?: string | undefined;
   readonly forceShadowFixture?: boolean | undefined;
   readonly apiOnly?: boolean | undefined;
   readonly mcpStateless?: boolean | undefined;
@@ -294,6 +302,13 @@ export function startDashboardServer(
   // documented defaults when a library caller omits these.
   const port = options.port;
   const hostname = options.hostname;
+  const shadow = options.tickerShadowDirectory;
+  if (shadow !== undefined) {
+    if (!shadow || !LoopbackAddress.isHostname(hostname))
+      throw new Error("ERR_SHADOW_LOOPBACK_REQUIRED");
+    // Refuse to serve an absent or unreadable ledger as an empty report.
+    readShadowStatus(shadow);
+  }
   const apiOnly = options.apiOnly === true;
 
   const dashboardMdPath = resolve(cwd, "dashboard.md");
@@ -315,7 +330,7 @@ export function startDashboardServer(
   const alertDispatcher = new AlertDispatcher({
     sweepIntervalMs: 5000,
   });
-  if (options.watchFiles !== false) {
+  if (!shadow && options.watchFiles !== false) {
     alertDispatcher.start();
   }
 
@@ -667,7 +682,20 @@ export function startDashboardServer(
 
   const api = createDashboardApi<ServerWebSocket<undefined>>(
     {
-      enforceAuth: enforceOptionalAuth,
+      enforceAuth: async (req) => {
+        if (shadow) {
+          const origin = req.headers.get("origin");
+          if (
+            !LoopbackAddress.isHostHeader(req.headers.get("host")) ||
+            (origin !== null && !LoopbackAddress.isOrigin(origin))
+          )
+            return Response.json(
+              { error: "ERR_SHADOW_LOOPBACK_REQUIRED" },
+              { status: 403 },
+            );
+        }
+        return enforceOptionalAuth(req);
+      },
       auth: {
         login: (req) => handleLogin(req, serverRef!),
         logout: (req) => handleLogout(req),
@@ -867,7 +895,8 @@ export function startDashboardServer(
           return data.topSubAgents.filter((s) => s.isProxyConduit);
         },
       },
-      getLiveWagersPayload: () => buildLiveWagersPayload(),
+      getLiveWagersPayload: async () =>
+        shadow ? shadowWagersPayload(shadow) : buildLiveWagersPayload(),
       // Stable ops probe: /api/wagers -> .policy_version (from wagers.toml at request time).
       getWagersTabPolicy: () => loadWagersTabPolicyStamp(),
       getBetTickerPayload: (filters) => betTickerService.getPayload(filters),
@@ -918,8 +947,14 @@ export function startDashboardServer(
         return loadTomlConfig();
       },
       alerts: {
+        ...(shadow ? { tickerShadow: () => readShadowStatus(shadow) } : {}),
         sweepOnce: () => alertDispatcher.sweepOnce(),
-        list: (status) => listAlerts(status),
+        list: (status) =>
+          shadow
+            ? status === "all" || status === "shadow"
+              ? listShadowIncidents(shadow)
+              : []
+            : listAlerts(status),
         ack: async (input) => acknowledgeAlert(input),
         retry: async (input) => retryAlert(input),
         getShiftSummary: (operatorId) => getShiftSummary(operatorId),

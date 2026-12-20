@@ -227,6 +227,19 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
     return deps.enforceAuth(req);
   };
 
+  const enforceAlertMutation = async (
+    req: Request,
+  ): Promise<Response | null> => {
+    const denied = await enforceAuth(req);
+    if (denied) return denied;
+    return deps.alerts.tickerShadow
+      ? Response.json(
+          { error: "ERR_SHADOW_READ_ONLY" },
+          { status: 403, headers: { "Cache-Control": "no-store" } },
+        )
+      : null;
+  };
+
   const encodeResponse = (
     req: Request,
     spec: EncodedResponseSpec,
@@ -660,6 +673,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
         return Response.json({
           alerts,
           total: alerts.length,
+          tickerShadow: deps.alerts.tickerShadow?.(),
           status: statusParam,
           timestamp: new Date().toISOString(),
         });
@@ -1074,7 +1088,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       POST: async (
         req: RouteRequestWithParams<{ readonly id: string }>,
       ): Promise<Response> => {
-        const denied = await enforceAuth(req);
+        const denied = await enforceAlertMutation(req);
         if (denied) return denied;
         const deliveryId = req.params.id;
         let body: { operatorId?: string; notes?: string } = {};
@@ -1103,7 +1117,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       POST: async (
         req: RouteRequestWithParams<{ readonly id: string }>,
       ): Promise<Response> => {
-        const denied = await enforceAuth(req);
+        const denied = await enforceAlertMutation(req);
         if (denied) return denied;
         const deliveryId = req.params.id;
         let body: { operatorId?: string } = {};
