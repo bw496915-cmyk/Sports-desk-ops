@@ -1057,7 +1057,7 @@ function renderDomains(context: RenderContext): string[] {
 
 const HEADER_EVIDENCE: Readonly<Record<string, string>> = {
   authorization:
-    "Declared for the local daemon (`daemonBearer`) and implementation-verified there (`services/sportsdesk_webview_server.ts:268-289`). The 2026-10-28 Manager HAR sent **no** Authorization header: the observed Manager session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`).",
+    "Declared for the local daemon (`daemonBearer`) and implementation-verified there (`services/sportsdesk_webview_server.ts:266-287`). The 2026-10-28 Manager HAR sent **no** Authorization header: the observed Manager session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`).",
   cookie:
     "Observed: the 2026-10-28 Manager HAR session is cookie-based (`docs/runbooks/operational_guardrails_runbook.md:153`). Cookie name, lifetime, renewal and scope were **not** captured.",
   "content-type":
@@ -1072,11 +1072,11 @@ const HEADER_EVIDENCE: Readonly<Record<string, string>> = {
 
 const RESPONSE_HEADER_EVIDENCE: Readonly<Record<string, string>> = {
   "content-security-policy":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:902-917`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:1048-1063`). Upstream cloud response headers were not captured.",
   "x-content-type-options":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:902-917`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:1048-1063`). Upstream cloud response headers were not captured.",
   "referrer-policy":
-    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:902-917`). Upstream cloud response headers were not captured.",
+    "Implemented for local daemon responses (`services/sportsdesk_webview_server.ts:1048-1063`). Upstream cloud response headers were not captured.",
 };
 
 function renderHeadersMatrix(context: RenderContext): string[] {
@@ -1185,7 +1185,7 @@ function renderHeadersMatrix(context: RenderContext): string[] {
   if (responseHeaders.size === 0) {
     lines.push("### Inbound response security headers", "");
     lines.push(
-      "No response headers are declared in the spec. The local daemon implements `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` (`services/sportsdesk_webview_server.ts:902-917`); upstream cloud response headers were not captured.",
+      "No response headers are declared in the spec. The local daemon implements `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` (`services/sportsdesk_webview_server.ts:1048-1063`); upstream cloud response headers were not captured.",
     );
     lines.push("");
   } else {
@@ -1219,7 +1219,7 @@ const SCHEME_NOTES: Readonly<Record<string, string>> = {
   fantasy402cookie:
     "Observed: the 2026-10-28 Manager HAR session is cookie-based and sent no Authorization header (`docs/runbooks/operational_guardrails_runbook.md:153`). The 2026-10-31 captures record an `authorization` key with a **redacted** value, so whether the current session also sends a bearer token is **unverified — check this**. No login/`Set-Cookie` exchange was captured, so the cookie name, lifetime, renewal window and scope are **unverified**. Do not assume a JWT lifetime — the earlier “~20–25 minute” claim had no source and was removed.",
   daemonbearer:
-    "Implementation-verified: the local daemon compares `Authorization: Bearer <token>` against `SPORTSDESK_ADMIN_TOKEN` in constant time (`services/sportsdesk_webview_server.ts:268-289`), protects `/api/watchlist` and `/api/telegram/*` (`services/sportsdesk_webview_server.ts:3324-3333`) and returns 503 when the token is not configured.",
+    "Implementation-verified: the local daemon compares `Authorization: Bearer <token>` against `SPORTSDESK_ADMIN_TOKEN` in constant time (`services/sportsdesk_webview_server.ts:266-287`), protects `/api/watchlist` and `/api/telegram/*` (`services/sportsdesk_webview_server.ts:3479-3488`) and returns 503 when the token is not configured.",
   bearerAuth:
     "Unverified — declared only for tier C operations; no bearer token exchange was ever captured.",
 };
@@ -1234,7 +1234,7 @@ function renderAuth(context: RenderContext): string[] {
     Object.keys(securitySchemes).length === 0
   ) {
     lines.push(
-      "The spec declares no security schemes. The only observed authenticated session is the cookie-based Manager session from the 2026-10-28 HAR (`docs/runbooks/operational_guardrails_runbook.md:153`); the local daemon's bearer check is implementation-verified (`services/sportsdesk_webview_server.ts:268-289`). Everything else is unverified.",
+      "The spec declares no security schemes. The only observed authenticated session is the cookie-based Manager session from the 2026-10-28 HAR (`docs/runbooks/operational_guardrails_runbook.md:153`); the local daemon's bearer check is implementation-verified (`services/sportsdesk_webview_server.ts:266-287`). Everything else is unverified.",
     );
     lines.push("");
   } else {
