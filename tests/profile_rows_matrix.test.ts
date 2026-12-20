@@ -149,7 +149,7 @@ describe("profile matrix overlay", () => {
         isHalfPointHookBuyer: true,
         isMultiSeatCluster: true,
         scoreComponents: {
-          alert: 1.81,
+          clv: 1.81,
           volume: 1.93,
           sizing: 1.17,
           timing: 1.5,
