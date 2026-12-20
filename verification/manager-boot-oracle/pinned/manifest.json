@@ -5,7 +5,7 @@
   "runtime": {
     "bunVersion": "1.5.0",
     "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
-    "jscRevision": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+    "jscRevision": "98ba5155977261a0fdb17431816ab17b7fff031b",
     "bunExecutablePath": "~/.bun/bin/bun"
   },
   "artifacts": {
