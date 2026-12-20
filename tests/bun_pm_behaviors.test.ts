@@ -556,7 +556,7 @@ describe("Bun 1.4.4 package-manager behaviors", () => {
       expect(lock).toContain('"packageExtensions"');
       expect(lock).toContain('"dep-fixture@1.2.0"');
     } finally {
-      server.stop(true);
+      await server.stop(true);
     }
   }, 60_000);
 
