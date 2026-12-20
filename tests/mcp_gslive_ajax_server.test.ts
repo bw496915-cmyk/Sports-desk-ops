@@ -415,13 +415,13 @@ describe("gslive ajax read-only MCP server", () => {
     expect(cfg.mcpServers?.["gslive-ajax-probe"]).toEqual({
       command: "bun",
       args: ["run", "scripts/mcp_gslive_ajax_server.ts"],
-      cwd: resolve(import.meta.dir, ".."),
+      cwd: ".",
       env: { MCP_TRANSPORT: "stdio" },
     });
     expect(cfg.mcpServers?.["gslive-ajax-probe-http"]).toEqual({
       command: "bun",
       args: ["--hot", "scripts/mcp_gslive_ajax_server.ts"],
-      cwd: resolve(import.meta.dir, ".."),
+      cwd: ".",
       env: { MCP_TRANSPORT: "http", MCP_PORT: "8788" },
     });
     expect(cfg.mcpServers?.["linepros-bet-history"]).toEqual({

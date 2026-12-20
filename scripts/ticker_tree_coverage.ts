@@ -19,7 +19,7 @@
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { readAgentTreeFile } from "../lib/agent_tree.ts";
+import type { RawHierarchyTree } from "../lib/hierarchy_view.ts";
 
 const REPO = join(import.meta.dir, "..");
 const { values, positionals } = parseArgs({
@@ -55,13 +55,7 @@ const text = (value: unknown): string =>
   typeof value === "string" ? value.trim().toUpperCase() : "";
 
 const ticker = rowsOf(await Bun.file(resolve(tickerPath)).json());
-const tree = readAgentTreeFile(await Bun.file(resolve(values.tree)).json());
-if (tree === null) {
-  console.error(
-    `ticker:coverage: unsupported agent tree schema (expected schemaVersion 1): ${values.tree}`,
-  );
-  process.exit(2);
-}
+const tree = (await Bun.file(resolve(values.tree)).json()) as RawHierarchyTree;
 const treeKeys = new Set(Object.keys(tree.nodes ?? {}).map(text));
 
 const agents = new Map<string, number>();

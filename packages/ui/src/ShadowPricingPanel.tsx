@@ -39,7 +39,12 @@ import {
 } from "./shadow_pricing/index.tsx";
 import { SliceMetricsViews } from "./SliceMetricsViews.tsx";
 import { trackedFetch } from "./api_usage.ts";
-import { DASHBOARD_API, dashboardApiUrl } from "./config/dashboard.ts";
+import {
+  flexColumn,
+  flexRow,
+  textTone,
+  textWeight,
+} from "./style_primitives.ts";
 
 export interface ShadowPricingPanelProps {
   readonly onInspectAccount?: ((accountId: string) => void) | undefined;
@@ -104,6 +109,7 @@ export function ShadowPricingPanel({
   const [payload, setPayload] = useState<ShadowPricingDashboardPayload | null>(
     initialPayload ?? null,
   );
+  const [useFixtureSource, setUseFixtureSource] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(
     initialPayload == null && !initialError,
   );
@@ -147,6 +153,7 @@ export function ShadowPricingPanel({
       retailElasticity: number;
       repriceMode: ShadowRepriceMode;
       routerAuditMode: RouterAuditMode;
+      useFixture: boolean;
     }) => {
       setLoading(true);
       setErrorMsg(null);
@@ -165,9 +172,10 @@ export function ShadowPricingPanel({
           mode: params.repriceMode,
           routerAudit: params.routerAuditMode,
         });
-        const res = await trackedFetch(
-          dashboardApiUrl(`${DASHBOARD_API.shadow_pricing}?${qs.toString()}`),
-        );
+        if (params.useFixture) {
+          qs.set("source", "fixture");
+        }
+        const res = await trackedFetch(`/api/shadow-pricing?${qs.toString()}`);
         if (!res.ok) {
           const errJson = (await res
             .json()
@@ -215,6 +223,7 @@ export function ShadowPricingPanel({
         retailElasticity,
         repriceMode,
         routerAuditMode,
+        useFixture: useFixtureSource,
       });
     }, 80);
     return () => clearTimeout(timer);
@@ -231,6 +240,7 @@ export function ShadowPricingPanel({
     retailElasticity,
     repriceMode,
     routerAuditMode,
+    useFixtureSource,
     fetchSimulation,
   ]);
 
@@ -338,27 +348,14 @@ export function ShadowPricingPanel({
     sim?.summary.totalAnalyzedLegs === 0;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+    <div style={flexColumn("16px")}>
       {/* Top Signal Honesty & Provenance Header */}
       <div
         className="sd-card"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "12px",
-        }}
+        style={flexRow("12px", { wrap: true, center: true, between: true })}
       >
         <div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              flexWrap: "wrap",
-            }}
-          >
+          <div style={flexRow("10px", { wrap: true, center: true })}>
             <h2 style={{ margin: 0, fontSize: "17px" }}>
               ⚖️ Multi-Sport Taxonomy Cube &amp; Shadow-Pricing Engine (#135)
             </h2>
@@ -367,9 +364,7 @@ export function ShadowPricingPanel({
                 className={`sd-pill ${payload.provenance === "live_db" ? "sd-pill-live" : "sd-pill-fixture"}`}
               >
                 {payload.provenance === "live_db"
-                  ? payload.sourceLabel === "hist-mine.db"
-                    ? `● LOCAL READ-ONLY SNAPSHOT (${payload.sourceLabel}) — not a live R2 feed`
-                    : `● LIVE DB (${payload.sourceLabel})`
+                  ? `● LIVE DB (${payload.sourceLabel})`
                   : `◐ FIXTURE CORPUS (${payload.sourceLabel})`}
               </span>
             ) : null}
@@ -394,14 +389,7 @@ export function ShadowPricingPanel({
           </div>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            gap: "8px",
-            alignItems: "center",
-            flexWrap: "wrap",
-          }}
-        >
+        <div style={flexRow("8px", { wrap: true, center: true })}>
           <button
             type="button"
             className="sd-preset-btn sd-mono"
@@ -517,6 +505,55 @@ export function ShadowPricingPanel({
             />
           )}
         </>
+      ) : !loading && errorMsg ? (
+        <div
+          className="sd-card"
+          style={{
+            textAlign: "center",
+            padding: "36px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "12px",
+          }}
+        >
+          <div style={textWeight(600)}>Shadow-pricing arena unavailable</div>
+          <div style={textTone("--sd-text-muted", "12px")}>{errorMsg}</div>
+          <div style={flexRow("8px", { wrap: true })}>
+            <button
+              type="button"
+              className="sd-preset-btn"
+              onClick={() => {
+                void fetchSimulation({
+                  sport,
+                  subSport,
+                  period,
+                  market,
+                  regime,
+                  ladderKey3,
+                  ladderKey7,
+                  ladderKey14_21,
+                  minVolume,
+                  retailElasticity,
+                  repriceMode,
+                  routerAuditMode,
+                  useFixture: useFixtureSource,
+                });
+              }}
+            >
+              Retry
+            </button>
+            {!useFixtureSource ? (
+              <button
+                type="button"
+                className="sd-preset-btn"
+                onClick={() => setUseFixtureSource(true)}
+              >
+                Load Fixture Cohort
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : (
         <div
           className="sd-card"
