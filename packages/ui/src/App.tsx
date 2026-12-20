@@ -11,6 +11,7 @@ import "./desk.css";
 import logo from "./assets/logo.svg";
 import { ShadowPricingPanel } from "./ShadowPricingPanel.tsx";
 import { styles } from "./dashboard_styles.ts";
+import { flexRow, textTone } from "./style_primitives.ts";
 import { newTicketIds as diffNewTicketIds } from "./live_stream.ts";
 import {
   backtestRowsToProfiles,
@@ -2369,7 +2370,7 @@ export function App(): React.ReactElement {
               color: "#94a3b8",
             }}
           >
-            <span style={{ color: "#38bdf8", fontWeight: 600 }}>
+            <span style={textTone("var(--sd-state-accent)", undefined, 600)}>
               ● Local :4022 SPA
             </span>
             <span>·</span>
@@ -2790,14 +2791,7 @@ export function App(): React.ReactElement {
           color: "#cbd5e1",
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: "8px 12px",
-          }}
-        >
+        <div style={flexRow("8px 12px", { wrap: true, center: true })}>
           <span
             style={{
               fontWeight: 700,
