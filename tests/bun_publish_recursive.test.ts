@@ -2,11 +2,9 @@
  * @file tests/bun_publish_recursive.test.ts
  * @description Contract for `bun publish --recursive` / `--filter` against a local mock registry.
  *
- * Re-measures the publish claims on the pinned runtime: private packages are skipped, `--filter`
- * selects a subset, a re-run skips versions already on the registry, and — contrary to the 1.4.4
- * release notes — no `prepack` script runs before the upload (measured on 1.4.4 and 1.4.5; the
- * publish workflow builds `dist/` explicitly because of it). The mock accepts any bearer token,
- * so the test never touches npm or the network.
+ * Re-measures the 1.4.4 release-note claims: private packages are skipped, `--filter` selects a
+ * subset, Linux prepack markers precede the first upload, and a re-run skips versions already on
+ * the registry. The mock accepts any bearer token, so the test never touches npm or the network.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -50,6 +48,7 @@ function markersFor(root: string, markerNames: readonly string[]): string[] {
 
 beforeAll(() => {
   server = Bun.serve({
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
@@ -104,6 +103,7 @@ function workspace(
     readonly name: string;
     readonly private?: boolean;
     readonly marker?: string;
+    readonly dependencies?: Readonly<Record<string, string>>;
   }[],
 ): { dir: string; npmrc: string } {
   const dir = mkdtempSync(join(tmpdir(), "bun-publish-"));
@@ -130,6 +130,9 @@ function workspace(
         name: pkg.name,
         version: "1.0.0",
         ...(pkg.private === true ? { private: true } : {}),
+        ...(pkg.dependencies === undefined
+          ? {}
+          : { dependencies: pkg.dependencies }),
         ...(pkg.marker === undefined
           ? {}
           : { scripts: { prepack: `bun ../../marker.ts ${pkg.marker}` } }),
@@ -137,11 +140,9 @@ function workspace(
     );
   }
   const npmrc = join(dir, "npmrc");
-  // Scoped packages resolve credentials through their scope registry: a bare `registry=` plus
-  // the token line fails publish with "missing authentication" on 1.4.4 and 1.4.5.
   writeFileSync(
     npmrc,
-    `registry=${registryUrl}\n@probe:registry=${registryUrl}\n//127.0.0.1:${server.port}/:_authToken=fake-token\n`,
+    `registry=${registryUrl}\n//127.0.0.1:${server.port}/:_authToken=fake-token\n`,
   );
   state.root = dir;
   state.markersAtFirstUpload = null;
@@ -161,6 +162,7 @@ async function publish(
     env: {
       ...process.env,
       NPM_CONFIG_USERCONFIG: npmrc,
+      BUN_CONFIG_REGISTRY: registryUrl,
       PUBLISH_MARKER_DIR: dir,
       NO_COLOR: "1",
     },
@@ -189,13 +191,13 @@ describe("bun publish --recursive on a mock registry", () => {
       "--recursive",
       "--quiet",
     ]);
-    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.exitCode).toBe(0);
 
     const uploaded = state.uploads.slice(before).map((u) => u.name);
     expect(uploaded.sort()).toEqual(["@probe/a1", "@probe/b1"]);
   }, 60_000);
 
-  test("publishes the working tree without running prepack (pinned behavior)", async () => {
+  test("pins platform lifecycle markers at the first upload", async () => {
     const fixture = workspace([
       { name: "@probe/a4", marker: "a" },
       { name: "@probe/b4", marker: "b" },
@@ -204,11 +206,12 @@ describe("bun publish --recursive on a mock registry", () => {
       "--recursive",
       "--quiet",
     ]);
-    expect(result.exitCode, result.stderr).toBe(0);
-    // Measured 2026-12-04 on 1.4.4 and 1.4.5: the first PUT arrives with no prepack marker, with
-    // or without `bun install`. `publish-contracts.yml` therefore builds dist/ explicitly; if this
-    // assertion ever flips, that step can go.
-    expect(state.markersAtFirstUpload).toEqual([]);
+    expect(result.exitCode).toBe(0);
+    // Matches the pinned 1.4.5 lifecycle contract in bun_pm_pack_contract.test.ts.
+    // macOS emits no prepack markers, so markers cannot establish pack ordering there.
+    expect(state.markersAtFirstUpload).toEqual(
+      process.platform === "linux" ? ["marker-a", "marker-b"] : [],
+    );
   }, 60_000);
 
   test("publishes only workspaces matching --filter", async () => {
@@ -223,7 +226,7 @@ describe("bun publish --recursive on a mock registry", () => {
       "--filter",
       "@probe/a2",
     ]);
-    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.exitCode).toBe(0);
     expect(state.uploads.slice(before).map((u) => u.name)).toEqual([
       "@probe/a2",
     ]);
@@ -245,5 +248,25 @@ describe("bun publish --recursive on a mock registry", () => {
     ]);
     expect(second.exitCode).toBe(0);
     expect(state.uploads.length).toBe(afterFirst);
+  }, 60_000);
+
+  test("publishes workspaces in dependency-first topological order", async () => {
+    const fixture = workspace([
+      {
+        name: "@probe/aaa-app",
+        dependencies: { "@probe/zzz-core": "workspace:*" },
+      },
+      { name: "@probe/zzz-core" },
+    ]);
+    const before = state.uploads.length;
+    const result = await publish(fixture.dir, fixture.npmrc, [
+      "--recursive",
+      "--quiet",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(state.uploads.slice(before).map((u) => u.name)).toEqual([
+      "@probe/zzz-core",
+      "@probe/aaa-app",
+    ]);
   }, 60_000);
 });

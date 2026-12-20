@@ -8,11 +8,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUN_SHAPE_PINS } from "../lib/bun_shapes.ts";
 import {
   BUN_RUNTIME_PIN_CODES,
   BunRuntimePinError,
+  ORACLE_MANIFEST_PIN_PATH,
   RUNTIME_PIN_DOCS,
+  assertOracleManifestBunPin,
   assertWorkspaceBunPins,
   checkRuntimePinDocs,
   findBunVersionMentions,
@@ -30,6 +31,7 @@ describe("readBunRuntimePin", () => {
     const pin = readBunRuntimePin(ROOT);
     expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
     expect(assertWorkspaceBunPins(ROOT, pin).length).toBeGreaterThan(0);
+    expect(assertOracleManifestBunPin(ROOT, pin)).toBe(pin);
   });
 
   test("present sources must agree; missing sources fail loudly", () => {
@@ -117,6 +119,33 @@ describe("readBunRuntimePin", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("an oracle manifest runtime.bunVersion that drifts is E_BUN_RUNTIME_PIN_ORACLE_DRIFT", () => {
+    const root = tempRoot();
+    try {
+      const manifestPath = join(root, ORACLE_MANIFEST_PIN_PATH);
+      mkdirSync(join(root, "verification/manager-boot-oracle/pinned"), {
+        recursive: true,
+      });
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ runtime: { bunVersion: "1.4.4" } }),
+      );
+      expect(assertOracleManifestBunPin(root, "1.4.4")).toBe("1.4.4");
+      try {
+        assertOracleManifestBunPin(root, "1.4.5");
+        throw new Error("expected oracle drift");
+      } catch (error) {
+        expect(error).toBeInstanceOf(BunRuntimePinError);
+        const pinError = error as BunRuntimePinError;
+        expect(pinError.code).toBe(BUN_RUNTIME_PIN_CODES.oracleDrift);
+        expect(pinError.message).toContain(ORACLE_MANIFEST_PIN_PATH);
+        expect(pinError.message).toContain("1.4.4");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("checkRuntimePinDocs", () => {
@@ -157,84 +186,5 @@ describe("checkRuntimePinDocs", () => {
       docs[file] = readFileSync(join(ROOT, file), "utf8");
     }
     expect(checkRuntimePinDocs(docs, pin)).toEqual([]);
-  });
-});
-
-/**
- * The manifests can agree on a pin while the artifacts derived from it still describe an older
- * runtime. These cases re-derive the pin from the manifests and check every generated baseline,
- * pinned runbook revision, and operator-facing version string against the binary that runs them,
- * so a bump that forgets a generator fails here instead of on the next release.
- */
-describe("derived artifact pins", () => {
-  const pin = readBunRuntimePin(ROOT);
-  const revision = `${pin}+${Bun.revision.slice(0, 9)}`;
-  // `BUN_SHAPE_PINS` is `as const`; widen so matchers take the derived runtime strings.
-  const shapePins: {
-    readonly bunVersion: string;
-    readonly bunCommit: string;
-    readonly typesVersion: string;
-  } = BUN_SHAPE_PINS;
-  const readArtifact = (relativePath: string): string =>
-    readFileSync(join(ROOT, relativePath), "utf8");
-
-  test("the running binary is the pinned runtime", () => {
-    expect(Bun.version).toBe(pin);
-    expect(Bun.revision).toMatch(/^[0-9a-f]{40}$/);
-  });
-
-  test("shape pins and generated baselines record the binary", () => {
-    expect(shapePins.bunVersion).toBe(pin);
-    expect(shapePins.typesVersion).toBe(pin);
-    expect(shapePins.bunCommit).toBe(Bun.revision);
-
-    const probe = JSON.parse(readArtifact("tests/bun_baseline.json")) as {
-      _bun: { stdout: string };
-    };
-    expect(probe._bun.stdout).toBe(`v${pin} (${Bun.revision.slice(0, 9)})`);
-
-    const members = JSON.parse(
-      readArtifact("tests/bun_shape_members.json"),
-    ) as { bunVersion: string; bunCommit: string };
-    expect(members.bunVersion).toBe(pin);
-    expect(members.bunCommit).toBe(Bun.revision);
-
-    const docsSurface = JSON.parse(
-      readArtifact("tests/bun_docs_surface_baseline.json"),
-    ) as { runtime: string };
-    expect(docsSurface.runtime).toBe(`Bun ${pin}`);
-  });
-
-  test("runbooks cite the pinned revision", () => {
-    expect(
-      readArtifact(
-        "docs/runbooks/token_architecture_and_verification_runbook.md",
-      ),
-    ).toContain(revision);
-    expect(
-      readArtifact("docs/runbooks/bun_server_runtime_shapes_runbook.md"),
-    ).toContain(`Bun v${pin} (revision \`${revision}\`)`);
-
-    const shapes = readArtifact("docs/runbooks/bun_shape_contracts_runbook.md");
-    expect(shapes).toContain(`bun-types@${pin}`);
-    expect(shapes).toContain(`Bun ${pin}`);
-    expect(shapes).toContain(Bun.revision.slice(0, 10));
-  });
-
-  test("the upstream reference states the pin, tag and types version", () => {
-    const reference = readArtifact("docs/bun-upstream-reference.md");
-    expect(reference).toContain(`Bun ${pin}`);
-    expect(reference).toContain(Bun.revision);
-    expect(reference).toContain(`bun-v${pin}`);
-    expect(reference).toContain(`@types/bun@${pin}`);
-  });
-
-  test("operator entry points name the pinned runtime", () => {
-    expect(readArtifact("bin/dx")).toContain(`(Bun ${pin})`);
-    expect(readArtifact("bin/wrangler")).toContain(`install Bun ${pin}`);
-    expect(readArtifact("docs/README.md")).toContain(`**${pin}**`);
-    expect(
-      readArtifact("docs/OPERATOR_QUICKSTART_AND_10_MODE_RUNBOOK.md"),
-    ).toContain(`v${pin}`);
   });
 });

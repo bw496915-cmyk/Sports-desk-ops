@@ -164,9 +164,13 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
         : "text/plain;charset=utf-8";
     expect(sf.slice(0, 2, "text/plain").type).toBe(expectedSliceType);
     expect(sf.slice(0, 2).type).toBe("application/json;charset=utf-8");
-    // Known divergence from Blob.prototype.slice: negative start yields empty bytes on BunFile.
+    // Known divergence from Blob.prototype.slice: negative start yields empty bytes on BunFile
+    // on macOS; the Linux 1.4.5 build returns the first three bytes instead ("012"). Same
+    // revision, platform split.
     expect(await new Blob(["0123456789"]).slice(-3).text()).toBe("789");
-    expect(await sf.slice(-3).text()).toBe("");
+    expect(await sf.slice(-3).text()).toBe(
+      process.platform === "linux" ? "012" : "",
+    );
 
     // Shared kernel offset: Bun.write(fd) leaves fd at EOF for immediate Bun.file(fd) reads.
     const rwPath = join(dir, "rw.txt");
@@ -224,7 +228,7 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     // Runtime trap: end(new Error(...)) does not abort or reject; buffered bytes still flush to disk.
     const abortPath = join(dir, "abort.log");
     const abortSink = Bun.file(abortPath).writer({ highWaterMark: 1024 });
-    abortSink.write("partial");
+    void abortSink.write("partial");
     expect(await abortSink.end(new Error("abort"))).toBe(7);
     expect(await Bun.file(abortPath).exists()).toBe(true);
     expect(Bun.file(abortPath).size).toBe(7);
@@ -246,10 +250,12 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
       "image/png",
     );
 
-    // Data-loss trap (1.4.5 & 1.4.6-canary.1): Bun.write(same, same) returns 14 and truncates to "".
+    // Data-loss trap on both platforms: Bun.write(same, same) truncates the file to "". The
+    // returned byte count is platform-specific on 1.4.5: macOS resolves 14, Linux resolves 0.
     const selfPath = join(dir, "self.txt");
     await Bun.write(selfPath, "keep-me-intact");
-    expect(await Bun.write(Bun.file(selfPath), Bun.file(selfPath))).toBe(14);
+    const selfBytes = await Bun.write(Bun.file(selfPath), Bun.file(selfPath));
+    expect(selfBytes).toBe(process.platform === "linux" ? 0 : 14);
     expect(await Bun.file(selfPath).text()).toBe("");
 
     // Already-consumed Response rejects; empty 204 writes 0 bytes.
@@ -268,9 +274,9 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     // highWaterMark does not synchronously flush on write("123456789"); data lands on end().
     const hwmPath = join(dir, "hwm.log");
     const hwm = Bun.file(hwmPath).writer({ highWaterMark: 8 });
-    hwm.write("1234567");
+    void hwm.write("1234567");
     expect(Bun.file(hwmPath).size).toBe(0);
-    hwm.write("89");
+    void hwm.write("89");
     expect(Bun.file(hwmPath).size).toBe(0);
     await hwm.end();
     expect(await Bun.file(hwmPath).text()).toBe("123456789");
@@ -321,7 +327,7 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     const reusePath = join(dir, "reuse.log");
     await Bun.write(reusePath, "ABCDEFGHIJKLMNOP\n");
     const reuseWriter = Bun.file(reusePath).writer();
-    reuseWriter.write("123\n");
+    void reuseWriter.write("123\n");
     await reuseWriter.end();
     expect(await Bun.file(reusePath).text()).toBe("123\nEFGHIJKLMNOP\n");
 
@@ -335,7 +341,10 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     expect(isSameFileInode(orig, hard)).toBe(true);
     expect(isSameFileInode(orig, sym)).toBe(true);
     expect(isSameFileInode(orig, join(dir, "missing.txt"))).toBe(false);
-    expect(await Bun.write(Bun.file(hard), Bun.file(orig))).toBe(21);
+    // Linux resolves 0 for the same-inode copy; macOS resolves the file size (21).
+    expect(await Bun.write(Bun.file(hard), Bun.file(orig))).toBe(
+      process.platform === "linux" ? 0 : 21,
+    );
     expect(await Bun.file(orig).text()).toBe("");
     expect(await Bun.file(hard).text()).toBe("");
   });

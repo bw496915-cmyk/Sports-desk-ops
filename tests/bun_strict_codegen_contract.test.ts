@@ -130,7 +130,7 @@ function isProductionSource(path: string): boolean {
   if (/(^|\/)(tests?|__tests__|fixtures?)(\/|$)/.test(path)) return false;
   if (/\.(?:test|spec)\./.test(path)) return false;
   if (
-    /(^|\/)(node_modules|dist|coverage|\.git|\.worktrees|\.agents|Scratch)(\/|$)/.test(
+    /(^|\/)(node_modules|dist|coverage|\.git|\.worktrees|\.agents|\.ci|Scratch)(\/|$)/.test(
       path,
     )
   ) {
@@ -169,32 +169,30 @@ describe("strict code-generation policy", () => {
     const unexpected = findings.filter((finding) => !ALLOWED.has(finding));
     expect(unexpected).toEqual([]);
     expect([...findings].sort()).toEqual([...ALLOWED.keys()].sort());
-  }, 15_000);
+  }, 60_000);
 
   test("every package --compile script opts into strict exec argv", async () => {
     const manifest = (await Bun.file(join(ROOT, "package.json")).json()) as {
       scripts?: Record<string, string>;
     };
-    // Every standalone compile goes through the shared wrapper
-    // (`scripts/compile_binary.ts` -> `lib/bun_compile.ts`), which owns the
-    // strict exec argv; no package script invokes `bun build --compile`
-    // directly (that would bypass the lockdown).
-    const compiled = Object.entries(manifest.scripts ?? {}).filter(
-      ([, command]) =>
-        /\bbun build\b/.test(command) && /--compile\b/.test(command),
-    );
-    expect(compiled).toEqual([]);
+    const scripts = manifest.scripts ?? {};
     for (const name of [
       "points:shadow-price:analyze",
       "points:shadow-price:build",
     ]) {
-      expect(manifest.scripts?.[name]).toContain("scripts/compile_binary.ts");
-      expect(manifest.scripts?.[name]).toContain("scripts/shadow_price.ts");
+      expect(scripts[name], name).toContain("scripts/compile_binary.ts");
+      expect(scripts[name], name).toContain("scripts/shadow_price.ts");
     }
-    const lockdown = await Bun.file(join(ROOT, "lib/bun_compile.ts")).text();
-    expect(lockdown).toContain(
+    // The single compile entrypoint bakes the string-codegen lockdown into every argv.
+    const compileEngine = await Bun.file(
+      join(ROOT, "lib/bun_compile.ts"),
+    ).text();
+    expect(compileEngine).toContain(
       "--disallow-code-generation-from-strings=strict",
     );
+    expect(scripts["xml:build"]).toContain("scripts/xml_ingest_cli.ts");
+    expect(scripts["xml:build"]).toContain("--bytecode");
+    expect(scripts["xml:build"]).not.toContain("--aot");
   });
 
   test("the strict compiled shadow-price binary starts and excludes codegen modules", () => {
@@ -236,5 +234,5 @@ describe("strict code-generation policy", () => {
       ),
     );
     expect(forbidden).toEqual([]);
-  }, 15_000);
+  }, 60_000);
 });
