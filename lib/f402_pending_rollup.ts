@@ -11,6 +11,7 @@ import {
   type GsliveTallyGate,
 } from "./gslive_tally_rollup.ts";
 import { deskDateOf } from "./desk_clock.ts";
+import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 
 export const F402_PENDING_KIND = "f402-pending";
@@ -126,9 +127,9 @@ export function selectedRotation(row: Record<string, unknown>): number {
   return normalizeRotation(useTeam2 ? row.Team2RotNum : row.Team1RotNum);
 }
 
-/** Desk date for an ISO instant; the zone reading lives in `lib/desk_clock.ts`. */
-function chicagoDate(iso: string): string {
-  return deskDateOf(Date.parse(iso));
+/** Desk date for an epoch instant; the zone reading lives in `lib/desk_clock.ts`. */
+function chicagoDate(epochMs: number): string {
+  return deskDateOf(epochMs);
 }
 
 /**
@@ -687,7 +688,7 @@ export async function buildF402PendingRollup(
 
   let rowCount = 0;
   let maxSpread = 0;
-  let latestAcceptedIso = "";
+  let latestAcceptedMs = Number.NEGATIVE_INFINITY;
 
   for (let i = 0; i < rawRows.length; i++) {
     const raw = rawRows[i];
@@ -696,12 +697,8 @@ export async function buildF402PendingRollup(
     rowCount += 1;
 
     const acceptedDt = String(row.AcceptedDateTime ?? "");
-    if (
-      /^\d{4}-\d{2}-\d{2}/.test(acceptedDt) &&
-      acceptedDt > latestAcceptedIso
-    ) {
-      latestAcceptedIso = acceptedDt;
-    }
+    const acceptedMs = parseF402ServerTimestampMs(acceptedDt);
+    if (acceptedMs > latestAcceptedMs) latestAcceptedMs = acceptedMs;
 
     const login =
       typeof row.Login === "string" ? row.Login : String(row.Login ?? "");
@@ -1001,8 +998,8 @@ export async function buildF402PendingRollup(
 
   const deskDate =
     options.deskDate ??
-    (latestAcceptedIso !== ""
-      ? chicagoDate(`${latestAcceptedIso.slice(0, 19).replace(" ", "T")}Z`)
+    (Number.isFinite(latestAcceptedMs)
+      ? chicagoDate(latestAcceptedMs)
       : "unknown");
 
   const generatedAt =

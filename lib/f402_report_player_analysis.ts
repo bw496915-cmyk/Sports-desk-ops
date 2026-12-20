@@ -48,6 +48,10 @@ import {
   decodeJwtExp,
 } from "./f402_browser_token_manager.ts";
 import { deskDateAddDays, deskDateOf } from "./desk_clock.ts";
+import {
+  f402ServerDateYmd,
+  parseF402ServerTimestampMs,
+} from "./f402_eastern_time.ts";
 import { SPORT_FIELD_WIDTH } from "./f402_field_widths.ts";
 import { MANAGER_RRO, PROBE_HOST } from "./f402_hierarchy_config.ts";
 import { resolveF402BearerTokenDetailed } from "./f402_pending_fetch.ts";
@@ -655,7 +659,7 @@ export function computeLeadTimeHours(
   dailyFigureDate: string,
 ): number | null {
   if (postedDateTime === "" || dailyFigureDate === "") return null;
-  const postedMs = Date.parse(postedDateTime.replace(" ", "T") + "Z");
+  const postedMs = parseF402ServerTimestampMs(postedDateTime);
   const figureDateYmd = dailyFigureDate.slice(0, 10);
   if (!YMD_PATTERN.test(figureDateYmd) || !Number.isFinite(postedMs)) {
     return null;
@@ -665,7 +669,7 @@ export function computeLeadTimeHours(
   const figureDayStartMs = Date.parse(`${figureDateYmd}T00:00:00Z`);
   if (!Number.isFinite(figureDayStartMs)) return null;
   const postedDayStartMs = Date.parse(
-    `${postedDateTime.slice(0, 10)}T00:00:00Z`,
+    `${f402ServerDateYmd(postedMs)}T00:00:00Z`,
   );
   if (!Number.isFinite(postedDayStartMs)) return null;
   const diffHours = (figureDayStartMs - postedDayStartMs) / 3_600_000;

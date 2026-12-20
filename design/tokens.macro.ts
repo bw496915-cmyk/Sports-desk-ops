@@ -27,23 +27,23 @@ import {
 const HEX_RGBA = /^#[0-9A-Fa-f]{8}$/;
 
 export function assertPow2Int32(n: number, name: string): number {
-  const value = n | 0;
-  if (!Number.isInteger(n) || value <= 0 || (value & (value - 1)) !== 0) {
+  // Validate the original value before any int32 narrowing: `n | 0` first
+  // would wrap out-of-range inputs (e.g. 4294967298 -> 2) past the checks.
+  if (!Number.isInteger(n) || n <= 0 || n > 0x7fffffff || (n & (n - 1)) !== 0) {
     throw new Error(
       `design/tokens.toml: ${name} (${n}) must be a positive power-of-2 int32`,
     );
   }
-  return value;
+  return n;
 }
 
 export function assertPositiveInt32(n: number, name: string): number {
-  const value = n | 0;
-  if (!Number.isInteger(n) || value <= 0) {
+  if (!Number.isInteger(n) || n <= 0 || n > 0x7fffffff) {
     throw new Error(
       `design/tokens.toml: ${name} (${n}) must be a positive int32`,
     );
   }
-  return value;
+  return n;
 }
 
 function packHexToAABBGGRR(hex: string, name: string): number {
