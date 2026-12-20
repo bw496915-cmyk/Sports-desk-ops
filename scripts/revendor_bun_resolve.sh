@@ -42,10 +42,17 @@ trap 'rm -rf "$TMP"' EXIT
 git clone --depth 1 --filter=blob:none --sparse \
   https://github.com/oven-sh/bun.git "$TMP/bun"
 git -C "$TMP/bun" fetch --depth 1 origin "$SHA"
-git -C "$TMP/bun" sparse-checkout set test/js/bun/resolve test/aot
+# Narrow sparse checkout: full resolve tree (small) plus only the three
+# vendored test/aot files. Upstream test/aot has ~76k files; discovery below
+# uses `git ls-tree` instead of the filesystem, so nothing is lost.
+git -C "$TMP/bun" sparse-checkout set --no-cone \
+  "/test/js/bun/resolve/**" \
+  "/test/aot/hardened.ts" \
+  "/test/aot/harness/capabilities.ts" \
+  "/test/aot/harness/builtin-table.ts"
 git -C "$TMP/bun" checkout "$SHA"
 
-UPSTREAM="$TMP/bun" ROOT="$ROOT" python3 - <<'PY'
+UPSTREAM="$TMP/bun" ROOT="$ROOT" SHA="$SHA" python3 - <<'PY'
 import json, os, shutil
 from pathlib import Path
 
@@ -112,15 +119,20 @@ def local_rel_for(up_rel: str) -> str:
         return vendor_prefix + rest
     return vendor_prefix + "resolve/" + rest
 
+import subprocess
+
+tree = subprocess.run(
+    ["git", "-C", str(upstream), "ls-tree", "-r", "--name-only", "-z",
+     os.environ["SHA"], "--", "test/js/bun/resolve", "test/aot"],
+    capture_output=True, check=True,
+).stdout.decode().split("\0")
 unmanifested = []
-for upstream_rel in ["test/js/bun/resolve", "test/aot"]:
-    for path in (upstream / upstream_rel).rglob("*"):
-        if not path.is_file():
-            continue
-        up_rel = path.relative_to(upstream).as_posix()
-        local = local_rel_for(up_rel)
-        if local not in manifest_paths:
-            unmanifested.append(local)
+for up_rel in tree:
+    if not up_rel:
+        continue
+    local = local_rel_for(up_rel)
+    if local not in manifest_paths:
+        unmanifested.append(local)
 aot_unmanifested = sorted(r for r in unmanifested if r.startswith("tests/aot/"))
 vendor_unmanifested = sorted(r for r in unmanifested if not r.startswith("tests/aot/"))
 for rel in vendor_unmanifested[:50]:
