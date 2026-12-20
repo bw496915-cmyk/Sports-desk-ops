@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "host": "www.fantasy402.com",
   "documentUrl": "https://www.fantasy402.com/manager.html",
-  "pinnedAt": "2026-12-17T09:23:00.031Z",
+  "pinnedAt": "2026-12-20T10:04:37.232Z",
   "vendorVersion": "1.0.296",
   "assets": {
     "https://cdn.fastassets.io/app/manager/manager-init.js": {
@@ -1933,17 +1933,17 @@
       "fetchedAt": "2026-12-17T09:22:58.668Z"
     },
     "https://maps.googleapis.com/maps/api/js?v=3.exp&libraries=geometry&sensor=false&key=%3Credacted%3E": {
-      "sha256": "662990ed605167a6f615456c6f906ad24080adc7a9a5a7d6e4caa36ba2a680ac",
-      "sri": "sha384-WemJPgb8On4cOOKhZMobvul34sCAKvsYvnGHModOAof6wPod13SVs5PLNChoT5bi",
+      "sha256": "93fe27355ad6e7d782bdc07e5c6ff6645b89010a2b6400bef5f4c4000f4134b5",
+      "sri": "sha384-YjoniHOMh+yozKFxcVg3tpDXkYpNatJjTBG3vLdK1IzTrmwCQVuaMgKmX+dt52QW",
       "sriEnforceable": false,
-      "bytes": 332744,
+      "bytes": 332742,
       "role": "portal-js",
       "source": "document",
       "sameOrigin": false,
       "externalReferences": [],
-      "etag": "32fd4d5f",
+      "etag": "f090793a",
       "lastModified": null,
-      "fetchedAt": "2026-12-17T09:22:58.748Z"
+      "fetchedAt": "2026-12-20T10:04:35.687Z"
     },
     "https://telegram.org/js/telegram-web-app.js": {
       "sha256": "baa788a6f686f4238db1b82ce8e76470930af7411b18b521ebb95a2c1480a267",
