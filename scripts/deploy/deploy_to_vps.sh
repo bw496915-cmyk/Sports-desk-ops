@@ -154,6 +154,15 @@ fi
 
 chmod 600 "$APP_DIR/.env"
 
+# Keep an existing .env's bot identity current: a rename must not leave the deployed
+# username (and the links derived from it) pointing at the old bot.
+if grep -qE '^TELEGRAM_BOT_USERNAME=' "$APP_DIR/.env"; then
+  sed -i.bak -E "s|^TELEGRAM_BOT_USERNAME=.*|TELEGRAM_BOT_USERNAME=${BOT_USERNAME}|" "$APP_DIR/.env"
+  rm -f "$APP_DIR/.env.bak"
+else
+  printf '\nTELEGRAM_BOT_USERNAME=%s\n' "$BOT_USERNAME" >> "$APP_DIR/.env"
+fi
+
 # The dashboard reads /api/* through Nginx, where the daemon cannot see a loopback peer, so it
 # needs the admin token. Generate one when the copied .env does not carry one and print it once.
 if ! grep -qE '^SPORTSDESK_ADMIN_TOKEN=.+' "$APP_DIR/.env"; then
