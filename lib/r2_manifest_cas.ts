@@ -193,12 +193,18 @@ export function createScopedR2S3Client(env: R2CasEnv = Bun.env): R2S3Client {
 export interface CasR2ClientLike {
   headEtag(
     key: string,
-    options?: { readonly fetchImpl?: typeof fetch },
+    options?: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<string | null>;
   /** Optional: ETag + `x-amz-meta-write-id` for matched-self CAS reconcile. */
   headWriteId?(
     key: string,
-    options?: { readonly fetchImpl?: typeof fetch },
+    options?: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<{
     readonly etag: string | null;
     readonly writeId: string | null;

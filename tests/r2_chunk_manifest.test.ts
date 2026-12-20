@@ -635,6 +635,49 @@ describe("R2S3Client.getObject and the CAS path over a local fetch stub", () => 
     );
   });
 
+  test("signed HEAD refuses a non-identity content-encoding", async () => {
+    const client = stubbedClient();
+    const encoded = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: { etag: '"v1"', "content-encoding": "gzip" },
+      })) as unknown as typeof fetch;
+    await expect(
+      client.headEtag("k", { fetchImpl: encoded }),
+    ).rejects.toBeInstanceOf(R2EncodedResponseError);
+  });
+
+  test("signed HEAD refuses a quoted weak ETag", async () => {
+    const client = stubbedClient();
+    const weak = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: { etag: '"W/v1"' },
+      })) as unknown as typeof fetch;
+    await expect(client.headEtag("k", { fetchImpl: weak })).rejects.toThrow(
+      "weak ETag",
+    );
+  });
+
+  test("headWriteId forwards AbortSignal and reads x-amz-meta-write-id", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response(null, {
+        status: 200,
+        headers: { etag: '"v1"', "x-amz-meta-write-id": "write-123" },
+      });
+    }) as unknown as typeof fetch;
+    const head = await client.headWriteId("k", {
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+    expect(head).toEqual({ etag: '"v1"', writeId: "write-123" });
+  });
+
   test("a concurrent pointer write returns HTTP 412 and the CAS error", async () => {
     const stub = r2HttpStub();
     const client = stubbedClient();

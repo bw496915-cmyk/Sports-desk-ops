@@ -834,11 +834,14 @@ export class R2S3Client {
    * One signed HEAD (identity encoding, weak-ETag refusal) returning
    * the strong ETag and `x-amz-meta-write-id`. Shared by headEtag and
    * headWriteId so the CAS safety checks live in exactly one place.
+   * A non-identity response Content-Encoding throws
+   * `R2EncodedResponseError`, matching getObject.
    */
   private async signedHead(
     auth: R2S3Auth,
     key: string,
     fetchImpl?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<{
     readonly etag: string | null;
     readonly writeId: string | null;
@@ -862,13 +865,19 @@ export class R2S3Client {
       headers: requestHeaders,
       proxy: false,
       keepalive: false,
+      ...(signal === undefined ? {} : { signal }),
     });
     if (response.status === 404) return { etag: null, writeId: null };
     if (!response.ok) {
       throw new Error(`R2 HEAD ${key} failed (${response.status})`);
     }
+    const contentEncoding =
+      response.headers.get("content-encoding")?.trim().toLowerCase() ?? "";
+    if (contentEncoding !== "" && contentEncoding !== "identity") {
+      throw new R2EncodedResponseError(key, contentEncoding);
+    }
     const etag = response.headers.get("etag")?.trim() ?? "";
-    if (etag.startsWith("W/")) {
+    if (/^["']?w\//i.test(etag)) {
       throw new Error(
         `R2 HEAD ${key} returned a weak ETag despite identity encoding; refusing unsafe CAS`,
       );
@@ -883,7 +892,10 @@ export class R2S3Client {
   /** Read object ETag (returns null if the key does not exist). */
   async headEtag(
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<string | null> {
     if (this.auth === undefined) {
       if (!(await this.client.exists(key))) return null;
@@ -891,7 +903,9 @@ export class R2S3Client {
       const etag = stat.etag.trim();
       return etag === "" ? null : etag;
     }
-    return (await this.signedHead(this.auth, key, options.fetchImpl)).etag;
+    return (
+      await this.signedHead(this.auth, key, options.fetchImpl, options.signal)
+    ).etag;
   }
 
   /**
@@ -901,7 +915,10 @@ export class R2S3Client {
    */
   async headWriteId(
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<{
     readonly etag: string | null;
     readonly writeId: string | null;
@@ -909,7 +926,7 @@ export class R2S3Client {
     if (this.auth === undefined) {
       return { etag: await this.headEtag(key, options), writeId: null };
     }
-    return this.signedHead(this.auth, key, options.fetchImpl);
+    return this.signedHead(this.auth, key, options.fetchImpl, options.signal);
   }
 
   /**
