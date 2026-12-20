@@ -14,7 +14,7 @@
  * Exit codes: 0 match, 1 drift/mismatch, 2 usage/git error.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
@@ -74,16 +74,28 @@ function listVendored(): string[] {
 }
 
 function computeManifest(): Manifest {
-  const files = listVendored().map((rel) => ({
-    path: rel,
-    sha256: sha256(readFileSync(path.join(ROOT, rel))),
-  }));
+  // Tracked-but-deleted worktree files are excluded from `files` so the diff
+  // reports them structurally as `- path` instead of a raw ENOENT crash.
+  const files = listVendored()
+    .filter((rel) => existsSync(path.join(ROOT, rel)))
+    .map((rel) => ({
+      path: rel,
+      sha256: sha256(readFileSync(path.join(ROOT, rel))),
+    }));
   return { upstreamSha: PINNED_SHA, upstreamRef: UPSTREAM_REF, files };
 }
 
 const WRITE = Bun.argv.includes("--write");
 
 if (WRITE) {
+  const missing = listVendored().filter(
+    (rel) => !existsSync(path.join(ROOT, rel)),
+  );
+  if (missing.length > 0) {
+    console.error(
+      `vendor-sha: warning: ${missing.length} tracked vendored file(s) missing from worktree, excluded from manifest: ${missing.join(", ")}`,
+    );
+  }
   const manifest = computeManifest();
   writeFileSync(
     path.join(ROOT, MANIFEST_PATH),
@@ -97,9 +109,22 @@ if (WRITE) {
 
 let stored: Manifest;
 try {
-  stored = JSON.parse(
+  const parsed: unknown = JSON.parse(
     readFileSync(path.join(ROOT, MANIFEST_PATH), "utf8"),
-  ) as Manifest;
+  );
+  const files = (parsed as Manifest).files;
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    typeof (parsed as Manifest).upstreamSha !== "string" ||
+    !Array.isArray(files) ||
+    files.some(
+      (f) => typeof f?.path !== "string" || typeof f?.sha256 !== "string",
+    )
+  ) {
+    throw new Error("malformed manifest shape");
+  }
+  stored = parsed as Manifest;
 } catch {
   console.error(
     `ERR_VENDOR_SHA: cannot read ${MANIFEST_PATH}; generate it with: bun scripts/verify_vendor_sha.ts --write`,
