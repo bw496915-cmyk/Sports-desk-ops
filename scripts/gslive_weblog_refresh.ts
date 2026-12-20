@@ -28,6 +28,10 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  assertDateFilterBy,
+  type DateFilterBy,
+} from "../lib/plive_date_filter.ts";
 
 import {
   fetchBetLog,
@@ -97,7 +101,7 @@ Requires a GSID from the keychain (bun run secrets:gslive set), GSLIVE_SESSION_F
 $XDG_CONFIG_HOME/sportsdesk/gslive-session, or GSID/GSID_COOKIE in the environment.
 Never pass a session value on the command line.`;
 
-export type WeblogDateFilterBy = "calcTime" | "betTime" | "logTime";
+export type WeblogDateFilterBy = DateFilterBy;
 
 export interface RefreshPlan {
   readonly fromEpochSec: number;
@@ -271,15 +275,7 @@ export function planRefresh(
       ? resolve(process.cwd(), GSLIVE_WEBLOG_ARTIFACT_RELATIVE)
       : resolve(process.cwd(), values.out);
   const rawDateFilterBy = values["date-filter-by"] ?? "calcTime";
-  if (
-    rawDateFilterBy !== "calcTime" &&
-    rawDateFilterBy !== "betTime" &&
-    rawDateFilterBy !== "logTime"
-  ) {
-    throw new Error(
-      `--date-filter-by must be calcTime, betTime, or logTime (got ${JSON.stringify(rawDateFilterBy)})`,
-    );
-  }
+  const dateFilterBy = assertDateFilterBy(rawDateFilterBy, "--date-filter-by");
   const rawDateYmd = values["date-ymd"]?.trim() ?? "";
   if (rawDateYmd !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(rawDateYmd)) {
     throw new Error(
@@ -301,7 +297,7 @@ export function planRefresh(
       maxBets,
       delayMs,
       outPath,
-      dateFilterBy: rawDateFilterBy,
+      dateFilterBy,
       dateYmd: rawDateYmd === "" ? null : rawDateYmd,
       historyPath,
     },

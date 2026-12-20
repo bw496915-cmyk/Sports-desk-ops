@@ -105,9 +105,13 @@ export async function createF402ReplayTransport(
     });
     return {
       label: transport.label,
-      get state() {
-        return transport.state;
-      },
+      ...(transport.state === undefined
+        ? {}
+        : {
+            get state() {
+              return transport.state;
+            },
+          }),
       fetch: (url: string, init: RequestInit) => limiter.fetch(url, init),
       close: () => limiter.close(),
     };

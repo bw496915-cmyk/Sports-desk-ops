@@ -187,6 +187,7 @@ export interface PlayerRankingRecord {
   shadowCopyRatio: number;
   autoExecute: false;
   scoreComponents?: {
+    readonly alert: number;
     readonly clv: number;
     readonly volume: number;
     readonly sizing: number;
