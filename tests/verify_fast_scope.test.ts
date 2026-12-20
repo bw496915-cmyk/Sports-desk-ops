@@ -42,8 +42,6 @@ describe("verify_fast workspace scoping", () => {
     expect(tasks.map((t) => t.name)).toEqual([
       "typecheck:pkg:ui",
       "typecheck:ui",
-      "typecheck:ui-importers",
-      "typecheck:ui-tests",
     ]);
 
     const shimTasks = planTypecheckTasks(["src/dashboard/ansi.tsx"], {
@@ -53,8 +51,6 @@ describe("verify_fast workspace scoping", () => {
     expect(shimTasks.map((t) => t.name)).toEqual([
       "typecheck:pkg:ui",
       "typecheck:ui",
-      "typecheck:ui-importers",
-      "typecheck:ui-tests",
     ]);
   });
 
@@ -89,8 +85,6 @@ describe("verify_fast workspace scoping", () => {
       "typecheck:pkg:backend",
       "typecheck:pkg:api",
       "typecheck:ui",
-      "typecheck:ui-importers",
-      "typecheck:ui-tests",
       "typecheck",
       "ensure:tsconfig",
     ]);

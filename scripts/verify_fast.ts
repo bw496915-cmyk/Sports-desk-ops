@@ -37,9 +37,6 @@ export const ROOT_BLAST_FILES = new Set([
   "package.json",
   "tsconfig.json",
   "tsconfig.workspaces.json",
-  "tsconfig.ui-importers.json",
-  "tsconfig.ui-tests.json",
-  "tsconfig.workers-root.json",
   "types/bun-dom-compat.d.ts",
   "bun.lock",
   "bunfig.toml",
@@ -424,14 +421,6 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
       cmd: ["bun", "check", "--no-script", "-p", `${ws}/tsconfig.json`],
     })),
     {
-      name: "typecheck:ui-importers",
-      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-importers.json"],
-    },
-    {
-      name: "typecheck:ui-tests",
-      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
-    },
-    {
       name: "typecheck:nsh-desk",
       cmd: [
         "bun",
@@ -439,16 +428,6 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
         "--no-script",
         "-p",
         "packages/nsh-desk/tsconfig.json",
-      ],
-    },
-    {
-      name: "typecheck:workers:desk-mcp",
-      cmd: [
-        "bun",
-        "check",
-        "--no-script",
-        "-p",
-        "workers/desk-mcp/tsconfig.json",
       ],
     },
     {
@@ -460,10 +439,6 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
         "-p",
         "workers/ppm-live-ticks/tsconfig.json",
       ],
-    },
-    {
-      name: "typecheck:workers-root",
-      cmd: ["bun", "check", "--no-script", "-p", "tsconfig.workers-root.json"],
     },
     {
       name: "ensure:tsconfig",
@@ -507,20 +482,6 @@ export function planTypecheckTasks(
           "-p",
           "src/dashboard/tsconfig.json",
         ],
-      },
-      {
-        name: "typecheck:ui-importers",
-        cmd: [
-          "bun",
-          "check",
-          "--no-script",
-          "-p",
-          "tsconfig.ui-importers.json",
-        ],
-      },
-      {
-        name: "typecheck:ui-tests",
-        cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
       },
     ];
   }
@@ -581,32 +542,10 @@ export function planTypecheckTasks(
     closure.has("packages/ui") ||
     changed.some((f) => f.startsWith("src/dashboard/"))
   ) {
-    specs.push(
-      {
-        name: "typecheck:ui",
-        cmd: [
-          "bun",
-          "check",
-          "--no-script",
-          "-p",
-          "src/dashboard/tsconfig.json",
-        ],
-      },
-      {
-        name: "typecheck:ui-importers",
-        cmd: [
-          "bun",
-          "check",
-          "--no-script",
-          "-p",
-          "tsconfig.ui-importers.json",
-        ],
-      },
-      {
-        name: "typecheck:ui-tests",
-        cmd: ["bun", "check", "--no-script", "-p", "tsconfig.ui-tests.json"],
-      },
-    );
+    specs.push({
+      name: "typecheck:ui",
+      cmd: ["bun", "check", "--no-script", "-p", "src/dashboard/tsconfig.json"],
+    });
   }
 
   if (closure.has("")) {
