@@ -102,6 +102,27 @@ describe("CFB event index cache", () => {
     expect(refetched).toEqual([]);
   });
 
+  test("a gamma 422 offset-too-large page ends paging instead of failing", async () => {
+    const pagedFetch = (async (input: Request | string | URL) => {
+      const url = String(input);
+      if (url.includes("offset=100")) {
+        return new Response(
+          JSON.stringify({
+            type: "validation error",
+            error: "offset too large, use /events/keyset for deeper pagination",
+          }),
+          { status: 422 },
+        );
+      }
+      return new Response(JSON.stringify(GAMES), { status: 200 });
+    }) as unknown as typeof fetch;
+    const games = await loadCfbGames({
+      fetchImpl: pagedFetch,
+      includeClosedGames: false,
+    });
+    expect(games.map((game) => game.slug)).toEqual(["cfb-g1"]);
+  });
+
   test("buildComboUniquenessReport in offline mode reuses fresh wallet caches and throws on expired or missing wallet caches", async () => {
     const { buildComboUniquenessReport } =
       await import("../lib/combo_uniqueness.ts");

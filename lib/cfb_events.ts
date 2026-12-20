@@ -129,9 +129,20 @@ export async function loadCfbGames(
           ? "active=true&closed=false&order=volume24hr&ascending=false"
           : "closed=true&order=endDate&ascending=false";
       const url = `${gamma}/events?series_id=${CFB_SERIES_ID}&${ordering}&limit=${pageSize}&offset=${page * pageSize}`;
-      const body = useCache
-        ? await cachedEvents(url, options)
-        : await getJson(url, options);
+      let body: unknown;
+      try {
+        body = useCache
+          ? await cachedEvents(url, options)
+          : await getJson(url, options);
+      } catch (error) {
+        // Gamma answers 422 "offset too large, use /events/keyset for deeper
+        // pagination" once paging passes the series end; that is end-of-pages
+        // for this source, not a fetch failure.
+        if (error instanceof Error && error.message.startsWith("HTTP 422 ")) {
+          break;
+        }
+        throw error;
+      }
       if (!Array.isArray(body) || body.length === 0) break;
       for (const game of mapCfbEvents(body)) {
         if (
