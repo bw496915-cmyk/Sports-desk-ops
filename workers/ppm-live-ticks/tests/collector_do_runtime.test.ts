@@ -1208,6 +1208,50 @@ describe("PpmLiveTicksCollectorDO SQLite & Worker runtime integration", () => {
       env,
     );
     expect(inspectBadArray.status).toBe(400);
+
+    // Oversize JSON bodies are rejected 413 before parsing, on both POST
+    // routes (authenticated /evaluate and internal sqlite-inspect), even
+    // when the payload would otherwise validate.
+    const evalOversize = await worker.fetch(
+      new Request("https://ticks.example/evaluate", {
+        method: "POST",
+        headers: { ...authHeaders, "content-type": "application/json" },
+        body: JSON.stringify({
+          eventId: 9001,
+          placedMs: 1795624000000,
+          pad: "x".repeat(300_000),
+        }),
+      }),
+      env,
+    );
+    expect(evalOversize.status).toBe(413);
+
+    const inspectOversize = await worker.fetch(
+      new Request("https://internal/_internal/sqlite-inspect", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "schema",
+          pad: "x".repeat(300_000),
+        }),
+      }),
+      env,
+    );
+    expect(inspectOversize.status).toBe(413);
+
+    // The DO handler enforces the same cap when reached directly (defense
+    // in depth: the edge route is not the only caller of this fetch).
+    const doOversize = await live.instance.fetch(
+      new Request("http://do/_internal/sqlite-inspect", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "schema",
+          pad: "x".repeat(300_000),
+        }),
+      }),
+    );
+    expect(doOversize.status).toBe(413);
   });
 
   test("prematch op=remove near kickoff captures closing lines and retains metadata, while far-future remove deletes cleanly", async () => {

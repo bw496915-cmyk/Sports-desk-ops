@@ -27,6 +27,7 @@ import {
   lazyRandomHex,
   parseCronStamp,
 } from "./clocks.ts";
+import { readJsonBodyBounded } from "./json_body.ts";
 import {
   flushCatalogSnapshotToR2,
   flushLineTicksBatchToR2,
@@ -2942,7 +2943,22 @@ export class PpmLiveTicksCollectorDO extends DurableObject<Env> {
       });
     }
     try {
-      const rawBody: unknown = await request.json();
+      const parsedBody = await readJsonBodyBounded(request);
+      if (!parsedBody.ok) {
+        return Response.json(
+          {
+            error:
+              parsedBody.status === 413
+                ? "ERR_SQL_INSPECT_BODY_TOO_LARGE"
+                : "ERR_SQL_INSPECT_INVALID_BODY",
+          },
+          {
+            status: parsedBody.status,
+            headers: { "Cache-Control": "no-store" },
+          },
+        );
+      }
+      const rawBody: unknown = parsedBody.value;
       if (
         typeof rawBody !== "object" ||
         rawBody === null ||

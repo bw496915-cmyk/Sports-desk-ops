@@ -29,6 +29,7 @@ import {
   PpmLiveTicksCollectorDO,
   type BetAnomalyEvaluationInput,
 } from "./collector_do.ts";
+import { readJsonBodyBounded } from "./json_body.ts";
 import type { PpmFeedFlavor } from "./spandora_wire.ts";
 import type { SqliteInspectRequest } from "./sqlite_inspect.ts";
 
@@ -142,12 +143,13 @@ export default {
         return new Response("Unauthorized", { status: 401 });
       }
 
-      let rawBody: unknown;
-      try {
-        rawBody = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      const parsedInspect = await readJsonBodyBounded(request);
+      if (!parsedInspect.ok) {
+        return parsedInspect.status === 413
+          ? jsonResponse({ ok: false, error: "request body too large" }, 413)
+          : jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
       }
+      const rawBody = parsedInspect.value;
       if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
         return jsonResponse(
           { ok: false, error: "request body must be an object" },
@@ -283,12 +285,13 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/evaluate") {
-      let body: unknown;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      const parsedEvaluate = await readJsonBodyBounded(request);
+      if (!parsedEvaluate.ok) {
+        return parsedEvaluate.status === 413
+          ? jsonResponse({ ok: false, error: "request body too large" }, 413)
+          : jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
       }
+      const body = parsedEvaluate.value;
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return jsonResponse(
           { ok: false, error: "request body must be an object" },
