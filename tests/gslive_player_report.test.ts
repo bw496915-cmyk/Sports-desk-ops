@@ -476,6 +476,139 @@ describe("clocks, lazy CSPRNG, and hourly cron scheduler", () => {
     await captured.handler?.();
     expect(successes).toBe(1);
   });
+
+  test("skips overlapping cron invocations and routes sync errors to onError", async () => {
+    const captured: { handler: (() => void | Promise<void>) | null } = {
+      handler: null,
+    };
+    let fetchCalls = 0;
+    const gate: { release: (() => void) | null } = { release: null };
+    const errors: unknown[] = [];
+
+    const fakeJob: InProcessCronJob = {
+      cron: "*/30 * * * *",
+      ref: () => fakeJob,
+      unref: () => fakeJob,
+      stop: () => fakeJob,
+      [Symbol.dispose]: () => {},
+    };
+
+    schedulePlayerReportSync({
+      cron: "*/30 * * * *",
+      scheduler: (_schedule, handler) => {
+        captured.handler = handler;
+        return fakeJob;
+      },
+      resolveSyncOptions: () => ({
+        session: makeFakeFetchSession(),
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        fetchCsvText: async () => {
+          fetchCalls += 1;
+          if (fetchCalls === 1) {
+            await new Promise<void>((resolvePromise) => {
+              gate.release = resolvePromise;
+            });
+            return "Player,Profit,Bet\nplayer_OVERLAP,10.00,100.00";
+          }
+          throw new Error("simulated network outage");
+        },
+        r2Put: async () => new Response(null, { status: 200 }),
+      }),
+      onError: (err) => {
+        errors.push(err);
+      },
+    });
+
+    const firstRun = captured.handler?.();
+    const skippedOverlap = captured.handler?.();
+    await skippedOverlap;
+    expect(fetchCalls).toBe(1);
+
+    gate.release?.();
+    await firstRun;
+    expect(errors.length).toBe(0);
+
+    await captured.handler?.();
+    expect(fetchCalls).toBe(2);
+    expect(errors.length).toBe(1);
+  });
+
+  test("LazyCsprng.randomHex validates byteLength bounds [1, 64]", () => {
+    expect(LazyCsprng.randomHex(1)).toMatch(/^[0-9a-f]{2}$/);
+    expect(LazyCsprng.randomHex(64)).toMatch(/^[0-9a-f]{128}$/);
+    expect(() => LazyCsprng.randomHex(0)).toThrow(RangeError);
+    expect(() => LazyCsprng.randomHex(-4)).toThrow(RangeError);
+    expect(() => LazyCsprng.randomHex(65)).toThrow(RangeError);
+    expect(() => LazyCsprng.randomHex(2.5)).toThrow(RangeError);
+  });
+});
+
+describe("CSV edge cases and route kind coverage", () => {
+  test("handles RFC-4180 escaped quotes, commas in player labels, leading dots, and positional fallback", () => {
+    expect(parseSignedCents(".50", "profit")).toBe(50);
+    expect(parseSignedCents("-.25", "profit")).toBe(-25);
+    expect(() => parseSignedCents("(-$10.00)", "profit")).toThrow(
+      GSLivePlayerReportError,
+    );
+    expect(() => parseSignedCents("999999999999999.99", "bet")).toThrow(
+      GSLivePlayerReportError,
+    );
+
+    const quotedCsv = [
+      "col0,col1,col2,col3,col4,col5",
+      '"Doe, ""Sharp"" John",125.00,"$1,000.00",12.5%,4,800.00',
+    ].join("\n");
+    const rows = parseGSLivePlayerCsv(quotedCsv);
+    expect(rows).toEqual([
+      {
+        player: 'Doe, "Sharp" John',
+        profitCents: 12_500,
+        betCents: 100_000,
+        wagerCount: 4,
+        toWinCents: 80_000,
+      },
+    ]);
+
+    expect(() => parseGSLivePlayerCsv("Player,Profit")).toThrow(
+      GSLivePlayerReportError,
+    );
+    expect(() =>
+      parseGSLivePlayerCsv("Player,Profit,Bet\nonly_two,10.00"),
+    ).toThrow(GSLivePlayerReportError);
+  });
+
+  test("supports custom baseUrl, eventId filter, and remaining report kinds", () => {
+    for (const kind of ["events", "open-bet", "bettor"] as const) {
+      const url = buildGSLiveReportUrl({
+        kind,
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        searchBy: "player",
+        bot: true,
+        eventId: "EV-99",
+        t: 1_797_802_622_325,
+        baseUrl: "https://example.internal/manager-tools///",
+      });
+      expect(url).toBe(
+        `https://example.internal/manager-tools/#/reports/${kind}?bot=true&eventId=EV-99&from=2026-12-13T05%3A00%3A00.000Z&partnerId=118&searchBy=player&t=1797802622325&to=2026-12-21T04%3A59%3A59.000Z`,
+      );
+    }
+
+    expect(() =>
+      buildGSLiveReportUrl({
+        kind: "users",
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        searchBy: "agent",
+        bot: false,
+        t: -1,
+      }),
+    ).toThrow(GSLiveRouteError);
+  });
 });
 
 describe("GSLive / F402 strict isolation boundary", () => {
