@@ -447,6 +447,7 @@ async function reconcileSelfCasWrite(
     if (current !== serialized) return null;
     return normalizeStrongETag(head.etag);
   } catch {
+    // ignore: any read failure means the self-landed write is unconfirmed, so null is the fail-closed verdict (signal-honesty: intentional-cas-probe-fail-closed)
     return null;
   }
 }
