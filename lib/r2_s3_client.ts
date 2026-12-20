@@ -500,6 +500,7 @@ async function putObjectWithMetadata(
     readonly retry?: number;
     readonly retryDelayMs?: number;
     readonly fetchImpl?: typeof fetch;
+    readonly signal?: AbortSignal;
   } = {},
 ): Promise<void> {
   if (
@@ -586,6 +587,9 @@ async function putObjectWithMetadata(
         body: payload,
         proxy: false,
         keepalive: false,
+        ...(retryOptions.signal === undefined
+          ? {}
+          : { signal: retryOptions.signal }),
       });
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
@@ -787,6 +791,7 @@ export class R2S3Client {
       readonly retry?: number;
       readonly retryDelayMs?: number;
       readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
     } = {},
   ): Promise<number> {
     const type = options.type ?? "application/octet-stream";
@@ -797,7 +802,8 @@ export class R2S3Client {
       options.ifMatch === undefined &&
       options.ifNoneMatch === undefined &&
       options.retry === undefined &&
-      options.fetchImpl === undefined
+      options.fetchImpl === undefined &&
+      options.signal === undefined
     ) {
       return this.write(key, data, { type });
     }
@@ -827,6 +833,7 @@ export class R2S3Client {
         ...(options.fetchImpl === undefined
           ? {}
           : { fetchImpl: options.fetchImpl }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
     );
     return byteLength(data);
@@ -939,7 +946,10 @@ export class R2S3Client {
    */
   async getObject(
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<R2GetObjectResult> {
     if (this.auth === undefined) {
       throw new Error("R2S3Client: getObject requires auth options");
@@ -959,6 +969,7 @@ export class R2S3Client {
       method: "GET",
       headers: requestHeaders,
       decompress: false,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     if (response.status === 404) {
       await response.body?.cancel();

@@ -678,6 +678,41 @@ describe("R2S3Client.getObject and the CAS path over a local fetch stub", () => 
     expect(head).toEqual({ etag: '"v1"', writeId: "write-123" });
   });
 
+  test("getObject forwards AbortSignal to the signed GET fetch", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response("{}", {
+        status: 200,
+        headers: { etag: '"v1"' },
+      });
+    }) as unknown as typeof fetch;
+    const read = await client.getObject("k", {
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+    expect(read).toMatchObject({ status: 200, etag: '"v1"' });
+  });
+
+  test("writeWithMetadata forwards AbortSignal to the signed PUT fetch", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response(null, { status: 200, headers: { etag: '"v1"' } });
+    }) as unknown as typeof fetch;
+    await client.writeWithMetadata("k", "{}", {
+      metadata: { a: "b" },
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+  });
+
   test("a concurrent pointer write returns HTTP 412 and the CAS error", async () => {
     const stub = r2HttpStub();
     const client = stubbedClient();

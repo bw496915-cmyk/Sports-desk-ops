@@ -225,6 +225,7 @@ export interface CasR2ClientLike {
       readonly retry?: number;
       readonly retryDelayMs?: number;
       readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
     },
   ): Promise<number>;
   file(key: string): {
