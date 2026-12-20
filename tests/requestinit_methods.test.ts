@@ -38,8 +38,8 @@ describe("Bun 1.4.4 Request method compatibility", () => {
     { input: "POST", expected: "POST", note: "Explicit uppercase preserved" },
     {
       input: "Delete",
-      expected: "GET",
-      note: "Pinned Bun divergence: mixed-case Delete falls back to GET",
+      expected: "DELETE",
+      note: "Mixed-case Delete normalizes to DELETE (fell back to GET on 1.4.4)",
     },
     {
       input: "delete",
@@ -107,11 +107,16 @@ describe("Bun 1.4.4 Request method compatibility", () => {
   ];
 
   for (const forbidden of forbiddenMethods) {
-    test(`spec-forbidden method "${forbidden}" is accepted by the pinned constructor`, () => {
-      const req = new Request("http://127.0.0.1", { method: forbidden });
-      expect(req.method).toBe(
-        forbidden.toUpperCase() === "TRACK" ? "GET" : forbidden.toUpperCase(),
-      );
+    test(`spec-forbidden method "${forbidden}" handling on this pin`, () => {
+      if (forbidden.toUpperCase() === "TRACK") {
+        // 1.5.0 rejects TRACK entirely (1.4.5 accepted it as GET).
+        expect(
+          () => new Request("http://127.0.0.1", { method: forbidden }),
+        ).toThrow(/unsupported/);
+      } else {
+        const req = new Request("http://127.0.0.1", { method: forbidden });
+        expect(req.method).toBe(forbidden.toUpperCase());
+      }
     });
   }
 });

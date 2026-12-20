@@ -69,7 +69,7 @@ describe("bun pm licenses — command contract", () => {
     const withoutTiming = (out: string): string =>
       out.replace(/ \[\d+(?:\.\d+)?ms\]$/m, "");
     expect(withoutTiming(alias.out)).toBe(withoutTiming(all.out));
-    expect(all.out).toContain("bun pm licenses v1.4.5");
+    expect(all.out).toContain(`bun pm licenses v${Bun.version}`);
 
     const prod = licenses(["--prod"]);
     const dev = licenses(["--dev"]);

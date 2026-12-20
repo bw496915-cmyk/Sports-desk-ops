@@ -82,7 +82,9 @@ describe("bun pm pack — output and flags", () => {
     const dir = makePackage();
     const result = pack(dir, []);
     expect(result.code).toBe(0);
-    expect(result.out).toContain("bun pack v1.4.5");
+    expect(result.out).toContain(
+      `bun pack v${Bun.version} (${Bun.revision.slice(0, 9)})`,
+    );
     expect(result.out).toContain("Total files: 3");
     expect(result.out).toContain("Shasum:");
     expect(result.out).toContain("Integrity: sha512-");

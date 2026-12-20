@@ -105,7 +105,7 @@ describe("Bun minifier", () => {
     expect(dropped).not.toContain("debugger");
   });
 
-  test("keepNames does not preserve runtime .name on 1.4.5", async () => {
+  test("keepNames preserves runtime .name on 1.5.0", async () => {
     const dir = project();
     writeFileSync(
       join(dir, "names.ts"),
@@ -124,10 +124,10 @@ describe("Bun minifier", () => {
       calculateSum: { name: string };
       CustomerProfile: { name: string };
     };
-    // Docs: keepNames preserves the .name property. 1.4.5 leaves the minified names.
-    // Tracked: https://github.com/bw496915-cmyk/Sports-desk-ops/issues/635 (upstream: https://github.com/oven-sh/bun/issues/49745)
-    expect(module.calculateSum.name).not.toBe("calculateSum");
-    expect(module.CustomerProfile.name).not.toBe("CustomerProfile");
+    // Docs: keepNames preserves the .name property. 1.4.5 left the minified
+    // names (issue 635 / oven-sh/bun#49745); 1.5.0 preserves them.
+    expect(module.calculateSum.name).toBe("calculateSum");
+    expect(module.CustomerProfile.name).toBe("CustomerProfile");
   });
 
   test("--production folds NODE_ENV and enables minification", () => {

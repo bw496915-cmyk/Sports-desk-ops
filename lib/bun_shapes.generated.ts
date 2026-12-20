@@ -1690,7 +1690,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/f402_portal_runtime_pin.test.ts",
       "test:tests/build_constants_registry.test.ts",
       "test:tests/bun_capabilities.test.ts",
-      "test:tests/bun_reference_cli.test.ts",
+      "test:tests/bun_pm_pack_contract.test.ts",
     ],
   },
   {

@@ -239,8 +239,8 @@ describe("BunRequest", () => {
       { raw: "a%20b", value: "a b", codes: [97, 32, 98] },
       { raw: "%E2%82%AC", value: "€", codes: [8364] },
       { raw: "%F0%9F%92%A9", value: "💩", codes: [128169] },
-      // Bun's SIMD param decoder substitutes U+FFFD instead of throwing.
-      { raw: "a%ZZb", value: "a\uFFFDb", codes: [97, 65533, 98] },
+      // 1.5.0 preserves a malformed escape raw instead of substituting U+FFFD.
+      { raw: "a%ZZb", value: "a%ZZb", codes: [97, 37, 90, 90, 98] },
       { raw: "%E2%82", value: "\uFFFD", codes: [65533] },
       { raw: "%FF", value: "\uFFFD", codes: [65533] },
       { raw: "a+b", value: "a+b", codes: [97, 43, 98] },

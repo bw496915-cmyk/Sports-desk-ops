@@ -11,7 +11,7 @@
  * {@link Int32.of} is for results already proven to fit (a `.length`, a masked field, a sum of
  * values that are each bounded well below 2^31).
  *
- * The brand comes from `types/bun-int32.d.ts` until `@types/bun` exports it (1.4.5 does not).
+ * The brand comes from `@types/bun@1.5.0`, which exports `int32` itself.
  */
 import type { int32 } from "bun";
 

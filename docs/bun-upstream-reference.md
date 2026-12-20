@@ -919,24 +919,22 @@ Measured on the pinned `Bun 1.4.5+a7733435c`:
 
 The [`bun` module reference](https://bun.com/reference/bun) lists **82** type aliases (Functions 49,
 Classes 28, Interfaces 124, Types 82, Variables 22, Namespaces 26 on `oven-sh/bun` `main`). The
-pinned `@types/bun@1.4.5` (`bun-types@1.4.5`) is older than that page, so the two are tracked
+pinned `@types/bun@1.5.0` (`bun-types@1.5.0`) exports every alias on that page, so the two are tracked
 separately in `BunModuleBindings` ([`lib/bun_module_bindings.ts`](../lib/bun_module_bindings.ts):
 `UPSTREAM_TYPES`, `UPSTREAM_ONLY_TYPES`, `INSTALLED_ONLY_TYPES`, `ADOPTED_TYPES`) and re-derived from
 the installed `declare module "bun"` blocks by the TypeScript checker in
 [`tests/bun_module_types.test.ts`](../tests/bun_module_types.test.ts). A bump of `@types/bun` that
 adds or removes an alias fails that test instead of leaving this section stale.
 
-- **Installed (80 of 82):** `$`, `ArchiveCompression`, `ArchiveInput`, `ArrayBufferView`, `ArrayType`, `BeforeExitListener`, `BinaryType`, `BlobOrStringOrBuffer`, `BlobPart`, `BodyInit`, `BufferSource`, `BunLockFile`, `BunLockFileBasePackageInfo`, `BunLockFilePackageArray`, `BunLockFilePackageInfo`, `BunLockFileWorkspacePackage`, `ColorInput`, `CompressionFormat`, `CookieSameSite`, `CronWithAutocomplete`, `CSRFAlgorithm`, `DigestEncoding`, `DisconnectListener`, `DOMHighResTimeStamp`, `Encoding`, `EventListenerOrEventListenerObject`, `ExitListener`, `FetchProxyOption`, `FFIFunctionCallable`, `FormDataEntryValue`, `HeadersInit`, `HMREvent`, `HMREventNames`, `ImportKind`, `JavaScriptLoader`, `Loader`, `MacroMap`, `MaybePromise`, `MessageEvent`, `MessageEventSource`, `MessageListener`, `MultipleResolveType`, `NullSubprocess`, `NullSyncSubprocess`, `OnBeforeParseCallback`, `OnEndCallback`, `OnLoadCallback`, `OnLoadResult`, `OnResolveCallback`, `OnStartCallback`, `PathLike`, `PipedSubprocess`, `ReadableStreamController`, `ReadableStreamDefaultReadResult`, `ReadableStreamReader`, `ReadableSubprocess`, `ReadableSyncSubprocess`, `RejectionHandledListener`, `ServerWebSocketSendStatus`, `ShellExpression`, `SignalsListener`, `StringLike`, `StringOrBuffer`, `SupportedCryptoAlgorithms`, `Target`, `TimerHandler`, `Transferable`, `UncaughtExceptionOrigin`, `WarningListener`, `WebSocketCompressor`, `WebSocketOptions`, `WebSocketOptionsCompression`, `WebSocketOptionsHeaders`, `WebSocketOptionsProtocolsOrProtocol`, `WebSocketOptionsProxy`, `WebSocketOptionsTLS`, `WebSocketReadyState`, `WorkerType`, `WritableSubprocess`, `XMLHttpRequestBodyInit`
-- **Upstream-only (2 of 82):** `AotReport`, `int32` — neither is exported by `@types/bun@1.4.5`.
-  `AotReport` is the `aotExplain` build option's report names (`bun.d.ts` on `main`,
-  `type AotReport = "text" | "json" | "guards" | …`); it is **not** shimmed, because nothing here uses it,
-  and `import type { AotReport } from "bun"` fails `bun check` until the pin exports it. `int32` is
-  shimmed locally in [`types/bun-int32.d.ts`](../types/bun-int32.d.ts) (see
-  [`engineering-standards.md`](./engineering-standards.md)).
-- **Installed but not on the page's Types list (13):** `Platform`, `Architecture`, `UncaughtExceptionListener`, `UnhandledRejectionListener`, `MultipleResolveListener`, `ServeOptions`, `SQLQuery`, `SQLTransactionContextCallback`, `SQLSavepointContextCallback`, `SQLOptions`, `Errorlike`, `ShellFunction`, `ReadableIO`. They are exported by the
+- **Installed (82 of 82):** `$`, `AotReport`, `ArchiveCompression`, `ArchiveInput`, `ArrayBufferView`, `ArrayType`, `BeforeExitListener`, `BinaryType`, `BlobOrStringOrBuffer`, `BlobPart`, `BodyInit`, `BufferSource`, `BunLockFile`, `BunLockFileBasePackageInfo`, `BunLockFilePackageArray`, `BunLockFilePackageInfo`, `BunLockFileWorkspacePackage`, `ColorInput`, `CompressionFormat`, `CookieSameSite`, `CronWithAutocomplete`, `CSRFAlgorithm`, `DigestEncoding`, `DisconnectListener`, `DOMHighResTimeStamp`, `Encoding`, `EventListenerOrEventListenerObject`, `ExitListener`, `FetchProxyOption`, `FFIFunctionCallable`, `FormDataEntryValue`, `HeadersInit`, `HMREvent`, `HMREventNames`, `ImportKind`, `int32`, `JavaScriptLoader`, `Loader`, `MacroMap`, `MaybePromise`, `MessageEvent`, `MessageEventSource`, `MessageListener`, `MultipleResolveType`, `NullSubprocess`, `NullSyncSubprocess`, `OnBeforeParseCallback`, `OnEndCallback`, `OnLoadCallback`, `OnLoadResult`, `OnResolveCallback`, `OnStartCallback`, `PathLike`, `PipedSubprocess`, `ReadableStreamController`, `ReadableStreamDefaultReadResult`, `ReadableStreamReader`, `ReadableSubprocess`, `ReadableSyncSubprocess`, `RejectionHandledListener`, `ServerWebSocketSendStatus`, `ShellExpression`, `SignalsListener`, `StringLike`, `StringOrBuffer`, `SupportedCryptoAlgorithms`, `Target`, `TimerHandler`, `Transferable`, `UncaughtExceptionOrigin`, `WarningListener`, `WebSocketCompressor`, `WebSocketOptions`, `WebSocketOptionsCompression`, `WebSocketOptionsHeaders`, `WebSocketOptionsProtocolsOrProtocol`, `WebSocketOptionsProxy`, `WebSocketOptionsTLS`, `WebSocketReadyState`, `WorkerType`, `WritableSubprocess`, `XMLHttpRequestBodyInit`
+- **Upstream-only (0 of 82):** none — the pinned @types/bun 1.5.0 exports every alias on the page list.
+  `AotReport` (the `aotExplain` build option's report names) and `int32` landed in the pin, so the
+  local `types/bun-int32.d.ts` shim was deleted; `SHIM_TYPES` still names `int32` so the shape
+  scanner does not count the type-only alias as runtime surface.
+- **Installed but not on the page's Types list (15):** `Platform`, `Architecture`, `UncaughtExceptionListener`, `UnhandledRejectionListener`, `MultipleResolveListener`, `OnLoadMessages`, `ServeOptions`, `SQLQuery`, `SQLTransactionContextCallback`, `SQLSavepointContextCallback`, `SQLOptions`, `Errorlike`, `ShellFunction`, `ReadableIO`, `ZipArchiveEncoding`. They are exported by the
   installed `declare module "bun"` today (deprecated names, SQL and shell helper types, process-event
-  listener aliases), so the 82 is a floor for the installed side, not its size: `@types/bun@1.4.5`
-  exports **93** type aliases in total.
+  listener aliases), so the 82 is a floor for the installed side, not its size: `@types/bun@1.5.0`
+  exports **97** type aliases in total.
 
 The `"bun"` module's aliases erase at compile time, so the shape scanner
 ([`lib/bun_shapes.ts`](../lib/bun_shapes.ts)) records an `import type { X } from "bun"` as a named

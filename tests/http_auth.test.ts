@@ -567,7 +567,8 @@ describe("requestCookieValue", () => {
     const req = withCookie("sd_session=%ZZ");
 
     expect(() => requestCookieValue(req, "sd_session")).not.toThrow();
-    expect(requestCookieValue(req, "sd_session")).toBe("\uFFFD");
+    // CookieMap on 1.4.5 substituted U+FFFD; 1.5.0 returns the raw escape.
+    expect(requestCookieValue(req, "sd_session")).toBe("%ZZ");
   });
 
   test("an empty or absent Cookie header has no values", () => {

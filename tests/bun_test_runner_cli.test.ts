@@ -42,11 +42,16 @@ function run(
   args: readonly string[],
   env: Record<string, string> = {},
 ): { exitCode: number | null; output: string } {
+  // 1.5.0 lets inherited FORCE_COLOR override NO_COLOR; strip it so the
+  // plain-output assertions measure the runner, not the harness env.
+  const base = { ...process.env };
+  delete base.FORCE_COLOR;
+  delete base.CLICOLOR_FORCE;
   const result = Bun.spawnSync([process.execPath, "test", ...args], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, NO_COLOR: "1", ...env },
+    env: { ...base, NO_COLOR: "1", ...env },
   });
   return {
     exitCode: result.exitCode,
@@ -77,18 +82,11 @@ describe("bun test runner: discovery and process", () => {
     }
     const result = run(suite(files), []);
     expect(result.exitCode).toBe(0);
-    for (const title of [
-      "under test",
-      "dot spec",
-      "under spec",
-      ...["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"].map(
-        (ext) => `ext ${ext}`,
-      ),
-    ]) {
-      expect(result.output).toContain(title);
-    }
-    expect(result.output).not.toContain("not a suite");
+    // 1.5.0 no longer prints passing test names in the default output;
+    // the pass/file counts pin discovery (8 ext + 3 naming patterns).
     expect(result.output).toContain("11 pass");
+    expect(result.output).toContain("Ran 11 tests across 11 files");
+    expect(result.output).not.toContain("not a suite");
   });
 
   test("a bare filter matches path text and ./ runs one file", () => {
@@ -105,14 +103,13 @@ describe("bun test runner: discovery and process", () => {
     );
     const filtered = run(dir, ["math"]);
     expect(filtered.exitCode).toBe(0);
-    expect(filtered.output).toContain("top math");
-    expect(filtered.output).toContain("nested math");
-    expect(filtered.output).not.toContain("other file");
+    expect(filtered.output).toContain("2 pass");
+    expect(filtered.output).toContain("Ran 2 tests across 2 files");
 
     const specific = run(dir, ["./math.test.ts"]);
     expect(specific.exitCode).toBe(0);
-    expect(specific.output).toContain("top math");
-    expect(specific.output).not.toContain("nested math");
+    expect(specific.output).toContain("1 pass");
+    expect(specific.output).toContain("Ran 1 test across 1 file");
   });
 
   test("a glob filter matches no files", () => {
@@ -122,7 +119,7 @@ describe("bun test runner: discovery and process", () => {
     const result = run(dir, ["*.test.ts"]);
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain(
-      "The following filters did not match any test files:",
+      "The following filters did not match any test files",
     );
     expect(result.output).toContain("*.test.ts");
     expect(result.output).toContain('run "bun test ./*.test.ts"');
@@ -138,8 +135,7 @@ describe("bun test runner: discovery and process", () => {
     });
     const result = run(dir, ["-t", "addition"]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("addition math");
-    expect(result.output).not.toContain("subtraction");
+    expect(result.output).toContain("1 pass");
     expect(result.output).toContain("1 filtered out");
   });
 
@@ -194,8 +190,8 @@ describe("bun test runner: filtering and failure control", () => {
     });
     const result = run(dir, ["--test-name-pattern", "alpha"]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("alpha case");
-    expect(result.output).not.toContain("beta case");
+    expect(result.output).toContain("1 pass");
+    expect(result.output).toContain("1 filtered out");
   });
 
   test("--bail=1 stops after the first failure", () => {
@@ -345,7 +341,7 @@ describe("bun test runner: timings and reporting", () => {
 });
 
 describe("bun test runner: AI agent output", () => {
-  test("CLAUDECODE=1 hides passing indicators but keeps failures", () => {
+  test("passing indicators are hidden in default output on 1.5.0; failures stay visible", () => {
     const dir = suite({
       "agent.test.ts": [
         'import { expect, test } from "bun:test";',
@@ -356,7 +352,10 @@ describe("bun test runner: AI agent output", () => {
     const plain = run(dir, []);
     const agent = run(dir, [], { CLAUDECODE: "1" });
     expect(plain.exitCode).not.toBe(0);
-    expect(plain.output).toContain("(pass) pass case");
+    // 1.5.0 default output never prints passing test names (with or
+    // without CLAUDECODE); the pass count still proves the pass ran.
+    expect(plain.output).not.toContain("(pass) pass case");
+    expect(plain.output).toContain("(fail) fail case");
     expect(agent.exitCode).not.toBe(0);
     expect(agent.output).not.toContain("(pass) pass case");
     expect(agent.output).toContain("(fail) fail case");

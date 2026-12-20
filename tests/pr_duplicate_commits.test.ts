@@ -72,19 +72,19 @@ describe("PrDuplicateCommitGuard", () => {
       gitIn(dir, ["init", "-b", "main"]);
       writeFileSync(path.join(dir, "base.txt"), "v1\n");
       gitIn(dir, ["add", "base.txt"]);
-      gitIn(dir, ["commit", "-m", "chore: initial"]);
+      gitIn(dir, ["commit", "-m", "chore(repo): initial"]);
 
       // Stack branch A -> B off initial main
       gitIn(dir, ["checkout", "-b", "stack-a"]);
       writeFileSync(path.join(dir, "a.txt"), "feature a\n");
       gitIn(dir, ["add", "a.txt"]);
-      gitIn(dir, ["commit", "-m", "feat: a"]);
+      gitIn(dir, ["commit", "-m", "feat(stack): add a"]);
       const commitA = gitIn(dir, ["rev-parse", "HEAD"]);
 
       gitIn(dir, ["checkout", "-b", "stack-b"]);
       writeFileSync(path.join(dir, "b.txt"), "feature b\n");
       gitIn(dir, ["add", "b.txt"]);
-      gitIn(dir, ["commit", "-m", "feat: b"]);
+      gitIn(dir, ["commit", "-m", "feat(stack): add b"]);
       const commitB = gitIn(dir, ["rev-parse", "HEAD"]);
 
       // Legitimate stack check: stack-b compared against its ancestor stack-a must PASS
@@ -102,13 +102,13 @@ describe("PrDuplicateCommitGuard", () => {
       gitIn(dir, ["checkout", "main"]);
       writeFileSync(path.join(dir, "main-advance.txt"), "main move\n");
       gitIn(dir, ["add", "main-advance.txt"]);
-      gitIn(dir, ["commit", "-m", "chore: main advances"]);
+      gitIn(dir, ["commit", "-m", "chore(repo): main advances"]);
 
       gitIn(dir, ["checkout", "-b", "consolidated"]);
       gitIn(dir, ["cherry-pick", commitA, commitB]);
       writeFileSync(path.join(dir, "c.txt"), "feature c\n");
       gitIn(dir, ["add", "c.txt"]);
-      gitIn(dir, ["commit", "-m", "feat: c"]);
+      gitIn(dir, ["commit", "-m", "feat(stack): add c"]);
 
       // Comparing consolidated against superseded stack-b MUST FAIL with 2 duplicates
       const dupResult = PrDuplicateCommitGuard.runCheck({

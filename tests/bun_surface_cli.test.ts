@@ -130,23 +130,9 @@ describe("dx bun", () => {
     const dns = report.drift.find((entry) => entry.id === "dns-resolve");
     const listed =
       dns?.note.split(": ")[1]?.replace(/\.$/, "").split(", ") ?? [];
-    expect(listed).toEqual([
-      "getServers",
-      "lookupService",
-      "resolve",
-      "resolveAny",
-      "resolveCaa",
-      "resolveCname",
-      "resolveMx",
-      "resolveNaptr",
-      "resolveNs",
-      "resolvePtr",
-      "resolveSoa",
-      "resolveSrv",
-      "resolveTxt",
-      "reverse",
-      "setServers",
-    ]);
+    // bun-types 1.5.0 declares the rest of the dns surface; only `resolve`
+    // remains runtime-only.
+    expect(listed).toEqual(["resolve"]);
     expect(dns?.note).not.toContain("1.4.4 type surface");
   });
 
@@ -277,7 +263,10 @@ describe("dx bun", () => {
     expect(report.types?.undeclared).toContain("FFI");
 
     const dns = report.types?.namespaces.find((gap) => gap.name === "dns");
-    expect(dns?.undeclared).toContain("resolve");
+    // bun-types 1.5.0 declares the dns runtime surface (resolve included),
+    // and the 1.5.0 runtime enumeration includes resolveTlsa: no gap.
+    expect(dns?.undeclared).toEqual([]);
+    expect(dns?.absent).toEqual([]);
 
     // Prototype-chain members must not masquerade as missing.
     const shell = report.types?.namespaces.find((gap) => gap.name === "$");

@@ -336,11 +336,15 @@ describe("Bun.XML contract", () => {
     ).toThrow(/processing instruction/);
   });
 
-  test("stringify caps indentation at ten characters", () => {
+  test("stringify caps indentation at ten characters and validates space strings", () => {
     const node = { name: "a", children: [{ name: "b" }] };
     expect(Bun.XML.stringify(node, null, 20)).toBe("<a>\n          <b/>\n</a>");
-    expect(Bun.XML.stringify(node, null, "abcdefghijkl")).toBe(
-      "<a>\nabcdefghij<b/>\n</a>",
+    expect(Bun.XML.stringify(node, null, " ".repeat(12))).toBe(
+      "<a>\n          <b/>\n</a>",
+    );
+    // 1.4.5 accepted arbitrary indent strings; 1.5.0 requires XML whitespace.
+    expect(() => Bun.XML.stringify(node, null, "abcdefghijkl")).toThrow(
+      /only contain XML whitespace/,
     );
   });
 });
