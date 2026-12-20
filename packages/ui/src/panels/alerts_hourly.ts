@@ -52,6 +52,9 @@ export function alertSeverity(alert: DashboardAlertRecord): AlertSeverity {
       return "info";
     case "delivered":
       return "ok";
+    case "shadow":
+      // Intentionally suppressed (no-send evidence): handled, no action needed.
+      return "ok";
   }
 }
 

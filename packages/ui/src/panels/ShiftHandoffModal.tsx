@@ -1,5 +1,57 @@
 import type React from "react";
-import type { ShiftSummaryData } from "../types.ts";
+import type { ShiftSummaryData, TickerShadowStatus } from "../types.ts";
+import { flexRow, textTone } from "../style_primitives.ts";
+
+const KPI_CARD: React.CSSProperties = {
+  background: "var(--sd-palette-ink-487)",
+  border: "1px solid var(--sd-palette-slate-800)",
+  borderRadius: "8px",
+  padding: "12px 14px",
+};
+
+const SHADOW_EVIDENCE_CARD: React.CSSProperties = {
+  ...KPI_CARD,
+  ...textTone("--sd-text-primary", "13px"),
+};
+
+/** Shared evidence summary for Alerts and Shift Handoff. The poll time is independent of each ticket's timestamp. */
+export function TickerShadowSummary({
+  poll,
+}: {
+  readonly poll: TickerShadowStatus;
+}): React.ReactElement {
+  return (
+    <section aria-label="Ticker shadow evidence" style={SHADOW_EVIDENCE_CARD}>
+      <div style={flexRow("12px", { wrap: true, center: true })}>
+        <strong style={textTone("--sd-state-accent")}>
+          Ticker shadow · no send
+        </strong>
+        <span>
+          Last poll ·{" "}
+          <time dateTime={poll.observedAt}>
+            {poll.observedAt.slice(0, 19).replace("T", " ")} UTC
+          </time>
+        </span>
+        {poll.baseline && <span>Baseline · prior rows skipped</span>}
+      </div>
+      <p>
+        {poll.recorded} new {poll.recorded === 1 ? "incident" : "incidents"} ·{" "}
+        {poll.excluded} excluded {poll.excluded === 1 ? "row" : "rows"} ·{" "}
+        {poll.skipped} unreadable {poll.skipped === 1 ? "line" : "lines"}
+      </p>
+      <div style={flexRow("16px", { wrap: true })}>
+        <span>
+          {poll.waiting} waiting for a pending ticket or customer score
+        </span>
+        <span
+          style={textTone(poll.held ? "--sd-state-warn" : "--sd-text-muted")}
+        >
+          {poll.held} held for identity or amount conflicts
+        </span>
+      </div>
+    </section>
+  );
+}
 
 const DESK_TIME_ZONE = "America/Chicago";
 
