@@ -653,7 +653,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
 
     "/api/alerts/sweep": {
       POST: async (req: Request): Promise<Response> => {
-        const denied = await enforceAuth(req);
+        const denied = await enforceAlertMutation(req);
         if (denied) return denied;
         const sweep = await deps.alerts.sweepOnce();
         emitAlertsUpdated();
