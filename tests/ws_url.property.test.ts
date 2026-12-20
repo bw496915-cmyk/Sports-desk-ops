@@ -246,10 +246,7 @@ describe("ws_backpressure URL, URLPattern, and redaction properties", () => {
           const openMsg = formatBridgeWsOpenError({
             message,
             error: { code },
-          } as unknown as {
-            readonly message?: unknown;
-            readonly error?: unknown;
-          });
+          } as unknown as Event);
           const closeMsg = formatBridgeWsCloseError(
             new CloseEvent("close", {
               code: 1006,
