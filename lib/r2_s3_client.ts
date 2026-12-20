@@ -830,21 +830,23 @@ export class R2S3Client {
     return byteLength(data);
   }
 
-  /** Read object ETag (returns null if the key does not exist). */
-  async headEtag(
+  /**
+   * One signed HEAD (identity encoding, weak-ETag refusal) returning
+   * the strong ETag and `x-amz-meta-write-id`. Shared by headEtag and
+   * headWriteId so the CAS safety checks live in exactly one place.
+   */
+  private async signedHead(
+    auth: R2S3Auth,
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
-  ): Promise<string | null> {
-    if (this.auth === undefined) {
-      if (!(await this.client.exists(key))) return null;
-      const stat = await this.client.stat(key);
-      const etag = stat.etag.trim();
-      return etag === "" ? null : etag;
-    }
-    const endpoint = new URL(this.auth.endpoint);
+    fetchImpl?: typeof fetch,
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }> {
+    const endpoint = new URL(auth.endpoint);
     const path = `/${encodeBucket(this.bucket)}/${key.split("/").map(encodeRfc3986).join("/")}`;
     const requestHeaders = await buildSignedR2Headers({
-      auth: this.auth,
+      auth,
       method: "HEAD",
       path,
       host: endpoint.host,
@@ -854,53 +856,7 @@ export class R2S3Client {
     // Compression can turn an object ETag into W/"...", which is never valid for
     // If-Match's strong comparison. Read the identity representation for CAS.
     requestHeaders.set("accept-encoding", "identity");
-    const doFetch = options.fetchImpl ?? fetch;
-    const response = await doFetch(`${endpoint.origin}${path}`, {
-      method: "HEAD",
-      headers: requestHeaders,
-      proxy: false,
-      keepalive: false,
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) {
-      throw new Error(`R2 HEAD ${key} failed (${response.status})`);
-    }
-    const etag = response.headers.get("etag")?.trim() ?? "";
-    if (etag.startsWith("W/")) {
-      throw new Error(
-        `R2 HEAD ${key} returned a weak ETag despite identity encoding; refusing unsafe CAS`,
-      );
-    }
-    return etag === "" ? null : etag;
-  }
-
-  /**
-   * ETag + `x-amz-meta-write-id` from one signed HEAD, for matched-self
-   * CAS reconcile. Bun's own stat exposes no object metadata, so the
-   * no-auth backend path can only report the ETag (writeId null).
-   */
-  async headWriteId(
-    key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
-  ): Promise<{
-    readonly etag: string | null;
-    readonly writeId: string | null;
-  }> {
-    if (this.auth === undefined) {
-      return { etag: await this.headEtag(key, options), writeId: null };
-    }
-    const endpoint = new URL(this.auth.endpoint);
-    const path = `/${encodeBucket(this.bucket)}/${key.split("/").map(encodeRfc3986).join("/")}`;
-    const requestHeaders = await buildSignedR2Headers({
-      auth: this.auth,
-      method: "HEAD",
-      path,
-      host: endpoint.host,
-      payloadHash: EMPTY_SHA256,
-      headers: {},
-    });
-    requestHeaders.set("accept-encoding", "identity");
-    const doFetch = options.fetchImpl ?? fetch;
+    const doFetch = fetchImpl ?? fetch;
     const response = await doFetch(`${endpoint.origin}${path}`, {
       method: "HEAD",
       headers: requestHeaders,
@@ -922,6 +878,38 @@ export class R2S3Client {
       etag: etag === "" ? null : etag,
       writeId: writeId === "" ? null : writeId,
     };
+  }
+
+  /** Read object ETag (returns null if the key does not exist). */
+  async headEtag(
+    key: string,
+    options: { readonly fetchImpl?: typeof fetch } = {},
+  ): Promise<string | null> {
+    if (this.auth === undefined) {
+      if (!(await this.client.exists(key))) return null;
+      const stat = await this.client.stat(key);
+      const etag = stat.etag.trim();
+      return etag === "" ? null : etag;
+    }
+    return (await this.signedHead(this.auth, key, options.fetchImpl)).etag;
+  }
+
+  /**
+   * ETag + `x-amz-meta-write-id` from one signed HEAD, for matched-self
+   * CAS reconcile. Bun's own stat exposes no object metadata, so the
+   * no-auth backend path can only report the ETag (writeId null).
+   */
+  async headWriteId(
+    key: string,
+    options: { readonly fetchImpl?: typeof fetch } = {},
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }> {
+    if (this.auth === undefined) {
+      return { etag: await this.headEtag(key, options), writeId: null };
+    }
+    return this.signedHead(this.auth, key, options.fetchImpl);
   }
 
   /**
