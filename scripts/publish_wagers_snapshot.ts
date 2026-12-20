@@ -28,6 +28,7 @@ import {
   type CasR2ClientLike,
   type R2CasEnv,
   R2_BUCKET,
+  R2ManifestCasError,
   assertR2TokenIsolationAndEnv,
   assertZeroReconciliationGapCents,
   createScopedR2S3Client,
@@ -581,9 +582,25 @@ export async function publishWagersByStateSnapshotToR2(options: {
   const merkleRootSha256 = hasher.digest("hex");
   void chunkHash;
 
-  const nextGenerationU32 = wagersProbe.exists
-    ? ((wagersProbe.payload.generation_u32 >>> 0) + 1) >>> 0
-    : 1;
+  const nextGenerationU32 = ((): number => {
+    if (!wagersProbe.exists) return 1;
+    const prevGenerationU32 = wagersProbe.payload.generation_u32;
+    // Fail closed: a schema-invalid payload reads generation_u32 as
+    // undefined, which >>> 0 would silently derive as generation 1
+    // against a live etag and rewind the sink. Refuse instead.
+    if (
+      !Number.isInteger(prevGenerationU32) ||
+      prevGenerationU32 < 0 ||
+      prevGenerationU32 >= 0xffff_ffff
+    ) {
+      throw new R2ManifestCasError(
+        "ERR_R2_MANIFEST_CAS_REJECTED",
+        `ERR_R2_MANIFEST_CAS_REJECTED: refusing to derive next generation from invalid generation_u32 ${String(prevGenerationU32)} on ${WAGERS_BY_STATE_MANIFEST_KEY}`,
+        74,
+      );
+    }
+    return ((prevGenerationU32 >>> 0) + 1) >>> 0;
+  })();
   const watermarkPrefix =
     summaryArtifact?.artifactSha.slice(0, 16) ?? merkleRootSha256.slice(0, 16);
   const watermarkCursor = `${watermarkPrefix}:${store.length}`;

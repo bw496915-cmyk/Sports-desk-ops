@@ -1323,6 +1323,53 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect((tokenErr as { exitCode?: number }).exitCode).toBe(77);
   });
 
+  test("publishWagersByStateSnapshotToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badManifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        note: "legacy shape without generation_u32",
+      }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([[WAGERS_BY_STATE_MANIFEST_KEY, badManifestBytes]]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishWagersByStateSnapshotToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        liveTickerDoc: {
+          observedAt: "2026-11-17T20:10:00.001Z",
+          LIST: [
+            {
+              WagerNumber: 769271281,
+              CustomerID: "TACO323   ",
+              Login: "TACO323",
+              AmountWagered: 1500,
+              InsertDateTime: "2026-11-17 14:56:05.157",
+              TicketWriter: "Internet",
+              ShortDesc:
+                "P.Basketball #547 Pistons  12 -150 - buying 2 For Game Basketball #548 Knicks/Raptors O 212&#189; -110 - For Game",
+            },
+          ],
+        },
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    // Fail-closed before any write: no CAS attempt, seeded object intact.
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+    expect(casHarness.objects.size).toBe(1);
+    expect(casHarness.objects.get(WAGERS_BY_STATE_MANIFEST_KEY)).toEqual(
+      badManifestBytes,
+    );
+  });
+
   test("publishWagersByStateSnapshotToR2 surfaces stale legacy-summary freshness without blocking a fresh live-ticker data window", async () => {
     const casHarness = createInMemoryCasR2Client();
     const nowMs = Date.parse("2026-11-25T15:55:00.000Z");
