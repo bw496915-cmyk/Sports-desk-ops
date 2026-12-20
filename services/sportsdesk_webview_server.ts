@@ -116,6 +116,7 @@ import {
   isReportType,
   type TelegramUpdate,
 } from "./sportsdesk_telegram_bot.ts";
+import { startConsoleLiveRuntimes } from "./console_live_runtimes.ts";
 import { containedAssetPath, isSafeAssetName } from "../lib/asset_path.ts";
 import { cachedJsonFile, readFileBytes } from "../lib/artifact_cache.ts";
 import { bunImageAssetSnapshot } from "../lib/bun_image_asset_snapshot.ts";
@@ -3896,6 +3897,17 @@ export function startServer(options?: ServerOptions) {
   });
   attachBridgeHub(server);
   attachMcpServerStop(server, serveConfig);
+  // Both channels are off unless their env flag is set (services/console_live_runtimes.ts).
+  const liveRuntime = startConsoleLiveRuntimes({
+    cwd: repoRoot,
+    publishTick: publishWagerTick,
+    bridgeLagMs: () => null,
+  });
+  const stopWithConsoleLive = server.stop.bind(server);
+  server.stop = (closeActiveConnections?: boolean) => {
+    liveRuntime.stop();
+    return stopWithConsoleLive(closeActiveConnections);
+  };
   return server;
 }
 
