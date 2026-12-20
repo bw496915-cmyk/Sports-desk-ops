@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "metric": "raw-string-id-fields",
-  "total": 670,
+  "total": 665,
   "files": {
     "cli/flags.ts": 1,
     "cli/line.ts": 3,
@@ -189,8 +189,6 @@
     "scripts/live_positions_cron.ts": 8,
     "scripts/mcp_gslive_ajax_server.ts": 1,
     "scripts/probe/parse-tree-only.ts": 1,
-    "scripts/publish_book_ledger.ts": 4,
-    "scripts/publish_customer_patterns.ts": 1,
     "scripts/session_login.ts": 1,
     "scripts/sportsdesk-live-stream-cli.ts": 1,
     "scripts/verify-gslive-tickets.ts": 4,

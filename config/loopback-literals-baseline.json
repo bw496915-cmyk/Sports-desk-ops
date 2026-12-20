@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "metric": "hardcoded-loopback-literals",
-  "total": 197,
+  "total": 192,
   "files": {
     "bin/blob-formdata.ts": 1,
     "bin/bun_pr_cli.ts": 1,
@@ -24,7 +24,7 @@
     "lib/health_watcher.ts": 1,
     "lib/hostname_extract.ts": 1,
     "lib/hostname_surface_audit.ts": 1,
-    "lib/http_auth.ts": 4,
+    "lib/http_auth.ts": 1,
     "lib/ppm_bet_report_poller.ts": 5,
     "lib/rbac_governance.ts": 1,
     "lib/sportsdesk_mcp_server.ts": 2,
@@ -51,7 +51,7 @@
     "scripts/capture/webview_webp_variants.ts": 3,
     "scripts/capture_blob_live_bets_trace.ts": 4,
     "scripts/dashboard_preview.ts": 1,
-    "scripts/dev_dashboard.ts": 3,
+    "scripts/dev_dashboard.ts": 1,
     "scripts/diff-bun-docs-vs-types.ts": 2,
     "scripts/dx_run_control.ts": 10,
     "scripts/f402_bet_ticker_bridge3a.ts": 1,
