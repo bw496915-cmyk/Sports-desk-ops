@@ -1502,6 +1502,29 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
         reverified.sinks.find((s) => s.sink_id === "wagers-by-state")!.ok,
       ).toBe(false);
     }
+
+    // A valid snapshot_gen_u32 cannot mask an invalid generation_u32:
+    // ?? precedence means the malformed field wins and fails closed.
+    await casHarness.client.write(
+      WAGERS_BY_STATE_MANIFEST_KEY,
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        generation_u32: -1,
+        snapshot_gen_u32: 7,
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+        circuit_state: "CLOSED",
+        unresolved_gap_cents: "0",
+      }),
+    );
+    const masked = await verifyCanonicalR2Manifests({
+      client: casHarness.client,
+      env: makeLiveEnv(),
+    });
+    expect(masked.sinks.find((s) => s.sink_id === "wagers-by-state")!.ok).toBe(
+      false,
+    );
   });
 
   test("promoteCanonicalManifestWithCas reconciles a self-landed write after a lost response", async () => {
