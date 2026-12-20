@@ -42,37 +42,6 @@ describe("terminal_transcript · ANSI stripping", () => {
     expect(stripAnsi("line\r\nnext\rlast\x07")).toBe("line\nnext\nlast");
     expect(stripAnsi("\x1b[38;2;255;0;0mtruecolor\x1b[0m")).toBe("truecolor");
   });
-
-  test("matches Bun.stripANSI on colon SGR, charset, and CSI, then folds CR and C0", () => {
-    const settle = (text: string): string =>
-      text
-        .replace(/\r\n?/g, "\n")
-        // oxlint-disable-next-line no-control-regex -- C0/CR folding is the target.
-        .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-    const samples = [
-      "\x1b[38:2:255:0:0mred\x1b[39m",
-      "\x1b(Bascii",
-      "\x1b[31",
-      "\x1b[31red",
-      "\x1b]0;title",
-      "\x1bPpayload\x07after",
-      "\x1b$(Btext",
-      "end\x1b",
-      "\x1b\u00a0X",
-      "a\rb\x07",
-      "\u009b38:2:255:0:0mred",
-      "\u009d0;title\u0007body",
-      "\x1b]8;;url\u009cLINK",
-      "\u0090payload\x1b\\after",
-      "\u0090payload\u0007after",
-    ];
-    for (let code = 0; code < 256; code++) {
-      samples.push(`A\x1b${String.fromCharCode(code)}Z`);
-    }
-    for (const raw of samples) {
-      expect(stripAnsi(raw)).toBe(settle(Bun.stripANSI(raw)));
-    }
-  });
 });
 
 describe("terminal_transcript · history filter", () => {

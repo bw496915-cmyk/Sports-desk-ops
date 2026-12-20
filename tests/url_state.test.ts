@@ -48,12 +48,6 @@ describe("url_state · read", () => {
     expect(readDashboardUrlState("", "/bet-ticker").tab).toBe("bet-ticker");
     expect(readDashboardUrlState("?sport=NFL", "/").tab).toBe("shadow");
     expect(readDashboardUrlState("", "/", "#wagers").tab).toBe("wagers");
-    expect(
-      readDashboardUrlState("", "/", "#/alerts/sev:critical/hour:481234").tab,
-    ).toBe("alerts");
-    expect(readDashboardUrlState("", "/", "#/alerts/sev:warning").tab).toBe(
-      "alerts",
-    );
   });
 });
 

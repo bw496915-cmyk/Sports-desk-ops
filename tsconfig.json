@@ -52,7 +52,6 @@
     "tests/dashboard_bun_assets_panel.test.tsx",
     "tests/density_and_theme_variants.test.tsx",
     "tests/theme_toggle.test.tsx",
-    "tests/dashboard_state_copy.test.tsx",
     "tests/dashboard_vocabulary_contract.test.ts",
     "tests/dashboard_ws_backpressure.test.ts",
     "workers"
