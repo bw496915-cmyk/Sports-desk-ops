@@ -82,32 +82,6 @@ Each subsection below carries a `<!-- bun-behavior: <id> -->` marker, its contra
 `// @bun-behavior: <id>` tag, and `lib/bun_release_behaviors.ts` derives the registry from both —
 so this list is not maintained by hand.
 
-<!-- bun-behavior: bun-test-worker-id -->
-
-### bun test worker id environment (measured 2026-12-18)
-
-`tests/bun_test_worker_id_contract.test.ts` pins `BUN_TEST_WORKER_ID`: serial runs do not
-receive it, `--parallel` workers receive 1..N and overwrite a parent-supplied value, and
-`--shard` restarts the numbering.
-
-<!-- bun-behavior: bun-upgrade -->
-
-### bun upgrade channel switches (measured 2026-12-18)
-
-`tests/bun_upgrade_contract.test.ts` pins `bun upgrade` channel switching on the feedback
-surface without mutating the pinned binary: channel help is scoped per channel, package-name
-arguments are rejected, and the shell default `BUN_OPTIONS=--bun` interference
-(oven-sh/bun#20347) is neutralized by the test harness.
-
-<!-- bun-behavior: bun-shell-builtins -->
-
-### Bun Shell builtins: seq, echo and $() error paths (measured 2026-12-18)
-
-`tests/bun_shell_builtins.test.ts` re-measures the pinned runtime: `seq` rejects `inf`/`nan`
-instead of hanging, `[[ ]]` returns exit 1 for empty operands instead of panicking, `echo`
-parses `-e`/`-E`/combined flags with the documented escapes, a failing builtin inside
-`$(...)` does not take the interpreter down, and no `__bunstr_N` marker reaches stdout.
-
 <!-- bun-behavior: xml-parse -->
 
 ### `Bun.XML` — parse only; validate the tree yourself
