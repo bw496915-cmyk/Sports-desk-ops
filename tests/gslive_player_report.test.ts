@@ -428,9 +428,15 @@ describe("clocks, lazy CSPRNG, and hourly cron scheduler", () => {
   });
 
   test("schedules hourly cron by default and guards against overlapping executions", async () => {
-    let capturedExpr = "";
-    let capturedTz: string | undefined;
-    let capturedHandler: (() => void | Promise<void>) | null = null;
+    const captured: {
+      expr: string;
+      tz: string | undefined;
+      handler: (() => void | Promise<void>) | null;
+    } = {
+      expr: "",
+      tz: undefined,
+      handler: null,
+    };
     let successes = 0;
 
     const fakeJob: InProcessCronJob = {
@@ -444,9 +450,9 @@ describe("clocks, lazy CSPRNG, and hourly cron scheduler", () => {
     const job = schedulePlayerReportSync({
       tz: "America/Chicago",
       scheduler: (schedule, handler, options) => {
-        capturedExpr = schedule;
-        capturedTz = options?.tz;
-        capturedHandler = handler;
+        captured.expr = schedule;
+        captured.tz = options?.tz;
+        captured.handler = handler;
         return fakeJob;
       },
       resolveSyncOptions: () => ({
@@ -463,11 +469,11 @@ describe("clocks, lazy CSPRNG, and hourly cron scheduler", () => {
     });
 
     expect(job.cron).toBe("0 * * * *");
-    expect(capturedExpr).toBe("0 * * * *");
-    expect(capturedTz).toBe("America/Chicago");
-    expect(capturedHandler).not.toBeNull();
+    expect(captured.expr).toBe("0 * * * *");
+    expect(captured.tz).toBe("America/Chicago");
+    expect(captured.handler).not.toBeNull();
 
-    await capturedHandler?.();
+    await captured.handler?.();
     expect(successes).toBe(1);
   });
 });

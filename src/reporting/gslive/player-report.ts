@@ -166,9 +166,7 @@ function resolveCsvColumns(headerCols: readonly string[]): CsvColumnMap {
     }
   }
 
-  const headerMatchedCore = player !== null && profit !== null && bet !== null;
-
-  if (headerMatchedCore) {
+  if (player !== null && profit !== null && bet !== null) {
     return {
       player,
       profit,
