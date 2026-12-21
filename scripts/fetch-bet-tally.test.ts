@@ -471,6 +471,9 @@ describe("state labels", () => {
 describe("resolvePartner118Leg classification (decoupled from integrity throwing)", () => {
   const unresolved = { state: "other", resultCents: null };
 
+  // The decided-ticket cases below mirror the live shape measured
+  // 2026-12-20 (3 of 2,572 partner-118 legs); malformed/oversize/nonzero
+  // cases in this group are synthetic pins for the decoupled contract.
   describe("pending lifecycle (state=1)", () => {
     test("open ticket with no group result resolves pending at zero cents", () => {
       expect(
@@ -584,6 +587,10 @@ describe("resolvePartner118Leg classification (decoupled from integrity throwing
     });
   });
 
+  // Synthetic shapes (code-derived, not live-measured): these pin the
+  // decoupled contract at unit level. The same faults are pinned at report
+  // level in tests/wager_integrity.test.ts ("contradictions and malformed
+  // amounts resolve unverified…"); keep both in step when semantics change.
   describe("settled lifecycle, integrity faults resolve unresolved", () => {
     test("win flag with negative leg result resolves unresolved", () => {
       expect(
@@ -663,6 +670,23 @@ describe("resolvePartner118Leg classification (decoupled from integrity throwing
       expect(resolvePartner118Leg({ state: 3, result: "1.00" })).toEqual(
         unresolved,
       );
+    });
+  });
+
+  // Only WagerIntegrityError is decoupled; anything else must propagate so
+  // genuine programming faults stay loud instead of becoming "other".
+  describe("non-integrity errors still propagate", () => {
+    test("a throwing property getter rethrows instead of resolving unresolved", () => {
+      const hostile = new Proxy<Record<string, unknown>>(
+        {},
+        {
+          get(_target, prop) {
+            if (prop === "state") throw new RangeError("hostile getter");
+            return undefined;
+          },
+        },
+      );
+      expect(() => resolvePartner118Leg(hostile)).toThrow(RangeError);
     });
   });
 });
