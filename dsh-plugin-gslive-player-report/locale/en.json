@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GSLive Player Report",
+    "description": "Read-only GSLive Player report (#/reports/users) tools: canonical route builder, integer-cent CSV parser with SHA-256 player redaction, per-marketId breakdown, Summary baseline reconciliation, and reporting pipeline status."
+  }
+}

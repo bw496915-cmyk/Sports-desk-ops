@@ -8,6 +8,7 @@ PIN=$(jq -r '.plugins[0].versions[0].source.commit' "$INDEX")
 
 declare -A PATHS=(
   [dsh-plugin-sportsdesk-ops]=dsh-plugin
+  [dsh-plugin-sportsdesk-gslive-player-report]=dsh-plugin-gslive-player-report
   [dsh-plugin-sportsdesk-security]=dsh-plugin-security
   [dsh-plugin-sportsdesk-desk-status]=dsh-plugin-ui
   [dsh-plugin-sportsdesk-desk-panel]=dsh-plugin-sidebar

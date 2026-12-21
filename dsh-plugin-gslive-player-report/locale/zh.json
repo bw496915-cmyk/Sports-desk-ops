@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GSLive 玩家报表",
+    "description": "只读 GSLive 玩家报表（#/reports/users）工具：规范路由构建、带 SHA-256 玩家脱敏的整数分 CSV 解析、按市场 ID 维度细分、汇总基线对账以及报表管道状态检查。"
+  }
+}
