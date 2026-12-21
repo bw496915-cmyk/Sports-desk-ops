@@ -1363,7 +1363,10 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     expect(helpProc.stdout.toString()).toContain("hardened compile:");
 
     const stdinCsv =
-      '\uFEFF"Player","Market ID","Profit","Bet","Hold %","Wager Count","To win"\n"subproc_secret_player","MKT-101","$12.50","$100.00",12.50%,2,"$87.50"\n';
+      '\uFEFF"Player","Market ID","Profit","Bet","Hold %","Wager Count","To win"\n' +
+      '"subproc_secret_1","6","$12.50","$100.00",12.50%,2,"$87.50"\n' +
+      '"subproc_secret_2","190","$5.00","$50.00",10.00%,1,"$45.00"\n' +
+      '"subproc_secret_3","2425","$2.50","$25.00",10.00%,1,"$22.50"\n';
     const stdinProc = Bun.spawnSync(
       [
         process.execPath,
@@ -1372,13 +1375,18 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
         "2026-12-13T05:00:00.000Z",
         "--to",
         "2026-12-21T04:59:59.000Z",
+        "--ppm-catalog-file",
+        resolve(
+          REPO_ROOT,
+          "tests/fixtures/ppm/wager-types.census.2026-12-11.json.gz",
+        ),
         "--csv-stdin",
         "--summary-profit-cents",
-        "1250",
+        "2000",
         "--summary-bet-cents",
-        "10000",
+        "17500",
         "--summary-player-count",
-        "1",
+        "3",
       ],
       {
         stdin: new TextEncoder().encode(stdinCsv),
@@ -1388,14 +1396,69 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     );
     expect(stdinProc.exitCode).toBe(0);
     const outText = stdinProc.stdout.toString();
-    expect(outText).not.toContain("subproc_secret_player");
+    expect(outText).not.toContain("subproc_secret_");
     const parsed = JSON.parse(outText);
     expect(parsed.ok).toBe(true);
     expect(parsed.reconciled).toBe(true);
     expect(parsed.conservationVerified).toBe(true);
-    expect(parsed.profitCents).toBe(1250);
-    expect(parsed.betCents).toBe(10_000);
-    expect(parsed.marketBreakdown[0].marketId).toBe("MKT-101");
+    expect(parsed.profitCents).toBe(2000);
+    expect(parsed.betCents).toBe(17_500);
+    expect(parsed.marketBreakdown[0]).toMatchObject({
+      marketId: "6",
+      status: "resolved",
+      marketName: "Spread",
+      shortName: "S",
+      category: "MAIN_LINES",
+      codec: "figureSpread",
+    });
+    expect(parsed.marketBreakdown[1]).toMatchObject({
+      marketId: "190",
+      status: "unknown_codec",
+      marketName: "Hole Score",
+      codec: "unknown",
+    });
+    expect(parsed.marketBreakdown[2]).toMatchObject({
+      marketId: "2425",
+      status: "destroyed",
+      marketName: "delete me",
+      isDestroyed: true,
+    });
+    expect(parsed.catalogCoverage).toEqual({
+      totalMarkets: 3,
+      resolvedCount: 1,
+      uncatalogedHardcodedCount: 0,
+      unknownCodecCount: 1,
+      destroyedCount: 1,
+      unassignedCount: 0,
+      nonNumericCount: 0,
+      resolvedRatio: 1 / 3,
+      unresolvedMarketIds: ["190", "2425"],
+    });
+  });
+
+  test("fails closed with exit 2 on invalid --ppm-catalog-file JSON", async () => {
+    const stderr: string[] = [];
+    const code = await GSLiveUsersRunner.runCli(
+      [
+        "--from",
+        "2026-12-13T05:00:00.000Z",
+        "--to",
+        "2026-12-21T04:59:59.000Z",
+        "--ppm-catalog-file",
+        "/virtual/broken.json",
+        "--csv-stdin",
+      ],
+      {
+        readStdinText: async () => "Player,Profit,Bet\np1,1.00,10.00\n",
+        readFileText: async () => "{not valid json",
+        writeStdout: () => {},
+        writeStderr: (s) => stderr.push(s),
+      },
+    );
+    expect(code).toBe(2);
+    expect(JSON.parse(stderr.join("")).code).toBe(
+      "ERR_GSLIVE_USERS_CATALOG_INVALID",
+    );
   });
 });
 

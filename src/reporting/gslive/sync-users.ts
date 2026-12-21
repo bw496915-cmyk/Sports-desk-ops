@@ -27,6 +27,13 @@ import {
   type WallClockSource,
 } from "../clocks.ts";
 import {
+  buildGSLivePpmMarketCatalog,
+  enrichMarketBreakdownWithPpm,
+  type GSLiveEnrichedMarketBreakdownRow,
+  type GSLiveMarketCatalogCoverage,
+  type GSLivePpmMarketMeta,
+} from "./market-catalog.ts";
+import {
   GSLIVE_MARKET_SORT_KEYS,
   GSLivePlayerReportError,
   assertPlayerReportReconciled,
@@ -61,7 +68,7 @@ export const GSLIVE_SYNC_USERS_USAGE = [
   "usage: bun run src/reporting/gslive/sync-users.ts \\",
   "  --from <iso> --to <iso> [--partner-id 118] [--search-by agent|player] [--bot] \\",
   "  [--event-id <id>] [--market-id <id>] [--sort-by bet|profit|hold|wagers|players|marketId] \\",
-  "  [--limit <n>] (--csv-file <path> | --csv-stdin) \\",
+  "  [--limit <n>] [--ppm-catalog-file <path.(json|json.gz)>] (--csv-file <path> | --csv-stdin) \\",
   "  [--summary-profit-cents <int>] [--summary-bet-cents <int>] [--summary-player-count <int>] \\",
   "  [--trace-id <token>] [--dry-run]",
   "",
@@ -73,6 +80,7 @@ export type GSLiveUsersRunnerErrorCode =
   | "ERR_GSLIVE_USERS_CLI_USAGE"
   | "ERR_GSLIVE_USERS_INPUT_MISSING"
   | "ERR_GSLIVE_USERS_R2_WRITER_MISSING"
+  | "ERR_GSLIVE_USERS_CATALOG_INVALID"
   | "ERR_GSLIVE_USERS_CONSERVATION_FAILED";
 
 export class GSLiveUsersRunnerError extends Error {
@@ -97,6 +105,8 @@ export interface GSLiveUsersWindowParams {
   readonly marketId?: GSLiveMarketKey;
   readonly sortBy?: GSLiveMarketBreakdownSortBy;
   readonly limit?: number;
+  /** Optional real PPM wire catalog map for fail-honest market name/codec enrichment. */
+  readonly ppmCatalog?: ReadonlyMap<number, GSLivePpmMarketMeta>;
   /** Pre-fetched CSV text (preferred for offline/fixture/stdin dry runs). */
   readonly csvText?: string;
   /** Optional `Bun.FetchSession` + fetcher for live Manager Tools CSV retrieval. */
@@ -156,7 +166,10 @@ export interface GSLiveUsersWindowSummary {
   readonly totalMarketCount: number;
   readonly marketCount: number;
   readonly marketBreakdownTruncated: boolean;
-  readonly marketBreakdown: readonly GSLiveMarketBreakdownRow[];
+  readonly catalogCoverage: GSLiveMarketCatalogCoverage | null;
+  readonly marketBreakdown: readonly (
+    GSLiveMarketBreakdownRow | GSLiveEnrichedMarketBreakdownRow
+  )[];
 }
 
 export interface GSLiveUsersRedactedLogEntry {
@@ -195,6 +208,7 @@ export interface GSLiveUsersCliParsed {
   readonly marketId?: GSLiveMarketKey;
   readonly sortBy: GSLiveMarketBreakdownSortBy;
   readonly limit?: number;
+  readonly ppmCatalogFile?: string;
   readonly csvFile?: string;
   readonly csvStdin: boolean;
   readonly dryRun: boolean;
@@ -206,6 +220,7 @@ export interface GSLiveUsersCliParsed {
 
 export interface GSLiveUsersCliIo {
   readonly readFileText?: (path: string) => Promise<string>;
+  readonly readFileBytes?: (path: string) => Promise<Uint8Array>;
   readonly readStdinText?: () => Promise<string>;
   readonly writeStdout?: (text: string) => void;
   readonly writeStderr?: (text: string) => void;
@@ -215,6 +230,43 @@ export interface GSLiveUsersCliIo {
 }
 
 const VALID_SORT_SET: ReadonlySet<string> = new Set(GSLIVE_MARKET_SORT_KEYS);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Extract a merged raw `wagerTypes` dictionary from any checked-in PPM catalog
+ * shape: census (`{ prematchWagerTypes, liveWagerTypes }`), event probe
+ * (`{ wagerTypes }`), or a raw `Record<id, entry>` map.
+ */
+function loadCatalogFromParsedJson(
+  parsed: unknown,
+): ReadonlyMap<number, GSLivePpmMarketMeta> {
+  if (!isPlainObject(parsed)) {
+    throw new GSLiveUsersRunnerError(
+      "ERR_GSLIVE_USERS_CATALOG_INVALID",
+      "PPM catalog JSON must be an object",
+      2,
+    );
+  }
+  if (
+    isPlainObject(parsed.prematchWagerTypes) ||
+    isPlainObject(parsed.liveWagerTypes)
+  ) {
+    const live = isPlainObject(parsed.liveWagerTypes)
+      ? parsed.liveWagerTypes
+      : {};
+    const prematch = isPlainObject(parsed.prematchWagerTypes)
+      ? parsed.prematchWagerTypes
+      : {};
+    return buildGSLivePpmMarketCatalog({ ...live, ...prematch });
+  }
+  if (isPlainObject(parsed.wagerTypes)) {
+    return buildGSLivePpmMarketCatalog(parsed.wagerTypes);
+  }
+  return buildGSLivePpmMarketCatalog(parsed);
+}
 
 function parseCliInteger(raw: string, flagName: string): number {
   const trimmed = raw.trim();
@@ -348,6 +400,11 @@ export class GSLiveUsersRunner {
     const traceId: GSLiveTraceToken = params.traceId ?? LazyCsprng.randomHex(8);
     const durationNs = (monotonicClock.nowNs() - startNs).toString();
 
+    const enriched =
+      params.ppmCatalog !== undefined
+        ? enrichMarketBreakdownWithPpm(breakdown, params.ppmCatalog)
+        : null;
+
     const snapshotBody = {
       schemaVersion: 1 as const,
       partnerId: params.partnerId,
@@ -368,7 +425,8 @@ export class GSLiveUsersRunner {
       totalMarketCount: breakdown.totalMarketCount,
       marketCount: breakdown.marketCount,
       marketBreakdownTruncated: breakdown.truncated,
-      marketBreakdown: breakdown.markets,
+      catalogCoverage: enriched?.catalogCoverage ?? null,
+      marketBreakdown: enriched?.markets ?? breakdown.markets,
     };
 
     let r2Status = 0;
@@ -459,6 +517,7 @@ export class GSLiveUsersRunner {
           "market-id": { type: "string" },
           "sort-by": { type: "string", default: "bet" },
           limit: { type: "string" },
+          "ppm-catalog-file": { type: "string" },
           "csv-file": { type: "string" },
           "csv-stdin": { type: "boolean", default: false },
           "dry-run": { type: "boolean", default: true },
@@ -542,6 +601,12 @@ export class GSLiveUsersRunner {
       );
     }
 
+    const ppmCatalogFile =
+      typeof v["ppm-catalog-file"] === "string" &&
+      v["ppm-catalog-file"].trim() !== ""
+        ? v["ppm-catalog-file"].trim()
+        : undefined;
+
     const limit =
       typeof v.limit === "string"
         ? parseCliInteger(v.limit, "--limit")
@@ -572,6 +637,7 @@ export class GSLiveUsersRunner {
         : {}),
       sortBy: rawSortBy as GSLiveMarketBreakdownSortBy,
       ...(limit !== undefined ? { limit } : {}),
+      ...(ppmCatalogFile !== undefined ? { ppmCatalogFile } : {}),
       ...(csvFile !== undefined ? { csvFile } : {}),
       csvStdin,
       dryRun: v["dry-run"] !== false,
@@ -592,6 +658,10 @@ export class GSLiveUsersRunner {
       io.writeStderr ?? ((text: string) => process.stderr.write(text));
     const readFileText =
       io.readFileText ?? ((filePath: string) => Bun.file(filePath).text());
+    const readFileBytes =
+      io.readFileBytes ??
+      (async (filePath: string) =>
+        new Uint8Array(await Bun.file(filePath).arrayBuffer()));
     const readStdinText =
       io.readStdinText ?? (() => new Response(Bun.stdin.stream()).text());
 
@@ -606,6 +676,28 @@ export class GSLiveUsersRunner {
         ? await readStdinText()
         : await readFileText(cli.csvFile ?? "");
 
+      let ppmCatalog: ReadonlyMap<number, GSLivePpmMarketMeta> | undefined;
+      if (cli.ppmCatalogFile !== undefined) {
+        let jsonText: string;
+        if (cli.ppmCatalogFile.endsWith(".gz")) {
+          const gzBytes = await readFileBytes(cli.ppmCatalogFile);
+          jsonText = new TextDecoder().decode(Bun.gunzipSync(gzBytes));
+        } else {
+          jsonText = await readFileText(cli.ppmCatalogFile);
+        }
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(jsonText);
+        } catch {
+          throw new GSLiveUsersRunnerError(
+            "ERR_GSLIVE_USERS_CATALOG_INVALID",
+            `PPM catalog file is not valid JSON: "${cli.ppmCatalogFile}"`,
+            2,
+          );
+        }
+        ppmCatalog = loadCatalogFromParsedJson(parsedJson);
+      }
+
       const summary = await GSLiveUsersRunner.runWindow({
         partnerId: cli.partnerId,
         fromIso: cli.fromIso,
@@ -616,6 +708,7 @@ export class GSLiveUsersRunner {
         ...(cli.marketId !== undefined ? { marketId: cli.marketId } : {}),
         sortBy: cli.sortBy,
         ...(cli.limit !== undefined ? { limit: cli.limit } : {}),
+        ...(ppmCatalog !== undefined ? { ppmCatalog } : {}),
         csvText,
         dryRun: cli.dryRun,
         ...(io.r2Put !== undefined ? { r2Put: io.r2Put } : {}),
