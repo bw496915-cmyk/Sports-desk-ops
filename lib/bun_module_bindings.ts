@@ -34,18 +34,18 @@ export class BunModuleBindings {
   /** The built-in module specifier whose exports mirror the `Bun` global. */
   static readonly SPECIFIER = "bun";
   /**
-   * Types the `"bun"` module documents but `@types/bun` has not shipped yet, declared locally in
-   * `types/bun-int32.d.ts`. They are type-only (no runtime export, nothing for `Bun.<name>` to
-   * resolve to), so the shape scanner does not count them as Bun surface; remove a name here when
-   * `@types/bun` exports it and the shim is deleted.
+   * Type-only `"bun"` aliases with no runtime member (nothing for `Bun.<name>` to resolve to),
+   * so the shape scanner does not count them as Bun surface. `int32` was declared locally in
+   * `types/bun-int32.d.ts` until `@types/bun@1.5.0` shipped it; the scanner exclusion stays
+   * because the alias is still type-only at runtime.
    */
   static readonly SHIM_TYPES: ReadonlySet<string> = new Set(["int32"]);
 
   /**
    * The `"bun"` module's type aliases as bun.com/reference/bun lists them ("Types 82", the
    * `oven-sh/bun` `main` reference page, page order). `$` is the Bun Shell function type.
-   * Eighty of the 82 are exported by the pinned `@types/bun@1.4.5`; the other two are
-   * {@link UPSTREAM_ONLY_TYPES}. `tests/bun_module_types.test.ts` re-derives the installed side from
+   * All 82 are exported by the pinned `@types/bun@1.5.0`.
+   * `tests/bun_module_types.test.ts` re-derives the installed side from
    * `declare module "bun"` with the TypeScript checker, so a bump that adds or removes an alias fails
    * there instead of leaving this list quietly stale.
    */
@@ -136,16 +136,13 @@ export class BunModuleBindings {
   /** The count the reference page shows for the `"bun"` module's Types section. */
   static readonly UPSTREAM_TYPE_COUNT = 82;
   /**
-   * Upstream aliases `@types/bun@1.4.5` does not export yet. `int32` is shimmed locally
-   * ({@link SHIM_TYPES}); `AotReport` (the `aotExplain` build option's report names, `bun.d.ts` on
-   * `main`) is not, because nothing in this repo uses it. Drop a name here when the pin exports it.
+   * Upstream aliases the pinned `@types/bun` does not export yet. Empty on `@types/bun@1.5.0`:
+   * `AotReport` and `int32` both landed upstream, so the local `int32` shim was deleted.
+   * Drop a name here when the pin exports it.
    */
-  static readonly UPSTREAM_ONLY_TYPES: ReadonlySet<string> = new Set([
-    "AotReport",
-    "int32",
-  ]);
+  static readonly UPSTREAM_ONLY_TYPES: ReadonlySet<string> = new Set([]);
   /**
-   * Aliases `@types/bun@1.4.5` exports from `declare module "bun"` that the reference page's Types
+   * Aliases `@types/bun@1.5.0` exports from `declare module "bun"` that the reference page's Types
    * section does not list (deprecated names, SQL/shell helper types and process-event listener
    * aliases). They resolve under `import type { ... } from "bun"` today.
    */
@@ -155,6 +152,7 @@ export class BunModuleBindings {
     "UncaughtExceptionListener",
     "UnhandledRejectionListener",
     "MultipleResolveListener",
+    "OnLoadMessages",
     "ServeOptions",
     "SQLQuery",
     "SQLTransactionContextCallback",
@@ -163,6 +161,7 @@ export class BunModuleBindings {
     "Errorlike",
     "ShellFunction",
     "ReadableIO",
+    "ZipArchiveEncoding",
   ];
   /**
    * Module types this repo imports by name (`import type { X } from "bun"`): `int32` in
@@ -179,7 +178,7 @@ export class BunModuleBindings {
     "int32",
   ];
 
-  /** The reference page's aliases that the pinned `@types/bun` exports (82 minus the upstream-only two). */
+  /** The reference page's aliases that the pinned `@types/bun` exports (82 minus any upstream-only ones). */
   static installedTypes(): string[] {
     return BunModuleBindings.UPSTREAM_TYPES.filter(
       (name) => !BunModuleBindings.UPSTREAM_ONLY_TYPES.has(name),

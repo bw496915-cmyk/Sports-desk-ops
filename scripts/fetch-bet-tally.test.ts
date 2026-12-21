@@ -21,6 +21,7 @@ import {
   requireManagerSession,
   resolveManagerSession,
   resolveManagerSessionGate,
+  resolvePartner118Leg,
   GSLIVE_NUMERIC_STATE_MAP,
   isDateFilterBy,
   parseBetReportRequest,
@@ -433,6 +434,25 @@ describe("state labels", () => {
     expect(stateLabel({ ...lifecycle, state: "3" }, "state")).toBe("other");
   });
 
+  test("pending parlay with a decided group result is unresolved, not a sign failure", () => {
+    // Measured 2026-12-20 on partner 118: state=1, result=null,
+    // betGroupResult=-stake once one parlay leg has lost. The ticket is
+    // decided but ungraded; capture must not abort on the sign check.
+    const decided = {
+      partnerID: "118",
+      state: 1,
+      result: null,
+      betGroupResult: "-50",
+      isWin: "0",
+      type: 1,
+      sequenceNumber: "1",
+    };
+    expect(stateLabel(decided, "state")).toBe("other");
+    expect(stateLabel({ ...decided, betGroupResult: "120" }, "state")).toBe(
+      "other",
+    );
+  });
+
   test("numeric map covers the observed vocabulary", () => {
     expect(Object.values(GSLIVE_NUMERIC_STATE_MAP)).toEqual([
       "pending",
@@ -445,6 +465,229 @@ describe("state labels", () => {
       "half win",
       "half lose",
     ]);
+  });
+});
+
+describe("resolvePartner118Leg classification (decoupled from integrity throwing)", () => {
+  const unresolved = { state: "other", resultCents: null };
+
+  // The decided-ticket cases below mirror the live shape measured
+  // 2026-12-20 (3 of 2,572 partner-118 legs); malformed/oversize/nonzero
+  // cases in this group are synthetic pins for the decoupled contract.
+  describe("pending lifecycle (state=1)", () => {
+    test("open ticket with no group result resolves pending at zero cents", () => {
+      expect(
+        resolvePartner118Leg({ state: 1, result: null, betGroupResult: null }),
+      ).toEqual({ state: "pending", resultCents: 0 });
+    });
+
+    test("decided ticket carrying -stake group result resolves unresolved (measured 2026-12-20)", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 1,
+          result: null,
+          betGroupResult: "-50",
+          isWin: "0",
+          type: 1,
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("decided ticket carrying +group result resolves unresolved", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 1,
+          result: null,
+          betGroupResult: "120",
+          isWin: "1",
+          type: 1,
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("malformed group result resolves unresolved instead of throwing", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 1,
+          result: null,
+          betGroupResult: "not-money",
+          type: 1,
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("oversize group result resolves unresolved instead of throwing", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 1,
+          result: null,
+          betGroupResult: "90071992547409.92",
+          type: 1,
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("nonzero leg result while pending resolves unresolved instead of throwing", () => {
+      expect(
+        resolvePartner118Leg({ state: 1, result: "2", betGroupResult: null }),
+      ).toEqual(unresolved);
+    });
+  });
+
+  describe("settled lifecycle (state=2), well-formed rows", () => {
+    test("win flag with matching positive amounts resolves win with leg cents", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "1",
+          result: "1.20",
+          betGroupResult: "1.20",
+        }),
+      ).toEqual({ state: "win", resultCents: 120 });
+    });
+
+    test("lose flag with matching negative amounts resolves lose with leg cents", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "0",
+          result: "-1.00",
+          betGroupResult: "-1.00",
+        }),
+      ).toEqual({ state: "lose", resultCents: -100 });
+    });
+
+    test("push flag with zero amounts resolves push at zero cents", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "-1",
+          result: "0",
+          betGroupResult: "0",
+        }),
+      ).toEqual({ state: "push", resultCents: 0 });
+    });
+
+    test("shared-ticket parlay leg keeps its own win when the group lost on another leg", () => {
+      expect(
+        resolvePartner118Leg(
+          {
+            state: 2,
+            type: "1",
+            isWin: "1",
+            result: "1.20",
+            betGroupResult: "-1.00",
+          },
+          true,
+        ),
+      ).toEqual({ state: "win", resultCents: 120 });
+    });
+  });
+
+  // Synthetic shapes (code-derived, not live-measured): these pin the
+  // decoupled contract at unit level. The same faults are pinned at report
+  // level in tests/wager_integrity.test.ts ("contradictions and malformed
+  // amounts resolve unverified…"); keep both in step when semantics change.
+  describe("settled lifecycle, integrity faults resolve unresolved", () => {
+    test("win flag with negative leg result resolves unresolved", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "1",
+          result: "-1.00",
+          betGroupResult: "1.20",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("lose flag with positive leg result resolves unresolved", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "0",
+          result: "1.00",
+          betGroupResult: "-1.00",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("push flag with nonzero leg result resolves unresolved", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "-1",
+          result: "1",
+          betGroupResult: "0",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("cancel flag with nonzero leg result resolves unresolved", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "-2",
+          result: "-1",
+          betGroupResult: "-1.00",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("malformed leg result resolves unresolved instead of throwing", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "1",
+          result: "not-money",
+          betGroupResult: "1.20",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    test("malformed group result on a straight resolves unresolved instead of throwing", () => {
+      expect(
+        resolvePartner118Leg({
+          state: 2,
+          type: "0",
+          isWin: "0",
+          result: "-1.00",
+          betGroupResult: "not-money",
+        }),
+      ).toEqual(unresolved);
+    });
+  });
+
+  describe("other lifecycles", () => {
+    test("unknown lifecycle code resolves unresolved", () => {
+      expect(resolvePartner118Leg({ state: 3, result: "1.00" })).toEqual(
+        unresolved,
+      );
+    });
+  });
+
+  // Only WagerIntegrityError is decoupled; anything else must propagate so
+  // genuine programming faults stay loud instead of becoming "other".
+  describe("non-integrity errors still propagate", () => {
+    test("a throwing property getter rethrows instead of resolving unresolved", () => {
+      const hostile = new Proxy<Record<string, unknown>>(
+        {},
+        {
+          get(_target, prop) {
+            if (prop === "state") throw new RangeError("hostile getter");
+            return undefined;
+          },
+        },
+      );
+      expect(() => resolvePartner118Leg(hostile)).toThrow(RangeError);
+    });
   });
 });
 

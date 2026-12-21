@@ -287,21 +287,22 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     ]);
   });
 
-  test("Bun.Archive: re-serialising drops a lazy Blob handle, parsing throws", async () => {
+  test("Bun.Archive: re-serialising preserves a lazy Blob handle, parsing throws", async () => {
     // The asymmetry is method-dependent, not absolute. Bun.hash, Bun.SHA256,
     // Bun.CryptoHasher, Bun.TOML.parse and Bun.YAML.parse all reject an
     // unhydrated handle with "File blob cannot be used here" (pinned above).
     // Bun.Archive splits by method, because `Blob` is a legal ArchiveInput
     // (bun-types 1.4.4) and `S3File extends Blob` (bun.com/docs/runtime/s3):
-    //   bytes() / blob()    -> re-serialise the member set: 0 bytes, no error
+    //   bytes() / blob()    -> re-serialise the member set
     //   files() / extract() -> parse the wrapped bytes and fail closed
-    // So the silent-empty hazard is only reachable through the re-serialising
-    // methods. A caller that forgets `await handle.bytes()` and reaches for
-    // `.bytes()` on the archive gets 0 bytes; one that parses gets an error.
+    // On 1.4.5 the re-serialising path silently produced 0 bytes for a lazy
+    // handle; 1.5.0 preserves the handle's bytes.
     const localHandle = Bun.file(import.meta.path);
     expect(() => new Bun.Archive(localHandle as never)).not.toThrow();
 
-    expect(await new Bun.Archive(localHandle as never).bytes()).toHaveLength(0);
+    expect(await new Bun.Archive(localHandle as never).bytes()).toHaveLength(
+      localHandle.size,
+    );
     await expect(new Bun.Archive(localHandle as never).files()).rejects.toThrow(
       "Unrecognized archive format",
     );
@@ -326,10 +327,11 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
       return;
     }
     expect(Number.isNaN(s3file.size)).toBe(true);
-    // Same silent-empty behaviour as the local handle above.
-    await expect(
-      new Bun.Archive(s3file as never).bytes(),
-    ).resolves.toHaveLength(0);
+    // 1.5.0 re-serialising an s3 handle reaches for credentials and fails
+    // closed instead of silently resolving 0 bytes (1.4.5 behaviour).
+    await expect(new Bun.Archive(s3file as never).bytes()).rejects.toThrow(
+      /Missing S3 credentials/,
+    );
   });
 
   test("Bun.indexOfLine rejects strings and reports the newline offset", () => {
@@ -585,8 +587,13 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
 
     // 7. `maxBuffer` kills with SIGTERM rather than truncating silently:
     // `spawnSync.exitCode` is `null`, whereas `await spawn.exited` resolves to `143` (`128 + 15`).
+    // The child floods continuously so the kill cannot lose the race to exit.
     const syncFlood = Bun.spawnSync({
-      cmd: [process.execPath, "-e", "process.stdout.write('X'.repeat(16384))"],
+      cmd: [
+        process.execPath,
+        "-e",
+        "while (true) process.stdout.write('X'.repeat(16384));",
+      ],
       maxBuffer: 1024,
       env: process.env,
     });
@@ -606,7 +613,11 @@ describe("Bun runtime fail-closed contracts (measured on 1.4.4)", () => {
     }
 
     const asyncFlood = Bun.spawn({
-      cmd: [process.execPath, "-e", "process.stdout.write('X'.repeat(16384))"],
+      cmd: [
+        process.execPath,
+        "-e",
+        "while (true) process.stdout.write('X'.repeat(16384));",
+      ],
       maxBuffer: 1024,
       stdout: "pipe",
       env: process.env,

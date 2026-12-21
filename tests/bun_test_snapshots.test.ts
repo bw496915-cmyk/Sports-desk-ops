@@ -304,8 +304,8 @@ describe("inline and error snapshots", () => {
   });
 });
 
-describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () => {
-  test("documents that toMatchFileSnapshot is absent and expect.addSnapshotSerializer throws Not implemented", () => {
+describe("snapshot pin-drift boundaries (live docs vs 1.5.0 runtime)", () => {
+  test("toMatchFileSnapshot exists and expect.addSnapshotSerializer is implemented", () => {
     expect(typeof (Bun as unknown as Record<string, unknown>).snapshot).toBe(
       "undefined",
     );
@@ -316,7 +316,7 @@ describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () 
         "  const bunGlobal = Bun as unknown as Record<string, unknown>;",
         '  expect(typeof bunGlobal.snapshot).toBe("undefined");',
         '  const matcher = expect("x") as unknown as Record<string, unknown>;',
-        '  expect(typeof matcher.toMatchFileSnapshot).toBe("undefined");',
+        '  expect(typeof matcher.toMatchFileSnapshot).toBe("function");',
         "  const expectFn = expect as unknown as Record<string, unknown>;",
         '  expect(typeof expectFn.addSnapshotSerializer).toBe("function");',
         "  expect(() => {",
@@ -324,7 +324,7 @@ describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () 
         "      test: () => false,",
         '      serialize: () => "",',
         "    });",
-        "  }).toThrow(/Not implemented/);",
+        "  }).not.toThrow();",
         "});",
       ].join("\n"),
     });
@@ -351,9 +351,16 @@ describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () 
       ].join("\n"),
     });
     const jestRes = runBunTest(jestDir, ["./jest.test.ts"], { CI: "true" });
-    expect(jestRes.exitCode).not.toBe(0);
-    expect(jestRes.output).toContain("Expected: [Function]");
-    expect(jestRes.output).toContain("Received: [Function: myFn]");
+    // 1.4.5 serialized the received value as [Function: myFn] and failed
+    // against the Jest header fixture; 1.5.0 matches [Function] and passes.
+    expect(jestRes.exitCode, jestRes.output).toBe(0);
+    expect(jestRes.output).toContain("1 snapshots");
+    const jestSnap = readFileSync(
+      join(jestDir, "__snapshots__", "jest.test.ts.snap"),
+      "utf8",
+    );
+    expect(jestSnap).toContain("exports[`outer inner 1`] = `[Function]`;");
+    expect(jestSnap).not.toContain("[Function: myFn]");
 
     const vitestDir = createFixture({
       "vtest.test.ts": [
@@ -378,9 +385,8 @@ describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () 
       "utf8",
     );
     expect(vitestSnap).toContain("exports[`outer > inner 1`] = `[Function]`;");
-    expect(vitestSnap).toContain(
-      "exports[`outer inner 1`] = `[Function: myFn]`;",
-    );
+    // 1.4.5 appended a `[Function: myFn]` entry; 1.5.0 leaves the file as-is.
+    expect(vitestSnap).not.toContain("[Function: myFn]");
 
     const fromVitestDir = createFixture({
       "from_vitest.test.ts": [
@@ -400,9 +406,11 @@ describe("snapshot pin-drift boundaries (live docs vs 1.4.4/1.4.5 runtime)", () 
       join(fromVitestDir, "__snapshots__", "from_vitest.test.ts.snap"),
       "utf8",
     );
-    expect(fromVitestSnap.startsWith("// Bun Snapshot v1")).toBe(true);
+    // 1.4.5 wrote a Bun header with a space-joined key; 1.5.0 honors the
+    // vitest import with the Vitest header and `>`-joined key.
+    expect(fromVitestSnap.startsWith("// Vitest Snapshot v1")).toBe(true);
     expect(fromVitestSnap).toContain(
-      "exports[`outer inner 1`] = `[Function: myFn]`;",
+      "exports[`outer > inner 1`] = `[Function]`;",
     );
   });
 });

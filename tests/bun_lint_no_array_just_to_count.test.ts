@@ -85,7 +85,7 @@ test.skipIf(native === null)(
       [native!, "lint", "--no-script", "--fix", "fix.js"],
       { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
-    expect([0, 1]).toContain(result.exitCode);
+    expect([0, 1]).toContain(result.exitCode ?? 1);
     const fixed = readFileSync(join(dir, "fix.js"), "utf8");
     expect(fixed).toContain('count(row, ",")');
     expect(fixed).toContain('count(row, ",") + 1');
@@ -116,7 +116,7 @@ test.skipIf(native === null)(
       [native!, "lint", "--no-script", "--fix", "precedence.js"],
       { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
-    expect([0, 1]).toContain(result.exitCode);
+    expect([0, 1]).toContain(result.exitCode ?? 1);
     const fixed = readFileSync(join(dir, "precedence.js"), "utf8");
     expect(fixed).toContain("n * (count(row, ',') + 1)");
     expect(fixed).toContain("(count(row, ',') + 1) + 1");
@@ -151,7 +151,7 @@ test.skipIf(native === null)(
       [native!, "lint", "--no-script", "--fix", "edge.js"],
       { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
-    expect([0, 1]).toContain(result.exitCode);
+    expect([0, 1]).toContain(result.exitCode ?? 1);
     const fixed = readFileSync(join(dir, "edge.js"), "utf8");
     expect(fixed).toContain("!(count(row, ',') + 1)");
     expect(fixed).toContain("-(count(row, ',') + 1)");
@@ -189,7 +189,7 @@ test.skipIf(native === null)(
       [native!, "lint", "--no-script", "--fix", "escapes.js"],
       { cwd: dir, stdout: "pipe", stderr: "pipe" },
     );
-    expect([0, 1]).toContain(result.exitCode);
+    expect([0, 1]).toContain(result.exitCode ?? 1);
     const fixed = readFileSync(join(dir, "escapes.js"), "utf8");
     for (const optional of [
       "row?.split(',').length",

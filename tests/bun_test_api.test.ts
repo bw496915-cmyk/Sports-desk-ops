@@ -73,11 +73,11 @@ describe("bun:test exports", () => {
     expect(typeof it).toBe("function");
   });
 
-  test("does not expose aroundAll or aroundEach on this pin", () => {
-    // The live reference lists both; the pinned 1.4.4 runtime does not ship them.
+  test("exposes aroundAll and aroundEach on this pin", () => {
+    // The pinned 1.4.4 runtime did not ship them; 1.5.0 does.
     const module = bunTest as unknown as Record<string, unknown>;
-    expect(module.aroundAll).toBeUndefined();
-    expect(module.aroundEach).toBeUndefined();
+    expect(typeof module.aroundAll).toBe("function");
+    expect(typeof module.aroundEach).toBe("function");
   });
 });
 
@@ -260,10 +260,11 @@ describe("bun:test expect and matcher pin-drift", () => {
     }
   });
 
-  test("chain matchers from the live set work while newer docs matchers are absent", () => {
+  test("chain matchers from the live set work, including the newer docs matchers", () => {
     expect(1).toSatisfy((value: number) => value > 0);
     expect(1).toBeDefined();
     const chain = expect(1) as unknown as Record<string, unknown>;
+    // Absent on 1.4.5; all present on 1.5.0.
     for (const name of [
       "toHaveBeenCalledAfter",
       "toHaveBeenCalledBefore",
@@ -274,7 +275,7 @@ describe("bun:test expect and matcher pin-drift", () => {
       "toHaveResolvedTimes",
       "toHaveResolvedWith",
     ]) {
-      expect(chain[name], name).toBeUndefined();
+      expect(typeof chain[name], name).toBe("function");
     }
   });
 
@@ -296,10 +297,10 @@ describe("bun:test expect and matcher pin-drift", () => {
     expect(failingAccess).toContain("Cannot get .failing");
   });
 
-  test("vi stub helpers are unavailable on this pin", () => {
+  test("vi stub helpers are available on this pin", () => {
     const viApi = vi as unknown as Record<string, unknown>;
     for (const name of ["stubEnv", "stubGlobal"]) {
-      expect(viApi[name], name).toBeUndefined();
+      expect(typeof viApi[name], name).toBe("function");
     }
   });
 });

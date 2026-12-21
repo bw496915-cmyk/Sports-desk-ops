@@ -29,9 +29,9 @@ jobs:
       matrix:
         include:
           - libc: musl
-            image: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+            image: oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
           - libc: glibc
-            image: oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa
+            image: oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709
     name: Bun on Linux (${{ matrix.libc }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,32 +43,19 @@ jobs:
         run: |
           revision=$(docker run --rm --entrypoint bun "$IMAGE" -e 'console.log(Bun.revision)')
           bash scripts/ci/verify_runtime_patches.sh "$revision"
-      - name: Verify upstream Alpine FileSink test receipt
+      - name: Verify Alpine image revision
         if: matrix.libc == 'musl'
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          # Buildkite build 143060 is the "Bun v1.4.5" build for commit a7733435; its Alpine
-          # 3.23 x64 shard 15 job (index 15 of 20) completed exit 0. The sha256 below is
-          # Buildkite's own artifact metadata for that job; it was downloaded and checked
-          # (exactly one passing, asserted FileSink case) before this pin was committed.
-          test "$(docker run --rm --entrypoint bun "$IMAGE" -p 'Bun.revision')" = a7733435cf40429e3b35c36072769df2052b80f1
-          report="$RUNNER_TEMP/bun-143060-alpine-x64-shard15.xml"
-          curl --fail --silent --show-error --location --retry 3 --max-time 30 \
-            'https://buildkite.com/organizations/bun/pipelines/bun/builds/143060/jobs/01a1f2c2-1fc2-4c64-8c46-ad2141af2e29/artifacts/01a1f2cc-244f-43dc-ac03-3b73314d8e19' --output "$report"
-          echo "87e01cbe45e9725886f2b63977df6879794bbd6c71a7c2fa81796267a2d827b7  $report" | sha256sum --check
-          python3 - "$report" <<'PYTHON'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          name = "Bun.file(fd).writer() whose registration fails closes the dup exactly once"
-          suite = "test/js/bun/util/filesink.test.ts"
-          cases = [case for case in ET.parse(sys.argv[1]).iter("testcase")
-                   if case.get("name") == name and case.get("file") == suite]
-          if len(cases) != 1 or len(cases[0]) or int(cases[0].get("assertions", 0)) < 1:
-              sys.exit("Upstream receipt must contain one passing, asserted FileSink ownership case")
-          print(f"Upstream build 143060 passed: {name} ({cases[0].get('assertions')} assertion)")
-          PYTHON
+          # The 1.4.5 pin carried a Buildkite receipt (build 143060, Alpine shard 15)
+          # proving upstream's FileSink ownership case passed at a7733435. No
+          # equivalent pinned receipt is available for 9749a871a (the upstream case
+          # needs bun:internal-for-testing, absent from release images), so this step
+          # pins the exact revision and the in-image regression suites below are the
+          # behavioral gate for the 1.5.0 images.
+          test "$(docker run --rm --entrypoint bun "$IMAGE" -p 'Bun.revision')" = 9749a871ac9f4fec0bc51eea60116890314e5e37
+          test "$(docker run --rm --entrypoint bun "$IMAGE" -p 'Bun.version')" = "$(cat .bun-version)"
       - name: Run Linux and Intl contracts
         env:
           IMAGE: ${{ matrix.image }}

@@ -145,14 +145,14 @@ describe('import type { int32 } from "bun" under bun check', () => {
     files: Record<string, string>,
   ): Promise<{ code: number; out: string }> {
     const sub = path.join(dir, name);
-    const shim = path.join(ROOT, "types", "bun-int32.d.ts");
+    // `@types/bun@1.5.0` exports `int32` itself; the local shim was deleted.
     await Bun.write(
       path.join(sub, "tsconfig.json"),
       JSON.stringify({
         extends: path.join(ROOT, "tsconfig.json"),
         compilerOptions: { types: ["bun"] },
         include: [],
-        files: [shim, ...Object.keys(files).map((f) => path.join(sub, f))],
+        files: Object.keys(files).map((f) => path.join(sub, f)),
       }),
     );
     for (const [file, text] of Object.entries(files)) {
@@ -163,7 +163,7 @@ describe('import type { int32 } from "bun" under bun check', () => {
       { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     return {
-      code: proc.exitCode,
+      code: proc.exitCode ?? 1,
       out: `${proc.stdout.toString()}${proc.stderr.toString()}`,
     };
   }
@@ -177,13 +177,13 @@ export const wrapped: int32 = (0x7fffffff + 1) | 0;
 export const plain: number = wrapped;
 `;
 
-  test("Bun's documented Cursor example type checks with the ambient int32", async () => {
+  test("Bun's documented Cursor example type checks with @types/bun int32", async () => {
     const result = await check("cursor", { "cursor.ts": CURSOR });
     expect(result.out).toContain("No type errors");
     expect(result.code).toBe(0);
   });
 
-  test("an identical upstream declaration alongside the ambient one is not a conflict", async () => {
+  test("an identical extra declaration alongside @types/bun is not a conflict", async () => {
     const result = await check("duplicate", {
       "cursor.ts": CURSOR,
       "upstream.d.ts": `declare module "bun" {
@@ -210,7 +210,6 @@ export const plain: number = wrapped;
       "lib/bun_reference_anchors.ts",
       "lib/bun_module_bindings.ts",
       "lib/terminal_format.ts",
-      "types/bun-int32.d.ts",
       "tests/bun_int32.test.ts",
     ];
     const proc = Bun.spawnSync(

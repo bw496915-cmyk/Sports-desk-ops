@@ -133,6 +133,7 @@ describe("Bun capabilities used by the ops tooling", () => {
         case "ERR_IMAGE_DECODE_FAILED":
         case "ERR_IMAGE_ENCODE_FAILED":
         case "ERR_IMAGE_UNKNOWN_FORMAT":
+        case "ERR_OUT_OF_MEMORY":
         case "ERR_INVALID_STATE":
           return code;
         default: {
@@ -702,7 +703,7 @@ describe("Bun capabilities used by the ops tooling", () => {
     expect(new TextDecoder().decode(sink.end() as Uint8Array)).toBe("!");
   });
 
-  test("BunFile.slice is lazy, does not open a missing file, and does not clamp size", async () => {
+  test("BunFile.slice is lazy, does not open a missing file, and clamps size on 1.5", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bunfile-slice-lazy-"));
     try {
       const path = join(dir, "bytes.txt");
@@ -713,8 +714,8 @@ describe("Bun capabilities used by the ops tooling", () => {
 
       const beyond = Bun.file(path).slice(2, 100);
       expect(await beyond.text()).toBe("z123");
-      // 1.4.4 reports the requested span (98), not the clamped file length (4).
-      expect(beyond.size).toBe(98);
+      // 1.4.4 reported the requested span (98); 1.5.0 clamps to file length (4).
+      expect(beyond.size).toBe(4);
 
       const missing = Bun.file(join(dir, "missing.txt")).slice(0, 5);
       expect(await missing.exists()).toBe(false);

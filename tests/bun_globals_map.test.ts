@@ -230,7 +230,7 @@ describe("Bun global catalog map", () => {
       globalType: "object",
     });
 
-    // Pin exact non-Bun value-space catalog rows on Bun 1.4.5 so upstream runtime shifts surface in CI.
+    // Pin exact non-Bun value-space catalog rows on Bun 1.5.0 so upstream runtime shifts surface in CI.
     const nonBun = findNonBunValueSurfaceRows(rows);
     expect(
       nonBun
@@ -251,7 +251,6 @@ describe("Bun global catalog map", () => {
       "Security",
       "Serve",
       "Spawn",
-      "diff",
       "udp",
     ]);
 

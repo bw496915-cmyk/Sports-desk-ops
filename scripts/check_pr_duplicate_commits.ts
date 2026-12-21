@@ -70,7 +70,7 @@ function runGit(
       `git ${args.join(" ")} failed (exit ${res.exitCode}): ${stderr.trim()}`,
     );
   }
-  return { exitCode: res.exitCode, stdout, stderr };
+  return { exitCode: res.exitCode ?? 1, stdout, stderr };
 }
 
 export class PrDuplicateCommitGuard {

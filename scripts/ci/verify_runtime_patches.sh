@@ -19,16 +19,20 @@ verify_blob() {
   echo "$actual_blob  $source_url"
 }
 
-# 3044dc6834: both registration-error branches relinquish the new poll and
-# close_without_closing_fd leaves the caller's descriptor open.
-verify_blob "$bun_source/src/io/PipeWriter.rs" 4c9688d87a8bcdfa73ebf310deea416bb820ed1d
-verify_blob "$bun_source/src/io/pipes.rs" 5cc50a9079e6fbf2f9c01ef090880c7c24b9dab8
+# Reviewed at Bun 1.5.0 (9749a871a): upstream refactored poll registration
+# (the 1.4.5-era close_without_closing_fd paths are gone), so these blobs pin
+# the exact shipped sources; behavior is gated by the in-image regression
+# suites in bun-runtime-regressions.yml.
+verify_blob "$bun_source/src/io/PipeWriter.rs" be2d98e2e7ea173f9cd358acdfc869fcc6ca91bf
+verify_blob "$bun_source/src/io/pipes.rs" 76e3b8c8b10fba619c506b8d863c4f3af333a1af
 
 # Follow the WebKit dependency actually declared by this Bun revision.
+# 1.5.0 spells it "autobuild-<40hex>"; older revisions used the bare hash.
 webkit_revision=$(read_source "$bun_source/scripts/build/deps/webkit.ts" |
-  sed -nE 's/^export const WEBKIT_VERSION = "([0-9a-f]{40})";$/\1/p')
+  sed -nE 's/^export const WEBKIT_VERSION = "(autobuild-)?([0-9a-f]{40})";$/\2/p')
 [[ $webkit_revision =~ ^[0-9a-f]{40}$ ]] || { echo "Missing or ambiguous WebKit pin" >&2; exit 1; }
 jsc_source="https://raw.githubusercontent.com/oven-sh/WebKit/$webkit_revision/Source/JavaScriptCore/runtime"
-# 2e2aa2290fac: GC-safe slot clearing and the publication fence in the shipped engine.
-verify_blob "$jsc_source/JSArray.cpp" 48216c90180dd84380636959d5ed099a06dcc10b
-verify_blob "$jsc_source/JSObject.cpp" 6f4a65c8fe4657a9a18ebc74c92a7fdfdb0809fa
+# Reviewed at the same autobuild WebKit pin (98ba5155): GC-safe slot clearing
+# and the publication fence in the shipped engine.
+verify_blob "$jsc_source/JSArray.cpp" fa6d5cce899231ddc0e6519bf4bffd0c0af46c50
+verify_blob "$jsc_source/JSObject.cpp" 1e90efa0ebb3d8fe811edfc9c54ec8171fa2066e

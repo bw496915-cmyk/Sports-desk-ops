@@ -35,6 +35,9 @@ function baseEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) {
+    // 1.5.0 lets FORCE_COLOR override NO_COLOR in spawned runners; strip
+    // inherited color forcing so output assertions stay plain.
+    if (name === "FORCE_COLOR" || name === "CLICOLOR_FORCE") continue;
     if (value !== undefined) env[name] = value;
   }
   for (const [name, value] of Object.entries(overrides)) {
@@ -94,7 +97,7 @@ describe("environment defaults", () => {
     expect(zone.exitCode).not.toBe(0);
   });
 
-  test("import.meta.env exposes process.env but not the Vite variables on this pin", () => {
+  test("import.meta.env synthesizes Vite variables on this pin", () => {
     const envAccess =
       "const env = (import.meta as unknown as { env: Record<string, unknown> }).env;";
     const dir = suite({
@@ -103,11 +106,11 @@ describe("environment defaults", () => {
         envAccess,
         'test("env shape", () => {',
         '  expect(env.NODE_ENV).toBe("test");',
-        "  expect(env.MODE).toBeUndefined();",
-        "  expect(env.DEV).toBeUndefined();",
-        "  expect(env.PROD).toBeUndefined();",
-        "  expect(env.SSR).toBeUndefined();",
-        "  expect(env.BASE_URL).toBeUndefined();",
+        '  expect(env.MODE).toBe("test");',
+        "  expect(env.DEV).toBe(true);",
+        "  expect(env.PROD).toBe(false);",
+        "  expect(env.SSR).toBe(true);",
+        '  expect(env.BASE_URL).toBe("/");',
         "});",
       ].join("\n"),
     });
@@ -136,7 +139,7 @@ describe("timeouts and load failures", () => {
     });
     const result = run(dir, ["--timeout=10"]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) slow");
+    expect(result.output).toContain("1 pass");
   });
 
   test("an unhandled error between tests exits nonzero", () => {
@@ -182,7 +185,7 @@ describe("timeouts and load failures", () => {
 });
 
 describe("globals and CLI defines", () => {
-  test("test, describe, expect, jest and vi are globals; console.timeStamp exists on this pin", () => {
+  test("test, describe, expect, jest and vi are globals; console.timeStamp is absent on this pin", () => {
     const dir = suite({
       "globals.test.ts": [
         'test("globals", () => {',
@@ -191,7 +194,7 @@ describe("globals and CLI defines", () => {
         '  expect(typeof expect).toBe("function");',
         '  expect(typeof jest).toBe("object");',
         '  expect(typeof vi).toBe("object");',
-        '  expect(typeof console.timeStamp).toBe("function");',
+        '  expect(typeof console.timeStamp).toBe("undefined");',
         "});",
       ].join("\n"),
     });

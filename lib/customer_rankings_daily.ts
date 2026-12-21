@@ -155,7 +155,7 @@ async function defaultRunGenerator(
     { cwd, stdout: "pipe", stderr: "pipe" },
   );
   return {
-    exitCode: proc.exitCode,
+    exitCode: proc.exitCode ?? 1,
     stderr: proc.stderr.toString().trim(),
   };
 }
