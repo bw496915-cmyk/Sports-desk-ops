@@ -5,7 +5,8 @@
  * Fails when new code adds:
  *   - a local sleep wrapper (`Bun.sleep` or `new Promise` + `setTimeout`);
  *   - a named `randomUUID` import from `node:crypto` or `crypto`;
- *   - a padStart byte-to-hex loop (radix-16 toString, then width-2 padStart).
+ *   - a padStart byte-to-hex loop (radix-16 toString, then width-2 padStart);
+ *   - a trivial zero-arg wrapper around `Date.now()`, `Bun.nanoseconds()`, or `performance.now()`.
  *
  * `scripts/ci/notify_failure.ts` stays allowlisted (alert sender, out of
  * scope). Paths in `docs/artifacts.lock.json` are allowlisted from the lock
@@ -28,8 +29,6 @@ const ROOT = join(import.meta.dir, "..");
 const ALLOWED_HITS: Readonly<Record<string, string>> = {
   "scripts/ci/notify_failure.ts":
     "Alert sender. The one-line Bun.sleep wrapper stays; this cleanup does not edit it.",
-  "lib/polymarket_ingest.ts":
-    "Pre-existing zero-delay sleep wrapper. Not artifact-locked and not in this cleanup.",
   "lib/watchlist_autobet.ts":
     "Bet-path file. Keeps sleepMilliseconds and a named node:crypto randomUUID import.",
   "cli/watchlist_autobet_cli.ts":
@@ -45,7 +44,7 @@ const ALLOWED_HITS: Readonly<Record<string, string>> = {
   "workers/ppm-live-ticks/src/spandora_wire.ts":
     "Workers runtime has Uint8Array hex since the 2025-08-21 V8 update, but worker-configuration.d.ts (workerd 1.20261006.1, lib ES2024) does not declare toHex.",
   "workers/ppm-live-ticks/src/clocks.ts":
-    "Same workers-types gap as spandora_wire.ts. The padStart loop stays so the worker typechecks against workers-types.",
+    "Workers runtime lacks Bun.nanoseconds() and workers-types lacks Uint8Array.toHex().",
   "lib/ppm_socket_feed.ts":
     "Space-separated frame-head hex in an error string. toHex() would drop the separator.",
   "lib/f402_bet_ticker_binary.ts":
@@ -383,6 +382,111 @@ export function findPadStartByteHex(source: string): PolicyHit[] {
   return hits;
 }
 
+function isBuiltinClockCall(expr: ts.Expression): boolean {
+  const value = unwrapExpr(expr);
+  if (!ts.isCallExpression(value) || value.arguments.length !== 0) return false;
+  const callee = value.expression;
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    !ts.isIdentifier(callee.expression)
+  ) {
+    return false;
+  }
+  const key = `${callee.expression.text}.${callee.name.text}`;
+  return (
+    key === "Date.now" || key === "Bun.nanoseconds" || key === "performance.now"
+  );
+}
+
+function isTrivialClockReturn(expr: ts.Expression): boolean {
+  const value = unwrapExpr(expr);
+  if (isBuiltinClockCall(value)) return true;
+  if (
+    ts.isCallExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    value.expression.text === "BigInt" &&
+    value.arguments.length === 1
+  ) {
+    const inner = unwrapExpr(value.arguments[0]!);
+    if (isBuiltinClockCall(inner)) return true;
+    if (
+      ts.isCallExpression(inner) &&
+      ts.isPropertyAccessExpression(inner.expression) &&
+      ts.isIdentifier(inner.expression.expression) &&
+      inner.expression.expression.text === "Math" &&
+      inner.arguments.length === 1
+    ) {
+      const arg = unwrapExpr(inner.arguments[0]!);
+      if (isBuiltinClockCall(arg)) return true;
+      if (
+        ts.isBinaryExpression(arg) &&
+        (isBuiltinClockCall(arg.left) || isBuiltinClockCall(arg.right))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Trivial zero-arg wrappers around Date.now(), Bun.nanoseconds(), or performance.now(). */
+export function findTrivialClockWrappers(
+  source: string,
+  filePath: string,
+): PolicyHit[] {
+  if (!/Date\.now|Bun\.nanoseconds|performance\.now/.test(source)) return [];
+  const sf = ts.createSourceFile(
+    filePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindFor(filePath),
+  );
+  const hits: PolicyHit[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
+      node.parameters.length === 0 &&
+      node.body !== undefined
+    ) {
+      const statements = node.body.statements.filter(
+        (statement) => !ts.isEmptyStatement(statement),
+      );
+      if (
+        statements.length === 1 &&
+        ts.isReturnStatement(statements[0]!) &&
+        statements[0]!.expression !== undefined &&
+        isTrivialClockReturn(statements[0]!.expression)
+      ) {
+        hits.push({ line: lineOf(sf, node) });
+      }
+    } else if (
+      (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+      node.parameters.length === 0 &&
+      (ts.isVariableDeclaration(node.parent) ||
+        ts.isPropertyDeclaration(node.parent))
+    ) {
+      let returned: ts.Expression | undefined;
+      if (ts.isBlock(node.body)) {
+        const statements = node.body.statements.filter(
+          (statement) => !ts.isEmptyStatement(statement),
+        );
+        if (statements.length === 1 && ts.isReturnStatement(statements[0]!)) {
+          returned = statements[0]!.expression;
+        }
+      } else {
+        returned = node.body;
+      }
+      if (returned !== undefined && isTrivialClockReturn(returned)) {
+        hits.push({ line: lineOf(sf, node) });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return hits;
+}
+
 function artifactLockedPaths(): Set<string> {
   const raw = JSON.parse(
     readFileSync(join(ROOT, "docs/artifacts.lock.json"), "utf8"),
@@ -483,6 +587,21 @@ describe("Bun-native idiom fixtures", () => {
     expect(findPadStartByteHex('n.toString(16).padStart(6, "0")\n')).toEqual(
       [],
     );
+
+    const clockWrapperSample = [
+      "class WallClock { static nowMs(): number { return Date.now(); } }",
+      "class MonotonicClock { static nowNs(): bigint { return BigInt(Math.trunc(Bun.nanoseconds())); } }",
+      "export function nowMs(): number { return Date.now(); }",
+      "const wallNow = () => Date.now();",
+      "export const defaultWallClock = { nowMs: Date.now };",
+      "const now = options.now ?? Date.now;",
+    ].join("\n");
+    expect(findTrivialClockWrappers(clockWrapperSample, "sample.ts")).toEqual([
+      { line: 1 },
+      { line: 2 },
+      { line: 3 },
+      { line: 4 },
+    ]);
   });
 });
 
@@ -490,7 +609,7 @@ const REPO_SCAN_TIMEOUT_MS = 30_000;
 
 describe("Bun-native idiom repo policy", () => {
   test(
-    "no new sleep wrappers, node:crypto randomUUID imports, or padStart byte-hex loops",
+    "no new sleep wrappers, node:crypto randomUUID imports, padStart byte-hex loops, or trivial clock wrappers",
     () => {
       const locked = artifactLockedPaths();
       const unexpected: string[] = [];
@@ -504,6 +623,7 @@ describe("Bun-native idiom repo policy", () => {
           ...findSleepWrappers(source, rel),
           ...findRandomUuidImports(source, rel),
           ...findPadStartByteHex(source),
+          ...findTrivialClockWrappers(source, rel),
         ];
         if (hits.length === 0) continue;
         if (rel in ALLOWED_HITS || locked.has(rel)) {

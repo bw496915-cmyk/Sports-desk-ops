@@ -391,9 +391,6 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-const sleep = (ms: number): Promise<void> =>
-  ms <= 0 ? Promise.resolve() : Bun.sleep(ms);
-
 /** `HTTP <status>: <body error|message>`; the body's own message is preserved when present. */
 async function describeHttpError(response: Response): Promise<string> {
   const base = `HTTP ${response.status}`;
@@ -460,13 +457,12 @@ export async function fetchWalletPositions(
   const request = async (url: string): Promise<Response> => {
     let response = await fetchImpl(url, requestInit(timeoutMs));
     if (response.status !== 429 && response.status < 500) return response;
-    await sleep(
-      resolveRetryDelayMs(
-        response.headers.get("retry-after"),
-        retryDelayMs,
-        maxRetryAfterMs,
-      ),
+    const delayMs = resolveRetryDelayMs(
+      response.headers.get("retry-after"),
+      retryDelayMs,
+      maxRetryAfterMs,
     );
+    if (delayMs > 0) await Bun.sleep(delayMs);
     response = await fetchImpl(url, requestInit(timeoutMs));
     return response;
   };
