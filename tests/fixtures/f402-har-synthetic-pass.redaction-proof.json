@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "spec": "docs/evidence/manager-boot-har-redaction.md",
   "harPath": "tests/fixtures/f402-har-synthetic-pass.redacted.har.json",
-  "harSha256": "c377d5907b8dbbc3c89ee8fbda8a73b522b73b4b5205e16071b8c086936dfa0c",
+  "harSha256": "c305e2a94688ee86ac9b91c7236982989cafed6122ae9f981a77f9906f466deb",
   "capturedAt": "2026-11-01T00:00:00.000Z",
   "entryCount": 1,
   "managerApiEntries": 1,

@@ -154,6 +154,46 @@ describe("combo_identity & Rosetta Stone (customer/report/report.js)", () => {
     expect(F402_WAGER_TYPE_MAP.E.name).toBe("Team Total");
   });
 
+  test("grouped tickets resolve agents canonically and never fabricate UNKNOWN", () => {
+    const base = {
+      WagerType: "S",
+      SportType: "CFB",
+      GameDateTime: "2026-10-31 19:00:00",
+      Team1ID: "BAYLOR",
+      Team2ID: "TCU",
+      ChosenTeamID: "BAYLOR",
+      Team1RotNum: 341,
+      Team2RotNum: 342,
+      AdjSpread: 3.5,
+      AmountWagered: 10000,
+      ToWinAmount: 9000,
+    };
+    const grouped = groupF402PendingRowsByTicket([
+      {
+        ...base,
+        TicketNumber: 777001,
+        WagerNumber: 1,
+        CustomerID: "CUSTX",
+        Login: "CUSTX",
+        AgentID: "AGENTID_X",
+        AgentLogin: "AGENTLOGIN_Y",
+      },
+      {
+        ...base,
+        TicketNumber: 777002,
+        WagerNumber: 1,
+        Login: "CUSTY",
+      },
+    ]);
+    const byTicket = new Map(grouped.map((g) => [g.ticketNumber, g]));
+    // Same resolution as ranking/projection: AgentLogin wins over AgentID.
+    expect(byTicket.get("777001")?.agentId).toBe("AGENTLOGIN_Y");
+    expect(byTicket.get("777001")?.customerId).toBe("CUSTX");
+    // Missing agent stays unattributed ("") instead of fabricated UNKNOWN.
+    expect(byTicket.get("777002")?.agentId).toBe("");
+    expect(byTicket.get("777002")?.customerId).toBe("CUSTY");
+  });
+
   test("pure identity hashing is order-independent", () => {
     const legA: CanonicalLeg = {
       gameId: "CFB:BAYLOR_VS_TEXAS_TECH",

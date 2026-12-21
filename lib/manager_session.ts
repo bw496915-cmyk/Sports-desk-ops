@@ -10,11 +10,12 @@
  * Nothing here logs, prints, or writes the cookie value.
  */
 import { readFileSync } from "node:fs";
-import { env, secrets } from "bun";
+import { CookieMap, env, secrets } from "bun";
 
 import {
   getSecretBounded,
   GSID_LEGACY_NAME,
+  GSLIVE_COOKIE_HEADER_NAME,
   GSLIVE_GANCHROW_SESSION_NAME,
   GSLIVE_SESSION_ID_NAME,
   gsliveSessionIdFromEnv,
@@ -61,6 +62,11 @@ export const GSID_SECRET_LEGACY = {
 export const GANCHROW_SESSION_SECRET = {
   service: GSID_SECRET.service,
   name: GSLIVE_GANCHROW_SESSION_NAME,
+} as const;
+/** Optional full browser Cookie header, preserving cf_clearance/_ga alongside GSID. */
+export const GSLIVE_COOKIE_HEADER_SECRET = {
+  service: GSID_SECRET.service,
+  name: GSLIVE_COOKIE_HEADER_NAME,
 } as const;
 
 /** Minimal injectable read surface so tests never touch the real keychain. */
@@ -112,6 +118,22 @@ function cookieHeaderFromGsidCookie(
   return raw.includes("=") ? raw : `GSID=${raw}`;
 }
 
+/** Parse and canonicalize a full stored Cookie header; null when it lacks GSID. */
+function normalizeStoredCookieHeader(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "" || !trimmed.includes("=")) return "";
+  try {
+    const jar = new CookieMap(trimmed);
+    if (!jar.has("GSID")) return "";
+    return [...jar.entries()]
+      .map(([name, value]) => `${name}=${value}`)
+      .join("; ");
+  } catch {
+    // ignore: fail-closed fallback return ("") when the guarded operation throws
+    return "";
+  }
+}
+
 /** Read-only `GSLIVE_SESSION_FILE` / `$XDG_CONFIG_HOME/sportsdesk/gslive-session` fallback. */
 function cookieHeaderFromSessionFile(
   environment: Readonly<Record<string, string | undefined>>,
@@ -158,6 +180,25 @@ export async function resolveManagerSession(
     return { source: "session-file", cookieHeader: fileCookie, sessionGate };
   }
   if (secretReader !== null) {
+    try {
+      const fullHeader = normalizeStoredCookieHeader(
+        (await secretReader.get(GSLIVE_COOKIE_HEADER_SECRET)) ?? "",
+      );
+      if (fullHeader !== "") {
+        const sessionGate = await resolveManagerSessionGate(
+          environment,
+          secretReader,
+        );
+        return {
+          cookieHeader: fullHeader,
+          source: "keychain",
+          sessionGate,
+        };
+      }
+    } catch {
+      // ignore: Fall through to the GSID-only keychain entry.
+      // Fall through to the GSID-only keychain entry.
+    }
     try {
       const gsid =
         (await secretReader.get(GSID_SECRET))?.trim() ??

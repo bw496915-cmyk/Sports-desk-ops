@@ -26,9 +26,11 @@
  */
 
 import type { F402TickerRow } from "./f402_ingest.ts";
-import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
+import { deskDateOf, deskHourOf } from "./desk_clock.ts";
 import { countShortDescLegs } from "./live_wagers.ts";
+import { portalEpochMsStrict } from "./portal_clock.ts";
 import { sha256Hex } from "./shared_primitives.ts";
+
 export { sha256Hex };
 
 /** The 11 bounded channel codes from the design note, plus the fail-closed `other`. */
@@ -46,10 +48,11 @@ export const F402_BET_TICKER_CHANNELS = [
   "NON_SPORTS_DROP",
 ] as const;
 
-type F402BetTickerChannel = (typeof F402_BET_TICKER_CHANNELS)[number] | "other";
+export type F402BetTickerChannel =
+  (typeof F402_BET_TICKER_CHANNELS)[number] | "other";
 
 /** The 8 bounded wager-type codes from the design note, plus the fail-closed `unknown`. */
-const F402_BET_TICKER_WAGER_TYPES = [
+export const F402_BET_TICKER_WAGER_TYPES = [
   "S",
   "M",
   "L",
@@ -86,16 +89,16 @@ export {
 
 export const ORD_CHANNEL_UNKNOWN = 0;
 export const ORD_CHANNEL_INTERNET = 1;
-const ORD_CHANNEL_ALERT = 2;
-const ORD_CHANNEL_GSLIVE = 3;
-const ORD_CHANNEL_GSBUILDER = 4;
-const ORD_CHANNEL_LIVE_CWS = 5;
-const ORD_CHANNEL_CSLEVEL2 = 6;
-const ORD_CHANNEL_PHONE = 7;
-const ORD_CHANNEL_HOUSE_BOOK = 8;
-const ORD_CHANNEL_GATEWAY = 9;
-const ORD_CHANNEL_BLOCKED = 10;
-const ORD_CHANNEL_NON_SPORTS_DROP = 11;
+export const ORD_CHANNEL_ALERT = 2;
+export const ORD_CHANNEL_GSLIVE = 3;
+export const ORD_CHANNEL_GSBUILDER = 4;
+export const ORD_CHANNEL_LIVE_CWS = 5;
+export const ORD_CHANNEL_CSLEVEL2 = 6;
+export const ORD_CHANNEL_PHONE = 7;
+export const ORD_CHANNEL_HOUSE_BOOK = 8;
+export const ORD_CHANNEL_GATEWAY = 9;
+export const ORD_CHANNEL_BLOCKED = 10;
+export const ORD_CHANNEL_NON_SPORTS_DROP = 11;
 
 export const CHANNEL_BY_ORDINAL: readonly F402BetTickerChannel[] = [
   "other",
@@ -116,15 +119,15 @@ export const CHANNEL_RANK_ORDINALS: readonly number[] = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0,
 ];
 
-const ORD_WAGER_TYPE_UNKNOWN = 0;
-const ORD_WAGER_TYPE_S = 1;
-const ORD_WAGER_TYPE_M = 2;
-const ORD_WAGER_TYPE_L = 3;
-const ORD_WAGER_TYPE_E = 4;
-const ORD_WAGER_TYPE_P = 5;
-const ORD_WAGER_TYPE_T = 6;
-const ORD_WAGER_TYPE_I = 7;
-const ORD_WAGER_TYPE_G = 8;
+export const ORD_WAGER_TYPE_UNKNOWN = 0;
+export const ORD_WAGER_TYPE_S = 1;
+export const ORD_WAGER_TYPE_M = 2;
+export const ORD_WAGER_TYPE_L = 3;
+export const ORD_WAGER_TYPE_E = 4;
+export const ORD_WAGER_TYPE_P = 5;
+export const ORD_WAGER_TYPE_T = 6;
+export const ORD_WAGER_TYPE_I = 7;
+export const ORD_WAGER_TYPE_G = 8;
 
 export const WAGER_TYPE_BY_ORDINAL: readonly F402BetTickerWagerType[] = [
   "unknown",
@@ -142,8 +145,8 @@ export const WAGER_TYPE_RANK_ORDINALS: readonly number[] = [
   1, 2, 3, 4, 5, 6, 7, 8, 0,
 ];
 
-const CHANNEL_ORDINAL_COUNT = CHANNEL_BY_ORDINAL.length;
-const WAGER_TYPE_ORDINAL_COUNT = WAGER_TYPE_BY_ORDINAL.length;
+export const CHANNEL_ORDINAL_COUNT = CHANNEL_BY_ORDINAL.length;
+export const WAGER_TYPE_ORDINAL_COUNT = WAGER_TYPE_BY_ORDINAL.length;
 
 if (
   CHANNEL_BY_ORDINAL.length !== CHANNEL_RANK_ORDINALS.length ||
@@ -275,6 +278,22 @@ export function numericWagerNumber(row: F402TickerRow): number | null {
     : null;
 }
 
+/**
+ * Ascending wager-number order for settled rows: numeric values ascending,
+ * non-numeric rows last (stable among themselves under `Array.sort`).
+ */
+export function compareTickerRowsByWagerNumber(
+  a: F402TickerRow,
+  b: F402TickerRow,
+): number {
+  const left = numericWagerNumber(a);
+  const right = numericWagerNumber(b);
+  if (left !== null && right !== null) return left - right;
+  if (left !== null) return -1;
+  if (right !== null) return 1;
+  return 0;
+}
+
 /** Exact dollars→cents for a whole-dollar ticker amount; absent/negative reads as zero. */
 export function amountToCents(value: number | null): number {
   if (value === null || !Number.isFinite(value) || value < 0) return 0;
@@ -308,12 +327,14 @@ export function canonicalToWinCents(row: F402TickerRow): number {
     : amountToCents(row.toWinAmount);
 }
 
-const BRIDGE3A_FLAG_IS_ALERT = 1 << 0;
-const BRIDGE3A_FLAG_IS_SENTINEL = 1 << 1;
-const BRIDGE3A_FLAG_HAS_ALERT_TWIN = 1 << 2;
-const BRIDGE3A_FLAG_IS_ORPHAN = 1 << 5;
+export const BRIDGE3A_FLAG_IS_ALERT = 1 << 0;
+export const BRIDGE3A_FLAG_IS_SENTINEL = 1 << 1;
+export const BRIDGE3A_FLAG_HAS_ALERT_TWIN = 1 << 2;
+export const BRIDGE3A_FLAG_IS_CONFIRMED = 1 << 3;
+export const BRIDGE3A_FLAG_IS_LATE = 1 << 4;
+export const BRIDGE3A_FLAG_IS_ORPHAN = 1 << 5;
 
-function isSentinelChannelOrdinal(ordinal: number): boolean {
+export function isSentinelChannelOrdinal(ordinal: number): boolean {
   return (
     ordinal === ORD_CHANNEL_ALERT ||
     ordinal === ORD_CHANNEL_BLOCKED ||
@@ -448,7 +469,7 @@ export class Bridge3aTicketColumnStore {
       }
     }
 
-    const epoch = parseF402ServerTimestampMs(row.insertedAt);
+    const epoch = parsePortalEpochMs(row.insertedAt);
     if (
       Number.isFinite(epoch) &&
       epoch > 0 &&
@@ -531,17 +552,19 @@ export class Bridge3aTicketColumnStore {
   }
 }
 
-function serializeChannelAggregate(agg: F402TickerChannelAggregate): string {
+export function serializeChannelAggregate(
+  agg: F402TickerChannelAggregate,
+): string {
   return `{"canonicalVolumeCents":${agg.canonicalVolumeCents},"channel":${JSON.stringify(agg.channel)},"legCount":${agg.legCount},"ticketCount":${agg.ticketCount}}`;
 }
 
-function serializeWagerTypeAggregate(
+export function serializeWagerTypeAggregate(
   agg: F402TickerWagerTypeAggregate,
 ): string {
   return `{"legCount":${agg.legCount},"ticketCount":${agg.ticketCount},"wagerType":${JSON.stringify(agg.wagerType)}}`;
 }
 
-function serializeF402TickerDeltaPayload(
+export function serializeF402TickerDeltaPayload(
   payload: Omit<F402TickerDeltaEvent, "sourceSha256">,
 ): string {
   let byChannelJson = "";
@@ -605,56 +628,29 @@ export function serializeF402TickerSnapshotPayload(
   );
 }
 
-const DESK_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  hourCycle: "h23",
-});
+/**
+ * Parse a Fantasy402 portal timestamp (`InsertDateTime` / `AccessDateTime`).
+ * Timestamps carrying an explicit `Z` or `±HH:MM` offset are parsed verbatim; timezone-less
+ * wall-clock timestamps are interpreted in `America/New_York` (EST/EDT) independently of host TZ.
+ * The conversion itself lives in `lib/portal_clock.ts`, the one reading shared with `bet_flags`
+ * and the watchlist.
+ */
+export function parsePortalEpochMs(value: string): number {
+  return portalEpochMsStrict(value);
+}
 
 /** The desk calendar day and hour in America/Chicago, never the raw timestamp. */
 export function deskClock(polledAt: string): {
   readonly deskDate: string;
   readonly deskHour: number;
 } {
-  const date = new Date(polledAt);
-  if (Number.isNaN(date.getTime())) {
+  const instantMs = Date.parse(polledAt);
+  if (Number.isNaN(instantMs)) {
     throw new Error(`projectF402TickerDelta: invalid polledAt ${polledAt}`);
   }
-  const TemporalApi = (
-    globalThis as {
-      Temporal?: {
-        Instant?: {
-          fromEpochMilliseconds(ms: number): {
-            toZonedDateTimeISO(zone: string): {
-              year: number;
-              month: number;
-              day: number;
-              hour: number;
-            };
-          };
-        };
-      };
-    }
-  ).Temporal;
-  if (TemporalApi?.Instant !== undefined) {
-    const zoned = TemporalApi.Instant.fromEpochMilliseconds(
-      date.getTime(),
-    ).toZonedDateTimeISO("America/Chicago");
-    const pad = (n: number): string => String(n).padStart(2, "0");
-    return {
-      deskDate: `${zoned.year}-${pad(zoned.month)}-${pad(zoned.day)}`,
-      deskHour: zoned.hour,
-    };
-  }
-  const parts = DESK_FORMAT.formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((candidate) => candidate.type === type)?.value ?? "";
   return {
-    deskDate: `${part("year")}-${part("month")}-${part("day")}`,
-    deskHour: Number(part("hour")),
+    deskDate: deskDateOf(instantMs),
+    deskHour: deskHourOf(instantMs),
   };
 }
 
@@ -731,22 +727,6 @@ export interface F402TickerSnapshot {
   readonly sourceSha256: string;
 }
 
-/**
- * Ascending wager-number order for settled rows: numeric values ascending,
- * non-numeric rows last (stable among themselves under `Array.sort`).
- */
-export function compareTickerRowsByWagerNumber(
-  a: F402TickerRow,
-  b: F402TickerRow,
-): number {
-  const left = numericWagerNumber(a);
-  const right = numericWagerNumber(b);
-  if (left !== null && right !== null) return left - right;
-  if (left !== null) return -1;
-  if (right !== null) return 1;
-  return 0;
-}
-
 /** Highest numeric wager number across rows, or 0 when none carries one. */
 export function highestWagerNumber(rows: readonly F402TickerRow[]): number {
   let highest = 0;
@@ -778,7 +758,7 @@ export interface F402TickerBatchDiagnostics {
  * Projects a delta event directly from populated column stores.
  * Shared between standard and diagnostic projection paths to avoid code duplication.
  */
-function projectF402TickerDeltaFromStores(
+export function projectF402TickerDeltaFromStores(
   beforeStore: Bridge3aTicketColumnStore,
   afterStore: Bridge3aTicketColumnStore,
   polledAt: string,

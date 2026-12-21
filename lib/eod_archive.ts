@@ -8,6 +8,7 @@ import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ARCHIVE_COMPRESS } from "./archive_policy.ts";
+import { sha256HexBytes } from "./sha256_hex.ts";
 import {
   openSportsdeskSqlite,
   truncateWalAndDisablePersist,
@@ -79,9 +80,7 @@ export async function createEodTarGzFromPaths(
   return writeEodTarGz(destination, payload);
 }
 
-export function sha256HexBytes(bytes: Uint8Array): string {
-  return Bun.CryptoHasher.hash("sha256", bytes, "hex");
-}
+export { sha256HexBytes };
 
 const TAR_BLOCK = 512;
 

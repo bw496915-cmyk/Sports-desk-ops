@@ -2,11 +2,11 @@
  * @file design/tokens.macro.ts
  * @description Build-time compiler for the kernel wire, capacity and color tokens.
  *
- * `scripts/generate_tokens.ts` imports this module directly at generation time to
- * emit `packages/contracts/src/tokens.gen.ts` for consumers that never run Bun.
- * No hot path currently imports it as a Bun macro (`with { type: "macro" }`); if
- * one does, the transpiler evaluates it during bundling and inlines plain
- * literals, so no TOML parser or table is shipped.
+ * Hot paths import this module as a Bun macro (`with { type: "macro" }`); the
+ * transpiler evaluates it during bundling and inlines plain literals, so no TOML
+ * parser or table is shipped. `scripts/generate_tokens.ts` also imports it at
+ * generation time to emit `packages/contracts/src/tokens.gen.ts` for consumers
+ * that never run Bun.
  *
  * Invariants are checked here — capacities are powers of two, the bitset word
  * count equals `wager_velocity_capacity >>> 5`, delays are ordered, and colors

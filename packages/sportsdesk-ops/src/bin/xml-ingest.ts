@@ -23,6 +23,7 @@
  */
 import { parseArgs } from "node:util";
 import { XML } from "bun";
+import { deriveNextGenerationU32 } from "../../../../lib/r2_manifest_cas.ts";
 import { R2S3Client } from "../../../../lib/r2_s3_client.ts";
 import {
   MARKET_KIND_MASK,
@@ -413,8 +414,25 @@ async function fetchManifestWithETag<T>(
   return { etag, payload };
 }
 
-export async function run(): Promise<void> {
-  const help = Bun.argv.slice(2).some((a) => a === "-h" || a === "--help");
+/** Exit codes for the in-process dispatch (`scripts/xml_ingest_cli.ts`) and CLI main. */
+export function xmlIngestExitCode(message: string): number {
+  if (message.includes("ERR_XML_INGEST_USAGE")) return 2;
+  if (
+    message.includes("ERR_DOD_LEGACY_FALLBACK_REMOVED") ||
+    message.includes("ERR_OPS_LOCAL_JSON_FORBIDDEN")
+  ) {
+    return 78;
+  }
+  if (message.includes("ERR_CF_TOKEN_BLEED_10000")) return 77;
+  if (message.includes("ERR_R2_MANIFEST_CAS_REJECTED")) return 74;
+  if (message.includes("ERR_DOD_CSR_CONSERVATION_BREACH")) return 70;
+  return 65;
+}
+
+export async function run(
+  argv: readonly string[] = Bun.argv.slice(2),
+): Promise<void> {
+  const help = argv.some((a) => a === "-h" || a === "--help");
   if (help) {
     process.stdout.write(
       [
@@ -449,7 +467,7 @@ export async function run(): Promise<void> {
   }
 
   const { values } = parseArgs({
-    args: Bun.argv.slice(2),
+    args: [...argv],
     options: {
       url: { type: "string" },
       cursor: { type: "string", default: "0" },
@@ -540,8 +558,14 @@ export async function run(): Promise<void> {
   // memory and report the count instead. (`publishXmlIngestSnapshotToR2` already skips the
   // chunk/generation/CAS writes on the same flag.)
   const quarantineKey = dryRun ? null : await quarantineRing.flushToR2(s3);
-  const nextGenerationU32 =
-    ((currentManifestState.payload.generation_u32 >>> 0) + 1) >>> 0;
+  // Fail closed on a schema-invalid payload: deriveNextGenerationU32
+  // rejects missing/invalid generation_u32 instead of deriving 1
+  // against a live etag. The absent-manifest fallback above carries
+  // generation_u32 = 0, which derives 1 as before.
+  const nextGenerationU32 = deriveNextGenerationU32(
+    currentManifestState.payload.generation_u32,
+    XML_INGEST_SINK.manifestKey,
+  );
   const watermarkCursor =
     upstreamRes.headers.get("x-next-watermark-cursor") ??
     `${cursor}:${hydratedCount}`;
@@ -609,18 +633,6 @@ if (import.meta.main) {
   run().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`${message}\n`);
-    const exitCode = message.includes("ERR_XML_INGEST_USAGE")
-      ? 2
-      : message.includes("ERR_DOD_LEGACY_FALLBACK_REMOVED") ||
-          message.includes("ERR_OPS_LOCAL_JSON_FORBIDDEN")
-        ? 78
-        : message.includes("ERR_CF_TOKEN_BLEED_10000")
-          ? 77
-          : message.includes("ERR_R2_MANIFEST_CAS_REJECTED")
-            ? 74
-            : message.includes("ERR_DOD_CSR_CONSERVATION_BREACH")
-              ? 70
-              : 65;
-    process.exit(exitCode);
+    process.exit(xmlIngestExitCode(message));
   });
 }

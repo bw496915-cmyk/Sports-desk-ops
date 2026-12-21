@@ -316,6 +316,7 @@ describe("resolvePatternMask Precedence & PMF-Driven Thresholds", () => {
         Period.FG,
         MarketKind.SPREAD,
         TotalSideBit.NONE,
+        // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional test mask
         baseMask | PatternBit.TEAM_TOP5_DET,
         -7,
         -7,
@@ -332,6 +333,7 @@ describe("resolvePatternMask Precedence & PMF-Driven Thresholds", () => {
         Period.FG,
         MarketKind.SPREAD,
         TotalSideBit.NONE,
+        // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional test mask
         baseMask | PatternBit.TEAM_TOP5_BUF,
         -7,
         -7,
@@ -348,6 +350,7 @@ describe("resolvePatternMask Precedence & PMF-Driven Thresholds", () => {
         Period.FG,
         MarketKind.SPREAD,
         TotalSideBit.NONE,
+        // oxlint-disable-next-line oxc/bad-bitwise-operator -- intentional test mask
         baseMask | PatternBit.TEAM_TOP5_BUF,
         -5,
         -6,

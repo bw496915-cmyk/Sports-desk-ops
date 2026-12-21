@@ -45,6 +45,18 @@ const API_PATH_KEYS = [
   "dns",
   "health",
   "build_matrix",
+  "live_bets",
+  "rankings",
+  "customer_profile",
+  "customer_rating",
+  "agent",
+  "alerts",
+  "shift_summary",
+  "terminal_exec",
+  "verify_tickets",
+  "ledger_status",
+  "shadow_pricing",
+  "image_assets",
 ] as const;
 
 export function temporalType(v: unknown): string | null {
@@ -169,6 +181,19 @@ export function checkSchema(v: unknown, file: string): ConfigIssue[] {
         !Number.isFinite(v.thresholds.sharp)
       ) {
         out.push({ path: file, message: "thresholds.sharp must be a number" });
+      }
+      if (
+        v.thresholds.alert_trigger_rate_pct !== undefined &&
+        (typeof v.thresholds.alert_trigger_rate_pct !== "number" ||
+          !Number.isFinite(v.thresholds.alert_trigger_rate_pct) ||
+          v.thresholds.alert_trigger_rate_pct < 0 ||
+          v.thresholds.alert_trigger_rate_pct > 100)
+      ) {
+        out.push({
+          path: file,
+          message:
+            "thresholds.alert_trigger_rate_pct must be a number in [0, 100]",
+        });
       }
       if (
         v.thresholds.steam !== undefined &&

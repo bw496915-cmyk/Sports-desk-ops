@@ -2,8 +2,8 @@
   "version": 1,
   "artifacts": {
     "docs/combo-uniqueness.json": {
-      "sha256": "2afe64b3c0a8ad4a144775c79f469f0072fc126cc93a53f0584dc98119528681",
-      "bytes": 3255
+      "sha256": "0fbd19fe0731ad1f32c449bc7a08e0e779a19e57d33637e0b17504f54f3c0c31",
+      "bytes": 3260
     },
     "docs/cross-domain-bridge.json": {
       "sha256": "61d67a8569a9c5a28147e7ae2e36c8193f988ba07966ec7746f6f97333635789",
@@ -11,16 +11,16 @@
     }
   },
   "inputs": {
-    "lib/cfb_events.ts": "932dccee38d6796f27a675e0a15da64b387e45b3c0baccb27fd63eae088405b3",
-    "lib/combo_identity.ts": "91fa1c14ac15c2ced629cbfdd7f29e7aa85c57a3026eeca4ac08ccbfac4f136e",
+    "lib/cfb_events.ts": "34a8bb2ef402fc45748f6d0615200f408999016cdd22307d18add1a0df5bc50f",
+    "lib/combo_identity.ts": "42ef16c29dd6f8605045b41694320df2996233af222899cfd7a5d0259a362b82",
     "lib/combo_legs.ts": "501bf95656e67d468d096b64cc94c8852fbf4e13e7da3bd36de62cf8d245b8e5",
     "lib/combo_uniqueness.ts": "305e972fc3b1ac622c73e0f70d69e58356cd331568481249b510cda833656774",
     "lib/combo_wallets.ts": "58a3f3c10f784495263fdb08d1f24a49d9f4dafbb158cd81a431e48971b8a50b",
     "lib/customer_poly_bridge.ts": "c4442b065a359341d760546af4271b8db1056ad92f4463d71090d507d0556550",
-    "lib/json_fetch.ts": "63592d39909a302b1d1b3f3bd0ec180e9cec2f5ede080bdf07a3c7e07ddb073f",
+    "lib/json_fetch.ts": "4f81d1d824435d0a28c399488f1fbfc8536cb3814b6e577201a03a8fa490a3b5",
     "lib/layoff_risk_engine.ts": "4aba3ec3bf81be3263948772e5f205e8e834363a460fcdf168e9eba385da63f0",
-    "lib/leg_taxonomy.ts": "e35b36fa87130b6e558bf341eb7b79e1d2770eeea7b8c570db3193529280349c",
-    "lib/parlay_combo_backtest_engine.ts": "504cfb10eec7d52907bf26a8a8953f61bdd1703512159d42f90c70a97a00e37c",
+    "lib/leg_taxonomy.ts": "a11b0fc7d1ef5aa2ccc6f576dbda880d6f124afdc5eacd2da63db2464c29e159",
+    "lib/parlay_combo_backtest_engine.ts": "355a990b5c2c60953bec5dab55e35278c1d89759600955d32406645ecd054649",
     "lib/polymarket_combo.ts": "0b34161f5f78a8411b90e4969d9b70c3f535bfb6de2e07b9e533f0bdcd23eeba",
     "lib/polymarket_profile.ts": "c1cc404e034abebb9a118addcee8b88ce5bcf8e99b4541bc25e6f33bee2cdb89",
     "lib/venue_market_kinds.ts": "e3b268e49870c8dd73b95795735f0903c66dd2fe48eb5bcd444cdeef760c985b",

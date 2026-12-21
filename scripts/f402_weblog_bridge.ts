@@ -34,6 +34,12 @@ import {
 } from "../lib/secrets.ts";
 import { persistWebLogCapture } from "../lib/f402_weblog_fetch.ts";
 import { defaultWeblogCapturePath } from "../lib/f402_weblog_bridge_inputs.ts";
+import {
+  DEFAULT_WEBLOG_CAPTURE_ROTATION_PATH,
+  nextWeblogCaptureSliceIndex,
+  readWeblogCaptureRotation,
+  writeWeblogCaptureRotation,
+} from "../lib/f402_weblog_rotation.ts";
 
 const MAX_WEBLOG_PUBLISH_BYTES = 256 * 1024;
 const WEBLOG_MANIFEST_KEY = "manifests/f402-weblog/latest";
@@ -325,6 +331,15 @@ export async function publishF402WeblogRollup(options: {
   );
 
   const pointerPayload = {
+    _meta: {
+      version: r2PublishedAtEpochMs,
+      asOf: new Date(dataWindowMaxEpochMs).toISOString(),
+      slaSeconds: 5400,
+      live: true,
+      complete: true,
+      producer: "f402_weblog_bridge",
+      source: dailyKey,
+    },
     schemaVersion: 1,
     deskDate,
     key: dailyKey,
@@ -376,6 +391,9 @@ Options:
   --from           Comma-separated JSONL paths (offline/manual rollup)
   --fetch-mode     A|C — fetch getWebLog activity weblog, write JSONL, then roll up
   --save-capture   Capture path (default: out/f402/weblog/MM-DD-YYYY.jsonl)
+  --slice-index    Rotating capture: slice index to capture (default: persisted cursor)
+  --slice-size     Rotating capture: accounts per slice (default: 100; max 200)
+  --rotation-state Rotation cursor file (default: out/f402/weblog/capture-rotation.json)
   --date           Desk date YYYY-MM-DD for fetch (default: today UTC)
   --bets           Wagers JSONL for Mode 6 join (default: resolveF402BetsJsonlPath / F402_BETS_JSONL)
   --out            Local rollup JSON (default: scratch/weblog/rollup-<date>.json)
@@ -400,6 +418,9 @@ async function main(): Promise<void> {
       "customer-id": { type: "string" },
       ip: { type: "string" },
       "save-capture": { type: "string" },
+      "slice-index": { type: "string" },
+      "slice-size": { type: "string" },
+      "rotation-state": { type: "string" },
       "bearer-token": { type: "string" },
       "dry-run": { type: "boolean", default: false },
       "no-r2": { type: "boolean", default: false },
@@ -413,6 +434,10 @@ async function main(): Promise<void> {
   }
   let coverage: WeblogAccountCoverage | undefined;
   let capturedPath: string | undefined;
+  // Set by --capture-pending; consumed after a successful R2 publish to advance the rotation.
+  let rotationStatePath: string | undefined;
+  let rotationSliceSize = 0;
+  let rotationNextSliceIndex = 0;
   if (values["capture-pending"]) {
     if (
       values.from ||
@@ -431,14 +456,39 @@ async function main(): Promise<void> {
     const snapshotFile = Bun.file(
       values["pending-snapshot"] ?? "data/live-bets.json",
     );
-    if (snapshotFile.size > 8 * 1024 * 1024)
-      throw new Error("weblog pending snapshot exceeds 8 MiB");
+    // The pending-bets snapshot grew past the old 8 MiB ceiling (11.5 MB on 2026-12-15) and
+    // the hourly capture stopped refusing to run. The snapshot is read as one JSON object; a
+    // 32 MiB ceiling still bounds memory while letting the live file through.
+    if (snapshotFile.size > 32 * 1024 * 1024)
+      throw new Error("weblog pending snapshot exceeds 32 MiB");
     const snapshot: unknown = await snapshotFile.json();
+    // Pending accounts outgrew the 200-account single-run cap. Capture a rotating slice instead:
+    // the cursor lives beside the captures and is advanced only after a successful publish.
+    const statePath =
+      values["rotation-state"] ?? DEFAULT_WEBLOG_CAPTURE_ROTATION_PATH;
+    const rotation = readWeblogCaptureRotation(statePath);
+    const sliceIndex =
+      values["slice-index"] !== undefined
+        ? Number.parseInt(values["slice-index"] as string, 10)
+        : rotation.nextSliceIndex;
+    const sliceSize =
+      values["slice-size"] !== undefined
+        ? Number.parseInt(values["slice-size"] as string, 10)
+        : rotation.sliceSize;
+    if (!Number.isSafeInteger(sliceIndex) || sliceIndex < 0)
+      throw new Error("--slice-index must be a non-negative integer");
+    if (!Number.isSafeInteger(sliceSize) || sliceSize < 1 || sliceSize > 200)
+      throw new Error("--slice-size must be an integer between 1 and 200");
+    rotationStatePath = statePath;
+    rotationSliceSize = sliceSize;
+    rotationNextSliceIndex = rotation.nextSliceIndex;
     const transport = await createF402ReplayTransport();
     try {
       const capture = await capturePendingAccountWeblog({
         snapshot,
         agentId,
+        sliceIndex,
+        sliceSize,
         fetchActivity: (body) =>
           transport.fetch(
             "https://fantasy402.com/cloud/api/Manager/getWebLog",
@@ -456,12 +506,16 @@ async function main(): Promise<void> {
           ),
       });
       coverage = capture.coverage;
+      rotationNextSliceIndex = nextWeblogCaptureSliceIndex(
+        capture.coverage.slice,
+        rotationNextSliceIndex,
+      );
       capturedPath =
         values["save-capture"] ??
         defaultWeblogCapturePath(new Date().toISOString().slice(0, 10));
       persistWebLogCapture(capturedPath, capture.rows);
       console.error(
-        `[weblog] coverage=${coverage.completedAccounts}/${coverage.eligibleAccounts} pending accounts, active=${coverage.accountsWithActivity}, empty=${coverage.emptyAccounts}, unidentifiedTickets=${coverage.unidentifiedTicketRows}/${coverage.snapshotTicketRows}, wholeBookComplete=false`,
+        `[weblog] coverage=${coverage.completedAccounts}/${coverage.eligibleAccounts} pending accounts, active=${coverage.accountsWithActivity}, empty=${coverage.emptyAccounts}, unidentifiedTickets=${coverage.unidentifiedTicketRows}/${coverage.snapshotTicketRows}, slice=${coverage.slice === undefined ? "-" : `${coverage.slice.index + 1}/${coverage.slice.total}`}, wholeBookComplete=false`,
       );
     } finally {
       await transport.close();
@@ -551,6 +605,17 @@ async function main(): Promise<void> {
       console.error(
         `[weblog] published ${published.dailyKey} bytes=${published.bytes} + ${published.manifestKey} + ${published.latestKey} pointer=${published.pointerOutcome}`,
       );
+      if (rotationStatePath !== undefined) {
+        writeWeblogCaptureRotation(rotationStatePath, {
+          schemaVersion: 1,
+          nextSliceIndex: rotationNextSliceIndex,
+          sliceSize: rotationSliceSize,
+          updatedAt: new Date().toISOString(),
+        });
+        console.error(
+          `[weblog] rotation cursor → slice ${rotationNextSliceIndex} (${rotationSliceSize} accounts/run)`,
+        );
+      }
       if (published.pointerOutcome === "superseded") {
         console.error(
           "[weblog] pointer left to the newer manifest; this run did not overwrite it",
@@ -559,7 +624,6 @@ async function main(): Promise<void> {
       console.error(weblogPublishDataWindowLogLine(rollup.window.toMs));
       const publicStatus = await fetch(
         `${client.publicBase}/${published.dailyKey}`,
-        { signal: AbortSignal.timeout(15_000) },
       )
         .then((r) => r.status)
         .catch(() => -1);

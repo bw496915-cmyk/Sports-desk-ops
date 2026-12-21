@@ -706,7 +706,7 @@
           id="f-all"
           type="button"
           aria-pressed="true"
-          title="All pending games"
+          title="All pending wagers"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -757,7 +757,7 @@
           type="search"
           placeholder="Search team, agent, ticket…"
           autocomplete="off"
-          aria-label="Filter games"
+          aria-label="Filter wagers"
         />
         <kbd>/</kbd>
       </div>
@@ -801,20 +801,24 @@
 
         <dl class="totals" id="totals" hidden>
           <div>
-            <dt>Games</dt>
-            <dd id="t-games">–</dd>
+            <dt>Pending wagers</dt>
+            <dd id="t-wagers">–</dd>
           </div>
           <div>
-            <dt>Wagered</dt>
+            <dt>Wagered (USD)</dt>
             <dd id="t-wagered">–</dd>
           </div>
           <div>
-            <dt>To win</dt>
+            <dt>To win (USD)</dt>
             <dd id="t-towin">–</dd>
           </div>
           <div>
-            <dt>Pending rows</dt>
-            <dd id="t-pending">–</dd>
+            <dt>Avg wager (USD)</dt>
+            <dd id="t-average">–</dd>
+          </div>
+          <div>
+            <dt>To-win ÷ wagered</dt>
+            <dd id="t-multiple">–</dd>
           </div>
         </dl>
 
@@ -827,6 +831,26 @@
           <span id="source">Loading…</span>
           <span id="count"></span>
           <button id="refresh" type="button">Refresh</button>
+          <button
+            id="export-csv"
+            type="button"
+            title="Download the current filtered view as CSV"
+          >
+            Export CSV
+          </button>
+          <button
+            id="copy-summary"
+            type="button"
+            title="Copy the current pending-book summary"
+          >
+            Copy summary
+          </button>
+          <span
+            id="export-note"
+            class="meta"
+            role="status"
+            aria-live="polite"
+          ></span>
         </div>
 
         <div id="games" class="empty" aria-live="polite">Loading…</div>
@@ -862,6 +886,7 @@
 
       const state = {
         games: [],
+        visibleGames: [],
         summary: null,
         agents: null,
         query: "",
@@ -1087,6 +1112,17 @@
 
       /* ---------------- scoreboard ---------------- */
 
+      // Some F402 player-prop rows arrive with blank team1/team2 names; the description still has
+      // the matchup. Recover display-only labels from it (never overwrites the wire identity).
+      const descriptionTeamNames = (description) => {
+        if (typeof description !== "string") return null;
+        const match = description.match(/ - ([^\/\r\n]+?) vs ([^\/\r\n]+?) \//);
+        if (!match) return null;
+        const away = match[1].trim();
+        const home = match[2].trim();
+        return away && home ? { away, home } : null;
+      };
+
       const teamEl = (team, chosen, scoreOverride) => {
         const el = document.createElement("div");
         el.className = "team" + (chosen ? " chosen" : "");
@@ -1126,6 +1162,28 @@
         card.className = "game";
 
         const chosen = (game.chosenTeam || "").toLowerCase();
+        const rawTeam1 = game.team1;
+        const rawTeam2 = game.team2;
+        const descriptionMatchup =
+          !rawTeam1.name || !rawTeam2.name
+            ? descriptionTeamNames(game.description)
+            : null;
+        const team1 =
+          rawTeam1.name || descriptionMatchup === null
+            ? rawTeam1
+            : {
+                ...rawTeam1,
+                name: descriptionMatchup.away,
+                shortName: rawTeam1.shortName || descriptionMatchup.away,
+              };
+        const team2 =
+          rawTeam2.name || descriptionMatchup === null
+            ? rawTeam2
+            : {
+                ...rawTeam2,
+                name: descriptionMatchup.home,
+                shortName: rawTeam2.shortName || descriptionMatchup.home,
+              };
         const teams = document.createElement("div");
         teams.className = "teams";
 
@@ -1137,14 +1195,14 @@
         const scoreboard = game.scoreboard ?? null;
         teams.append(
           teamEl(
-            game.team1,
-            chosen !== "" && game.team1.name.toLowerCase() === chosen,
+            team1,
+            chosen !== "" && team1.name.toLowerCase() === chosen,
             scoreboard?.team1Score ?? null,
           ),
           vs,
           teamEl(
-            game.team2,
-            chosen !== "" && game.team2.name.toLowerCase() === chosen,
+            team2,
+            chosen !== "" && team2.name.toLowerCase() === chosen,
             scoreboard?.team2Score ?? null,
           ),
         );
@@ -1358,7 +1416,7 @@
       };
 
       /**
-       * Rebuilds the category bar from /api/live-bets. Only categories with data are shown,
+       * Rebuilds the category bar from /api/v2/live-bets. Only categories with data are shown,
        * plus "All Sports"; the portal's LIVE tab becomes a state toggle, not a category.
        */
       const renderSports = (sports) => {
@@ -1451,6 +1509,7 @@
           (g) =>
             inScope(g) && inCustomer(g) && inSport(g) && matches(g, needle),
         );
+        state.visibleGames = games;
 
         els.container.textContent = "";
         els.container.className = "";
@@ -1481,7 +1540,7 @@
         if (state.games.length === 0) {
           els.container.className = "empty";
           els.container.textContent =
-            "No pending games in the current capture.";
+            "No pending wagers in the current capture.";
           els.count.textContent = "";
           return;
         }
@@ -1492,7 +1551,7 @@
               ? "No wagers for this agent or its sub-agents."
               : state.sport !== null || state.liveOnly
                 ? "No wagers in this sport filter."
-                : `No games match “${state.query.trim()}”.`;
+                : `No wagers match “${state.query.trim()}”.`;
           els.count.textContent = `0 of ${state.games.length}`;
           return;
         }
@@ -1538,7 +1597,7 @@
             ? [...list].sort((a, b) => b.wagered - a.wagered)
             : list;
           const totals = document.createElement("span");
-          totals.textContent = `${ordered.length} ${ordered.length === 1 ? "game" : "games"} · ${money(
+          totals.textContent = `${ordered.length} ${ordered.length === 1 ? "wager" : "wagers"} · ${money(
             ordered.reduce((n, g) => n + g.wagered, 0),
           )}`;
 
@@ -1549,18 +1608,26 @@
       };
 
       const renderSummary = (summary) => {
-        document.getElementById("t-games").textContent = String(
-          summary.totalGames,
+        document.getElementById("t-wagers").textContent = String(
+          summary.pendingWagerCount,
         );
+        // summary totals are INTEGER CENTS (sums of LiveBetGame.wagered / toWin).
+        // money() divides by 100 exactly once.
         document.getElementById("t-wagered").textContent = money(
-          summary.totalWagered,
+          summary.totalWageredCents,
         );
         document.getElementById("t-towin").textContent = money(
-          summary.totalToWin,
+          summary.totalToWinCents,
         );
-        document.getElementById("t-pending").textContent = String(
-          summary.totalPending,
-        );
+        const pendingCount = Number(summary.pendingWagerCount) || 0;
+        document.getElementById("t-average").textContent =
+          pendingCount > 0
+            ? money(summary.totalWageredCents / pendingCount)
+            : "—";
+        document.getElementById("t-multiple").textContent =
+          summary.totalWageredCents > 0
+            ? `${(summary.totalToWinCents / summary.totalWageredCents).toFixed(2)}×`
+            : "—";
         els.totals.hidden = false;
 
         const agents = state.agents;
@@ -1604,6 +1671,98 @@
           : "";
       };
 
+      /* LIVE_BETS_V2_ADAPTER_START */
+      const asRecord = (value) =>
+        typeof value === "object" && value !== null && !Array.isArray(value);
+
+      const finiteNumber = (value) =>
+        typeof value === "number" && Number.isFinite(value) ? value : null;
+
+      /**
+       * Guarded read of GET /api/v2/live-bets. Returns { ok: true, data } with the
+       * fields this page renders, or { ok: false, error } with an operator-readable
+       * reason. Never throws and never invents zeroes for missing numbers.
+       */
+      const adaptLiveBetsPayload = (raw) => {
+        if (!asRecord(raw)) {
+          return { ok: false, error: "response is not a JSON object" };
+        }
+        if (!Array.isArray(raw.games)) {
+          return { ok: false, error: "response is missing the games array" };
+        }
+        for (let index = 0; index < raw.games.length; index += 1) {
+          const game = raw.games[index];
+          if (
+            !asRecord(game) ||
+            !asRecord(game.team1) ||
+            typeof game.team1.name !== "string" ||
+            !asRecord(game.team2) ||
+            typeof game.team2.name !== "string" ||
+            !Number.isFinite(game.wagered) ||
+            !Number.isFinite(game.toWin)
+          ) {
+            return {
+              ok: false,
+              error: "response games[" + index + "] is a malformed wager row",
+            };
+          }
+        }
+        if (!asRecord(raw.summary)) {
+          return { ok: false, error: "response is missing the summary object" };
+        }
+        const summary = raw.summary;
+        const pendingWagerCount =
+          finiteNumber(summary.pendingWagerCount) ??
+          finiteNumber(summary.totalPending) ??
+          finiteNumber(raw.pendingCount);
+        const totalWageredCents = finiteNumber(summary.totalWagered);
+        const totalToWinCents = finiteNumber(summary.totalToWin);
+        if (pendingWagerCount === null) {
+          return {
+            ok: false,
+            error: "response summary is missing the pending wager count",
+          };
+        }
+        if (totalWageredCents === null || totalToWinCents === null) {
+          return {
+            ok: false,
+            error:
+              "response summary is missing integer-cent wagered/to-win totals",
+          };
+        }
+        const provenance = asRecord(raw.provenance) ? raw.provenance : {};
+        const sports =
+          asRecord(raw.sports) && Array.isArray(raw.sports.categories)
+            ? raw.sports
+            : null;
+        return {
+          ok: true,
+          data: {
+            games: raw.games,
+            agents: asRecord(raw.agents) ? raw.agents : null,
+            sports,
+            summary: {
+              pendingWagerCount,
+              totalWageredCents,
+              totalToWinCents,
+              dataSource:
+                typeof summary.dataSource === "string"
+                  ? summary.dataSource
+                  : typeof raw.dataSource === "string"
+                    ? raw.dataSource
+                    : "unknown",
+              capturedAt:
+                typeof summary.capturedAt === "string"
+                  ? summary.capturedAt
+                  : typeof provenance.capturedAt === "string"
+                    ? provenance.capturedAt
+                    : null,
+            },
+          },
+        };
+      };
+      /* LIVE_BETS_V2_ADAPTER_END */
+
       /* ---------------- loading ---------------- */
 
       let inFlight = false;
@@ -1643,18 +1802,37 @@
         inFlight = true;
         els.refresh.disabled = true;
         try {
-          const res = await fetch("/api/live-bets", { cache: "no-store" });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          state.games = data.games;
-          state.agents = data.agents;
-          state.summary = data.summary;
-          renderSummary(data.summary);
-          renderSports(data.sports);
+          const res = await fetch("/api/v2/live-bets", { cache: "no-store" });
+          if (!res.ok) {
+            throw new Error(
+              `GET /api/v2/live-bets returned HTTP ${res.status}`,
+            );
+          }
+          let payload;
+          try {
+            payload = await res.json();
+          } catch {
+            throw new Error("GET /api/v2/live-bets returned invalid JSON");
+          }
+          const adapted = adaptLiveBetsPayload(payload);
+          if (!adapted.ok) {
+            throw new Error(
+              `GET /api/v2/live-bets returned an unexpected payload (${adapted.error})`,
+            );
+          }
+          state.games = adapted.data.games;
+          state.agents = adapted.data.agents;
+          state.summary = adapted.data.summary;
+          renderSummary(adapted.data.summary);
+          renderSports(adapted.data.sports);
           render();
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
           els.container.className = "empty error";
-          els.container.textContent = `Failed to load: ${String(err)}`;
+          els.container.textContent = `Failed to load live-bets: ${message}`;
+          els.source.textContent = "Unavailable — GET /api/v2/live-bets";
+          els.count.textContent = "";
+          els.totals.hidden = true;
         } finally {
           inFlight = false;
           els.refresh.disabled = false;
@@ -1663,6 +1841,101 @@
 
       const setPressed = (button, pressed) =>
         button.setAttribute("aria-pressed", pressed ? "true" : "false");
+
+      const csvCell = (value) => {
+        const text = value === null || value === undefined ? "" : String(value);
+        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const exportCsvButton = document.getElementById("export-csv");
+      const copySummaryButton = document.getElementById("copy-summary");
+      const exportNote = document.getElementById("export-note");
+      const setExportNote = (message) => {
+        if (exportNote) exportNote.textContent = message;
+      };
+      const exportVisibleCsv = () => {
+        const rows = state.visibleGames ?? [];
+        if (rows.length === 0) {
+          setExportNote("No visible wagers to export");
+          return;
+        }
+        const header = [
+          "ticket",
+          "agent",
+          "customer",
+          "status",
+          "sport",
+          "subSport",
+          "period",
+          "wagerType",
+          "picks",
+          "wagered_usd",
+          "to_win_usd",
+          "chosenTeam",
+          "team1",
+          "team2",
+          "description",
+          "acceptedAt",
+        ];
+        const lines = rows.map((g) => {
+          const matchup = descriptionTeamNames(g.description);
+          const team1 = g.team1?.name || matchup?.away || "";
+          const team2 = g.team2?.name || matchup?.home || "";
+          return [
+            g.ticketNumber,
+            g.agent?.key ?? "",
+            g.customerID,
+            statusLabel(g.status),
+            g.sport,
+            g.subSport,
+            g.period,
+            g.wagerType,
+            g.picks,
+            (Number(g.wagered || 0) / 100).toFixed(2),
+            (Number(g.toWin || 0) / 100).toFixed(2),
+            g.chosenTeam ?? "",
+            team1,
+            team2,
+            g.description,
+            g.acceptedAt,
+          ]
+            .map(csvCell)
+            .join(",");
+        });
+        const blob = new Blob(
+          [[header.map(csvCell).join(","), ...lines].join("\r\n") + "\r\n"],
+          { type: "text/csv;charset=utf-8" },
+        );
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = "live-bets.csv";
+        anchor.click();
+        URL.revokeObjectURL(url);
+        setExportNote(`Exported ${rows.length} visible row(s)`);
+      };
+      const copyVisibleSummary = async () => {
+        const rows = state.visibleGames ?? [];
+        if (rows.length === 0) {
+          setExportNote("No visible wagers to summarize");
+          return;
+        }
+        const wagered = rows.reduce(
+          (sum, g) => sum + Number(g.wagered || 0),
+          0,
+        );
+        const toWin = rows.reduce((sum, g) => sum + Number(g.toWin || 0), 0);
+        const text = `${rows.length} pending wagers · ${money(wagered)} wagered · ${money(toWin)} to win · scope: ${document.getElementById("scope-text")?.textContent || "all"}`;
+        try {
+          await navigator.clipboard.writeText(text);
+          setExportNote("Copied summary");
+        } catch {
+          setExportNote("Clipboard unavailable");
+        }
+      };
+      exportCsvButton?.addEventListener("click", exportVisibleCsv);
+      copySummaryButton?.addEventListener("click", () => {
+        void copyVisibleSummary();
+      });
 
       els.refresh.addEventListener("click", load);
       els.q.addEventListener("input", () => {

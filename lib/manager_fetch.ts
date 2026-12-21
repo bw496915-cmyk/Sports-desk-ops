@@ -15,6 +15,7 @@
 import type { BunRequestInit, BunResponse } from "../types/bun-api";
 import type { RetryPolicy } from "../types/wagers";
 import { assertManagerRequestAllowed } from "./manager_tools_allowlist.ts";
+import { OpsError } from "./ops_error.ts";
 
 export {
   EndpointNotAllowedError,
@@ -44,7 +45,8 @@ export const BUN_FLOOR_BOUNDARY = "1.4.4-0";
 /** Fail fast on a stale runtime instead of hitting cryptic API errors later. */
 export function assertBunFloor(tool: string): void {
   if (Bun.semver.order(Bun.version, BUN_FLOOR_BOUNDARY) < 0) {
-    throw new Error(
+    throw new OpsError(
+      "ERR_BUN_VERSION_BELOW_FLOOR",
       `${tool}: requires Bun ${BUN_FLOOR} (have ${Bun.version}) — see AGENTS.md floor`,
     );
   }
@@ -99,15 +101,16 @@ export async function fetchManagerJson(
     url,
     body: init?.body ?? undefined,
   });
+  const headers = new Headers({
+    accept: "application/json",
+    cookie,
+    referer: MANAGER_REFERER,
+    "user-agent": MANAGER_USER_AGENT,
+  });
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   return await fetch(url, {
     ...init,
-    headers: {
-      accept: "application/json",
-      cookie,
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     redirect: "manual",
   });
 }
@@ -120,18 +123,19 @@ export async function postManagerJson(
   init?: BunRequestInit,
 ): Promise<BunResponse> {
   assertManagerRequestAllowed({ method: "POST", url, body });
+  const headers = new Headers({
+    accept: "application/json",
+    "content-type": "application/json",
+    cookie,
+    origin: "https://plive.sportswidgets.pro",
+    referer: MANAGER_REFERER,
+    "user-agent": MANAGER_USER_AGENT,
+  });
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   return await fetch(url, {
     ...init,
     method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      cookie,
-      origin: "https://plive.sportswidgets.pro",
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     body: JSON.stringify(body),
     redirect: "manual",
   });

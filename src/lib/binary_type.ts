@@ -86,7 +86,13 @@ export function isJscSerializeBinaryType(
 }
 
 export type BinaryPayloadKind =
-  "buffer" | "uint8array" | "arraybuffer" | "blob" | "string" | "unknown";
+  | "buffer"
+  | "uint8array"
+  | "arraybuffer"
+  | "view"
+  | "blob"
+  | "string"
+  | "unknown";
 
 export interface ClassifiedBinaryPayload {
   readonly kind: BinaryPayloadKind;
@@ -101,6 +107,8 @@ export interface ClassifiedBinaryPayload {
 /**
  * Runtime payload classifier that distinguishes `Buffer` from bare `Uint8Array`
  * (`Buffer` inherits from `Uint8Array`, so `instanceof Uint8Array` alone conflates them).
+ * `DataView` and the other typed arrays are `kind: "view"` with their real `byteLength`.
+ * `BinaryTypeList` still has no `dataview` member (`// TODO: DataView` in bun-types 1.4.5).
  */
 export function classifyBinaryPayload(value: unknown): ClassifiedBinaryPayload {
   const isBuffer = Buffer.isBuffer(value);
@@ -160,6 +168,17 @@ export function classifyBinaryPayload(value: unknown): ClassifiedBinaryPayload {
       kind: "string",
       ctor: "String",
       byteLength: Buffer.byteLength(value),
+      isBuffer: false,
+      isUint8Array: false,
+      isArrayBuffer: false,
+      isBlob: false,
+    };
+  }
+  if (ArrayBuffer.isView(value)) {
+    return {
+      kind: "view",
+      ctor,
+      byteLength: value.byteLength,
       isBuffer: false,
       isUint8Array: false,
       isArrayBuffer: false,

@@ -12,6 +12,7 @@
  */
 import { pickApiTarget } from "../lib/dashboard_preview_routing.ts";
 import { serveDashboardAsset } from "../lib/dashboard_static.ts";
+import { WS_BACKPRESSURE_OPTIONS } from "../lib/ws_backpressure.ts";
 import { decodeBinaryFrameText } from "../src/lib/binary_type.ts";
 
 const PORT = Number(process.env.PORT ?? 4174);
@@ -68,9 +69,20 @@ const server = Bun.serve({
     return served ?? new Response("not found", { status: 404 });
   },
   websocket: {
+    maxPayloadLength: 16 * 1024,
+    ...WS_BACKPRESSURE_OPTIONS,
     open(ws) {
       ws.binaryType = "uint8array";
       ws.send(JSON.stringify({ type: "ack", topics: ["preview"] }));
+    },
+    error(error, ws) {
+      console.error("[preview] websocket handler failed:", error);
+      try {
+        ws.close(1011);
+      } catch {
+        // ignore: Socket may already be closed.
+        // Socket may already be closed.
+      }
     },
     message(ws, message) {
       try {
@@ -87,7 +99,8 @@ const server = Bun.serve({
           );
         }
       } catch {
-        // ignore: malformed preview WebSocket client frame is discarded
+        // ignore: Ignore malformed preview client frames.
+        // Ignore malformed preview client frames.
       }
     },
   },

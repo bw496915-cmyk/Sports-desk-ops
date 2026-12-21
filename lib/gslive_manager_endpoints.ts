@@ -241,17 +241,19 @@ const INSPECT_TABLE = (
  * Attach a single-line custom inspector so `Bun.inspect(probe)` is readable while
  * `JSON.stringify(probe)` stays the exact wire shape (the symbol is non-enumerable).
  */
-function withCustomInspect(probe: GsliveManagerProbe): GsliveManagerProbe {
-  Object.defineProperty(probe, INSPECT_CUSTOM, {
-    enumerable: false,
-    value: () => {
+function withCustomInspect(
+  probe: GsliveManagerProbe,
+): GsliveManagerProbe & { [INSPECT_CUSTOM]: () => string } {
+  return {
+    ...probe,
+    // Declared with the object, not added later: no shape transition after it escapes.
+    [INSPECT_CUSTOM]: () => {
       const http = probe.httpStatus === null ? "—" : String(probe.httpStatus);
       const count = probe.count === null ? "" : ` count=${probe.count}`;
       const error = probe.error === null ? "" : ` — ${probe.error}`;
       return `${probe.kind}: ${probe.status} (HTTP ${http})${count}${error}`;
     },
-  });
-  return probe;
+  };
 }
 
 /** Bun.inspect.table rendering of a probe list; callers own the surrounding prose. */

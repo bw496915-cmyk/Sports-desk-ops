@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   cookieHeaderFromEnv,
   GANCHROW_SESSION_SECRET,
+  GSLIVE_COOKIE_HEADER_SECRET,
   GSID_SECRET,
   GSID_SECRET_LEGACY,
   GSID_SECRET_PRE_RENAME,
@@ -154,6 +155,23 @@ describe("resolveManagerSession", () => {
         )
       ).source,
     ).toBe("none");
+  });
+
+  test("prefers a full keychain Cookie header over the GSID-only entry", async () => {
+    const session = await resolveManagerSession(
+      {},
+      reader({
+        [`${SERVICE}/${GSLIVE_COOKIE_HEADER_SECRET.name}`]:
+          "GSID=full-id; _ga=GA1.2.3; cf_clearance=clearance",
+        [`${SERVICE}/${GSID_SECRET.name}`]: "gsid-only",
+        [`${SERVICE}/${GANCHROW_SESSION_SECRET.name}`]: "gate",
+      }),
+    );
+    expect(session.source).toBe("keychain");
+    expect(session.cookieHeader).toBe(
+      "GSID=full-id; _ga=GA1.2.3; cf_clearance=clearance",
+    );
+    expect(active(session).sessionGate).toBe("gate");
   });
 
   test("falls back to the keychain, trying the pre-rename and legacy entries in order", async () => {

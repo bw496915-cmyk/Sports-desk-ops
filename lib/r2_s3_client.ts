@@ -379,6 +379,11 @@ function isTransientPutStatus(status: number): boolean {
   );
 }
 
+function throwIfSignalAborted(signal?: AbortSignal): void {
+  if (signal?.aborted)
+    throw signal.reason ?? new Error("AbortError: signal aborted");
+}
+
 const EMPTY_SHA256 =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -490,7 +495,7 @@ async function putObjectWithMetadata(
   auth: R2S3Auth,
   bucket: string,
   key: string,
-  payload: Uint8Array,
+  payload: Uint8Array<ArrayBuffer>,
   type: string,
   metadata: Readonly<Record<string, string>>,
   retryOptions: {
@@ -500,6 +505,7 @@ async function putObjectWithMetadata(
     readonly retry?: number;
     readonly retryDelayMs?: number;
     readonly fetchImpl?: typeof fetch;
+    readonly signal?: AbortSignal;
   } = {},
 ): Promise<void> {
   if (
@@ -514,7 +520,11 @@ async function putObjectWithMetadata(
   const payloadHash = new Bun.CryptoHasher("sha256")
     .update(payload)
     .digest("hex");
-  const maxRetries = Math.max(0, Math.trunc(retryOptions.retry ?? 0));
+  // Bound retries so a bad caller config cannot loop unboundedly.
+  const maxRetries = Math.min(
+    3,
+    Math.max(0, Math.trunc(retryOptions.retry ?? 0)),
+  );
   const baseDelayMs = Math.max(
     0,
     Math.trunc(
@@ -535,8 +545,11 @@ async function putObjectWithMetadata(
   let lastError: Error | undefined;
   let resignRetried = false;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    throwIfSignalAborted(retryOptions.signal);
     if (attempt > 0 && baseDelayMs > 0) {
-      await Bun.sleep(baseDelayMs * attempt);
+      // Full jitter: uniform in [0, baseDelayMs * 2^attempt).
+      const capMs = baseDelayMs * 2 ** attempt;
+      await Bun.sleep(Math.floor(Math.random() * capMs));
     }
     const headers: Record<string, string> = {
       "content-length": String(payload.byteLength),
@@ -580,6 +593,9 @@ async function putObjectWithMetadata(
         body: payload,
         proxy: false,
         keepalive: false,
+        ...(retryOptions.signal === undefined
+          ? {}
+          : { signal: retryOptions.signal }),
       });
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error));
@@ -781,6 +797,7 @@ export class R2S3Client {
       readonly retry?: number;
       readonly retryDelayMs?: number;
       readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
     } = {},
   ): Promise<number> {
     const type = options.type ?? "application/octet-stream";
@@ -791,14 +808,18 @@ export class R2S3Client {
       options.ifMatch === undefined &&
       options.ifNoneMatch === undefined &&
       options.retry === undefined &&
-      options.fetchImpl === undefined
+      options.fetchImpl === undefined &&
+      options.signal === undefined
     ) {
       return this.write(key, data, { type });
     }
     if (this.auth === undefined) {
-      throw new Error("R2S3Client: metadata upload requires auth options");
+      throw new Error("R2S3Client: signed upload requires auth options");
     }
-    const payload = typeof data === "string" ? textEncoder.encode(data) : data;
+    const payload =
+      typeof data === "string"
+        ? textEncoder.encode(data)
+        : new Uint8Array(data);
     await putObjectWithMetadata(
       this.auth,
       this.bucket,
@@ -821,26 +842,32 @@ export class R2S3Client {
         ...(options.fetchImpl === undefined
           ? {}
           : { fetchImpl: options.fetchImpl }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
     );
     return byteLength(data);
   }
 
-  /** Read object ETag (returns null if the key does not exist). */
-  async headEtag(
+  /**
+   * One signed HEAD (identity encoding, weak-ETag refusal) returning
+   * the strong ETag and `x-amz-meta-write-id`. Shared by headEtag and
+   * headWriteId so the CAS safety checks live in exactly one place.
+   * A non-identity response Content-Encoding throws
+   * `R2EncodedResponseError`, matching getObject.
+   */
+  private async signedHead(
+    auth: R2S3Auth,
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
-  ): Promise<string | null> {
-    if (this.auth === undefined) {
-      if (!(await this.client.exists(key))) return null;
-      const stat = await this.client.stat(key);
-      const etag = stat.etag.trim();
-      return etag === "" ? null : etag;
-    }
-    const endpoint = new URL(this.auth.endpoint);
+    fetchImpl?: typeof fetch,
+    signal?: AbortSignal,
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }> {
+    const endpoint = new URL(auth.endpoint);
     const path = `/${encodeBucket(this.bucket)}/${key.split("/").map(encodeRfc3986).join("/")}`;
     const requestHeaders = await buildSignedR2Headers({
-      auth: this.auth,
+      auth,
       method: "HEAD",
       path,
       host: endpoint.host,
@@ -850,24 +877,75 @@ export class R2S3Client {
     // Compression can turn an object ETag into W/"...", which is never valid for
     // If-Match's strong comparison. Read the identity representation for CAS.
     requestHeaders.set("accept-encoding", "identity");
-    const doFetch = options.fetchImpl ?? fetch;
+    throwIfSignalAborted(signal);
+    const doFetch = fetchImpl ?? fetch;
     const response = await doFetch(`${endpoint.origin}${path}`, {
       method: "HEAD",
       headers: requestHeaders,
       proxy: false,
       keepalive: false,
+      ...(signal === undefined ? {} : { signal }),
     });
-    if (response.status === 404) return null;
+    if (response.status === 404) return { etag: null, writeId: null };
     if (!response.ok) {
       throw new Error(`R2 HEAD ${key} failed (${response.status})`);
     }
+    const contentEncoding =
+      response.headers.get("content-encoding")?.trim().toLowerCase() ?? "";
+    if (contentEncoding !== "" && contentEncoding !== "identity") {
+      throw new R2EncodedResponseError(key, contentEncoding);
+    }
     const etag = response.headers.get("etag")?.trim() ?? "";
-    if (etag.startsWith("W/")) {
+    if (/^["']?w\//i.test(etag)) {
       throw new Error(
         `R2 HEAD ${key} returned a weak ETag despite identity encoding; refusing unsafe CAS`,
       );
     }
-    return etag === "" ? null : etag;
+    const writeId = response.headers.get("x-amz-meta-write-id")?.trim() ?? "";
+    return {
+      etag: etag === "" ? null : etag,
+      writeId: writeId === "" ? null : writeId,
+    };
+  }
+
+  /** Read object ETag (returns null if the key does not exist). */
+  async headEtag(
+    key: string,
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<string | null> {
+    if (this.auth === undefined) {
+      if (!(await this.client.exists(key))) return null;
+      const stat = await this.client.stat(key);
+      const etag = stat.etag.trim();
+      return etag === "" ? null : etag;
+    }
+    return (
+      await this.signedHead(this.auth, key, options.fetchImpl, options.signal)
+    ).etag;
+  }
+
+  /**
+   * ETag + `x-amz-meta-write-id` from one signed HEAD, for matched-self
+   * CAS reconcile. Bun's own stat exposes no object metadata, so the
+   * no-auth backend path can only report the ETag (writeId null).
+   */
+  async headWriteId(
+    key: string,
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }> {
+    if (this.auth === undefined) {
+      return { etag: await this.headEtag(key, options), writeId: null };
+    }
+    return this.signedHead(this.auth, key, options.fetchImpl, options.signal);
   }
 
   /**
@@ -878,7 +956,10 @@ export class R2S3Client {
    */
   async getObject(
     key: string,
-    options: { readonly fetchImpl?: typeof fetch } = {},
+    options: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<R2GetObjectResult> {
     if (this.auth === undefined) {
       throw new Error("R2S3Client: getObject requires auth options");
@@ -893,11 +974,13 @@ export class R2S3Client {
       payloadHash: EMPTY_SHA256,
       headers: R2_IDENTITY_GET_HEADERS,
     });
+    throwIfSignalAborted(options.signal);
     const doFetch = options.fetchImpl ?? fetch;
     const response = await doFetch(`${endpoint.origin}${path}`, {
       method: "GET",
       headers: requestHeaders,
       decompress: false,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     if (response.status === 404) {
       await response.body?.cancel();

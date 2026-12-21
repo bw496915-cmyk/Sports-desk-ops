@@ -11,38 +11,14 @@ import {
   F402_BROWSER_HEADER,
   F402_BROWSER_HEADER_VALUE,
 } from "./f402_browser_headers.ts";
+import { createRequestLimiter } from "./f402_request_limiter.ts";
 import {
   readF402Session,
   refreshF402Session,
   writeF402Session,
 } from "./f402_session.ts";
 
-import { createStateMachine, defineStateGraph } from "./state_machine.ts";
-
 export const DEPRECATED_F402_COOKIE_ENV = "F402_COOKIE";
-
-export const F402_REPLAY_TRANSPORT_STATES = [
-  "open",
-  "reminting_401",
-  "closed",
-] as const;
-export type F402ReplayTransportStateKind =
-  (typeof F402_REPLAY_TRANSPORT_STATES)[number];
-
-export const F402_REPLAY_TRANSPORT_GRAPH = defineStateGraph(
-  "F402ReplayTransport",
-  F402_REPLAY_TRANSPORT_STATES,
-  {
-    open: ["reminting_401", "closed"],
-    reminting_401: ["open", "closed"],
-    closed: [],
-  },
-);
-
-type ReplayTransportSnapshot =
-  | { readonly kind: "open" }
-  | { readonly kind: "reminting_401"; readonly flight: Promise<void> }
-  | { readonly kind: "closed" };
 
 export function resolveF402WebViewProfileDir(
   env: NodeJS.ProcessEnv = Bun.env,
@@ -62,12 +38,39 @@ export function warnIfDeprecatedCookieEnv(
   );
 }
 
+import { defineStateGraph } from "./state_machine.ts";
+
+export type F402ReplayTransportStateKind = "open" | "reminting_401" | "closed";
+
+export const F402_REPLAY_TRANSPORT_STATES = [
+  "open",
+  "reminting_401",
+  "closed",
+] as const;
+
+export const F402_REPLAY_TRANSPORT_GRAPH = defineStateGraph(
+  "F402ReplayTransport",
+  F402_REPLAY_TRANSPORT_STATES,
+  {
+    open: ["reminting_401", "closed"],
+    reminting_401: ["open", "closed"],
+    closed: [],
+  },
+);
+
 export interface F402ReplayTransport {
   readonly label:
     "datastore-fetch-session" | "session-file" | "proxy" | "deprecated-cookie";
-  readonly state?: F402ReplayTransportStateKind;
+  readonly state: F402ReplayTransportStateKind | undefined;
   fetch(url: string, init: RequestInit): Promise<Response>;
   close(): Promise<void>;
+}
+
+/** Budget/pacing applied to every transport consumer; `false` disables it. */
+export interface TransportRequestLimit {
+  readonly maxRequests?: number;
+  readonly minIntervalMs?: number;
+  readonly journalPath?: string;
 }
 
 export interface F402ReplayTransportOptions {
@@ -84,6 +87,14 @@ export interface F402ReplayTransportOptions {
    * must never fall back to a browser. Default: true.
    */
   readonly remintOn401?: boolean;
+  /**
+   * Budget and pacing for every call this transport makes. Default: on (250 ms gap, 200 requests)
+   * unless a `fetchImpl` test seam is injected. `false` disables it; an object overrides the knobs.
+   * The consumer name in the journal comes from `label`.
+   */
+  readonly requestLimit?: boolean | TransportRequestLimit;
+  /** Journal label, e.g. "probe:f402" or "capture:all-live". Defaults to the transport label. */
+  readonly label?: string;
 }
 
 export async function createF402ReplayTransport(
@@ -92,10 +103,39 @@ export async function createF402ReplayTransport(
   const env = options?.env ?? Bun.env;
   warnIfDeprecatedCookieEnv(env);
 
-  const proxyMachine = createStateMachine<ReplayTransportSnapshot>({
-    graph: F402_REPLAY_TRANSPORT_GRAPH,
-    initial: { kind: "open" },
-  });
+  const requestLimit = options?.requestLimit;
+  const limitTransport = (
+    transport: F402ReplayTransport,
+  ): F402ReplayTransport => {
+    // Off only for an explicit `false` or an unconfigured test seam (`fetchImpl` injected).
+    const enabled =
+      requestLimit !== false &&
+      (options?.fetchImpl === undefined || requestLimit !== undefined);
+    if (!enabled) return transport;
+    const overrides = typeof requestLimit === "object" ? requestLimit : {};
+    const limiter = createRequestLimiter(transport, {
+      label: options?.label ?? transport.label,
+      ...(overrides.maxRequests === undefined
+        ? {}
+        : { maxRequests: overrides.maxRequests }),
+      ...(overrides.minIntervalMs === undefined
+        ? {}
+        : { minIntervalMs: overrides.minIntervalMs }),
+      ...(overrides.journalPath === undefined
+        ? {}
+        : { journalPath: overrides.journalPath }),
+    });
+    return {
+      get label() {
+        return transport.label;
+      },
+      get state() {
+        return transport.state;
+      },
+      fetch: (url: string, init: RequestInit) => limiter.fetch(url, init),
+      close: () => limiter.close(),
+    };
+  };
 
   const proxy = (
     options?.proxyUrl ??
@@ -103,20 +143,18 @@ export async function createF402ReplayTransport(
     ""
   ).replace(/\/$/, "");
   if (proxy !== "") {
-    return {
+    let proxyClosed = false;
+    return limitTransport({
       label: "proxy",
       get state() {
-        return proxyMachine.kind;
+        return proxyClosed ? "closed" : "open";
       },
       async fetch(url: string, init: RequestInit): Promise<Response> {
-        if (proxyMachine.kind === "closed") {
+        if (proxyClosed) {
           throw new Error("F402ReplayTransport is closed");
         }
         const target = new URL(url);
         const proxyUrl = `${proxy}${target.pathname}${target.search}`;
-        // A `Headers` instance has no enumerable own keys, so spreading `init.headers` into a
-        // plain object silently dropped every caller header. Normalize, then add the browser
-        // header the manager API expects (jQuery sends it for same-origin requests only).
         const headers = new Headers(init.headers);
         if (!headers.has(F402_BROWSER_HEADER)) {
           headers.set(F402_BROWSER_HEADER, F402_BROWSER_HEADER_VALUE);
@@ -133,35 +171,33 @@ export async function createF402ReplayTransport(
         return fetch(proxyUrl, { ...init, headers, redirect: "manual" });
       },
       async close(): Promise<void> {
-        if (proxyMachine.kind !== "closed") {
-          proxyMachine.transition({ kind: "closed" }, "close");
-        }
+        proxyClosed = true;
       },
-    };
+    });
   }
 
   const bunSession = new Bun.FetchSession({
     tls: { rejectUnauthorized: true },
   });
-  const machine = createStateMachine<ReplayTransportSnapshot>({
-    graph: F402_REPLAY_TRANSPORT_GRAPH,
-    initial: { kind: "open" },
-  });
 
   const readSession = options?.readSession ?? (() => readF402Session());
-  let hasObservedSessionFile = readSession() !== null;
+  const initial = readSession();
   const deprecatedCookie = env[DEPRECATED_F402_COOKIE_ENV]?.trim() ?? "";
 
   const wireFetch =
     options?.fetchImpl ??
     ((url: string, init: RequestInit) => bunSession.fetch(url, init));
 
+  let transportState: F402ReplayTransportStateKind = "open";
+  let remintFlight: Promise<void> | null = null;
+  let hasObservedSessionFile = initial !== null;
+
   async function fetchOnce(
     url: string,
     init: RequestInit,
     retryAfterRemint = false,
   ): Promise<Response> {
-    if (machine.kind === "closed") {
+    if (transportState === "closed") {
       throw new Error("F402ReplayTransport is closed");
     }
     const headers = new Headers(init.headers);
@@ -173,8 +209,6 @@ export async function createF402ReplayTransport(
       headers.delete("cookie");
       headers.delete("authorization");
     }
-    // Every server-side manager call goes through here, so the browser header is attached once
-    // instead of being re-remembered by each caller.
     if (!headers.has(F402_BROWSER_HEADER)) {
       headers.set(F402_BROWSER_HEADER, F402_BROWSER_HEADER_VALUE);
     }
@@ -206,23 +240,23 @@ export async function createF402ReplayTransport(
   }
 
   function remintAfterUnauthorizedSingleflight(): Promise<void> {
-    const snap = machine.state;
-    if (snap.kind === "closed") {
+    if (transportState === "closed") {
       return Promise.reject(new Error("F402ReplayTransport is closed"));
     }
-    if (snap.kind === "reminting_401") {
-      return snap.flight;
+    if (remintFlight !== null) {
+      return remintFlight;
     }
-    const flight = runRemintOnce().finally(() => {
-      if (machine.kind === "reminting_401") {
-        machine.transition({ kind: "open" }, "remint_settled");
+    transportState = "reminting_401";
+    remintFlight = runRemintOnce().finally(() => {
+      remintFlight = null;
+      if (transportState === "reminting_401") {
+        transportState = "open";
       }
     });
-    machine.transition({ kind: "reminting_401", flight }, "http_401");
-    return flight;
+    return remintFlight;
   }
 
-  return {
+  return limitTransport({
     get label() {
       return hasObservedSessionFile
         ? "session-file"
@@ -231,44 +265,28 @@ export async function createF402ReplayTransport(
           : "datastore-fetch-session";
     },
     get state() {
-      return machine.kind;
+      return transportState;
     },
     async fetch(url: string, init: RequestInit): Promise<Response> {
-      const isClosed = (): boolean => machine.kind === "closed";
-      if (isClosed()) {
-        throw new Error("F402ReplayTransport is closed");
-      }
       let response = await fetchOnce(url, init);
-      if (
-        response.status !== 401 ||
-        options?.remintOn401 === false ||
-        isClosed()
-      ) {
+      if (response.status !== 401 || options?.remintOn401 === false) {
         return response;
       }
       try {
         await remintAfterUnauthorizedSingleflight();
-      } catch (err) {
-        console.warn(
-          "[f402_replay_transport] 401 singleflight session remint failed; returning original response:",
-          err instanceof Error ? err.message : String(err),
-        );
+      } catch {
+        transportState = "open";
+        // ignore: fail-closed fallback return (response) when the guarded operation throws
         return response;
-      }
-      if (isClosed()) {
-        throw new Error("F402ReplayTransport is closed");
       }
       response = await fetchOnce(url, init, true);
       return response;
     },
     async close(): Promise<void> {
-      if (machine.kind !== "closed") {
-        machine.transition({ kind: "closed" }, "close");
-      }
-      // oxlint-disable-next-line typescript/await-thenable -- bet-adjacent F402 replay transport left unchanged; Bun.FetchSession.close() is sync in current types
-      await bunSession.close();
+      transportState = "closed";
+      bunSession.close();
     },
-  };
+  });
 }
 
 /** @deprecated Prefer {@link createF402ReplayTransport}. */

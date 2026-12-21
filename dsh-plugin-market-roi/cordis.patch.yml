@@ -1,0 +1,13 @@
+# Bundle layer: insert the read-only SportsDesk Market ROI / ROT registry tool
+# into any DSH profile that installs this package.
+#
+# READ-ONLY. Every view shells `bun` with cwd=repoPath so bun.yaml v6.0.0,
+# rot_color_encoder.ts, cents_cell.ts, market_id_bitset.ts, and
+# cli/r2_market_roi_watch.ts have one implementation.
+- insert:
+    - id: sportsdesk-market-roi
+      name: dsh-plugin-sportsdesk-market-roi
+      config:
+        # repoPath: optional when linked inside sportsdesk-ops (see repo_path_resolve.js)
+        bunPath: bun
+        timeoutMs: 30000

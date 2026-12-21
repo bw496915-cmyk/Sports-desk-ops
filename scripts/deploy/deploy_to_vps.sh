@@ -34,8 +34,6 @@ fi
 # Gather configuration parameters
 DOMAIN="${1:-}"
 BOT_TOKEN="${2:-${TELEGRAM_BOT_TOKEN:-}}"
-# Public bot handle; override for a fork or a rename. The .env is upserted below so a
-# redeploy cannot leave a stale handle in front of operators.
 BOT_USERNAME="${TELEGRAM_BOT_USERNAME:-DeskByOps_bot}"
 WEBHOOK_SECRET="${3:-deskops_secure_secret_token_$(date +%s)}"
 
@@ -89,10 +87,9 @@ mkdir -p "$APP_DIR" "$APP_DIR/static"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # `scripts` ships because services/ and lib/ import it (live_positions_cron, evidence_capture,
-# capture/*, check_spec_citations); `packages` ships because the service chain imports the
-# shared wager channel/type contract helpers. tests/dashboard_credentials.test.ts bundles the
-# unit's entry points against this list and fails when an import leaves it.
-for dir in cli services lib scripts src static catalog design config schema packages; do
+# capture/*, check_spec_citations); tests/dashboard_credentials.test.ts bundles the unit's entry
+# points against this list and fails when an import leaves it.
+for dir in cli services lib scripts src static catalog validation design config schema packages; do
   mkdir -p "${APP_DIR}/${dir}"
   cp -R "${REPO_ROOT}/${dir}/." "${APP_DIR}/${dir}/" 2>/dev/null || true
 done
@@ -112,7 +109,7 @@ cp -f "${REPO_ROOT}/bun.lock" "${REPO_ROOT}/.bun-version" "${APP_DIR}/"
 # package.json and bun.lock disagree; `--production` skips devDependencies (typescript, oxlint, ...).
 # No `|| true`: a failed install must stop the deploy, not leave a service that dies on `import "zod"`.
 # Native resolution is right here (the VPS installs for itself), so no --os/--cpu/--libc. The
-# workspace packages are shipped so the service can resolve @sportsdesk-ops/contracts.
+# workspace packages/ are not shipped; Bun notes the two missing ones and skips them.
 echo -e "      Installing locked production dependencies..."
 (cd "$APP_DIR" && "$BUN_BIN" ci --production --no-env-file)
 

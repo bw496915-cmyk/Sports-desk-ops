@@ -74,11 +74,8 @@ const DEFAULT_SCAN_ROOTS = [
 const TEST_OR_FIXTURE_PATH_RE =
   /(?:\.test\.[jt]sx?$|\.spec\.[jt]sx?$|\/__tests__\/|^config\/fraud-research\.json$)/i;
 
-// Wrangler-generated ambient type declarations carry upstream JSDoc `@see` URLs, not runtime endpoints.
-const GENERATED_DECLARATION_PATH_RE = /(?:^|\/)worker-configuration\.d\.ts$/i;
-
 const PLACEHOLDER_HOST_RE =
-  /^(?:(?:.+\.)?example\.(?:com|org|net|test)|.*\.example|.*\.invalid|.*\.test|host|mcp\.test|.*\.local|local|sportsdesk\.internal|schemas\.xmlsoap\.org|schemas\.microsoft\.com|schema\.org|www\.w3\.org|ns\.adobe\.com|purl\.org|no-color\.org|https)$/i;
+  /^(?:example\.(?:com|org|net|test)|.*\.example(?:\.[a-z]+)?|.*\.invalid|.*\.test|host|mcp\.test|.*\.local|sportsdesk\.internal|schemas\.sportsdesk\.com|schemas\.xmlsoap\.org|schema\.org|www\.w3\.org|ns\.adobe\.com|purl\.org|no-color\.org|https)$/i;
 
 const HELP = `
 audit_hostnames — extract, normalize, and classify external hostnames in the repo
@@ -95,6 +92,41 @@ Options:
   -h, --help          This text
 `.trim();
 
+/** Reference/tooling hosts cited in comments, docs and generated declarations. */
+const DOC_HOSTS: ReadonlySet<string> = new Set([
+  "bun.sh",
+  "bun.com",
+  "github.com",
+  "raw.githubusercontent.com",
+  "doc-proxy.bookdeskops.com",
+  "wicg.github.io",
+  "nsh.dev",
+  "docs.google.com",
+  "code.claude.com",
+  "registry.npmjs.org",
+  "developer.mozilla.org",
+  "developers.cloudflare.com",
+  "support.cloudflare.com",
+  "pptr.dev",
+  "www.rfc-editor.org",
+  "knowledge.digicert.com",
+  "opensource.org",
+  "snyk.io",
+  "sansec.io",
+  "docs.linepros.com",
+  "docs.oasis-open.org",
+  "en.wikipedia.org",
+  "ldapwiki.com",
+  "tldp.org",
+  "www.apache.org",
+  "www.apple.com",
+  "www.iana.org",
+  "www.iso.org",
+  "dpgr.am",
+  "schemas.microsoft.com",
+  "tr.designtokens.org",
+]);
+
 export function classifyHostname(host: string): HostClassification {
   const h = host.toLowerCase();
 
@@ -110,15 +142,6 @@ export function classifyHostname(host: string): HostClassification {
       originDomainId: "ORIGIN_HOST_NSH_DESK_LOCAL",
       venueId: "desk",
       category: "Loopback / Local Runtime",
-    };
-  }
-
-  if (h === "cloud.fantasy402.com") {
-    return {
-      role: "source",
-      originDomainId: "ORIGIN_SPORTSBOOK_FANTASY402",
-      venueId: "f402",
-      category: "Fantasy402 Cloud Mutation Boundary",
     };
   }
 
@@ -145,27 +168,16 @@ export function classifyHostname(host: string): HostClassification {
       role: "source",
       originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
       venueId: "gslive_partner118",
-      category: "GSLIVE",
+      category: "GSLive Partner 118",
     };
   }
 
-  // Production Ganchrow PPM Socket.IO (`customWebSocketUrl` on ppm.sportswidgets.pro/live/).
-  if (h === "pandora.ganchrow.com") {
+  if (h === "spandora.ganchrow.com" || h === "pandora.ganchrow.com") {
     return {
       role: "source",
       originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
       venueId: "gslive_partner118",
       category: "Ganchrow PPM Push Feed",
-    };
-  }
-
-  // Vendor staging origin pool (separate from production `pandora`); never a source of record.
-  if (h === "spandora.ganchrow.com") {
-    return {
-      role: "vendor",
-      originDomainId: null,
-      venueId: null,
-      category: "Ganchrow PPM Push Feed (Vendor Staging)",
     };
   }
 
@@ -196,15 +208,6 @@ export function classifyHostname(host: string): HostClassification {
     };
   }
 
-  if (h === "mcp.bookdeskops.com" || h === "search.bookdeskops.com") {
-    return {
-      role: "sink",
-      originDomainId: null,
-      venueId: null,
-      category: "BookDeskOps Ledger / Search Graph",
-    };
-  }
-
   if (
     h === "api.cloudflare.com" ||
     h === "api.telegram.org" ||
@@ -223,7 +226,8 @@ export function classifyHostname(host: string): HostClassification {
     h === "app.bookdeskops.com" ||
     h === "ops.bookdeskops.com" ||
     h === "docs.bookdeskops.com" ||
-    h === "doc-proxy.bookdeskops.com" ||
+    h === "mcp.bookdeskops.com" ||
+    h === "search.bookdeskops.com" ||
     h === "fantasy402-docs-4ay.pages.dev" ||
     h === "cdn.fastassets.io" ||
     h === "cdn.jsdelivr.net" ||
@@ -249,22 +253,7 @@ export function classifyHostname(host: string): HostClassification {
     };
   }
 
-  if (
-    h === "bun.sh" ||
-    h === "bun.com" ||
-    h === "github.com" ||
-    h === "raw.githubusercontent.com" ||
-    h === "wicg.github.io" ||
-    h === "tr.designtokens.org" ||
-    h === "nsh.dev" ||
-    h === "docs.google.com" ||
-    h === "code.claude.com" ||
-    h === "registry.npmjs.org" ||
-    h === "snyk.io" ||
-    h === "sansec.io" ||
-    h === "docs.linepros.com" ||
-    h === "developer.mozilla.org"
-  ) {
+  if (DOC_HOSTS.has(h)) {
     return {
       role: "doc",
       originDomainId: null,
@@ -295,11 +284,7 @@ export async function auditRepositoryHostnames(options: {
     const dirAbs = resolve(options.root, dir);
     for await (const relFile of glob.scan({ cwd: dirAbs, onlyFiles: true })) {
       const repoRel = `${dir}/${relFile}`;
-      if (
-        repoRel.includes("/node_modules/") ||
-        repoRel.includes("/dist/") ||
-        GENERATED_DECLARATION_PATH_RE.test(repoRel)
-      ) {
+      if (repoRel.includes("/node_modules/") || repoRel.includes("/dist/")) {
         continue;
       }
       if (!includeTests && TEST_OR_FIXTURE_PATH_RE.test(repoRel)) {

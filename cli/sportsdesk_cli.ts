@@ -2346,10 +2346,13 @@ export async function main(): Promise<void> {
     const gsliveFlagValues = new Set([
       "-c",
       "--customer",
+      "--player",
       "--date",
       "--state",
       "--window",
       "--agent",
+      "--event-id",
+      "--bot",
       "--bet-id",
       "--bet-group-id",
       "--free-bet-id",
@@ -2371,9 +2374,22 @@ export async function main(): Promise<void> {
       positionalLogin = arg;
       break;
     }
-    const targetLogin =
+    const explicitPlayer =
       positionalLogin ||
-      getArgValue(rawArgs, ["-c", "--customer"], "CHURN_003");
+      getArgValue(rawArgs, ["-c", "--customer", "--player"], "").trim();
+    const explicitAgent = getArgValue(rawArgs, ["--agent"], "").trim();
+    const searchBy =
+      explicitPlayer === "" && explicitAgent !== "" ? "agent" : "player";
+    const targetLogin = explicitPlayer || explicitAgent || "CHURN_003";
+    const eventId = getArgValue(rawArgs, ["--event-id"], "").trim();
+    const botRaw = getArgValue(rawArgs, ["--bot"], "").trim().toLowerCase();
+    const botReporting = rawArgs.includes("--no-bot-reporting")
+      ? false
+      : rawArgs.includes("--bot-reporting")
+        ? true
+        : botRaw === "false" || botRaw === "0"
+          ? false
+          : true;
     const dateYmd = getArgValue(rawArgs, ["--date"], "");
     const state = parseGsLiveState(getArgValue(rawArgs, ["--state"], ""));
     if (state === undefined) return;
@@ -2387,6 +2403,9 @@ export async function main(): Promise<void> {
       ...(dateYmd ? { dateYmd } : {}),
       windowDays,
       state,
+      bot: botReporting,
+      searchBy,
+      ...(eventId !== "" ? { eventId } : {}),
       ...(parsedFilters.filters ? { filters: parsedFilters.filters } : {}),
       tickEpochMs: Date.now(),
     });
@@ -2399,6 +2418,9 @@ export async function main(): Promise<void> {
     );
     console.log(
       `  🎯 GSLIVE MANAGER DUAL-SURFACE DEEP-LINK & LIVE SIDECAR (${desc.gsLivePlayerId})`,
+    );
+    console.log(
+      `  🔎 Report Filters: Agent=${explicitAgent || "(all)"} | Player=${explicitPlayer || "(all)"} | EventID=${eventId || "(all)"} | BotReporting=${botReporting}`,
     );
     console.log(
       "========================================================================================================================",

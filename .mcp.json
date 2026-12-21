@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "gslive-ajax-probe": {
+      "command": "bun",
+      "args": ["run", "scripts/mcp_gslive_ajax_server.ts"],
+      "cwd": ".",
+      "env": { "MCP_TRANSPORT": "stdio" }
+    },
+    "gslive-ajax-probe-http": {
+      "command": "bun",
+      "args": ["--hot", "scripts/mcp_gslive_ajax_server.ts"],
+      "cwd": ".",
+      "env": { "MCP_TRANSPORT": "http", "MCP_PORT": "8788" }
+    },
+    "linepros-bet-history": {
+      "type": "http",
+      "url": "http://127.0.0.1:8790/mcp"
+    }
+  }
+}

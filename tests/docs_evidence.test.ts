@@ -12,6 +12,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  GSLIVE_AJAX_API_VERSION,
+  NOT_PERMITTED,
+  classify,
+} from "../lib/gslive_ajax_probe.ts";
+import {
   checkLedger,
   collectOperations,
   CODES,
@@ -337,6 +342,58 @@ describe("evidence ledger invariants", () => {
     const contracts = readText(GS_CONTRACTS_PATH);
     expect(contracts).toMatch(/blocked/i);
     expect(contracts).toMatch(/(getBetReport|report kind|CLI)/i);
+  });
+
+  test("gs-manager-contracts.md §2.13 live probe table matches classify() semantics", () => {
+    const contracts = readText(GS_CONTRACTS_PATH);
+    const start = contracts.indexOf("### 2.13 ");
+    expect(start).toBeGreaterThan(-1);
+    const end = contracts.indexOf("\n## 3.", start);
+    expect(end).toBeGreaterThan(start);
+    const section = contracts.slice(start, end);
+    expect(section).toContain("content-type: text/html; charset=UTF-8");
+    expect(section).toContain(`"apiVersion": ${GSLIVE_AJAX_API_VERSION}`);
+
+    const rows = section
+      .split("\n")
+      .filter((line) => line.startsWith("| `getBetLog"))
+      .map((line) => {
+        const cols = line
+          .split("|")
+          .slice(1, -1)
+          .map((cell) => cell.trim());
+        const action = (cols[0] ?? "").replaceAll("`", "");
+        const contentType = (cols[1] ?? "").replaceAll("`", "");
+        const status = Number(cols[2]);
+        const bytes = Number(cols[3]);
+        const body = (cols[4] ?? "").replace(/^`|`$/g, "");
+        return { action, contentType, status, bytes, body };
+      });
+
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      expect(Buffer.byteLength(row.body, "utf8")).toBe(row.bytes);
+      const classified = classify({
+        httpStatus: row.status,
+        contentType: "text/html; charset=UTF-8",
+        body: row.body,
+      });
+      if (row.action.startsWith("getBetLogEntries ")) {
+        expect(row.status).toBe(403);
+        expect(classified.status).toBe(NOT_PERMITTED);
+        expect(classified.ok).toBe(false);
+      } else {
+        expect(row.status).toBe(200);
+        expect(classified.status).toBe("OK");
+        expect(classified.ok).toBe(true);
+      }
+    }
+    expect(rows.map((r) => r.contentType)).toEqual([
+      "application/json",
+      "application/x-www-form-urlencoded",
+      "application/json",
+      "application/x-www-form-urlencoded",
+    ]);
   });
 });
 

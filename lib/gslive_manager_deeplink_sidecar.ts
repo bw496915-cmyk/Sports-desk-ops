@@ -39,6 +39,8 @@
  *    carrying a state filter.
  */
 
+import { deskDateOf } from "./desk_clock.ts";
+
 export const GSLIVE_MANAGER_BASE_URL =
   "https://plive.sportswidgets.pro/manager-tools/";
 
@@ -59,12 +61,6 @@ const DESK_OFFSET_FORMAT = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
   second: "2-digit",
   hour12: false,
-});
-const DESK_YMD_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: GSLIVE_DESK_TIME_ZONE,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
 });
 
 /** Inclusive historical churn-study window used by the CHURN_* cohort analysis. */
@@ -196,8 +192,9 @@ function deskOffsetMsAt(instantMs: number): number {
 /**
  * Portal wall-clock (`getBetTicker` `InsertDateTime`, `Report/Pending` `acceptedAt`) → ISO UTC.
  *
- * The wire carries no zone; the desk writes America/Chicago time. An explicit zone is already
- * an instant. Returns `null` for empty or unparseable values rather than guessing.
+ * NOTE: this reads the wire as America/Chicago, while `lib/portal_clock.ts` reads the same two
+ * fields as America/New_York. The contradiction is unresolved (each has a test pinning it), so
+ * this stays as documented until a capture settles it.
  */
 export function portalWallClockIso(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -273,10 +270,7 @@ export function computeCdtDayStartEpochSeconds(dateYmd = "2026-10-31"): number {
  * Never derive "today" from `Date#toISOString()` — that is UTC and rolls at 19:00/20:00 desk time.
  */
 export function resolveDeskDateYmd(now: Date = new Date()): string {
-  const parts = DESK_YMD_FORMAT.formatToParts(now);
-  const part = (type: string) =>
-    parts.find((p) => p.type === type)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
+  return deskDateOf(now.getTime());
 }
 
 /** Adds (or subtracts) whole calendar days to a `YYYY-MM-DD` string. */
@@ -580,6 +574,12 @@ export function buildGsLiveDualSurfaceDescriptor(
     state?: GsLiveBetHistoryState;
     /** Remaining URL-expressible Filters-panel values for the per-player links. */
     filters?: GsLiveBetHistoryUrlFilters;
+    /** Toggle LinePros Bot reporting (`bot=true|false`) on `#/reports/users` links (default true). */
+    bot?: boolean;
+    /** Filter by specific Event ID (`eventId=<id>`) on `#/reports/users` and `#/events/bet-history`. */
+    eventId?: string;
+    /** Search dimension on `#/reports/users` (`"player"` or `"agent"`, default `"player"`). */
+    searchBy?: "player" | "agent";
   },
 ): GsLiveDualSurfaceDescriptor {
   const gsLivePlayerId = formatGsLivePlayerToken(customerLogin);
@@ -590,6 +590,9 @@ export function buildGsLiveDualSurfaceDescriptor(
     Math.max(1, Math.trunc(options?.windowDays ?? 1)),
   );
   const betHistoryState = options?.state ?? "";
+  const botFlag = options?.bot ?? true;
+  const eventId = options?.eventId?.trim() ?? "";
+  const searchBy = options?.searchBy ?? "player";
   const dayStartEpoch = computeDeskDayStartEpochSeconds(dateYmd);
   const windowFromEpoch = computeDeskDayStartEpochSeconds(
     addDaysYmd(dateYmd, -(windowDays - 1)),
@@ -606,30 +609,30 @@ export function buildGsLiveDualSurfaceDescriptor(
     gsLivePlayerId,
     usersReportDeepLink7Day: buildGsLiveUsersReportDeepLink({
       customerLogin: cleanLogin,
-      bot: true,
-      eventId: "",
+      bot: botFlag,
+      eventId,
       fromIsoUtc: window7.fromIso,
       toIsoUtc: window7.toIso,
       partnerId: 118,
-      searchBy: "player",
+      searchBy,
     }),
     usersReportDeepLink14Day: buildGsLiveUsersReportDeepLink({
       customerLogin: cleanLogin,
-      bot: true,
-      eventId: "",
+      bot: botFlag,
+      eventId,
       fromIsoUtc: window14.fromIso,
       toIsoUtc: window14.toIso,
       partnerId: 118,
-      searchBy: "player",
+      searchBy,
     }),
     usersReportChurnWindowDeepLink: buildGsLiveUsersReportDeepLink({
       customerLogin: cleanLogin,
-      bot: true,
-      eventId: "",
+      bot: botFlag,
+      eventId,
       fromIsoUtc: deskDayBoundaryIso(GSLIVE_CHURN_WINDOW.fromYmd, "start"),
       toIsoUtc: deskDayBoundaryIso(GSLIVE_CHURN_WINDOW.toYmd, "end"),
       partnerId: 118,
-      searchBy: "player",
+      searchBy,
     }),
     liveBetHistorySidecarCalcTimeUrl: buildGsLiveBetHistorySidecarUrl({
       minVolume: 0,
@@ -662,6 +665,7 @@ export function buildGsLiveDualSurfaceDescriptor(
       tickEpochMs: tickMs,
       customerLogin: cleanLogin,
       state: betHistoryState,
+      ...(eventId !== "" ? { eventId } : {}),
       ...(options?.filters ? { filters: options.filters } : {}),
     }),
     playerBetHistoryWindowDays: windowDays,
@@ -676,13 +680,14 @@ export function buildGsLiveDualSurfaceDescriptor(
       tickEpochMs: tickMs,
       customerLogin: cleanLogin,
       state: "canceled",
+      ...(eventId !== "" ? { eventId } : {}),
       ...(options?.filters ? { filters: options.filters } : {}),
     }),
     getBetReportObservedPayload: {
       action: "getBetReport",
       partnerUserId: cleanLogin,
-      agent: "",
-      eventId: "",
+      agent: options?.filters?.agent ?? "",
+      eventId,
       freeBetId: "",
       state: "",
       sId: "2",

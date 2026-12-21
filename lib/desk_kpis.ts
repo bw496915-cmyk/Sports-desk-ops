@@ -15,6 +15,7 @@ import type { LiveBetsArtifact } from "./live_bets.ts";
 import { summarizeLiveWagers, type WagerListArtifact } from "./live_wagers.ts";
 import { R2_PUBLIC_BASE } from "./r2_staleness.ts";
 import { isRecord } from "./shared_primitives.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 
 /** `fixture` is demo data; it is shown so the card is not empty, never as the book. */
 export type KpiBasis = "capture" | "paste" | "fixture";
@@ -165,12 +166,16 @@ export function freshness(
   const parsed = recordedTime(recorded, now);
   const fromArtifact = parsed !== null;
   const asOfMs = parsed ?? mtime.getTime();
-  const ageSeconds = Math.max(0, Math.floor((now.getTime() - asOfMs) / 1000));
+  const ageSeconds = Math.floor(ageMs(now.getTime(), asOfMs) / 1000);
   return {
     asOf: new Date(asOfMs).toISOString(),
     asOfFrom: fromArtifact ? "artifact" : "file-mtime",
     ageSeconds,
-    stale: staleAfterSeconds !== null && ageSeconds > staleAfterSeconds,
+    // A timestamp ahead of the clock is skew, not freshness.
+    stale:
+      staleAfterSeconds !== null &&
+      (isFutureTimestamp(now.getTime(), asOfMs) ||
+        ageSeconds > staleAfterSeconds),
   };
 }
 

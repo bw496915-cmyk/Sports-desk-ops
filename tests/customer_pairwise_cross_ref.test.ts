@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { R2PreconditionFailedError } from "../lib/r2_s3_client.ts";
 import {
   R2_BUCKET,
@@ -96,10 +98,13 @@ function createInMemoryCasR2Client(
     readonly ifNoneMatch?: string;
   }>;
   readonly simulateConcurrentRaceOnKey: (key: string) => void;
+  readonly simulateLostResponseOnKey: (key: string) => void;
 } {
   const objects = new Map<string, Uint8Array>(initialObjects);
   const etags = new Map<string, string>();
   const raceKeys = new Set<string>();
+  const lostResponseKeys = new Set<string>();
+  const writeIds = new Map<string, string>();
   const conditionalPuts: Array<{
     readonly key: string;
     readonly ifMatch?: string;
@@ -120,10 +125,16 @@ function createInMemoryCasR2Client(
     async headEtag(key: string) {
       return etags.get(key) ?? null;
     },
+    async headWriteId(key: string) {
+      return {
+        etag: etags.get(key) ?? null,
+        writeId: writeIds.get(key) ?? null,
+      };
+    },
     async write(key: string, data: Uint8Array | string) {
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
-      objects.set(key, bytes);
+      objects.set(key, bytes.slice());
       etags.set(key, computeEtag(bytes));
       return bytes.byteLength;
     },
@@ -139,6 +150,7 @@ function createInMemoryCasR2Client(
         const winnerBytes = new TextEncoder().encode('{"race":"winner"}');
         objects.set(key, winnerBytes);
         etags.set(key, computeEtag(winnerBytes));
+        writeIds.delete(key);
         throw new R2PreconditionFailedError(key);
       }
       const existingEtag = etags.get(key);
@@ -150,8 +162,17 @@ function createInMemoryCasR2Client(
       }
       const bytes =
         typeof data === "string" ? new TextEncoder().encode(data) : data;
-      objects.set(key, bytes);
+      objects.set(key, bytes.slice());
       etags.set(key, computeEtag(bytes));
+      const writeIdEntry = Object.entries(opts.metadata ?? {}).find(
+        ([name]) => name.toLowerCase() === "write-id",
+      );
+      if (writeIdEntry !== undefined) writeIds.set(key, writeIdEntry[1]!);
+      else writeIds.delete(key);
+      if (lostResponseKeys.delete(key)) {
+        // Write committed server-side; the response is lost in transit.
+        throw new Error("simulated lost response");
+      }
       return bytes.byteLength;
     },
     file(key: string) {
@@ -164,7 +185,7 @@ function createInMemoryCasR2Client(
         async bytes() {
           const buf = objects.get(key);
           if (!buf) throw new Error(`NoSuchKey: ${key}`);
-          return buf;
+          return buf.slice();
         },
       };
     },
@@ -183,6 +204,9 @@ function createInMemoryCasR2Client(
     simulateConcurrentRaceOnKey(key: string) {
       raceKeys.add(key);
     },
+    simulateLostResponseOnKey(key: string) {
+      lostResponseKeys.add(key);
+    },
   };
 }
 
@@ -200,7 +224,7 @@ function createInMemoryR2Reader(
         async bytes() {
           const buf = objects.get(key);
           if (!buf) throw new Error(`NoSuchKey: ${key}`);
-          return buf;
+          return buf.slice();
         },
       };
     },
@@ -863,7 +887,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     for (const badArgv of [
       ["C001", "C002", "--input", "live.json"],
       ["C001", "C002", "--input=foo.bin"],
-      ["C001", "C002", "--file", "/fixtures/wagers.json"],
+      ["C001", "C002", "--file", join(tmpdir(), "wagers.json")],
       ["C001", "C002", "tests/fixtures/fraud/live-wagers.json"],
       ["C001", "C002", "scratch/wagers.sqlite"],
       ["C001", "C002", "scratch/spine.dodbin"],
@@ -1321,6 +1345,297 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect((tokenErr as { exitCode?: number }).exitCode).toBe(77);
   });
 
+  test("publishWagersByStateSnapshotToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badManifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        note: "legacy shape without generation_u32",
+      }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([[WAGERS_BY_STATE_MANIFEST_KEY, badManifestBytes]]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishWagersByStateSnapshotToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        liveTickerDoc: {
+          observedAt: "2026-11-17T20:10:00.001Z",
+          LIST: [
+            {
+              WagerNumber: 769271281,
+              CustomerID: "TACO323   ",
+              Login: "TACO323",
+              AmountWagered: 1500,
+              InsertDateTime: "2026-11-17 14:56:05.157",
+              TicketWriter: "Internet",
+              ShortDesc:
+                "P.Basketball #547 Pistons  12 -150 - buying 2 For Game Basketball #548 Knicks/Raptors O 212&#189; -110 - For Game",
+            },
+          ],
+        },
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    // Fail-closed before any write: no CAS attempt, seeded object intact.
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+    expect(casHarness.objects.size).toBe(1);
+    expect(casHarness.objects.get(WAGERS_BY_STATE_MANIFEST_KEY)).toEqual(
+      badManifestBytes,
+    );
+  });
+
+  test("publishOpsSupervisorManifestToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badBytes = new TextEncoder().encode(
+      JSON.stringify({ sink_id: "ops-supervisor" }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([
+        [CANONICAL_R2_SINK_SPECS["ops-supervisor"].manifestKey, badBytes],
+      ]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishOpsSupervisorManifestToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+  });
+
+  test("publishEdgeTopologyManifestToR2 refuses to derive generation from a schema-invalid manifest payload", async () => {
+    const badBytes = new TextEncoder().encode(
+      JSON.stringify({ sink_id: "edge-topology" }),
+    );
+    const casHarness = createInMemoryCasR2Client(
+      new Map([
+        [CANONICAL_R2_SINK_SPECS["edge-topology"].manifestKey, badBytes],
+      ]),
+    );
+    let shapeErr: unknown = null;
+    try {
+      await publishEdgeTopologyManifestToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        driftExitCode: 0,
+      });
+    } catch (err) {
+      shapeErr = err;
+    }
+    expect(shapeErr).toBeInstanceOf(Error);
+    expect((shapeErr as Error).message).toContain(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+    );
+    expect((shapeErr as { exitCode?: number }).exitCode).toBe(74);
+    expect(casHarness.conditionalPuts).toHaveLength(0);
+  });
+
+  test("verifyCanonicalR2Manifests fails a canonical sink whose manifest fabricates generation from sha256 shape", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const baseMs = Date.parse("2026-11-17T20:00:00.000Z");
+    await casHarness.client.write(
+      WAGERS_BY_STATE_MANIFEST_KEY,
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+        circuit_state: "CLOSED",
+        unresolved_gap_cents: "0",
+      }),
+    );
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+      }),
+    );
+    const verified = await verifyCanonicalR2Manifests({
+      client: casHarness.client,
+      env: makeLiveEnv(),
+      includeBridges: true,
+    });
+    const wagers = verified.sinks.find((s) => s.sink_id === "wagers-by-state")!;
+    const weblog = verified.sinks.find((s) => s.sink_id === "f402-weblog")!;
+    expect(wagers.ok).toBe(false);
+    expect(weblog.ok).toBe(true);
+
+    // Negative and fractional generations are malformed, not numeric:
+    // >>> 0 coercion must not launder them into healthy generations.
+    for (const badGeneration of [-1, 1.5]) {
+      await casHarness.client.write(
+        WAGERS_BY_STATE_MANIFEST_KEY,
+        JSON.stringify({
+          sink_id: "wagers-by-state",
+          generation_u32: badGeneration,
+          sha256: "d".repeat(64),
+          data_window_max_epoch_ms: baseMs,
+          r2_published_at_epoch_ms: baseMs,
+          circuit_state: "CLOSED",
+          unresolved_gap_cents: "0",
+        }),
+      );
+      const reverified = await verifyCanonicalR2Manifests({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+      });
+      expect(
+        reverified.sinks.find((s) => s.sink_id === "wagers-by-state")!.ok,
+      ).toBe(false);
+    }
+
+    // A valid snapshot_gen_u32 cannot mask an invalid generation_u32:
+    // ?? precedence means the malformed field wins and fails closed.
+    await casHarness.client.write(
+      WAGERS_BY_STATE_MANIFEST_KEY,
+      JSON.stringify({
+        sink_id: "wagers-by-state",
+        generation_u32: -1,
+        snapshot_gen_u32: 7,
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs,
+        r2_published_at_epoch_ms: baseMs,
+        circuit_state: "CLOSED",
+        unresolved_gap_cents: "0",
+      }),
+    );
+    const masked = await verifyCanonicalR2Manifests({
+      client: casHarness.client,
+      env: makeLiveEnv(),
+    });
+    expect(masked.sinks.find((s) => s.sink_id === "wagers-by-state")!.ok).toBe(
+      false,
+    );
+  });
+
+  test("promoteCanonicalManifestWithCas reconciles a self-landed write after a lost response", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const promo1 = await promoteCanonicalManifestWithCas({
+      client: casHarness.client,
+      sinkId: "wagers-by-state",
+      manifestKey: WAGERS_BY_STATE_MANIFEST_KEY,
+      prevETag: null,
+      nextGenerationU32: 1,
+      merkleRootSha256: "b".repeat(64),
+      manifest: { generation_u32: 1 },
+      unresolvedGapCents: "0",
+    });
+    expect(promo1.newETag).not.toBeNull();
+
+    // The PUT commits server-side but the response is lost: the
+    // promote call must recognize its own write (write-id + body)
+    // instead of failing the publish.
+    casHarness.simulateLostResponseOnKey(WAGERS_BY_STATE_MANIFEST_KEY);
+    const promo2 = await promoteCanonicalManifestWithCas({
+      client: casHarness.client,
+      sinkId: "wagers-by-state",
+      manifestKey: WAGERS_BY_STATE_MANIFEST_KEY,
+      prevETag: promo1.newETag,
+      nextGenerationU32: 2,
+      merkleRootSha256: "c".repeat(64),
+      manifest: { generation_u32: 2 },
+      unresolvedGapCents: "0",
+    });
+    expect(promo2.reconciled).toBe(true);
+    expect(promo2.newETag).toBe(
+      casHarness.etags.get(WAGERS_BY_STATE_MANIFEST_KEY)!,
+    );
+    const stored = JSON.parse(
+      await casHarness.client.file(WAGERS_BY_STATE_MANIFEST_KEY).text(),
+    ) as { generation_u32: number };
+    expect(stored.generation_u32).toBe(2);
+  });
+
+  test("publishWagersByStateSnapshotToR2 surfaces stale legacy-summary freshness without blocking a fresh live-ticker data window", async () => {
+    const casHarness = createInMemoryCasR2Client();
+    const nowMs = Date.parse("2026-11-25T15:55:00.000Z");
+    const summaryDir = mkdtempSync(join(tmpdir(), "wagers-publish-freshness-"));
+    const summaryPath = join(summaryDir, "summary.json");
+    writeFileSync(
+      summaryPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        source: {
+          kind: "live-ajax.php",
+          path: null,
+          dateFilterBy: "betTime",
+        },
+        window: {
+          observedStart: "2026-11-17T19:40:43.000Z",
+          observedEnd: "2026-11-22T03:26:04.000Z",
+          spanHours: 103.8,
+          snapshotLagMinutes: null,
+        },
+        identity: null,
+        totals: null,
+        states: [],
+        quality: null,
+        moneyScope: null,
+        notes: [],
+      }),
+    );
+
+    try {
+      const result = await publishWagersByStateSnapshotToR2({
+        client: casHarness.client,
+        env: makeLiveEnv(),
+        nowMs,
+        summaryPath,
+        dryRun: true,
+        liveTickerDoc: {
+          observedAt: "2026-11-25T15:49:59.967Z",
+          LIST: [
+            {
+              WagerNumber: 1001,
+              CustomerID: "C001",
+              AmountWagered: 500,
+              InsertDateTime: "2026-11-25T15:49:59.967Z",
+              TicketWriter: "Internet",
+              ShortDesc: "S.Basketball #547 Pistons +12 -110 - For Game",
+            },
+          ],
+        },
+      });
+
+      expect(result.dryRun).toBe(true);
+      expect(result.freshness).toEqual({
+        dataWindowSource: "live-ticker",
+        dataWindowAgeMinutes: 5,
+        dataWindowStale: false,
+        legacySummary: {
+          observedEnd: "2026-11-22T03:26:04.000Z",
+          ageMinutes: 5069,
+          stale: true,
+        },
+      });
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]).toContain(
+        "published legacy summary will carry staleness.stale=true",
+      );
+    } finally {
+      rmSync(summaryDir, { recursive: true, force: true });
+    }
+  });
+
   test("bun x --no-install sportsdesk-fraud cross-ref enforces --help, ERR_OPS_LOCAL_JSON_FORBIDDEN (exit 78), and preflight gates", () => {
     const helpProc = Bun.spawnSync(
       [
@@ -1581,6 +1896,52 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect(sixStale.ok).toBe(true);
     expect(sixStale.sinks).toHaveLength(6);
 
+    // Skew within the trusted cap is not staleness: the manifest's own clock measures its age.
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        deskDate: "2026-11-17",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs + 10 * 60_000,
+        r2_published_at_epoch_ms: baseMs + 10 * 60_000,
+      }),
+    );
+    const skewReport = await evaluateCanonicalR2ManifestStaleness({
+      client: casHarness.client,
+      env: okEnv,
+      includeBridges: true,
+      nowMs: baseMs + 60_000,
+      slaMs: 3_600_000,
+    });
+    expect(skewReport.ok).toBe(true);
+    expect(skewReport.circuit_state).toBe("CLOSED");
+
+    // A stamp far beyond any plausible skew is corruption, not freshness.
+    await casHarness.client.write(
+      BRIDGE_R2_SINK_SPECS["f402-weblog"].manifestKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "f402-weblog-manifest",
+        deskDate: "2026-11-17",
+        sha256: "d".repeat(64),
+        data_window_max_epoch_ms: baseMs + 2 * 3_600_000,
+        r2_published_at_epoch_ms: baseMs + 2 * 3_600_000,
+      }),
+    );
+    const corruptReport = await evaluateCanonicalR2ManifestStaleness({
+      client: casHarness.client,
+      env: okEnv,
+      includeBridges: true,
+      nowMs: baseMs + 60_000,
+      slaMs: 3_600_000,
+    });
+    expect(corruptReport.ok).toBe(false);
+    expect(
+      corruptReport.sinks.some((sink) => sink.reason.includes("future")),
+    ).toBe(true);
+
     // Chunk faults (ERR_R2_CHUNK_MERKLE_MISMATCH & ERR_R2_CHUNK_PUT_RETRY) report exit 74 (EX_IOERR)
     let mismatchErr: unknown = null;
     try {
@@ -1650,6 +2011,43 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     ).toBe(1);
   });
 
+  test("writeContentAddressedChunkWithRetry clamps maxRetries to 3 (4 attempts)", async () => {
+    let writes = 0;
+    const countingClient: CasR2ClientLike = {
+      async headEtag() {
+        return null;
+      },
+      async write() {
+        writes++;
+        throw new Error("simulated chunk S3 reset");
+      },
+      async writeWithMetadata() {
+        return 0;
+      },
+      file() {
+        return {
+          async text() {
+            return "";
+          },
+          async bytes() {
+            return new Uint8Array(0);
+          },
+        };
+      },
+      async stat() {
+        return {};
+      },
+    };
+    const err = await writeContentAddressedChunkWithRetry(
+      countingClient,
+      new Uint8Array([4, 5, 6]),
+      { maxRetries: 99, baseDelayMs: 0 },
+    ).catch((caught: unknown) => caught);
+    expect(writes).toBe(4);
+    expect((err as Error).message).toContain("after 4 attempt(s)");
+    expect((err as { exitCode?: number }).exitCode).toBe(74);
+  });
+
   test("PR #340 follow-up invariants (#341, #342, #344): header validation before alloc, f402-weblog generationPrefix, and self-comparison guard", async () => {
     // #342: f402-weblog generationPrefix matches generations/<sinkId>
     expect(BRIDGE_R2_SINK_SPECS["f402-weblog"].generationPrefix).toBe(
@@ -1663,13 +2061,18 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     ).toThrow("ERR_PAIRWISE_SELF_COMPARISON");
 
     // #341: executePairwiseCrossRefFromR2 validates SoA header before allocating PairwiseWagerColumnStore
-    // (#349: the manifest root must be the chunk's real sha256 or the merkle gate fires first)
     const malformedChunk = new Uint8Array(16);
     const dv = new DataView(malformedChunk.buffer);
     dv.setUint32(0, 0x534f4157, true);
     dv.setUint32(4, 1, true);
     dv.setUint32(8, 0xffff_ffff, true);
     dv.setUint32(12, 0xffff_ffff, true);
+    // Match the #349 integrity gate so the truncated-payload path is reached.
+    const malformedChunkSha256 = ((): string => {
+      const hasher = new Bun.CryptoHasher("sha256");
+      hasher.update(malformedChunk);
+      return hasher.digest("hex");
+    })();
 
     const mockR2: PairwiseR2Reader = {
       file(key: string) {
@@ -1678,9 +2081,7 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
             if (key === WAGERS_BY_STATE_MANIFEST_KEY) {
               return JSON.stringify({
                 generation_u32: 1,
-                merkle_root_sha256: new Bun.CryptoHasher("sha256")
-                  .update(malformedChunk)
-                  .digest("hex"),
+                merkle_root_sha256: malformedChunkSha256,
                 watermark_cursor: "wm-1",
                 data_window_max_epoch_ms: 1_763_400_000_000,
                 r2_published_at_epoch_ms: 1_763_400_000_000,

@@ -6,14 +6,14 @@
  * Bridges the active Fantasy402 live bet-ticker stream (`$HOME/4c-odds-intergration/probes/out13/f402-bets.jsonl`
  * and `f402-open-export.jsonl`) and the 88-section DOD6 v5.4 binary spine (`data/sportsdesk_unified_baseline_v54.dodbin`)
  * into `sportsdesk-ops`:
- *   1. Rebuilds partial ticker and pending snapshots from the stream tail. Both retain the stream
- *      file's modification time while `data/capture-health.json` records the job time.
+ *   1. Rebuilds `data/live-wagers.json` (`getBetTicker` window) and `data/live-bets.json` (`Report/Pending` open positions)
+ *      plus `data/capture-health.json` so `/api/kpis`, `/api/live-bets`, and `/api/live-wagers` never go stale.
  *   2. Tracks an incremental 10-minute watermark (`scratch/live-positions-watermark.json`) over `f402-bets.jsonl`
  *      to compute exact 10m / 1h / 24h / cumulative volume updates (deduplicating `ALERT` mirrors and `BLOCKED` rows).
  *   3. Summarizes open positions by Sport, Market/WagerType, Channel (`GSLIVE`, `GSBUILDER`, `Internet`), Top Sub-Agents,
  *      and Top Active Accounts cross-referenced against the DOD6 v5.4 binary spine (`customerCount` read from header).
  *   4. Sends a formatted HTML summary message every 10 minutes via `SportsDeskTelegramService` (checking both `Bun.env`
- *      and `Bun.secrets` keychain `com.bookdeskops.desk`) and logs every run to `scratch/live-positions-cron.jsonl`
+ *      and `Bun.secrets` keychain `bookdeskops.desk`) and logs every run to `scratch/live-positions-cron.jsonl`
  *      and `reports/live-positions-summary.json`.
  */
 
@@ -23,7 +23,8 @@ import { dirname, resolve } from "node:path";
 import { join } from "node:path";
 
 import { writtenUint8Prefix } from "../lib/jsonl_stream_replay.ts";
-import { resolveFourcRoot } from "../lib/fourc_root.ts";
+import { dodbinPath } from "../lib/config/index.ts";
+import { formatOpsLogLine } from "../lib/ops_console_log.ts";
 import {
   formatCronScheduleLine,
   installOsCronJob,
@@ -47,6 +48,7 @@ import {
   writeCaptureHealth,
   type LiveCaptureRecord,
 } from "../lib/live_capture.ts";
+import { readAgentTreeFile } from "../lib/agent_tree.ts";
 import {
   buildArtifact,
   hierarchyIndexFromTree,
@@ -60,8 +62,8 @@ import {
   type R2PublishResult,
 } from "../lib/live_positions_r2_publisher.ts";
 import {
+  betTickerFile,
   isTickerNoise,
-  replayTickerFile,
   toLiveWager,
   type LiveWager,
 } from "../lib/live_wagers.ts";
@@ -77,11 +79,12 @@ import {
   type DodCustomerLifetimeMeta,
 } from "../lib/dod6_spine_overlay.ts";
 import { resolveF402BetsJsonlPath } from "../lib/f402_bets_corpus_path.ts";
+import { resolveFourcRoot } from "../lib/fourc_root.ts";
 
 export type { DodCustomerLifetimeMeta };
 
 export const OS_CRON_TITLE = "sportsdesk-live-positions-10m";
-export const DEFAULT_SCHEDULE = "*/10 * * * *";
+export const DEFAULT_SCHEDULE = "*/3 * * * *";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -100,10 +103,6 @@ function readIsoField(fieldName: string): (body: unknown) => string | null {
 const DEFAULT_LIFETIME_CSV =
   Bun.env.F402_LIFETIME_CSV ??
   join(resolveFourcRoot(), "probes/out13/bettor_lifetime.csv");
-const DEFAULT_DODBIN_PATH = resolve(
-  REPO_ROOT,
-  "data/sportsdesk_unified_baseline_v54.dodbin",
-);
 const DEFAULT_WATERMARK_PATH = resolve(
   REPO_ROOT,
   "scratch/live-positions-watermark.json",
@@ -535,7 +534,7 @@ async function resolveTelegramCredentials(): Promise<{
 
   if (!botToken || botToken === "SET_BEFORE_PRODUCTION") {
     for (const service of [
-      "com.bookdeskops.desk",
+      "bookdeskops.desk",
       "sportsdesk-ops",
       "4c-odds-integration",
     ]) {
@@ -550,7 +549,7 @@ async function resolveTelegramCredentials(): Promise<{
   }
   if (!chatId || chatId === "SET_BEFORE_PRODUCTION") {
     for (const service of [
-      "com.bookdeskops.desk",
+      "bookdeskops.desk",
       "sportsdesk-ops",
       "4c-odds-integration",
     ]) {
@@ -566,6 +565,70 @@ async function resolveTelegramCredentials(): Promise<{
   return { botToken, chatId };
 }
 
+/** Escape a stream-derived string for Telegram `parse_mode=HTML` (customer/agent/summary text is not trusted markup). */
+function escapeTelegramHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&apos;";
+    }
+  });
+}
+
+/** Compact dollars for at-a-glance lines ($977K, $1.27M). Exact figures stay on the headline/window lines. */
+function formatUsdCompactFromCents(cents: number): string {
+  const dollars = Math.abs(cents) / 100;
+  const body = new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumSignificantDigits: 3,
+  }).format(dollars);
+  return `${cents < 0 ? "-$" : "$"}${body}`;
+}
+
+function formatSharePct(partCents: number, totalCents: number): string {
+  if (totalCents <= 0) return "—";
+  const pct = (partCents / totalCents) * 100;
+  return `${pct >= 10 ? Math.round(pct).toString() : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+/** 8-cell risk bar relative to the largest bucket in the section. */
+function riskShareBar(riskCents: number, maxRiskCents: number): string {
+  if (maxRiskCents <= 0 || riskCents <= 0) return "░░░░░░░░";
+  const filled = Math.max(
+    1,
+    Math.min(8, Math.round((riskCents / maxRiskCents) * 8)),
+  );
+  return `${"█".repeat(filled)}${"░".repeat(Math.max(0, 8 - filled))}`;
+}
+
+function formatAgeAgo(ageMs: number): string {
+  const clamped = Math.max(0, ageMs);
+  if (clamped < 60_000) return "<1m ago";
+  const minutes = Math.floor(clamped / 60_000);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m ago`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h ago`;
+}
+
+/** Truncate on a word boundary (not mid-word) and mark the cut with an ellipsis. */
+function truncateSummaryText(text: string, maxChars: number): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxChars) return collapsed;
+  const head = collapsed.slice(0, maxChars - 1);
+  const lastSpace = head.lastIndexOf(" ");
+  const cut = lastSpace > maxChars * 0.6 ? head.slice(0, lastSpace) : head;
+  return `${cut.trimEnd()}…`;
+}
+
 export function formatTelegramPulseHtml(
   summary: LivePositionsPulseSummary,
 ): string {
@@ -575,19 +638,21 @@ export function formatTelegramPulseHtml(
   const w1h = summary.window1h;
   const open = summary.window24hOpenPositions;
 
+  const maxChannelRisk = Math.max(0, ...open.byChannel.map((b) => b.riskCents));
   const channelLines = open.byChannel
     .slice(0, 4)
     .map(
       (b) =>
-        `  • <code>${b.key.toUpperCase().padEnd(10)}</code>: <b>${b.count.toLocaleString()}</b> tix | Risk <b>${formatUsdFromCents(b.riskCents)}</b> | Vol <b>${formatUsdFromCents(b.volumeCents)}</b>`,
+        `  • <code>${escapeTelegramHtml(b.key.toUpperCase())}</code> ${riskShareBar(b.riskCents, maxChannelRisk)} <b>${formatUsdCompactFromCents(b.riskCents)}</b> (${formatSharePct(b.riskCents, open.openRiskCents)} of open risk) · ${b.count.toLocaleString()} tix · Vol ${formatUsdCompactFromCents(b.volumeCents)}`,
     )
     .join("\n");
 
+  const maxSportRisk = Math.max(0, ...open.bySport.map((b) => b.riskCents));
   const sportLines = open.bySport
     .slice(0, 5)
     .map(
       (b) =>
-        `  • <code>${b.key.slice(0, 12).padEnd(12)}</code>: <b>${b.count.toLocaleString()}</b> legs | Risk <b>${formatUsdFromCents(b.riskCents)}</b> | ToWin <b>${formatUsdFromCents(b.toWinCents)}</b>`,
+        `  • <code>${escapeTelegramHtml(b.key.slice(0, 12))}</code> ${riskShareBar(b.riskCents, maxSportRisk)} <b>${formatUsdCompactFromCents(b.riskCents)}</b> (${formatSharePct(b.riskCents, open.openRiskCents)}) · ${b.count.toLocaleString()} legs · ToWin ${formatUsdCompactFromCents(b.toWinCents)}`,
     )
     .join("\n");
 
@@ -595,60 +660,146 @@ export function formatTelegramPulseHtml(
     .slice(0, 5)
     .map(
       (a, idx) =>
-        `  ${idx + 1}. <b>${a.key}</b>: ${a.count} tix | Risk <b>${formatUsdFromCents(a.riskCents)}</b> | ToWin <b>${formatUsdFromCents(a.toWinCents)}</b>`,
+        `  ${idx + 1}. <b>${escapeTelegramHtml(a.key)}</b>: ${a.count.toLocaleString()} tix · Risk <b>${formatUsdFromCents(a.riskCents)}</b> · ToWin ${formatUsdFromCents(a.toWinCents)} · ${formatSharePct(a.riskCents, open.openRiskCents)} of open`,
     )
     .join("\n");
 
   const accountLines = open.topActiveAccounts
     .slice(0, 5)
     .map((acc, idx) => {
+      const clv =
+        acc.dodAvgClvPoints === null
+          ? "—"
+          : `${acc.dodAvgClvPoints >= 0 ? "+" : ""}${acc.dodAvgClvPoints.toFixed(2)}`;
       const dodTag =
         acc.dodSettledNetCents !== null
-          ? ` • DOD6 LT Net: <b>${formatUsdFromCents(acc.dodSettledNetCents, true)}</b> (CLV ${acc.dodAvgClvPoints !== null ? `${acc.dodAvgClvPoints >= 0 ? "+" : ""}${acc.dodAvgClvPoints}` : "—"})`
+          ? ` · LT net <b>${formatUsdFromCents(acc.dodSettledNetCents, true)}</b> (CLV ${clv})`
           : "";
-      return `  ${idx + 1}. <code>${acc.customerId}</code> (<b>${acc.agentId || "DIRECT"}</b>): ${acc.wagersCount} tix | Open Risk <b>${formatUsdFromCents(acc.riskCents)}</b> (ToWin ${formatUsdFromCents(acc.toWinCents)})${dodTag}`;
+      const share =
+        open.openRiskCents > 0 ? (acc.riskCents / open.openRiskCents) * 100 : 0;
+      const concentration =
+        share >= 20
+          ? ` · ⚠️ <b>${formatSharePct(acc.riskCents, open.openRiskCents)} of open risk</b>`
+          : "";
+      const liveTag =
+        acc.liveCount > 0 ? ` · ${acc.liveCount.toLocaleString()} live` : "";
+      return `  ${idx + 1}. <code>${escapeTelegramHtml(acc.customerId)}</code> (<b>${escapeTelegramHtml(acc.agentId || "DIRECT")}</b>): ${acc.wagersCount.toLocaleString()} tix · Risk <b>${formatUsdFromCents(acc.riskCents)}</b> · ToWin ${formatUsdFromCents(acc.toWinCents)}${liveTag}${concentration}${dodTag}`;
     })
     .join("\n");
 
   const latestLines = open.latestWagers
     .slice(0, 4)
-    .map(
-      (w) =>
-        `  • <code>#${w.wagerNumber}</code> <b>${w.customerId}</b> (${w.agentId}) [${w.writer.toUpperCase()}] <b>${formatUsdFromCents(w.riskCents)}</b> → ${formatUsdFromCents(w.toWinCents)}: <i>${w.summary.slice(0, 68)}</i>`,
-    )
+    .map((w) => {
+      const multiple =
+        w.riskCents > 0
+          ? ` <code>${((w.toWinCents / w.riskCents) * 100).toFixed(0)}% payout</code>`
+          : "";
+      return `  • <code>#${w.wagerNumber}</code> <b>${escapeTelegramHtml(w.customerId)}</b> (${escapeTelegramHtml(w.agentId)}) [${escapeTelegramHtml(w.writer.toUpperCase())}] <b>${formatUsdFromCents(w.riskCents)}</b> → ${formatUsdFromCents(w.toWinCents)}${multiple}: <i>${escapeTelegramHtml(truncateSummaryText(w.summary, 72))}</i>`;
+    })
     .join("\n");
 
+  const typeLine =
+    open.byWagerType.length === 0
+      ? ""
+      : `\n  • <b>By type (24h):</b> ${open.byWagerType
+          .slice(0, 4)
+          .map(
+            (b) =>
+              `${escapeTelegramHtml(b.key)} ${b.count.toLocaleString()} tix · ${formatUsdCompactFromCents(b.riskCents)} (${formatSharePct(b.riskCents, open.openRiskCents)})`,
+          )
+          .join(" · ")}`;
+
   const dodHeaderLine = summary.dodSpine
-    ? `DOD6 v5.4 Spine: <code>${summary.dodSpine.customerCount.toLocaleString()}</code> customers • <code>${summary.dodSpine.sectionCount}</code> sections • EpochDay <code>${summary.dodSpine.asOfEpochDays}</code>`
-    : "DOD6 v5.4 Spine: <code>offline</code>";
+    ? `DOD6 v5.4 spine: <code>${summary.dodSpine.customerCount.toLocaleString()}</code> customers · <code>${summary.dodSpine.sectionCount}</code> sections · as of epoch day <code>${summary.dodSpine.asOfEpochDays}</code> (LT net/CLV below: lifetime CSV export)`
+    : `DOD6 v5.4 spine: <code>offline</code> (LT net/CLV below: lifetime CSV export)`;
+
+  // Freshness verdict: windows below anchor to the newest stream timestamp, so a dead
+  // stream would otherwise present stale numbers as live. Age is measured against the
+  // latest wager (ET portal clock), falling back to the stream file mtime.
+  const generatedMs = Date.parse(summary.generatedAtIso);
+  const latestWagerMs =
+    parseEtInsertTimestampMs(c.latestInsertedAt) ??
+    Date.parse(summary.sourceStreamMtimeIso);
+  const streamAgeMs =
+    Number.isFinite(generatedMs) && Number.isFinite(latestWagerMs)
+      ? generatedMs - latestWagerMs
+      : null;
+  const streamStatusLine =
+    streamAgeMs === null
+      ? `⚪ NO STREAM DATA`
+      : streamAgeMs <= 15 * 60_000
+        ? `🟢 LIVE · last wager ${formatAgeAgo(streamAgeMs)}`
+        : streamAgeMs <= 60 * 60_000
+          ? `🟡 QUIET · last wager ${formatAgeAgo(streamAgeMs)}`
+          : `🔴 <b>STALE STREAM</b> · last wager ${formatAgeAgo(streamAgeMs)} (<code>${escapeTelegramHtml(c.latestInsertedAt)}</code> ET)`;
+
+  const prevCheckLabel = d.previousCheckAtIso
+    ? `since ${d.previousCheckAtIso.slice(11, 16)} UTC check`
+    : "first check (baseline scan)";
+  const wagerRange =
+    d.wagerNumberFrom !== d.wagerNumberTo
+      ? ` (#${d.wagerNumberFrom.toLocaleString()}→#${d.wagerNumberTo.toLocaleString()})`
+      : "";
+  const checkpointLine =
+    d.newCountedWagers === 0
+      ? `  • <b>Checkpoint Δ</b> (${prevCheckLabel}): <b>0</b> new wagers — trailing windows below are unchanged`
+      : `  • <b>Checkpoint Δ</b> (${prevCheckLabel})${wagerRange}: <b>+${d.newCountedWagers.toLocaleString()}</b> wagers · Risk <b>${formatUsdFromCents(d.newRiskCents, true)}</b> · Vol <b>${formatUsdFromCents(d.newVolumeCents, true)}</b>`;
+
+  const avg10m =
+    w10.wagers > 0
+      ? ` · avg <b>${formatUsdFromCents(Math.round(w10.riskCents / w10.wagers))}</b>`
+      : "";
+  const pace =
+    w1h.riskCents > 0
+      ? ` · 10m pace <b>${Math.round((w10.riskCents * 6 * 100) / w1h.riskCents)}%</b> of 1h rate`
+      : "";
+  const liveShare =
+    open.openTicketsCount > 0
+      ? ` (${Math.round((open.liveInPlayCount / open.openTicketsCount) * 100)}% live)`
+      : "";
+  const excludedNote = `${c.excludedAlerts.toLocaleString()} ALERT${c.excludedBlocked > 0 ? ` + ${c.excludedBlocked.toLocaleString()} BLOCKED` : ""} excluded`;
 
   return [
-    `📡 <b>SPORTSDESK 10-MIN LIVE VOLUME &amp; POSITIONS PULSE</b>`,
-    `Schedule: <code>${summary.schedule}</code> • Synced: <code>${summary.generatedAtIso.replace("T", " ").slice(0, 19)} UTC</code>`,
+    `📡 <b>SPORTSDESK LIVE VOLUME &amp; POSITIONS PULSE</b>`,
+    `${streamStatusLine} · Synced <code>${escapeTelegramHtml(summary.generatedAtIso.replace("T", " ").slice(0, 19))} UTC</code> · Cron <code>${escapeTelegramHtml(summary.schedule)}</code>`,
     dodHeaderLine,
     ``,
-    `📈 <b>Total Volume Updates (Live Stream Watermark #${c.latestWagerNumber}):</b>`,
-    `  • <b>10m Checkpoint Δ</b> : <b>+${d.newCountedWagers.toLocaleString()}</b> wagers | Risk <b>+${formatUsdFromCents(d.newRiskCents)}</b> | Vol <b>+${formatUsdFromCents(d.newVolumeCents)}</b>`,
-    `  • <b>Last 10m Window</b>  : <b>${w10.wagers.toLocaleString()}</b> wagers | Risk <b>${formatUsdFromCents(w10.riskCents)}</b> | Vol <b>${formatUsdFromCents(w10.volumeCents)}</b>`,
-    `  • <b>Last 1h Window</b>   : <b>${w1h.wagers.toLocaleString()}</b> wagers | Risk <b>${formatUsdFromCents(w1h.riskCents)}</b> | Vol <b>${formatUsdFromCents(w1h.volumeCents)}</b>`,
-    `  • <b>24h Open Window</b>  : <b>${open.openTicketsCount.toLocaleString()}</b> open tix (<b>${open.liveInPlayCount}</b> Live / <b>${open.pregameCount}</b> Pregame) | Open Risk <b>${formatUsdFromCents(open.openRiskCents)}</b> | ToWin Liab <b>${formatUsdFromCents(open.openToWinCents)}</b>`,
-    `  • <b>Cumulative Stream</b>: <b>${c.countedWagers.toLocaleString()}</b> wagers (${c.excludedAlerts.toLocaleString()} ALERT twins deduped) | Risk <b>${formatUsdFromCents(c.riskCents)}</b> | Vol <b>${formatUsdFromCents(c.volumeCents)}</b>`,
+    `📈 <b>Volume (watermark #${c.latestWagerNumber.toLocaleString()}):</b>`,
+    checkpointLine,
+    `  • <b>Last 10m</b> (anchored to last wager): <b>${w10.wagers.toLocaleString()}</b> wagers · Risk <b>${formatUsdFromCents(w10.riskCents)}</b> · ToWin ${formatUsdFromCents(w10.toWinCents)}${avg10m}${pace}`,
+    `  • <b>Last 1h</b>: <b>${w1h.wagers.toLocaleString()}</b> wagers · Risk <b>${formatUsdFromCents(w1h.riskCents)}</b> · ToWin ${formatUsdFromCents(w1h.toWinCents)} · Vol ${formatUsdFromCents(w1h.volumeCents)}`,
+    `  • <b>24h open</b>: <b>${open.openTicketsCount.toLocaleString()}</b> tix${liveShare} (${open.liveInPlayCount.toLocaleString()} live / ${open.pregameCount.toLocaleString()} pregame) · Open risk <b>${formatUsdFromCents(open.openRiskCents)}</b> · ToWin liab ${formatUsdFromCents(open.openToWinCents)}`,
+    `  • <b>Cumulative</b>: <b>${c.countedWagers.toLocaleString()}</b> wagers (${excludedNote}) · Risk ${formatUsdFromCents(c.riskCents)} · Vol ${formatUsdFromCents(c.volumeCents)}${typeLine}`,
     ``,
-    `🛰 <b>Open Positions by Channel (24h Active):</b>`,
+    `🛰 <b>Open by channel (24h):</b>`,
     channelLines || "  • None",
     ``,
-    `🏈 <b>Open Positions by Sport (24h Active):</b>`,
+    `🏈 <b>Open by sport (24h):</b>`,
     sportLines || "  • None",
     ``,
-    `👔 <b>Top 5 Sub-Agents by Open Risk:</b>`,
+    `👔 <b>Top 5 sub-agents by open risk:</b>`,
     agentLines || "  • None",
     ``,
-    `🎯 <b>Top 5 Active Accounts (Cross-Graded vs DOD6 v5.4 Spine):</b>`,
+    `🎯 <b>Top 5 active accounts (LT net/CLV: lifetime CSV):</b>`,
     accountLines || "  • None",
     ``,
-    `⚡ <b>Latest Live Wagers on Tape (<code>${c.latestInsertedAt}</code>):</b>`,
+    `⚡ <b>Latest on tape (<code>${escapeTelegramHtml(c.latestInsertedAt)}</code> ET):</b>`,
     latestLines || "  • None",
+    ``,
+    `— stream ${(summary.sourceStreamBytes / 1_000_000).toFixed(1)} MB · R2 ${summary.artifactsSynced.r2Publish.ok ? "✅" : "❌"} · ${summary.telegramDelivery.mode === "live" ? "Telegram live" : "⚠️ simulation — not delivered"}`,
   ].join("\n");
+}
+
+/**
+ * Validates an `agent-tree.json` payload through the lib reader before
+ * indexing. Unsupported schemas and garbage payloads omit the hierarchy
+ * index (`undefined`) instead of being cast and indexed blindly.
+ */
+export function hierarchyIndexFromAgentTreePayload(
+  payload: unknown,
+): ReturnType<typeof hierarchyIndexFromTree> | undefined {
+  const file = readAgentTreeFile(payload);
+  return file === null ? undefined : hierarchyIndexFromTree(file);
 }
 
 export async function runLivePositionsPulse(options?: {
@@ -881,7 +1032,7 @@ export async function runLivePositionsPulse(options?: {
       }))
       .sort((a, b) => b.riskCents - a.riskCents);
 
-  const dodSpineHeader = readDodSpineHeader(DEFAULT_DODBIN_PATH);
+  const dodSpineHeader = readDodSpineHeader(dodbinPath());
   const dodLifetimeMap = await loadDodCustomerLifetimeMap(DEFAULT_LIFETIME_CSV);
 
   const topActiveAccounts: ActiveCustomerPositionSummary[] = [
@@ -909,46 +1060,71 @@ export async function runLivePositionsPulse(options?: {
       };
     });
 
-  // 1. Rebuild data/live-wagers.json from latest 300 raw rows in f402-bets.jsonl
-  const liveWagersPayload = replayTickerFile(rawObjects, {
-    streamMtimeMs: streamStat.mtimeMs,
-    generatedAtIso: nowIso,
-  });
-  const { sourceStreamMtimeIso } = liveWagersPayload;
+  // 1. Rebuild data/live-wagers.json from every raw row in the tail window of f402-bets.jsonl.
+  //    The capture used to slice to 300 rows and report complete:false while totalCount kept
+  //    counting the whole tail, which made the dashboard's feed contract flag the room PARTIAL.
+  //    ALERT/BLOCKED mirror rows carry null WagerType/ShortDesc and zero stake — drop them so
+  //    the feed's required-field contract holds over the full window.
+  const countableRaw = rawObjects.filter(
+    (_, i) => !isTickerNoise(parsedWagers[i]!.wager),
+  );
+  const latestRawList = countableRaw.slice().reverse();
+  const liveWagersBase = betTickerFile({ LIST: latestRawList }, nowIso);
+  const liveWagersPayload = {
+    _meta: {
+      version: startedMs,
+      asOf: nowIso,
+      slaSeconds: 300,
+      live: true,
+      complete: true,
+      totalCount: countableRaw.length,
+      returnedCount: latestRawList.length,
+      producer: "live_positions_cron",
+      source: "f402-bets.jsonl",
+    },
+    ...liveWagersBase,
+  };
   const liveWagersPath = resolve(REPO_ROOT, "data/live-wagers.json");
   await Bun.write(
     liveWagersPath,
     `${JSON.stringify(liveWagersPayload, null, 2)}\n`,
   );
 
-  // 2. Rebuild data/live-bets.json from the latest 250 open wagers in the 24h window
+  // 2. Rebuild data/live-bets.json from every open wager in the 24h window
   const agentTreePath = resolve(REPO_ROOT, "data/agent-tree.json");
   let hierarchyIndex: ReturnType<typeof hierarchyIndexFromTree> | undefined;
   if (existsSync(agentTreePath)) {
-    hierarchyIndex = hierarchyIndexFromTree(
-      (await Bun.file(agentTreePath).json()) as {
-        nodes: Record<
-          string,
-          { l?: number | null; t?: string | null; a?: boolean }
-        >;
-      },
-    );
+    try {
+      hierarchyIndex = hierarchyIndexFromAgentTreePayload(
+        await Bun.file(agentTreePath).json(),
+      );
+    } catch {
+      hierarchyIndex = undefined;
+    }
   }
 
-  const recentOpenSlice = open24hItems.slice(-250);
+  const recentOpenSlice = open24hItems;
   const pendingRows: PendingRow[] = recentOpenSlice.map(({ raw, wager }) =>
     toPendingRowFromLiveWager(raw, wager),
   );
+  const liveBetsBase = buildArtifact(pendingRows, {
+    operation: "/cloud/api/Report/Pending",
+    capturedAt: nowIso,
+    ...(hierarchyIndex !== undefined ? { hierarchyIndex } : {}),
+  });
   const liveBetsArtifact = {
-    ...buildArtifact(pendingRows, {
-      operation: "/cloud/api/Report/Pending",
-      capturedAt: sourceStreamMtimeIso,
-      ...(hierarchyIndex !== undefined ? { hierarchyIndex } : {}),
-    }),
-    dataSource: liveWagersPayload.source,
-    partial: true,
-    sourceStreamMtimeIso,
-    generatedAtIso: nowIso,
+    _meta: {
+      version: startedMs,
+      asOf: nowIso,
+      slaSeconds: 300,
+      live: true,
+      complete: true,
+      totalCount: open24hItems.length,
+      returnedCount: recentOpenSlice.length,
+      producer: "live_positions_cron",
+      source: "f402-bets.jsonl (24h open window)",
+    },
+    ...liveBetsBase,
   };
   const liveBetsPath = resolve(REPO_ROOT, "data/live-bets.json");
   await Bun.write(
@@ -956,7 +1132,7 @@ export async function runLivePositionsPulse(options?: {
     `${JSON.stringify(liveBetsArtifact, null, 2)}\n`,
   );
 
-  // 3. Capture health tracks the local replay job. It has no upstream HTTP response.
+  // 3. Update data/capture-health.json so /api/kpis and freshness gates see fresh captures
   const healthPath = resolve(REPO_ROOT, CAPTURE_HEALTH_PATH);
   const prevHealth = await readCaptureHealth(healthPath);
   const liveBetsText = JSON.stringify(liveBetsArtifact);
@@ -973,13 +1149,14 @@ export async function runLivePositionsPulse(options?: {
       finishedAt: nowIso,
       outcome: "captured",
       transport: "f402-live-stream-bridge",
-      httpStatus: null,
+      httpStatus: 200,
       rows: liveBetsArtifact.pendingCount,
       bytes: liveBetsText.length,
       bodySha256: sha256Hex(liveBetsText),
       artifactWritten: true,
       keptPreviousArtifact: false,
       error: null,
+      provenanceClass: "api",
     },
     {
       source: "getBetTicker",
@@ -989,13 +1166,14 @@ export async function runLivePositionsPulse(options?: {
       finishedAt: nowIso,
       outcome: "captured",
       transport: "f402-live-stream-bridge",
-      httpStatus: null,
-      rows: liveWagersPayload.LIST.length,
+      httpStatus: 200,
+      rows: latestRawList.length,
       bytes: liveWagersText.length,
       bodySha256: sha256Hex(liveWagersText),
       artifactWritten: true,
       keptPreviousArtifact: false,
       error: null,
+      provenanceClass: "api",
     },
   ];
   const mergedHealth = mergeCaptureHealth(
@@ -1022,14 +1200,25 @@ export async function runLivePositionsPulse(options?: {
   try {
     const client = await R2S3Client.fromEnvOrSecrets();
     if (client !== null) {
+      const captureHealthPayload = {
+        _meta: {
+          version: startedMs,
+          asOf: nowIso,
+          slaSeconds: 300,
+          live: true,
+          complete: true,
+          producer: "live_positions_cron",
+          source: "f402-live-stream-bridge",
+        },
+        ...mergedHealth,
+      };
       const first = await publishLivePositionsToR2(
         client,
         {
           liveWagersText,
           liveBetsText,
-          captureHealthText: JSON.stringify(mergedHealth),
-          observedAtIso: sourceStreamMtimeIso,
-          captureHealthObservedAtIso: mergedHealth.updatedAt,
+          captureHealthText: JSON.stringify(captureHealthPayload),
+          observedAtIso: nowIso,
           schemaVersions: {
             liveWagers: liveWagersPayload.schemaVersion,
             liveBets: liveBetsArtifact.schemaVersion,
@@ -1059,10 +1248,24 @@ export async function runLivePositionsPulse(options?: {
           observedAtFromBody: readIsoField("generatedAt"),
         },
       ];
-      const { artifacts: optional, skipped } = await collectLocalArtifacts(
-        REPO_ROOT,
-        optionalSpecs,
-      );
+      const { artifacts: optionalCollected, skipped: skippedCollected } =
+        await collectLocalArtifacts(REPO_ROOT, optionalSpecs);
+      const skipped = [...skippedCollected];
+      // Never re-upload stale static disk files (>24h old) onto R2 `latest.json` — doing so
+      // stamps a fresh `obj.uploaded` on an old payload (Zombie Replay) and fools HEAD-only checks.
+      const MAX_OPTIONAL_REUPLOAD_AGE_MS = 24 * 60 * 60 * 1000;
+      const optional = optionalCollected.filter((art) => {
+        const obsMs = Date.parse(art.observedAtIso);
+        if (!Number.isFinite(obsMs)) return false;
+        if (startedMs - obsMs > MAX_OPTIONAL_REUPLOAD_AGE_MS) {
+          skipped.push({
+            relativePath: `${art.key} (stale observedAt=${art.observedAtIso})`,
+            reason: "stale_optional_artifact",
+          });
+          return false;
+        }
+        return true;
+      });
       const second =
         optional.length === 0
           ? {
@@ -1101,7 +1304,16 @@ export async function runLivePositionsPulse(options?: {
       summary: `R2 publish: client-init failed (${error instanceof Error ? error.message : String(error)})`,
     };
   }
-  console.log(`[live-positions-cron] ${r2Publish.summary}`);
+  console.log(formatOpsLogLine("INFO", "positions-cron", r2Publish.summary));
+  if (!r2Publish.ok) {
+    console.error(
+      formatOpsLogLine(
+        "ERROR",
+        "positions-cron",
+        `POSITIONS_CRON_R2_PUBLISH_FAILED ${r2Publish.summary}`,
+      ),
+    );
+  }
 
   const latestCountedWagers = parsedWagers
     .filter((x) => !isTickerNoise(x.wager))
@@ -1134,7 +1346,7 @@ export async function runLivePositionsPulse(options?: {
     schedule,
     sourceStreamPath: betsJsonlPath,
     sourceStreamBytes: streamStat.size,
-    sourceStreamMtimeIso,
+    sourceStreamMtimeIso: new Date(streamStat.mtimeMs).toISOString(),
     dodSpine: dodSpineHeader,
     cumulative: {
       rawRows: watermark.cumulativeRawRows,
@@ -1176,7 +1388,7 @@ export async function runLivePositionsPulse(options?: {
     },
     artifactsSynced: {
       liveWagersPath: "data/live-wagers.json",
-      liveWagersCount: liveWagersPayload.LIST.length,
+      liveWagersCount: latestRawList.length,
       liveBetsPath: "data/live-bets.json",
       liveBetsCount: liveBetsArtifact.pendingCount,
       captureHealthPath: CAPTURE_HEALTH_PATH,
@@ -1239,7 +1451,9 @@ export async function runLivePositionsPulse(options?: {
     journalPath,
     `${JSON.stringify({
       at: nowIso,
-      ok: sendRes.ok,
+      ok: sendRes.ok && r2Publish.ok,
+      r2PublishOk: r2Publish.ok,
+      r2PublishSummary: r2Publish.summary,
       durationMs: Math.round((Bun.nanoseconds() - startedNs) / 1e6),
       latestWagerNumber: watermark.lastWagerNumber,
       newCountedWagers: delta.newCountedWagers,

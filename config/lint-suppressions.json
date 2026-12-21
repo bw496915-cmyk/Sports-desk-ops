@@ -6,12 +6,7 @@
   },
   "dsh-plugin-security/client.js": {
     "typescript/no-floating-promises": {
-      "count": 14
-    }
-  },
-  "lib/agent_tree.ts": {
-    "bun/no-cast-to-brand": {
-      "count": 1
+      "count": 15
     }
   },
   "lib/bridge_and_channel_router.ts": {
@@ -154,14 +149,14 @@
       "count": 1
     }
   },
-  "tests/bun_pm_behaviors.test.ts": {
+  "tests/bun_pm_libc_and_peers.test.ts": {
     "typescript/no-floating-promises": {
       "count": 1
     }
   },
-  "tests/bun_pm_libc_and_peers.test.ts": {
-    "typescript/no-floating-promises": {
-      "count": 1
+  "tests/bun_pm_v144_gaps_contract.test.ts": {
+    "typescript/no-misused-promises": {
+      "count": 4
     }
   },
   "tests/bun_publish_recursive.test.ts": {
@@ -204,6 +199,11 @@
       "count": 1
     }
   },
+  "tests/bun_v144_hardened_surfaces.test.ts": {
+    "typescript/no-floating-promises": {
+      "count": 1
+    }
+  },
   "tests/bun_websocket_options.test.ts": {
     "typescript/no-floating-promises": {
       "count": 3
@@ -212,6 +212,14 @@
   "tests/bun_webview_profile_export.test.ts": {
     "typescript/no-floating-promises": {
       "count": 1
+    }
+  },
+  "tests/bun_ws_contract.test.ts": {
+    "typescript/no-floating-promises": {
+      "count": 12
+    },
+    "typescript/no-misused-promises": {
+      "count": 15
     }
   },
   "tests/bunx_download_flags.test.ts": {
@@ -632,14 +640,24 @@
       "count": 3
     }
   },
+  "tests/webview_bridge_ws.test.ts": {
+    "typescript/no-floating-promises": {
+      "count": 5
+    }
+  },
   "tests/webview_pii_rejection_audit.test.ts": {
     "typescript/no-floating-promises": {
       "count": 1
     }
   },
+  "tests/ws_backpressure.test.ts": {
+    "typescript/no-misused-promises": {
+      "count": 1
+    }
+  },
   "tests/ws_limits.test.ts": {
     "typescript/no-floating-promises": {
-      "count": 1
+      "count": 2
     }
   },
   "tests/ws_send_status.test.ts": {

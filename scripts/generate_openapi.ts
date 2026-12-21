@@ -743,7 +743,11 @@ function parseStringUnionAlias(
   if (match === null) fail(`${fileName}: ${aliasName} alias not found`);
   const rest = source.slice(match.index + match[0].length);
   const semicolon = rest.indexOf(";");
-  const bodyText = semicolon === -1 ? rest : rest.slice(0, semicolon);
+  const rawBody = semicolon === -1 ? rest : rest.slice(0, semicolon);
+  const extracted = /^Extract<\s*[A-Za-z0-9_]+\s*,([\s\S]*)>$/.exec(
+    rawBody.trim(),
+  );
+  const bodyText = extracted?.[1] ?? rawBody;
   const values = Array.from(bodyText.matchAll(/"([^"\\]*)"/g), (entry) => {
     const value = entry[1];
     if (value === undefined) fail(`${fileName}: bad literal in ${aliasName}`);
@@ -1772,7 +1776,7 @@ function telegramReportOperation(operation: LedgerOperation): JsonObject {
     tags: [TAG_DAEMON],
     summary: "Trigger a scheduled Telegram report",
     description:
-      "Report type is selected by the ?type= query parameter and defaults to EVENING_SETTLEMENT; the handler validates it with isReportType and returns {success, ok, reportType} (services/sportsdesk_webview_server.ts). REPORT_TYPES are MORNING_BRIEFING, MIDDAY_STEAM and EVENING_SETTLEMENT (services/sportsdesk_telegram_bot.ts:80-84). Admin-token gated (services/sportsdesk_webview_server.ts).",
+      "Report type is selected by the ?type= query parameter and defaults to EVENING_SETTLEMENT; the handler validates it with isReportType and returns {success, ok, reportType} (services/sportsdesk_webview_server.ts). REPORT_TYPES are MORNING_BRIEFING, MIDDAY_STEAM and EVENING_SETTLEMENT (services/sportsdesk_telegram_bot.ts:81-87). Admin-token gated (services/sportsdesk_webview_server.ts).",
     operationId: operationIdFor(operation.method, operation.path),
     security: [{ daemonBearer: [] }],
     parameters: [

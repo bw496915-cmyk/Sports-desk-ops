@@ -1,44 +1,44 @@
 {
   "schemaVersion": 1,
-  "generatedAtIso": "2026-11-09T08:42:55.604Z",
+  "generatedAtIso": "2026-12-20T09:09:31.500Z",
   "index": {
-    "games": 2049,
+    "games": 2127,
     "activeOnly": false,
     "since": null
   },
   "gates": {
     "permissive": {
-      "kept": 225,
-      "permissiveCombos": 225,
+      "kept": 582,
+      "permissiveCombos": 582,
       "exclusions": {
         "UNRESOLVED_LEGS": 0,
         "CROSS_GAME": 0,
         "INELIGIBLE_LEG_TYPE": 0
       },
-      "includedCrossGame": 129,
+      "includedCrossGame": 257,
       "distinctWallets": 9
     },
     "all-legs-cfb": {
-      "kept": 119,
-      "permissiveCombos": 225,
+      "kept": 182,
+      "permissiveCombos": 582,
       "exclusions": {
-        "UNRESOLVED_LEGS": 106,
+        "UNRESOLVED_LEGS": 400,
         "CROSS_GAME": 0,
         "INELIGIBLE_LEG_TYPE": 0
       },
-      "includedCrossGame": 103,
-      "distinctWallets": 6
+      "includedCrossGame": 155,
+      "distinctWallets": 9
     },
     "full-game": {
-      "kept": 16,
-      "permissiveCombos": 225,
+      "kept": 27,
+      "permissiveCombos": 582,
       "exclusions": {
-        "UNRESOLVED_LEGS": 106,
-        "CROSS_GAME": 103,
+        "UNRESOLVED_LEGS": 400,
+        "CROSS_GAME": 155,
         "INELIGIBLE_LEG_TYPE": 0
       },
       "includedCrossGame": 0,
-      "distinctWallets": 1
+      "distinctWallets": 4
     }
   },
   "diagnostics": {
@@ -46,79 +46,79 @@
     "legsWithoutStableId": 0,
     "combosWithUnstableIdentity": 0,
     "unresolved": {
-      "combos": 106,
-      "legs": 194,
-      "distinctLegKeys": 140,
-      "oneOffLegKeys": 108,
-      "systemicLegKeys": 32,
+      "combos": 400,
+      "legs": 1524,
+      "distinctLegKeys": 346,
+      "oneOffLegKeys": 192,
+      "systemicLegKeys": 154,
       "top": [
         {
-          "legKey": "0x01b0ddb9c0424d8862cc8d5a6a504862530000000000000000000000000000",
-          "combos": 5
+          "legKey": "0x019228b0a1bae263360ce29de0c1a11f060000000000000000000000000000",
+          "combos": 70
         },
         {
-          "legKey": "0x2b8311b6bc32999d38ba55daa32d3b8f975a8e6fe09e67c752ec4e541b24e8cf",
-          "combos": 5
+          "legKey": "0x011bc48a8da066c903296501fe3eba73b40000000000000000000000000000",
+          "combos": 50
         },
         {
-          "legKey": "0xde1ddd3994f4eb4361b09450fe7c0e57b0ddb9c0424d8862cc8d5a6a50486253",
-          "combos": 5
+          "legKey": "0x019228b0a1bae263360ce29de0c1a11f06000000000000000000000000000000",
+          "combos": 42
         },
         {
-          "legKey": "0x01975a8e6fe09e67c752ec4e541b24e8cf0000000000000000000000000000",
-          "combos": 4
+          "legKey": "0x01dbc6f8caeb4508eff85f68e2ac86fa470000000000000000000000000000",
+          "combos": 42
         },
         {
-          "legKey": "0x01f44007a724e2b82b38cb0601d9588e7d0000000000000000000000000000",
-          "combos": 4
+          "legKey": "0x01dbc6f8caeb4508eff85f68e2ac86fa47000000000000000000000000000000",
+          "combos": 39
         },
         {
-          "legKey": "0x058108da486e0233fdb435826c770aae2441c5d438f0cef9916cfc6db4917209",
-          "combos": 4
+          "legKey": "0x016c459a8586560636bbca1003bf8a32a00000000000000000000000000000",
+          "combos": 38
         },
         {
-          "legKey": "0x8b7fec5127d02837f18a6fc4252802a9f44007a724e2b82b38cb0601d9588e7d",
-          "combos": 4
+          "legKey": "0x010abfa223634d188aec240d830203ebb0000000000000000000000000000000",
+          "combos": 33
         },
         {
-          "legKey": "0xca1390ebe138f4c2d052b570ec3167d1592ea0e31e0ccaa425385f24a99196b3",
-          "combos": 4
+          "legKey": "0x010abfa223634d188aec240d830203ebb00000000000000000000000000000",
+          "combos": 32
         },
         {
-          "legKey": "0xe62f93281e7bc602c2acd0597316d2944e853a3e08f291ff8f1a557e7f772756",
-          "combos": 4
+          "legKey": "0x0121204d14e666a5ffed16d51926f603db0000000000000000000000000000",
+          "combos": 31
         },
         {
-          "legKey": "0xd8e9a35c2e7dae0daa0aa883ce454a6719ef623baa9c6420ccd91dd53d5239c4",
-          "combos": 3
+          "legKey": "0x02fd4076a5e774d7272181da7e12538d610003000000000000000000000000",
+          "combos": 29
         }
       ]
     },
-    "combosWithoutAttribution": 13205,
+    "combosWithoutAttribution": 15620,
     "recordsWithoutLegs": 0,
-    "cfbTouchRatePct": 1.68,
-    "suspectedComboOfComboLegKeys": 53
+    "cfbTouchRatePct": 3.59,
+    "suspectedComboOfComboLegKeys": 264
   },
   "dedupe": {
-    "collapsed": 132,
+    "collapsed": 153,
     "byId": 0,
-    "byLegSet": 132
+    "byLegSet": 153
   },
   "chain": {
     "edges": [
       {
         "treatment": "all-legs-cfb",
         "reference": "permissive",
-        "referenceSize": 225,
-        "treatmentSize": 119,
+        "referenceSize": 582,
+        "treatmentSize": 182,
         "leaks": 0,
         "vacuous": false
       },
       {
         "treatment": "full-game",
         "reference": "all-legs-cfb",
-        "referenceSize": 119,
-        "treatmentSize": 16,
+        "referenceSize": 182,
+        "treatmentSize": 27,
         "leaks": 0,
         "vacuous": false
       }
@@ -126,5 +126,5 @@
     "leaks": 0,
     "vacuous": false
   },
-  "walletsScanned": 240
+  "walletsScanned": 213
 }

@@ -18,6 +18,7 @@ import {
   buildCaptureRecordFromBlob,
   inspectBlobSource,
 } from "../../lib/blob_ingest.ts";
+import { preserveResponseBlob } from "../../lib/http/typed_body.ts";
 import {
   flagValue,
   hasFlag,
@@ -123,7 +124,10 @@ export async function handleProxyRequest(
   const reqContentType =
     request.headers.get("content-type") ?? "application/octet-stream";
   const reqInspected = hasBody
-    ? await inspectBlobSource(await request.blob(), reqContentType)
+    ? await inspectBlobSource(
+        await preserveResponseBlob(request, reqContentType),
+        reqContentType,
+      )
     : null;
   const requestHeaders = forwardableHeaders(request.headers);
 

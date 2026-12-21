@@ -151,6 +151,16 @@ export function createDashboardWebSocketHandler<TWs extends WsLike>(
     close(ws: TWs) {
       clients.delete(ws);
     },
+    error(error: Error, ws: TWs) {
+      clients.delete(ws);
+      console.error("[dashboard-ws] websocket handler failed:", error);
+      try {
+        ws.close?.(1011);
+      } catch {
+        // ignore: The socket may already be closed.
+        // The socket may already be closed.
+      }
+    },
   };
 
   const buildWsStatusPayload = (

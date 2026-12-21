@@ -4,6 +4,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath as nodeFileURLToPath } from "node:url";
 import {
   BUN_UTILS_DOC_PATH,
@@ -12,6 +14,7 @@ import {
 } from "../src/lib/bun_doc_linker.ts";
 import {
   daemonRoutesToSpecs,
+  matchRouteSpec,
   parseRouteSpec,
   renderRouteAuditTable,
 } from "../src/lib/route_audit_table.ts";
@@ -86,7 +89,11 @@ describe("source_location_url (pathToFileURL, fileURLToPath, openInEditor)", () 
   test("blocks forbidden local snapshot extensions with ERR_OPS_LOCAL_JSON_FORBIDDEN", () => {
     for (const ext of ["json", "jsonl", "sqlite", "dodbin"]) {
       expect(() =>
-        createSourceLocationUrl(`/fixtures/sportsdesk/data.${ext}`, 10, 2),
+        createSourceLocationUrl(
+          join(tmpdir(), "sportsdesk", `data.${ext}`),
+          10,
+          2,
+        ),
       ).toThrow("ERR_OPS_LOCAL_JSON_FORBIDDEN");
     }
   });
@@ -173,6 +180,58 @@ describe("route_audit_table (URL.parse, URLPattern, Bun.inspect.table)", () => {
     }
     const table = renderRouteAuditTable(specs, { colors: false });
     expect(table).toContain("/api/v2/live-bets");
+  });
+
+  test("matchRouteSpec extracts named and wildcard pathname groups via URLPattern.exec", () => {
+    const users = parseRouteSpec({
+      name: "users",
+      pathname: "/api/:version/users/:id",
+      sampleUrl: "https://example.com/api/v2/users/42",
+      docUrl: buildRuntimePinnedDocUrl(BUN_UTILS_DOC_PATH, "URLPattern").href,
+    });
+    expect(users).not.toBeNull();
+    expect(
+      matchRouteSpec(users!, "https://example.com/api/v2/users/42"),
+    ).toEqual({
+      version: "v2",
+      id: "42",
+    });
+    expect(
+      matchRouteSpec(users!, "https://example.com/api/v2/posts/42"),
+    ).toBeNull();
+    expect(
+      matchRouteSpec(users!, "https://example.com/api/v2/users/42/"),
+    ).toBeNull();
+    expect(matchRouteSpec(users!, "/api/v2/users/42")).toBeNull();
+
+    const files = parseRouteSpec({
+      name: "files",
+      pathname: "/api/:version/files/*",
+      sampleUrl: "https://example.com/api/v1/files/a.png",
+      docUrl: buildRuntimePinnedDocUrl(BUN_UTILS_DOC_PATH, "URLPattern").href,
+    });
+    expect(files).not.toBeNull();
+    expect(
+      matchRouteSpec(files!, "https://example.com/api/v1/files/a.png"),
+    ).toEqual({
+      version: "v1",
+      "0": "a.png",
+    });
+    expect(
+      matchRouteSpec(files!, "https://example.com/api/v1/files/dir/a.png"),
+    ).toEqual({
+      version: "v1",
+      "0": "dir/a.png",
+    });
+    expect(matchRouteSpec(files!, "https://example.com/api/v1/files/")).toEqual(
+      {
+        version: "v1",
+        "0": "",
+      },
+    );
+    expect(
+      matchRouteSpec(files!, "https://example.com/api/v1/files"),
+    ).toBeNull();
   });
 });
 

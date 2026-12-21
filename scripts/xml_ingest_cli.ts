@@ -7,18 +7,19 @@
  *
  *   status   — is `manifests/xml-ingest/latest` published, and would `GET /api/xml-odds/soa`
  *              serve rows? Read through the credential-free public base, so it works anywhere.
- *   ingest   — run the shipped publisher (`packages/sportsdesk-ops/src/bin/xml-ingest.ts`).
- *              `--dry-run` parses the live feed and plans the snapshot without writing anything.
+ *   ingest   — run the shipped publisher (`packages/sportsdesk-ops/src/bin/xml-ingest.ts`)
+ *              in-process. `--dry-run` parses the live feed and plans the snapshot without
+ *              writing anything.
  *   parse    — the repo's XML parser (`bin/xml-parse.ts`), for inspecting a local file.
  *
- * `ingest` forwards its arguments verbatim so there is exactly one implementation of the
- * publish path and one set of exit codes; this file never re-implements either.
+ * `ingest` and `parse` call those implementations in-process. A compiled `dist/dx-xml`
+ * cannot shell out to `bun run` of the source files: `process.execPath` is the binary.
  *
  * Run: ./bin/dx xml <status|ingest|parse> [flags...]
  *      bun run xml:status            bun run xml:ingest -- --dry-run
  */
-import { join } from "node:path";
-import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
+import { parseXmlCli } from "../bin/xml-parse.ts";
+import { readXmlOddsSoaFromR2 } from "../src/lib/xml_odds_soa_read.ts";
 import { R2S3Client } from "../lib/r2_s3_client.ts";
 import {
   PORTAL_TAXONOMY_MANIFEST_KEY,
@@ -28,12 +29,16 @@ import {
 import type { PortalTaxonomyEntry } from "../src/lib/portal_taxonomy_normalizer.ts";
 import { XML_INGEST_SINK } from "../src/lib/xml_ingest_r2_publish.ts";
 import { CliInspectCard, type CliInspectContext } from "../lib/cli_inspect.ts";
-
-const ROOT = join(import.meta.dir, "..");
-const PUBLISHER = "packages/sportsdesk-ops/src/bin/xml-ingest.ts";
-const PARSER = "bin/xml-parse.ts";
+import {
+  run as runXmlIngest,
+  xmlIngestExitCode,
+} from "../packages/sportsdesk-ops/src/bin/xml-ingest.ts";
 
 const USAGE = `xml — canonical XML-ingest snapshot
+
+Example:
+  ./bin/dx xml parse -
+  dist/dx-xml parse -
 
 Usage:
   ./bin/dx xml status [--json] [--base <url>] [--path <path>]
@@ -49,7 +54,7 @@ Usage:
                                         --cursor <v>     resume cursor (default 0)
                                         --capacity <n>   SoA capacity (default 65536)
                                         --allow-empty    accept a zero-row frame
-                                        --trace-id <id>  run trace id (default: fresh UUIDv7)
+                                        --trace-id <id>  run trace id recorded in the generation/manifest
                                       A successful publish prints the same status afterwards.
   ./bin/dx xml taxonomy <table.json> [--dry-run]
                                       Publish the portal-taxonomy manifest that xml:ingest reads.
@@ -227,7 +232,8 @@ export async function probeDaemonEndpoint(
     const body = JSON.parse(text) as Record<string, unknown>;
     if (typeof body["error"] === "string") reason = body["error"];
   } catch {
-    // ignore: non-JSON HTTP failure body falls through to status message
+    // ignore: Non-JSON body: the status alone is the reason.
+    // Non-JSON body: the status alone is the reason.
   }
   return new EndpointProbe({
     origin,
@@ -272,20 +278,6 @@ export function describeStatus(outcome: ArtifactOutcome): StatusLine {
   return { ok: false, summary: `not published · ${outcome.reason}` };
 }
 
-function forward(script: string, args: readonly string[]): number {
-  const result = spawnSyncBounded(
-    [process.execPath, "run", join(ROOT, script), ...args],
-    {
-      cwd: ROOT,
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      env: Bun.env,
-    },
-  );
-  return result.exitCode ?? 1;
-}
-
 export interface StatusOptions {
   readonly json: boolean;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -319,11 +311,7 @@ export async function statusCommand(options: StatusOptions): Promise<number> {
   const env = options.env ?? Bun.env;
   const readArtifact =
     options.readArtifact ??
-    (async (): Promise<ArtifactOutcome> => {
-      const { readXmlOddsSoaFromR2 } =
-        await import("../services/sportsdesk_webview_server.ts");
-      return readXmlOddsSoaFromR2();
-    });
+    (async (): Promise<ArtifactOutcome> => readXmlOddsSoaFromR2());
   const [outcome, probe] = await Promise.all([
     readArtifact(),
     probeDaemonEndpoint(
@@ -432,7 +420,8 @@ export async function taxonomyCommand(
       nextGenerationU32 = ((current.generation_u32 ?? 0) >>> 0) + 1;
     }
   } catch {
-    // ignore: absent manifest on first publish uses generation 1 with If-None-Match: *
+    // ignore: Absent manifest: first publish, generation 1, If-None-Match: *.
+    // Absent manifest: first publish, generation 1, If-None-Match: *.
   }
 
   const published = await publishPortalTaxonomyToR2({
@@ -462,6 +451,10 @@ async function main(argv: readonly string[]): Promise<number> {
   const [sub, ...rest] = argv;
   switch (sub) {
     case "status": {
+      if (rest.includes("--help") || rest.includes("-h")) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
       let base: string | undefined;
       let path: string | undefined;
       for (let index = 0; index < rest.length; index += 1) {
@@ -500,15 +493,30 @@ async function main(argv: readonly string[]): Promise<number> {
       }
     }
     case "ingest": {
-      const code = forward(PUBLISHER, rest);
+      try {
+        await runXmlIngest(rest);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`${message}\n`);
+        return xmlIngestExitCode(message);
+      }
       // Close the loop: a successful publish is only useful if the route now serves it.
-      if (code === 0 && !rest.includes("--dry-run")) {
+      // `--help` and `--dry-run` do not publish, so they do not probe the daemon.
+      if (
+        !rest.includes("--dry-run") &&
+        !rest.includes("--help") &&
+        !rest.includes("-h")
+      ) {
         process.stdout.write("\n");
         await statusCommand({ json: false });
       }
-      return code;
+      return 0;
     }
     case "taxonomy": {
+      if (rest.includes("--help") || rest.includes("-h")) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
       const file = rest.find((a) => !a.startsWith("--"));
       const unknown = rest.filter(
         (a) => a.startsWith("--") && a !== "--dry-run",
@@ -522,7 +530,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return taxonomyCommand(file, { dryRun: rest.includes("--dry-run") });
     }
     case "parse":
-      return forward(PARSER, rest);
+      return parseXmlCli(rest);
     case undefined:
     case "help":
     case "-h":
@@ -536,5 +544,7 @@ async function main(argv: readonly string[]): Promise<number> {
 }
 
 if (import.meta.main) {
-  process.exit(await main(Bun.argv.slice(2)));
+  void main(Bun.argv.slice(2)).then((code) => {
+    process.exit(code);
+  });
 }

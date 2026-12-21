@@ -7,6 +7,7 @@ import {
   WAGER_TYPE_LABEL,
   wagerTypeLabel,
 } from "../lib/bet_ticker_labels.ts";
+import { wagerTypeCodeMeta } from "../packages/contracts/src/wager_types.ts";
 import { wagerTypeLabel as legacyPositionLabel } from "../lib/game_admin.ts";
 
 /**
@@ -40,6 +41,35 @@ describe("bet ticker labels", () => {
     expect(wagerTypeLabel("G")).toBe("Live/Racebook");
     expect(wagerTypeLabel("Z")).toBe("Other");
     expect(wagerTypeLabel("")).toBe("Other");
+  });
+
+  test("code meta separates codename, alias, and shortcode", () => {
+    expect(wagerTypeCodeMeta("S")).toEqual({
+      code: "S",
+      codename: "Spread",
+      alias: "Straight",
+      shortcode: "spread",
+      known: true,
+    });
+    expect(wagerTypeCodeMeta(" c ")).toEqual({
+      code: "C",
+      codename: "Future/Props",
+      alias: "Casino",
+      shortcode: "future-props",
+      known: true,
+    });
+    expect(wagerTypeCodeMeta("M")).toMatchObject({
+      codename: "Moneyline",
+      alias: "Moneyline",
+      shortcode: "money",
+    });
+    expect(wagerTypeCodeMeta("Z")).toMatchObject({
+      code: "Z",
+      codename: "Z",
+      alias: "—",
+      shortcode: "z",
+      known: false,
+    });
   });
 
   test("leg SUB_TYPE is a separate namespace", () => {

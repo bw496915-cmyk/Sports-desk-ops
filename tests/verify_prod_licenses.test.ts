@@ -1,12 +1,49 @@
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   ALLOWED_LICENSES,
   auditLicenses,
+  formatViolation,
   normalizeEntries,
   PACKAGE_LICENSE_EXCEPTIONS,
   runCli,
 } from "../scripts/verify_prod_licenses.ts";
+
+function writePackage(
+  dir: string,
+  pkg: {
+    readonly name: string;
+    readonly version: string;
+    readonly license: string;
+  },
+): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
+}
+
+function withInstallRoot(run: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "license-disk-"));
+  try {
+    run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function auditReported(pkg: {
+  readonly name: string;
+  readonly versions: readonly string[];
+  readonly license: string;
+  readonly paths: readonly string[];
+}) {
+  return auditLicenses(
+    { [pkg.license]: [pkg] },
+    new Set([pkg.license]),
+    new Map(),
+  );
+}
 
 function makeFullValidProdSnapshot() {
   return [
@@ -43,6 +80,18 @@ describe("normalizeEntries", () => {
       packages: [{ name: "hono", version: "4.0.0", license: "MIT" }],
     });
     expect(out).toEqual([{ name: "hono", version: "4.0.0", license: "MIT" }]);
+  });
+
+  test("audits each version string in a grouped package object", () => {
+    const out = normalizeEntries({
+      MIT: [
+        { name: "content-type", versions: ["1.0.5", "2.1.0"], license: "MIT" },
+      ],
+    });
+    expect(out).toEqual([
+      { name: "content-type", version: "1.0.5", license: "MIT" },
+      { name: "content-type", version: "2.1.0", license: "MIT" },
+    ]);
   });
 
   test("parses Bun 1.4.4 license-grouped object map", () => {
@@ -124,6 +173,112 @@ describe("auditLicenses — allowed licenses & pinned exceptions", () => {
     ]);
   });
 
+  test("rejects a license field that disagrees with its group", () => {
+    const result = auditLicenses({
+      "GPL-3.0-only": [{ name: "sneaky", versions: ["1.0.0"], license: "MIT" }],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("ERR_OPS_LICENSE_DISALLOWED");
+    expect(result.violations.map(formatViolation)).toEqual([
+      "sneaky@1.0.0: MIT (GPL-3.0-only != MIT)",
+    ]);
+  });
+
+  test("accepts install paths whose package.json matches the report", () => {
+    withInstallRoot((root) => {
+      const v1 = join(root, "v1");
+      const v2 = join(root, "v2");
+      writePackage(v1, {
+        name: "content-type",
+        version: "1.0.5",
+        license: "MIT",
+      });
+      writePackage(v2, {
+        name: "content-type",
+        version: "2.1.0",
+        license: "MIT",
+      });
+      const result = auditReported({
+        name: "content-type",
+        versions: ["1.0.5", "2.1.0"],
+        license: "MIT",
+        paths: [v1, v2],
+      });
+      expect(result.ok).toBe(true);
+      expect(result.diskMismatches).toEqual([]);
+      expect(result.totalPackages).toBe(2);
+    });
+  });
+
+  test("rejects a path whose package.json license disagrees with the report", () => {
+    withInstallRoot((root) => {
+      const installed = join(root, "installed");
+      writePackage(installed, {
+        name: "zod",
+        version: "1.0.0",
+        license: "GPL-3.0-only",
+      });
+      const result = auditReported({
+        name: "zod",
+        versions: ["1.0.0"],
+        license: "MIT",
+        paths: [installed],
+      });
+      expect(result.errorCode).toBe("ERR_OPS_LICENSE_DISK");
+      expect(result.diskMismatches).toEqual([
+        {
+          kind: "license",
+          name: "zod",
+          path: installed,
+          expected: "MIT",
+          found: "GPL-3.0-only",
+        },
+      ]);
+    });
+  });
+
+  test("rejects an install whose package.json name disagrees", () => {
+    withInstallRoot((root) => {
+      const installed = join(root, "installed");
+      writePackage(installed, {
+        name: "left-pad",
+        version: "1.0.0",
+        license: "MIT",
+      });
+      const result = auditReported({
+        name: "zod",
+        versions: ["1.0.0"],
+        license: "MIT",
+        paths: [installed],
+      });
+      expect(result.diskMismatches).toEqual([
+        { kind: "name", name: "zod", path: installed, found: "left-pad" },
+      ]);
+    });
+  });
+
+  test("rejects a reported version that has no matching install", () => {
+    withInstallRoot((root) => {
+      const installed = join(root, "installed");
+      writePackage(installed, {
+        name: "zod",
+        version: "1.0.0",
+        license: "MIT",
+      });
+      const result = auditReported({
+        name: "zod",
+        versions: ["1.0.0", "2.0.0"],
+        license: "MIT",
+        paths: [installed, join(root, "gone")],
+      });
+      expect(result.errorCode).toBe("ERR_OPS_LICENSE_DISK");
+      expect(result.diskMismatches).toEqual([
+        { kind: "missing", name: "zod", path: join(root, "gone") },
+        { kind: "uninstalled", name: "zod", version: "2.0.0" },
+      ]);
+    });
+  });
+
   test("rejects missing license field as UNKNOWN", () => {
     const result = auditLicenses(
       [{ name: "unlicensed-pkg", version: "0.1.0" }],
@@ -198,6 +353,18 @@ describe("fail-closed error paths", () => {
       exitCode: 0,
       stdout: Buffer.from("{not-valid-json"),
       stderr: Buffer.from(""),
+    })) as unknown as typeof Bun.spawnSync;
+
+    expect(runCli(fakeSpawn)).toBe(1);
+  });
+
+  test("runCli returns 1 when the command skipped uninstalled lockfile packages", () => {
+    const fakeSpawn = (() => ({
+      exitCode: 0,
+      stdout: Buffer.from(JSON.stringify(makeFullValidProdSnapshot())),
+      stderr: Buffer.from(
+        "warn: 1 package in bun.lock is not installed and was skipped\n",
+      ),
     })) as unknown as typeof Bun.spawnSync;
 
     expect(runCli(fakeSpawn)).toBe(1);

@@ -70,7 +70,7 @@ agentID=<sessionAgent>&customerID=0&start=10%2F28%2F2026&end=10%2F28%2F2026&type
 
 Also record: `Content-Type` of the response, whether the body is an array or an envelope, whether the
 four published fields (`customerID`, `ipAddress`, `timestamp`, `agentOwner`) actually appear, whether a
-`path` field appears (it is deliberately omitted per `services/simulate_bettor_churn_suite.ts:135`), and whether
+`path` field appears (it is deliberately omitted per `services/simulate_bettor_churn_suite.ts:139`), and whether
 `Authorization` is accepted at all.
 
 **Upgrades:** modes A/C/I from C→A; the response schema and auth claim move from _contradicted_ to
@@ -291,7 +291,7 @@ capture operator can generate the request instead of hand-building a curl. Field
 
 **The response side is empty.** No response body has ever been seen — not a status, response
 `Content-Type`, envelope or row — so no column set is documented, which is what the ledger row says too
-(`docs/evidence/ledger.json:575,2412`). The module deliberately describes no response either.
+(`docs/evidence/ledger.json:575,2374`). The module deliberately describes no response either.
 
 **What to capture.** One CP call and one CPS call with the fixtures' agent and date range, recording the
 full response (status, content type, body), plus a zero-row case if the filter can produce one. Reconcile
@@ -331,9 +331,9 @@ two encodings — JSON, form, JSON — so a client assuming one content type bre
 read-only unless the task is explicitly a deploy, and a VIP entry is live customer state
 (`tests/f402_observed_requests.test.ts:402-408`,
 `tests/fixtures/f402-report-requests-observed-2026-11-01.json:188`). One caveat keeps that claim exact:
-`lib/f402_probe.ts:400-414` registers `Log/write` as a non-read-only probe, selected only under
+`lib/f402_probe.ts:407-421` registers `Log/write` as a non-read-only probe, selected only under
 `--include-unconfirmed`, which the capture CLI also gates behind `--i-understand-mutations`
-(`scripts/capture/f402_probe.ts:367-372`). That probe builds its own body; it never replays the observed
+(`scripts/capture/f402_probe.ts:373-378`). That probe builds its own body; it never replays the observed
 one.
 
 **The acknowledgement `{"INFO":""}` was observed, and it is an empty string.** The paste recorded the
@@ -757,10 +757,10 @@ spec is missing parameters/response fields and should be corrected from source:
 
 | Operation                   | Handler                                                              | Spec drift to fix                                                         |
 | --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `GET /health`               | `services/sportsdesk_webview_server.ts:1323-1345`                    | add `url`, `timestamp` to the response                                    |
+| `GET /health`               | `services/sportsdesk_webview_server.ts:1943-1960`                    | add `url`, `timestamp` to the response                                    |
 | `GET /api/watchlist`        | `sportsdesk_webview_server.ts#GET /api/watchlist` + `adminRejection` | add 401/503 responses from `adminRejection`                               |
-| `POST /api/telegram/alert`  | `services/sportsdesk_webview_server.ts:3811-3845`                    | document the admin-token gate                                             |
-| `POST /api/telegram/report` | `services/sportsdesk_webview_server.ts:3848-3868`                    | add the `?type=` query parameter (enum `REPORT_TYPES`) and the `ok` field |
+| `POST /api/telegram/alert`  | `services/sportsdesk_webview_server.ts:3736-3770`                    | document the admin-token gate                                             |
+| `POST /api/telegram/report` | `services/sportsdesk_webview_server.ts:3773-3793`                    | add the `?type=` query parameter (enum `REPORT_TYPES`) and the `ok` field |
 
 Also absent from the spec and documented from source only: `GET /`, `GET /dashboard`, `GET /miniapp`,
 `POST /telegram/webhook`, `GET /api/telegram/status`, `GET /api/telegram/activity`,
@@ -768,7 +768,7 @@ Also absent from the spec and documented from source only: `GET /`, `GET /dashbo
 [surfaces.md](./surfaces.md)).
 
 The `/api/desk/*` routes cannot be captured: no implementation exists anywhere in the repo. They need
-implementation first (`services/sportsdesk_webview_server.ts` has no `/api/desk` handler and 404s at `services/sportsdesk_webview_server.ts:4031-4039`).
+implementation first (`services/sportsdesk_webview_server.ts` has no `/api/desk` handler and 404s at `services/sportsdesk_webview_server.ts:3956-3964`).
 
 ## P7 — the customer report surface (7 candidates)
 
@@ -822,7 +822,7 @@ truth; `settlementVerification` would stay `unverified`.
 Required capture:
 
 1. Authenticated GET for the corpus window (`from`/`to` equal to the corpus document's `from`/`to`),
-   with wire tenant id 118, so the comparison is scope-matched.
+   partner 118, so the comparison is scope-matched.
 2. Record the response envelope, column set, and row count; redact or hash player logins/names (the
    report is identity-bearing), keeping the numeric ids needed for the join.
 3. Reject a non-array body or a populated error envelope as a failed capture; never coerce it to an

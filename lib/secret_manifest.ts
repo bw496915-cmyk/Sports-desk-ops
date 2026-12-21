@@ -265,11 +265,59 @@ export const SECRET_MANIFEST: readonly SecretDefinition[] = [
   },
   {
     envName: "GSID_COOKIE",
-    keychainName: null,
+    keychainName: "GSID_COOKIE",
     groups: ["gslive"],
     inject: false,
     description:
-      "A full `GSID=...` cookie header, or a bare id; wins over the keychain",
+      "Full browser Cookie header preserving GSID, cf_clearance, and _ga; wins over the GSID-only secret",
+  },
+  {
+    envName: "PPM_SESSION_ID",
+    keychainName: "PPM_SESSION_ID",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "PPM Manager Tools session id (ppm.sportswidgets.pro); sent as the `GSID` cookie",
+  },
+  {
+    envName: "PPM_COOKIE_HEADER",
+    keychainName: "PPM_COOKIE_HEADER",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "Optional full browser Cookie header for ppm.sportswidgets.pro/manager-tools/",
+  },
+  {
+    envName: "PPM_GANCHROW_SESSION",
+    keychainName: "PPM_GANCHROW_SESSION",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "PPM Manager Tools `x-gs-session` gate (`ganchrowSessionId`) paired with PPM_SESSION_ID",
+  },
+  {
+    envName: "PPM_USERNAME",
+    keychainName: "PPM_USERNAME",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "PPM Manager Tools login username (paired with PPM_PASSWORD); scripts read the keychain themselves",
+  },
+  {
+    envName: "PPM_PASSWORD",
+    keychainName: "PPM_PASSWORD",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "PPM Manager Tools login password; scripts read the keychain themselves",
+  },
+  {
+    envName: "PPM_IP_MASK_SALT",
+    keychainName: "PPM_IP_MASK_SALT",
+    groups: ["gslive"],
+    inject: false,
+    description:
+      "Shared 32-byte hex HMAC-SHA256 salt for consistent `/24#hash` and `/48#hash` IP masking across restarts",
   },
   {
     envName: "CLOUDFLARE_R2_API_TOKEN",

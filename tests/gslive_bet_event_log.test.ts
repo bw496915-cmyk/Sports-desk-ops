@@ -3,10 +3,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   auditEventTimeline,
+  eventLogState,
   parseGsliveTimestampMs,
   extractBetLogAuditTargets,
   parseBetLog,
   parseEventLog,
+  rowEventState,
+  rowExpectedWagerState,
   validateAndAuditBetTimeline,
 } from "../lib/gslive_bet_event_log.ts";
 
@@ -23,6 +26,26 @@ const fixture = JSON.parse(
 };
 
 describe("gslive bet/event log audit", () => {
+  test("extracts event and expected wager state only from compatible fields", () => {
+    expect(rowEventState({ eventState: "blocked" })).toBe("blocked");
+    expect(rowEventState({ event_state: "unblocked" })).toBe("unblocked");
+    expect(
+      rowEventState({ eventResult: '{"m":[1,0],"state":"blocked"}' }),
+    ).toBe("blocked");
+    expect(rowEventState({ event: { state: "unblocked" } })).toBe("unblocked");
+    expect(rowEventState({ state: "0" })).toBeNull();
+
+    expect(eventLogState(fixture)).toBe("unblocked");
+    expect(eventLogState({ event: { state: "blocked" } })).toBe("blocked");
+    expect(eventLogState({ r: [] })).toBeNull();
+
+    expect(rowExpectedWagerState({ expectedWagerState: "placed_only" })).toBe(
+      "placed_only",
+    );
+    expect(rowExpectedWagerState({ wagerState: "ACCEPTED" })).toBe("accepted");
+    expect(rowExpectedWagerState({ state: "0" })).toBeNull();
+  });
+
   test("parses the measured bet log", () => {
     const bet = parseBetLog(fixture.betLog);
     expect(bet.inferredState).toBe("accepted");

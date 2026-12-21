@@ -95,12 +95,31 @@ export function skipPoisonJsonlLine(buffer: JsonlByteBuffer): JsonlByteBuffer {
   return buffer.subarray(nl + 1);
 }
 
-function trimTrailingJsonlNewlines(buffer: JsonlByteBuffer): JsonlByteBuffer {
+/**
+ * The unparsed tail without the record delimiters `Bun.JSONL.parseChunk` leaves in place: its
+ * `read` excludes the terminator, so the leftover buffer is `\n` + the partial record (or just
+ * `\n` when the stream ended on a boundary). Counting the delimiter reported 6 bytes for the
+ * 5-byte `{"b":` (measured 2026-12-05), which made `trailingPartialBytes` an off-by-the-delimiter
+ * measure of the truncated record it names.
+ */
+function trimJsonlDelimiters(buffer: JsonlByteBuffer): JsonlByteBuffer {
+  let start = 0;
+  while (
+    start < buffer.length &&
+    (buffer[start] === 0x0a || buffer[start] === 0x0d)
+  ) {
+    start += 1;
+  }
   let end = buffer.length;
-  while (end > 0 && (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)) {
+  while (
+    end > start &&
+    (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)
+  ) {
     end -= 1;
   }
-  return end === buffer.length ? buffer : buffer.subarray(0, end);
+  return start === 0 && end === buffer.length
+    ? buffer
+    : buffer.subarray(start, end);
 }
 
 async function drainJsonlParseChunkBuffer(
@@ -155,7 +174,7 @@ export async function replayHistoricalJsonlStream(
     buffer = await drainJsonlParseChunkBuffer(buffer, handlers, state);
   }
 
-  const tail = trimTrailingJsonlNewlines(buffer);
+  const tail = trimJsonlDelimiters(buffer);
   return {
     recordCount: state.recordCount,
     corruptedLineSkips: state.corruptedLineSkips,

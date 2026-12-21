@@ -621,6 +621,7 @@ describe("f402_report_player_analysis", () => {
     const calls: { url: string; body: string }[] = [];
     const mockTransport: F402ReplayTransport = {
       label: "session-file",
+      state: undefined,
       async fetch(url, init) {
         calls.push({ url, body: String(init.body ?? "") });
         if (url.endsWith("/getLineTypes")) {
@@ -1087,6 +1088,7 @@ describe("f402_report_player_analysis", () => {
 
     const mockDetailTransport: F402ReplayTransport = {
       label: "session-file",
+      state: undefined,
       async fetch(_url, init) {
         const body = String(init.body ?? "");
         if (body.includes("lineType=2")) {

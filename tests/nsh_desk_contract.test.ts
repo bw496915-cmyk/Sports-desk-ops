@@ -368,8 +368,8 @@ describe("packages/nsh-desk model and capability contracts", () => {
       "/repo/packages/nsh-desk/.nsh/out",
     ]);
     expect(
-      buildNshArgv(appDir, ["build", "-o", "/fixtures/custom-out"]),
-    ).toEqual(["build", appDir, "-o", "/fixtures/custom-out"]);
+      buildNshArgv(appDir, ["build", "-o", path.join(tmpdir(), "custom-out")]),
+    ).toEqual(["build", appDir, "-o", path.join(tmpdir(), "custom-out")]);
     expect(buildNshArgv(appDir, ["package-web"])).toEqual([
       "package",
       appDir,
@@ -379,14 +379,18 @@ describe("packages/nsh-desk model and capability contracts", () => {
       "/repo/packages/nsh-desk/.nsh/out/web",
     ]);
     expect(
-      buildNshArgv(appDir, ["package-web", "-o", "/fixtures/web-dist"]),
+      buildNshArgv(appDir, [
+        "package-web",
+        "-o",
+        path.join(tmpdir(), "web-dist"),
+      ]),
     ).toEqual([
       "package",
       appDir,
       "--target",
       "web",
       "-o",
-      "/fixtures/web-dist",
+      path.join(tmpdir(), "web-dist"),
     ]);
     expect(
       buildNshArgv(appDir, [
@@ -881,22 +885,9 @@ describe("packages/nsh-desk model and capability contracts", () => {
 
     // Source contract: the XML-odds reader decodes bounded bytes under the caps, never response.text().
     const serviceSrc = await Bun.file(
-      path.join(
-        import.meta.dir,
-        "..",
-        "services",
-        "sportsdesk_webview_server.ts",
-      ),
+      path.join(import.meta.dir, "..", "src", "lib", "xml_odds_soa_read.ts"),
     ).text();
-    const sectionStart = serviceSrc.indexOf(
-      "XML odds SoA snapshot (public R2)",
-    );
-    const sectionEnd = serviceSrc.indexOf(
-      "export function withXmlOddsSoaEndpoint",
-    );
-    expect(sectionStart).toBeGreaterThan(-1);
-    expect(sectionEnd).toBeGreaterThan(sectionStart);
-    const section = serviceSrc.slice(sectionStart, sectionEnd);
+    const section = serviceSrc;
     expect(section).toContain("MAX_XML_ODDS_MANIFEST_BYTES");
     expect(section).toContain("MAX_XML_ODDS_CHUNK_BYTES");
     expect(section).toContain("arrayBuffer()");

@@ -274,6 +274,23 @@ describe("live-bets v2 contract, summary parity, and frozen v1", () => {
     expect(games[0]?.category).toBe("Football");
     expect(games[0]?.position).toBe("Straight");
     expect(games[0]?.wagerType).toBe("S");
+    expect(games[0]?.identity.sport).toEqual({
+      name: "Football",
+      logo: "🏈",
+      slug: "football",
+    });
+    expect(games[0]?.identity.league).toBe("NFL");
+    expect(games[0]?.identity.away).toMatchObject({
+      fullName: "Arizona Cardinals",
+      shortName: "Cardinals",
+      logoUrl:
+        "https://cdn.fastassets.io/images/team-logos/Arizona-Cardinals.png",
+    });
+    expect(games[0]?.identity.home).toMatchObject({
+      fullName: "Dallas Cowboys",
+      shortName: "Cowboys",
+      logoUrl: "https://cdn.fastassets.io/images/team-logos/Dallas-Cowboys.png",
+    });
     expect(sports.categories).toEqual([
       { category: "Football", games: 1, live: 0 },
     ]);

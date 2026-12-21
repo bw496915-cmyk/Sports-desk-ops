@@ -170,7 +170,27 @@ export function createF402BetTickerSink(
 
       try {
         if (writeJson) {
-          const text = `${JSON.stringify(snapshot, null, 2)}\n`;
+          const asOfIso =
+            typeof snapshot.data_window_max_epoch_ms === "number" &&
+            Number.isFinite(snapshot.data_window_max_epoch_ms) &&
+            snapshot.data_window_max_epoch_ms > 0
+              ? new Date(snapshot.data_window_max_epoch_ms).toISOString()
+              : snapshot.generatedAt;
+          const payloadWithMeta = {
+            _meta: {
+              version: Date.parse(snapshot.generatedAt) || Date.now(),
+              asOf: asOfIso,
+              slaSeconds: 900,
+              live: true,
+              complete: true,
+              totalCount: snapshot.ticketCount,
+              returnedCount: snapshot.ticketCount,
+              producer: "f402_bet_ticker_bridge3a",
+              source: F402_BET_TICKER_SOURCE,
+            },
+            ...snapshot,
+          };
+          const text = `${JSON.stringify(payloadWithMeta, null, 2)}\n`;
           await client.writeWithMetadata(
             F402_BET_TICKER_R2_KEY,
             new TextEncoder().encode(text),

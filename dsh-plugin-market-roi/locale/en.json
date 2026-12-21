@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Market ROI & ROT Registry",
+    "description": "Read-only SportsDesk Market ROI plugin exposing bun.yaml v6.0.0 validation, micro-structure/ROT color specs and wager-row badge encoding, CentsCell + market_id_bitset sort previews, and single-shot R2 ROI watch reads."
+  }
+}

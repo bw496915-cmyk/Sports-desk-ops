@@ -88,8 +88,12 @@ function trackedSourceFiles(): string[] {
     .toString()
     .trim()
     .split("\n")
-    .filter((path) =>
-      SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension)),
+    .filter(
+      (path) =>
+        // Byte-identical vendored upstream suites (see language_coverage):
+        // their Node-global usage is the test input, not repo-authored code.
+        !path.startsWith("tests/fixtures/bun-resolve-upstream/") &&
+        SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension)),
     );
 }
 

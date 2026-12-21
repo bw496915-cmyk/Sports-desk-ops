@@ -133,6 +133,10 @@ export interface SurveillanceConfig {
   velocityBurstCount?: number;
   maxWagerPerTicketUsd?: number;
   maxWagerPerMinuteUsd?: number;
+  capEnforcementMode?: "ALERT_AND_AUDIT_ONLY";
+  cumulativeCustomerSoftAlertUsd?: number;
+  cumulativeEventSoftAlertUsd?: number;
+  perMinuteCombinedView?: boolean;
   correlationWindowSeconds?: number;
   staleLineSeconds?: number;
   minSampleSizeForClv?: number;

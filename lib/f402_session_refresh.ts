@@ -58,6 +58,55 @@ export interface RefreshDecision {
  *   expiry < now + grace → expiring-soon; refresh.
  *   expiry > now + grace → fresh; no action.
  */
+/** First retry waits this long, then doubles. */
+export const DEFAULT_BACKOFF_BASE_MS = 15 * 60 * 1000;
+/** Never wait longer than this between attempts. */
+export const DEFAULT_BACKOFF_MAX_MS = 180 * 60 * 1000;
+
+export interface BackoffDecision {
+  /** True when a mint may be attempted now. */
+  readonly eligible: boolean;
+  /** Trailing consecutive failed attempts that drive the wait. */
+  readonly consecutiveFailures: number;
+  /** Wait applied after the last failure. */
+  readonly waitMs: number;
+  /** When the next attempt becomes eligible, or null when there are no failures. */
+  readonly nextEligibleAtMs: number | null;
+}
+
+/**
+ * Gate repeated mint attempts after a failure. A failed login is expensive — it is a full WebView
+ * page load, not one API call — and an unbroken series of them is indistinguishable from
+ * brute-force/rate-limit abuse to the portal. Back off geometrically instead of retrying on every
+ * supervisor tick.
+ */
+export function decideBackoff(
+  failedAttemptsAtMs: readonly number[],
+  nowMs: number,
+  options: { readonly baseMs?: number; readonly maxMs?: number } = {},
+): BackoffDecision {
+  const base = options.baseMs ?? DEFAULT_BACKOFF_BASE_MS;
+  const max = options.maxMs ?? DEFAULT_BACKOFF_MAX_MS;
+  const failures = failedAttemptsAtMs.length;
+  if (failures === 0) {
+    return {
+      eligible: true,
+      consecutiveFailures: 0,
+      waitMs: 0,
+      nextEligibleAtMs: null,
+    };
+  }
+  const waitMs = Math.min(max, base * 2 ** (failures - 1));
+  const lastAttemptMs = failedAttemptsAtMs.at(-1) ?? nowMs;
+  const nextEligibleAtMs = lastAttemptMs + waitMs;
+  return {
+    eligible: nowMs >= nextEligibleAtMs,
+    consecutiveFailures: failures,
+    waitMs,
+    nextEligibleAtMs,
+  };
+}
+
 export function decideRefresh(
   session: F402Session | null,
   nowMs: number,

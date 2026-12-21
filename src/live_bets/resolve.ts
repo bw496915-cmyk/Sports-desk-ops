@@ -5,6 +5,7 @@
  */
 
 import { isAbsolute, relative, resolve } from "node:path";
+import { gameIdentity } from "@sportsdesk-ops/contracts/team-identity";
 import {
   isIsoDateTimeUtc,
   isoDateTimeUtc,
@@ -387,6 +388,17 @@ function buildResponse(input: {
             team2: game.team2.name,
             league: game.subSport,
           }),
+    identity: gameIdentity({
+      sport: game.sport,
+      subSport: game.subSport,
+      // Ticker-shaped pending rows carry no team1/team2; identity degrades to the league.
+      event:
+        game.team1?.name != null && game.team2?.name != null
+          ? `${game.team1.name} vs ${game.team2.name}`
+          : undefined,
+      awayTeam: game.team1,
+      homeTeam: game.team2,
+    }),
   }));
 
   const categories = summarizeCategories(

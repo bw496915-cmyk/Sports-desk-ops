@@ -1,8 +1,9 @@
 /**
  * Fail CI/dev if tsconfig.json drifts away from the repo's strict typing baseline.
  */
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { readJsoncStrictSync } from "../lib/jsonc_strict.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const tsconfigPath = join(ROOT, "tsconfig.json");
@@ -27,7 +28,7 @@ const REQUIRED: Record<string, unknown> = {
 };
 
 function main(): number {
-  const raw = Bun.JSONC.parse(readFileSync(tsconfigPath, "utf8")) as {
+  const raw = readJsoncStrictSync(tsconfigPath) as {
     compilerOptions?: CompilerOptions;
   };
   const opts = raw.compilerOptions ?? {};

@@ -43,6 +43,7 @@ import {
 } from "./build_constants.ts";
 import { compareAscii, sortObjectKeys } from "./canonical_json.ts";
 import { SpawnOutput } from "./spawn_output.ts";
+import { OpsError } from "./ops_error.ts";
 
 /** Runtime flag the compiled executable must always run with. */
 export const STRING_CODEGEN_LOCKDOWN =
@@ -438,10 +439,9 @@ export function assertCompileBuildRuntime(version: string = Bun.version): void {
     !FULL_SEMVER.test(version) ||
     Bun.semver.order(version, COMPILE_BUILD_MIN_BUN) < 0
   ) {
-    throw new UnsupportedCompileOptionError(
+    throw new OpsError(
       "ERR_COMPILE_RUNTIME_UNSUPPORTED",
-      "Bun.version",
-      `${version} does not satisfy >=${COMPILE_BUILD_MIN_BUN}`,
+      `Bun.version ${version} does not satisfy >=${COMPILE_BUILD_MIN_BUN}`,
     );
   }
 }

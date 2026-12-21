@@ -15,6 +15,10 @@ useTabs = false
 semi = true
 singleQuote = false
 ignorePatterns = [
+  # Scratch experiments (both spellings; `.gitignore` covers directory scans but
+  # not explicit-path runs, so name them here too):
+  "scratch/**",
+  "Scratch/**",
   # Minified portal oracle slices — `bun fmt` skips `*.min.js` on directory scans,
   # and this entry also blocks explicit-path runs (`bun fmt verification/...`).
   "verification/manager-boot-oracle/extracted/**/*.min.js",
@@ -111,6 +115,7 @@ ignorePatterns = [
   "verification/manager-boot-oracle/pinned/**",
   "workers/ppm-live-ticks/worker-configuration.d.ts",
   "scratch/**",
+  "Scratch/**",
   "dist/**",
 ]
 
@@ -143,6 +148,9 @@ depth = 8
 # its workflow names, so a colocated-only failure shows up locally first.
 pathIgnorePatterns = [
   "scratch/**",
+  # Same directory spelled capital-S by some writers; glob matching is
+  # case-sensitive, so the lowercase pattern alone misses it (cf. .gitignore).
+  "Scratch/**",
   "verification/**",
   "tests/fixtures/**",
   "packages/nsh-desk/**",
@@ -169,8 +177,13 @@ coveragePathIgnorePatterns = [
   "tests/**",
   "verification/**",
   "scratch/**",
+  "Scratch/**",
   "dist/**",
   "docs/**",
 ]
 
-
+# JUnit reporter (documented form). Measured 2026-12-04 on 1.4.5+a7733435c: an active
+# [test.reporter] table wins over --reporter-outfile, so a one-off CLI outfile is ignored.
+# CI keeps the explicit flags; uncomment to always write junit-report.xml.
+# [test.reporter]
+# junit = "junit-report.xml"

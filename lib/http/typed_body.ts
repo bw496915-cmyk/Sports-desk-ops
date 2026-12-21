@@ -13,7 +13,7 @@ export type TypedBodyInput =
   string | Uint8Array | ArrayBuffer | ArrayBufferView | Blob;
 
 export interface TypedBodyInit {
-  readonly body: Uint8Array;
+  readonly body: Uint8Array<ArrayBuffer>;
   readonly headers: Readonly<{ "content-type": string }>;
 }
 
@@ -46,15 +46,18 @@ export function typedBody(
     );
   }
 
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   if (typeof body === "string") {
     bytes = textEncoder.encode(body);
   } else if (body instanceof Uint8Array && body.constructor === Uint8Array) {
-    bytes = body;
+    // Copy so the result is ArrayBuffer-backed (DOM BodyInit-compatible).
+    bytes = new Uint8Array(body);
   } else if (body instanceof ArrayBuffer) {
     bytes = new Uint8Array(body);
   } else if (ArrayBuffer.isView(body)) {
-    bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    bytes = Uint8Array.from(
+      new Uint8Array(body.buffer, body.byteOffset, body.byteLength),
+    );
   } else {
     throw new Error("typedBody: unsupported body type");
   }

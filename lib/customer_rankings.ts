@@ -372,7 +372,6 @@ export async function buildCustomerRanking(options: {
 
 export {
   runBatchedRanking,
-  peekCachedRankedPlayer,
   computeGini,
   calculateCompositeScore,
   type CompositeScoreComponents,
@@ -383,3 +382,17 @@ export {
   type BatchedRankingResult,
   type CustomerAccumulator,
 } from "../scripts/batch_rank_all_players.ts";
+
+import { peekCachedRankedPlayer as peekRawRankedPlayer } from "../scripts/batch_rank_all_players.ts";
+
+/** Enriched peek: raw records carry isProxyConduit only when true; the enriched view defaults it to false. */
+export function peekCachedRankedPlayer(customerId: string) {
+  const p = peekRawRankedPlayer(customerId);
+  return p === null
+    ? null
+    : { ...p, isProxyConduit: p.isProxyConduit ?? false };
+}
+
+export function peekEnrichedRankedPlayer(customerId: string) {
+  return peekCachedRankedPlayer(customerId);
+}

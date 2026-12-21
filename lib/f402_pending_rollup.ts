@@ -10,6 +10,7 @@ import {
   DodGateFailureError,
   type GsliveTallyGate,
 } from "./gslive_tally_rollup.ts";
+import { deskDateOf } from "./desk_clock.ts";
 import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
 import { sha256Hex } from "./f402_bet_ticker_delta.ts";
 
@@ -126,17 +127,9 @@ export function selectedRotation(row: Record<string, unknown>): number {
   return normalizeRotation(useTeam2 ? row.Team2RotNum : row.Team1RotNum);
 }
 
-const CHICAGO_YMD_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
+/** Desk date for an epoch instant; the zone reading lives in `lib/desk_clock.ts`. */
 function chicagoDate(epochMs: number): string {
-  const parts = CHICAGO_YMD_FORMAT.formatToParts(new Date(epochMs));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return deskDateOf(epochMs);
 }
 
 /**

@@ -64,6 +64,7 @@ export interface XmlIngestR2ManifestPut {
 
 export interface XmlIngestSnapshotPublishInput {
   readonly client: XmlIngestR2Client;
+  /** Previous manifest ETag; "" means first publish (create-only CAS). */
   readonly prevManifestETag: string;
   readonly nextGenerationU32: number;
   /** Key of the generation the current manifest points at; `null` for the first ingest. */
@@ -338,13 +339,19 @@ export async function publishXmlIngestSnapshotToR2(
   }
 
   // The single CAS path: If-Match on the previous ETag, zero rebases in place.
+  // An empty prevManifestETag is the first publish: create-only via
+  // If-None-Match: * (an empty If-Match value is not a valid precondition).
+  const casHeaders =
+    input.prevManifestETag === ""
+      ? { "If-None-Match": "*" }
+      : { "If-Match": input.prevManifestETag };
   let casResponse: Response;
   try {
     casResponse = await input.client.fetch(sink.manifestKey, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        "If-Match": input.prevManifestETag,
+        ...casHeaders,
       },
       body: manifestBody,
     });

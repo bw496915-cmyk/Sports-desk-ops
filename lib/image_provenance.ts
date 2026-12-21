@@ -15,13 +15,14 @@
  * back into a PNG/WebP container so the read path has a producer.
  */
 
+import { inflateSync } from "node:zlib";
 import type {
   ImageProvenanceChannel,
   ImageProvenanceFields,
   ImageProvenanceReport,
 } from "@sportsdesk-ops/contracts";
 import { imageErrorCode } from "./image_errors.ts";
-import { escapeXmlText } from "./shared_primitives.ts";
+import { MAX_UNTRUSTED_IMAGE_PIXELS } from "./image_limits.ts";
 
 /** Canonical keys, exactly as carried in the container. */
 export const IMAGE_PROVENANCE_KEYS = {
@@ -32,14 +33,13 @@ export const IMAGE_PROVENANCE_KEYS = {
 
 export type ImageProvenanceFieldKey = keyof ImageProvenanceFields;
 
+const XMP_KEYWORD = "XML:com.adobe.xmp";
+
 const FIELD_BY_KEY: Readonly<Record<string, ImageProvenanceFieldKey>> = {
   "sportsdesk:stream_id": "streamId",
   "sportsdesk:gen_u32": "genU32",
   "sportsdesk:merkle_root": "merkleRoot",
 };
-
-const XMP_KEYWORD = "XML:com.adobe.xmp";
-const MAX_PROVENANCE_PIXELS = 40_000_000;
 
 const PNG_SIGNATURE = Uint8Array.of(
   0x89,
@@ -159,15 +159,9 @@ function isWebp(bytes: Uint8Array): boolean {
 
 function inflateMaybe(bytes: Uint8Array): string | null {
   try {
-    // zTXt / compressed iTXt are zlib wrappers (windowBits 15). Default is raw DEFLATE.
-    // The 1.4.5 signature accepts Uint8Array<ArrayBuffer>, so a SharedArrayBuffer view is copied.
-    const input =
-      bytes.buffer instanceof ArrayBuffer
-        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-        : new Uint8Array(bytes);
-    return utf8Decode(Bun.inflateSync(input, { windowBits: 15 }));
+    return utf8Decode(inflateSync(bytes));
   } catch {
-    // ignore: corrupt or non-deflate zTXt chunk returns null
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -300,6 +294,15 @@ function decodeXmlText(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
+function escapeXmlText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 /** `sportsdesk:name` as an element or an attribute inside an XMP packet. */
 function xmpEntries(
   xml: string,
@@ -398,7 +401,9 @@ export async function readImageProvenance(
   let height: number | null = null;
   let errorCode: string | undefined;
   try {
-    const image = new Bun.Image(bytes, { maxPixels: MAX_PROVENANCE_PIXELS });
+    const image = new Bun.Image(bytes, {
+      maxPixels: MAX_UNTRUSTED_IMAGE_PIXELS,
+    });
     const metadata = await image.metadata();
     available = true;
     format = typeof metadata.format === "string" ? metadata.format : null;
@@ -554,8 +559,24 @@ function normalizeInput(
   return out;
 }
 
+const CRC_TABLE: Uint32Array = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb8_8320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
 function crc32(bytes: Uint8Array): number {
-  return Bun.hash.crc32(bytes) >>> 0;
+  let c = 0xffff_ffff;
+  for (const byte of bytes) {
+    c = (CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8)) >>> 0;
+  }
+  return (c ^ 0xffff_ffff) >>> 0;
 }
 
 function pngChunk(type: string, data: Uint8Array): Uint8Array {

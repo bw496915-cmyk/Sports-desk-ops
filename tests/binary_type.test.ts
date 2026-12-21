@@ -4,13 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type {
-  BinaryType,
-  BinaryTypeList,
-  ServerWebSocket,
-  SocketHandler,
-  udp,
-} from "bun";
+import type { ServerWebSocket } from "bun";
 
 import { createDashboardWebSocketHandler } from "../packages/api/src/ws.ts";
 import {
@@ -114,6 +108,20 @@ describe("Bun BinaryType guards and payload helpers", () => {
       kind: "unknown",
       byteLength: null,
     });
+
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    expect(classifyBinaryPayload(toDataView(bytes))).toMatchObject({
+      kind: "view",
+      ctor: "DataView",
+      byteLength: 4,
+      isBuffer: false,
+      isUint8Array: false,
+    });
+    expect(classifyBinaryPayload(new Int16Array([1, 2]))).toMatchObject({
+      kind: "view",
+      ctor: "Int16Array",
+      byteLength: 4,
+    });
   });
 
   test("toUint8ArrayView creates a zero-copy bare Uint8Array over sliced views and ArrayBuffers", () => {
@@ -147,21 +155,13 @@ describe("Bun BinaryType guards and payload helpers", () => {
   });
 
   test("createSocketBinaryHandler preserves exact binaryType property", () => {
-    const mode: BinaryType = "uint8array";
-    const handler: SocketHandler<unknown, "uint8array"> =
-      createSocketBinaryHandler(mode, {
-        data(_socket, data: BinaryTypeList["uint8array"]) {
-          const bytes: Uint8Array = data;
-          expect(bytes.byteLength).toBeGreaterThanOrEqual(0);
-        },
-      });
-    const udpHandler: udp.SocketHandler<"uint8array"> = {
+    const handler = createSocketBinaryHandler("uint8array", {
       data(_socket, data) {
-        expect(data.byteLength).toBeGreaterThanOrEqual(0);
+        const bytes: Uint8Array = data;
+        expect(bytes.byteLength).toBeGreaterThanOrEqual(0);
       },
-    };
+    });
     expect(handler.binaryType).toBe("uint8array");
-    expect(typeof udpHandler.data).toBe("function");
   });
 
   test("toDataView, toBufferView, and toArrayBufferExact handle slices and SharedArrayBuffer safely", () => {

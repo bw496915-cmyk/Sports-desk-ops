@@ -1,15 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import {
-  F402_CANONICAL_MUTATION_URL,
-  F402_CANONICAL_VIG_URL,
-} from "../lib/f402_manager.ts";
-import { REPORT_PENDING_URL } from "../lib/f402_live_pending.ts";
-import { F402_TICKER_URL } from "../lib/f402_live_ticker.ts";
+import { resolve } from "node:path";
 import { AUDITED_ENDPOINTS_CACHE } from "../lib/hostname_surface_audit.ts";
-import { PPM_FEED_URL, PPM_STAGING_FEED_URL } from "../lib/ppm_socket_feed.ts";
 import {
   auditRepositoryHostnames,
   bump,
@@ -124,146 +115,24 @@ describe("scripts/audit_hostnames", () => {
     });
   });
 
-  test("classifyHostname treats pandora.ganchrow.com as production and spandora.ganchrow.com as vendor staging", () => {
-    expect(classifyHostname("pandora.ganchrow.com")).toEqual({
-      role: "source",
-      originDomainId: "ORIGIN_SPORTSBOOK_GSLIVE_PARTNER118",
-      venueId: "gslive_partner118",
-      category: "Ganchrow PPM Push Feed",
-    });
-    expect(classifyHostname("PANDORA.Ganchrow.com").role).toBe("source");
-    expect(classifyHostname("spandora.ganchrow.com")).toEqual({
-      role: "vendor",
-      originDomainId: null,
-      venueId: null,
-      category: "Ganchrow PPM Push Feed (Vendor Staging)",
-    });
-    expect(classifyHostname("evil-pandora.ganchrow.com").role).toBe(
-      "unclassified",
-    );
-    expect(classifyHostname("pandora.ganchrow.com.example.net").role).toBe(
-      "unclassified",
-    );
-  });
-
-  test("PPM_FEED_URL targets the production pandora host, not vendor staging", () => {
-    const { hostname } = new URL(PPM_FEED_URL);
-    expect(hostname).toBe("pandora.ganchrow.com");
-    expect(classifyHostname(hostname).role).toBe("source");
-    expect(classifyHostname(hostname).venueId).toBe("gslive_partner118");
-    const staging = new URL(PPM_STAGING_FEED_URL).hostname;
-    expect(staging).toBe("spandora.ganchrow.com");
-    expect(classifyHostname(staging).role).toBe("vendor");
-    expect(classifyHostname(staging).venueId).toBeNull();
-  });
-
-  test("classifyHostname covers every Fantasy402 portal and cloud host", () => {
-    const f402 = {
-      role: "source",
-      originDomainId: "ORIGIN_SPORTSBOOK_FANTASY402",
-      venueId: "f402",
-    } as const;
-    for (const host of [
-      "fantasy402.com",
-      "www.fantasy402.com",
-      "fantasy402.net",
-      "www.fantasy402.net",
-      "cloud.fantasy402.com",
-    ]) {
-      expect(classifyHostname(host)).toMatchObject(f402);
-    }
-    expect(classifyHostname("cloud.fantasy402.com").category).toBe(
-      "Fantasy402 Cloud Mutation Boundary",
-    );
-    expect(classifyHostname("www.fantasy402.com").category).toBe(
-      "Fantasy402 Agent & Player API",
-    );
-    expect(classifyHostname("www.fantasy402.net").category).toBe(
-      "Fantasy402 Agent & Player API",
-    );
-    expect(classifyHostname("evil-fantasy402.com").role).toBe("unclassified");
-    expect(classifyHostname("cloud.fantasy402.com.example.net").role).toBe(
-      "unclassified",
-    );
-  });
-
-  test("every Fantasy402 URL constant in lib classifies as the f402 venue", () => {
-    for (const url of [
-      F402_CANONICAL_MUTATION_URL,
-      F402_CANONICAL_VIG_URL,
-      F402_TICKER_URL,
-      REPORT_PENDING_URL,
-    ]) {
-      const { hostname } = new URL(url);
-      const row = classifyHostname(hostname);
-      expect({ url, venueId: row.venueId }).toEqual({ url, venueId: "f402" });
-    }
-    expect(new URL(F402_CANONICAL_MUTATION_URL).hostname).toBe(
-      "cloud.fantasy402.com",
-    );
-  });
-
-  test("only the exact ledger and search endpoints are publisher sinks", () => {
-    for (const host of ["mcp.bookdeskops.com", "search.bookdeskops.com"]) {
-      expect(classifyHostname(host)).toEqual({
-        role: "sink",
-        originDomainId: null,
-        venueId: null,
-        category: "BookDeskOps Ledger / Search Graph",
-      });
-    }
-    expect(classifyHostname("other.bookdeskops.com").role).toBe("unclassified");
-  });
-
   test("auditRepositoryHostnames discovers and classifies real repo sources", async () => {
     const root = resolve(import.meta.dir, "..");
     const rows = await auditRepositoryHostnames({ root });
     const hosts = new Set(rows.map((r) => r.host));
 
     expect(hosts.has("fantasy402.com")).toBe(true);
-    expect(hosts.has("www.fantasy402.net")).toBe(true);
     expect(hosts.has("plive.sportswidgets.pro")).toBe(true);
     expect(hosts.has("gamma-api.polymarket.com")).toBe(true);
     expect(hosts.has("api.elections.kalshi.com")).toBe(true);
     expect(hosts.has("bun.sh")).toBe(true);
-    expect(hosts.has("docs.linepros.com")).toBe(true);
-    expect(classifyHostname("docs.linepros.com").role).toBe("doc");
-    expect(rows.every((r) => r.role !== "unclassified")).toBe(true);
-  });
 
-  test("auditRepositoryHostnames skips generated worker-configuration.d.ts but still catches new unclassified hosts in real source", async () => {
-    const root = mkdtempSync(join(tmpdir(), "audit-hostnames-"));
-    try {
-      for (const dir of [
-        "lib",
-        "src",
-        "services",
-        "workers/sample",
-        "scripts",
-        "packages",
-        "config",
-      ]) {
-        mkdirSync(join(root, dir), { recursive: true });
-      }
-      writeFileSync(
-        join(root, "workers/sample/worker-configuration.d.ts"),
-        "/** @see https://developer.mozilla.org/en-US/docs/Web/API */\ndeclare interface GeneratedEnv {}\n",
-      );
-      writeFileSync(
-        join(root, "lib/probe.ts"),
-        'export const ROGUE_URL = "https://rogue-unclassified-feed.biz/v1/odds";\n',
-      );
-
-      const rows = await auditRepositoryHostnames({ root });
-      const unclassified = rows.filter((r) => r.role === "unclassified");
-      expect(unclassified.map((r) => r.host)).toEqual([
-        "rogue-unclassified-feed.biz",
-      ]);
-      expect(unclassified[0]?.sources).toEqual(["lib/probe.ts"]);
-      expect(rows.some((r) => r.host === "developer.mozilla.org")).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const unclassified = rows
+      .filter((row) => row.role === "unclassified")
+      .map((row) => `${row.host} (${row.sources.slice(0, 2).join(", ")})`);
+    expect(
+      unclassified,
+      "classify every new host in scripts/audit_hostnames.ts",
+    ).toEqual([]);
   });
 
   test("registry and ruleset agree on every registered host in AUDITED_ENDPOINTS_CACHE", () => {

@@ -27,8 +27,21 @@ export const KEY64_MODE_FNV1A64_LONG = 2n;
 
 /** `0x3fff_ffff` — the 30 high bits of the 62-bit payload. */
 const PAYLOAD_HI_MASK = 0x3fffffff;
-/** 2^32 as a float; used only to split an exactly-representable double. */
-const TWO32 = 4294967296;
+/** Exact IEEE-754 reciprocal `2^-32` (exponent shift only; avoids FP64 division). */
+const INV_TWO32 = 1 / 4294967296;
+
+/** 128-byte ASCII LUTs initialized once at module load (zero hot-loop char branching). */
+const BASE40_LUT = new Uint8Array(128);
+const UPPER_LUT = new Uint8Array(128);
+for (let code = 0; code < 128; code += 1) {
+  UPPER_LUT[code] = code >= 97 && code <= 122 ? code - 32 : code;
+  if (code >= 48 && code <= 57) BASE40_LUT[code] = code - 48 + 1;
+  else if (code >= 65 && code <= 90) BASE40_LUT[code] = code - 65 + 11;
+  else if (code >= 97 && code <= 122) BASE40_LUT[code] = code - 97 + 11;
+  else if (code === 95) BASE40_LUT[code] = 37;
+  else if (code === 45) BASE40_LUT[code] = 38;
+  else BASE40_LUT[code] = 39;
+}
 
 export interface LoginBounds {
   readonly start: number;
@@ -72,17 +85,6 @@ export function loginBoundsInto(rawCustomerId: string, out: Int32Array): void {
   out[1] = end;
 }
 
-/** Base-40 digit for a character code (digits 1..10, A-Z and a-z 11..36, `_` 37, `-` 38, `.` 39, else 39). */
-function base40Digit(code: number): number {
-  if (code >= 48 && code <= 57) return code - 48 + 1;
-  if (code >= 65 && code <= 90) return code - 65 + 11;
-  if (code >= 97 && code <= 122) return code - 97 + 11;
-  if (code === 95) return 37;
-  if (code === 45) return 38;
-  if (code === 46) return 39;
-  return 39;
-}
-
 /**
  * Encode the packed key into caller-owned scratch `out` as `[lo, hi]` unsigned 32-bit halves.
  * Allocates nothing. `out` must have length >= 2; the reader reuses one instance per reader.
@@ -115,11 +117,12 @@ export function encodeCustomerPackedKeyPartsIntoRange(
     let lo = 0;
     let hi = 0;
     for (let i = start; i < end; i += 1) {
-      const digit = base40Digit(rawCustomerId.charCodeAt(i));
+      const code = rawCustomerId.charCodeAt(i);
+      const digit = code < 128 ? BASE40_LUT[code]! : 39;
       const product = lo * 40 + digit; // < 2^38, exact in a double
       lo = product >>> 0;
-      const carry = Math.floor(product / TWO32);
-      hi = (hi * 40 + carry) & PAYLOAD_HI_MASK;
+      const carry = Math.floor(product * INV_TWO32);
+      hi = (Math.imul(hi, 40) + carry) & PAYLOAD_HI_MASK;
     }
     out[0] = lo;
     out[1] = (0x40000000 | hi) >>> 0; // mode 1 occupies bits 62-63 -> high word bits 30-31
@@ -130,15 +133,14 @@ export function encodeCustomerPackedKeyPartsIntoRange(
   let lo = 0x84222325 | 0; // low half of the 0xcbf29ce484222325 offset basis
   let hi = 0xcbf29ce4 | 0;
   for (let i = start; i < end; i += 1) {
-    let c = rawCustomerId.charCodeAt(i);
-    if (c >= 97 && c <= 122) c -= 32;
+    const code = rawCustomerId.charCodeAt(i);
+    const c = code < 128 ? UPPER_LUT[code]! : code;
     lo = (lo ^ c) >>> 0;
     // h *= 0x100000001b3 = 2^40 + 0x1b3  (mod 2^64)
     const lowTimes = lo * 0x1b3; // < 2^41, exact
     const loA = lowTimes >>> 0;
-    const carryA = Math.floor(lowTimes / TWO32);
-    const highTimes = hi * 0x1b3 + carryA; // < 2^41, exact
-    const hiA = highTimes >>> 0;
+    const carryA = Math.floor(lowTimes * INV_TWO32);
+    const hiA = (Math.imul(hi, 0x1b3) + carryA) >>> 0;
     const shiftedHi = (lo << 8) >>> 0; // (h << 40) mod 2^64 lands only in the high half
     lo = loA;
     hi = (hiA + shiftedHi) >>> 0;
@@ -219,13 +221,13 @@ export function fillLoginRadixSlots16Range(
 ): void {
   let h1 = 0x811c9dc5 | 0;
   let h2 = 0x9e3779b9 | 0;
-  for (let i = start; i < end; i++) {
-    let c = rawCustomerId.charCodeAt(i);
-    if (c >= 97 && c <= 122) c -= 32;
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c + (i - start + 1) * 0x85ebca6b;
-    h2 = Math.imul(h2, 0xc2b2ae35);
+  let step = 0;
+  for (let i = start; i < end; i += 1) {
+    const code = rawCustomerId.charCodeAt(i);
+    const c = code < 128 ? UPPER_LUT[code]! : code;
+    step = (step + 0x85ebca6b) | 0;
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ ((c + step) | 0), 0xc2b2ae35);
   }
   writeRadixSlotsFromHashes(h1, h2, out);
 }
@@ -267,22 +269,21 @@ export function encodeCustomerKeyAndSlotsIntoRange(
 ): void {
   let h1 = 0x811c9dc5 | 0;
   let h2 = 0x9e3779b9 | 0;
+  let step = 0;
   if (end - start <= 12) {
     let lo = 0;
     let hi = 0;
     for (let i = start; i < end; i += 1) {
       const code = rawCustomerId.charCodeAt(i);
-      const digit = base40Digit(code);
+      const digit = code < 128 ? BASE40_LUT[code]! : 39;
+      const c = code < 128 ? UPPER_LUT[code]! : code;
       const product = lo * 40 + digit;
       lo = product >>> 0;
-      const carry = Math.floor(product / TWO32);
-      hi = (hi * 40 + carry) & PAYLOAD_HI_MASK;
-      let c = code;
-      if (c >= 97 && c <= 122) c -= 32;
-      h1 ^= c;
-      h1 = Math.imul(h1, 0x01000193);
-      h2 ^= c + (i - start + 1) * 0x85ebca6b;
-      h2 = Math.imul(h2, 0xc2b2ae35);
+      const carry = Math.floor(product * INV_TWO32);
+      hi = (Math.imul(hi, 40) + carry) & PAYLOAD_HI_MASK;
+      step = (step + 0x85ebca6b) | 0;
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ ((c + step) | 0), 0xc2b2ae35);
     }
     keyOut[0] = lo;
     keyOut[1] = (0x40000000 | hi) >>> 0;
@@ -293,21 +294,19 @@ export function encodeCustomerKeyAndSlotsIntoRange(
   let lo = 0x84222325 | 0;
   let hi = 0xcbf29ce4 | 0;
   for (let i = start; i < end; i += 1) {
-    let c = rawCustomerId.charCodeAt(i);
-    if (c >= 97 && c <= 122) c -= 32;
+    const code = rawCustomerId.charCodeAt(i);
+    const c = code < 128 ? UPPER_LUT[code]! : code;
     lo = (lo ^ c) >>> 0;
     const lowTimes = lo * 0x1b3;
     const loA = lowTimes >>> 0;
-    const carryA = Math.floor(lowTimes / TWO32);
-    const highTimes = hi * 0x1b3 + carryA;
-    const hiA = highTimes >>> 0;
+    const carryA = Math.floor(lowTimes * INV_TWO32);
+    const hiA = (Math.imul(hi, 0x1b3) + carryA) >>> 0;
     const shiftedHi = (lo << 8) >>> 0;
     lo = loA;
     hi = (hiA + shiftedHi) >>> 0;
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c + (i - start + 1) * 0x85ebca6b;
-    h2 = Math.imul(h2, 0xc2b2ae35);
+    step = (step + 0x85ebca6b) | 0;
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ ((c + step) | 0), 0xc2b2ae35);
   }
   keyOut[0] = lo;
   keyOut[1] = (0x80000000 | (hi & PAYLOAD_HI_MASK)) >>> 0;

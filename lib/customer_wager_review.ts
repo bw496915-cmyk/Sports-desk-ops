@@ -33,6 +33,7 @@ import {
   type CardCorpus,
   type ReconstructedCard,
 } from "./wager_card.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 import { clipDisplay } from "./terminal_format.ts";
 import { round2 } from "./number_math.ts";
 
@@ -569,10 +570,14 @@ function summarizePending(
 
   const capturedMs =
     capture.capturedAt === null ? null : Date.parse(capture.capturedAt);
+  const capturedInFuture =
+    capturedMs !== null &&
+    Number.isFinite(capturedMs) &&
+    isFutureTimestamp(nowMs, capturedMs);
   const ageMinutes =
-    capturedMs === null || !Number.isFinite(capturedMs)
+    capturedMs === null || !Number.isFinite(capturedMs) || capturedInFuture
       ? null
-      : Math.max(0, (nowMs - capturedMs) / 60_000);
+      : ageMs(nowMs, capturedMs) / 60_000;
 
   return {
     rows: ordered.length,
@@ -1159,7 +1164,8 @@ function summarizePeers(
 export function buildCustomerWagerReview(
   loaded: LoadedCustomerWagerArtifacts,
 ): CustomerWagerReview {
-  const nowMs = Date.parse(loaded.generatedAt);
+  const parsedNowMs = Date.parse(loaded.generatedAt);
+  const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
   const settled = summarizeSettled(loaded.graded);
   const pendingPath =
     loaded.sources.find((source) => source.id === "pending")?.path ?? "";
@@ -1167,7 +1173,7 @@ export function buildCustomerWagerReview(
     loaded.pending,
     loaded.pendingCapture,
     pendingPath,
-    Number.isFinite(nowMs) ? nowMs : Date.now(),
+    nowMs,
   );
 
   const users = uniqueUsersRows(loaded.users);
@@ -1234,7 +1240,17 @@ export function buildCustomerWagerReview(
 
   const limitations: string[] = [];
   const capture = pending.capture;
-  if (capture.ageMinutes !== null && capture.ageMinutes > 60) {
+  const capturedMs =
+    capture.capturedAt === null ? null : Date.parse(capture.capturedAt);
+  if (
+    capturedMs !== null &&
+    Number.isFinite(capturedMs) &&
+    isFutureTimestamp(nowMs, capturedMs)
+  ) {
+    limitations.push(
+      "The pending capture is timestamped in the future (clock skew); its age is unknown, not zero.",
+    );
+  } else if (capture.ageMinutes !== null && capture.ageMinutes > 60) {
     limitations.push(
       `The pending capture is ${Math.round(capture.ageMinutes)} minute(s) old at review time; ` +
         "it is a snapshot, not a live feed.",

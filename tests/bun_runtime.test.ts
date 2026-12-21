@@ -1,277 +1,154 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { runDeskProvenanceCli } from "../bin/desk-provenance.ts";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  bunRevisionSha,
-  bunRuntimeIdentity,
-  compareBunToOracleManifest,
-  deskProvenanceSnapshot,
-  deskRepoIdentities,
-  gitRepoHead,
-  gitShortSha,
-  GIT,
-  GIT_REMOTE_GET_URL,
-  GIT_REV_PARSE_HEAD,
-  parseGitHubRepoRef,
-  resolveCodeRoot,
-} from "../lib/bun_runtime.ts";
-import { resolveFourcRoot } from "../lib/fourc_root.ts";
+  contentStamp,
+  isMainModule,
+  newRunId,
+  padEndWidth,
+  resolveCorpus,
+  startTimer,
+} from "../lib/ranking/bun_runtime.ts";
 
-const root = resolve(import.meta.dir, "..");
-
-describe("bun_runtime", () => {
-  test("git argv constants", () => {
-    expect(GIT).toBe("git");
-    expect(GIT_REV_PARSE_HEAD).toEqual(["git", "rev-parse", "HEAD"]);
-    expect(GIT_REMOTE_GET_URL).toEqual(["git", "remote", "get-url"]);
-  });
-
-  test("parseGitHubRepoRef", () => {
-    const https = parseGitHubRepoRef("https://github.com/oven-sh/bun.git");
-    expect(https?.owner).toBe("oven-sh");
-    expect(https?.repository).toBe("bun");
-    expect(https?.httpsBrowse).toBe("https://github.com/oven-sh/bun");
-    const ssh = parseGitHubRepoRef("git@github.com:oven-sh/bun.git");
-    expect(ssh?.repository).toBe("bun");
-  });
-
-  test("Bun.revision is 40-char hex", () => {
-    const rev = bunRevisionSha();
-    expect(rev).toHaveLength(40);
-    expect(rev).toMatch(/^[0-9a-f]{40}$/);
-    expect(gitShortSha(rev)).toBe(rev.slice(0, 9));
-  });
-
-  test("bunRuntimeIdentity matches live Bun", () => {
-    const id = bunRuntimeIdentity();
-    expect(id.version).toBe(Bun.version);
-    expect(id.revision).toBe(Bun.revision);
-    expect(id.revisionComposite).toBe(
-      `${Bun.version}+${Bun.revision.slice(0, 9)}`,
-    );
-  });
-
-  test("gitRepoHead matches git rev-parse in sportsdesk-ops", () => {
-    const fromLib = gitRepoHead(root);
-    const proc = Bun.spawnSync({
-      cmd: ["git", "rev-parse", "HEAD"],
-      cwd: root,
-      stdout: "pipe",
-    });
-    const fromGit = new TextDecoder().decode(proc.stdout).trim();
-    expect(fromLib).toBe(fromGit);
-  });
-
-  test("deskProvenanceSnapshot includes bun and sportsdesk head", () => {
-    const snap = deskProvenanceSnapshot({ oracleManifestPath: false });
-    expect(snap.bun.revision).toBe(Bun.revision);
-    const sportsdesk = snap.repos.find((r) => r.name === "sportsdesk-ops");
-    expect(sportsdesk?.head).toBe(gitRepoHead(root));
-  });
-
-  test("resolveCodeRoot and deskRepoIdentities resolve capitalized CI checkouts without ~/code", () => {
-    expect(
-      resolveCodeRoot({
-        CODE_ROOT: "  /custom/workspace  ",
-        HOME: "/nonexistent-runner-home",
-      }),
-    ).toBe("/custom/workspace");
-    expect(resolveCodeRoot({ HOME: "/nonexistent-runner-home" })).toBe(
-      dirname(root),
-    );
-    expect(
-      resolveCodeRoot(
-        { HOME: "/nonexistent-runner-home" },
-        "/nonexistent-repo-root",
-      ),
-    ).toBe("/nonexistent-runner-home/code");
-
-    const tmp = mkdtempSync(join(tmpdir(), "ci-checkout-"));
+describe("bun_runtime helpers", () => {
+  test("contentStamp is deterministic, content-sensitive, and reports missing files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-runtime-stamp-"));
     try {
-      const homeWithCode = join(tmp, "dev-home");
-      mkdirSync(join(homeWithCode, "code"), { recursive: true });
-      const ciCodeRoot = join(tmp, "work", "Sports-desk-ops");
-      const ciSelfRepoRoot = join(ciCodeRoot, "Sports-desk-ops");
-      mkdirSync(ciSelfRepoRoot, { recursive: true });
+      const path = join(dir, "corpus.jsonl");
+      writeFileSync(path, "a".repeat(9000));
+      const first = await contentStamp(Bun.file(path));
+      expect(first).not.toBe("missing");
+      expect(await contentStamp(Bun.file(path))).toBe(first);
 
-      expect(
-        Bun.spawnSync({ cmd: ["git", "init"], cwd: ciSelfRepoRoot }).exitCode,
-      ).toBe(0);
-      expect(
-        Bun.spawnSync({
-          cmd: ["git", "symbolic-ref", "HEAD", "refs/heads/main"],
-          cwd: ciSelfRepoRoot,
-        }).exitCode,
-      ).toBe(0);
-      writeFileSync(join(ciSelfRepoRoot, "README.md"), "ci checkout\n");
-      expect(
-        Bun.spawnSync({
-          cmd: ["git", "add", "README.md"],
-          cwd: ciSelfRepoRoot,
-        }).exitCode,
-      ).toBe(0);
-      expect(
-        Bun.spawnSync({
-          cmd: [
-            "git",
-            "-c",
-            "user.name=CI",
-            "-c",
-            "user.email=ci@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--no-verify",
-            "-m",
-            "initial ci commit",
-          ],
-          cwd: ciSelfRepoRoot,
-        }).exitCode,
-      ).toBe(0);
+      // Rewrite with different tail content (same size): stamp must change.
+      writeFileSync(path, `${"a".repeat(8999)}b`);
+      expect(await contentStamp(Bun.file(path))).not.toBe(first);
 
-      expect(resolveCodeRoot({ HOME: homeWithCode }, ciSelfRepoRoot)).toBe(
-        join(homeWithCode, "code"),
+      expect(await contentStamp(Bun.file(join(dir, "absent.jsonl")))).toBe(
+        "missing",
       );
-      const resolvedRoot = resolveCodeRoot(
-        { HOME: join(tmp, "runner-home") },
-        ciSelfRepoRoot,
-      );
-      expect(resolvedRoot).toBe(ciCodeRoot);
-
-      const repos = deskRepoIdentities(resolvedRoot, undefined, ciSelfRepoRoot);
-      const sportsdesk = repos.find((r) => r.name === "sportsdesk-ops");
-      const expectedHead = gitRepoHead(ciSelfRepoRoot);
-      expect(expectedHead).toMatch(/^[0-9a-f]{40}$/);
-      expect(sportsdesk?.path).toBe(ciSelfRepoRoot);
-      expect(sportsdesk?.head).toBe(expectedHead);
-      expect(sportsdesk?.branch).toBe("main");
-      expect(sportsdesk?.dirty).toBe(false);
-
-      const unrelated = deskRepoIdentities(
-        join(tmp, "other-root"),
-        undefined,
-        ciSelfRepoRoot,
-      );
-      expect(
-        unrelated.find((r) => r.name === "sportsdesk-ops")?.head,
-      ).toBeUndefined();
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("compareBunToOracleManifest evaluates pinned manifest and supports portable vs strict execPath", async () => {
-    const manifestPath = resolve(
-      root,
-      "verification/manager-boot-oracle/pinned/manifest.json",
-    );
-    const manifestJson = (await Bun.file(manifestPath).json()) as {
-      runtime?: { bunVersion?: string; bunRevision?: string };
-    };
-    const check = compareBunToOracleManifest(manifestPath);
-    const matchesLiveBinary =
-      manifestJson.runtime?.bunVersion === Bun.version &&
-      manifestJson.runtime?.bunRevision === Bun.revision;
-    expect(check.ok).toBe(matchesLiveBinary);
-    if (matchesLiveBinary) {
-      expect(check.mismatches).toEqual([]);
-    } else {
-      expect(check.mismatches.length).toBeGreaterThan(0);
-    }
-
-    const tmp = mkdtempSync(join(tmpdir(), "oracle-pin-"));
+  test("contentStamp hashes small files whole (middle bytes count)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-runtime-small-"));
     try {
-      const customManifest = join(tmp, "manifest.json");
-      writeFileSync(
-        customManifest,
+      const path = join(dir, "small.jsonl");
+      writeFileSync(path, "a".repeat(5000));
+      const first = await contentStamp(Bun.file(path));
+      writeFileSync(path, `${"a".repeat(2500)}b${"a".repeat(2499)}`);
+      expect(await contentStamp(Bun.file(path))).not.toBe(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("contentStamp catches a middle mutation even when mtime is restored", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-runtime-middle-"));
+    try {
+      const path = join(dir, "corpus.jsonl");
+      const row = (amt: number) =>
         JSON.stringify({
-          runtime: {
-            bunVersion: Bun.version,
-            bunRevision: Bun.revision,
-            bunExecutablePath: "/nonexistent/runner/bun",
-          },
-        }),
+          Login: "PROBE1",
+          CustomerID: "PROBE1_0",
+          AgentID: "AG1",
+          AgentLogin: "AG1",
+          AmountWagered: amt,
+          ToWinAmount: 4500,
+          InsertDateTime: "2026-12-01 10:00:00",
+          WagerType: "S",
+          TicketWriter: "Internet",
+          ShortDesc: "NFL Football Spread",
+        });
+      writeFileSync(
+        path,
+        `${Array.from({ length: 600 }, () => row(5000)).join("\n")}\n`,
       );
-      expect(compareBunToOracleManifest(customManifest).ok).toBe(true);
-      const strict = compareBunToOracleManifest(customManifest, {
-        strictExecPath: true,
-      });
-      expect(strict.ok).toBe(false);
-      expect(strict.mismatches[0]).toContain("execPath:");
+      const mtime = Bun.file(path).lastModified;
+      const first = await contentStamp(Bun.file(path));
 
-      const homePrefix = `${homedir()}/`;
-      if (process.execPath.startsWith(homePrefix)) {
-        const tildeManifest = join(tmp, "manifest-tilde.json");
-        writeFileSync(
-          tildeManifest,
-          JSON.stringify({
-            runtime: {
-              bunVersion: Bun.version,
-              bunRevision: Bun.revision,
-              bunExecutablePath: `~/${process.execPath.slice(homePrefix.length)}`,
-            },
-          }),
-        );
-        expect(
-          compareBunToOracleManifest(tildeManifest, { strictExecPath: true })
-            .ok,
-        ).toBe(true);
-      }
+      const rows = (await Bun.file(path).text()).split("\n");
+      rows[300] = row(9000);
+      writeFileSync(path, rows.join("\n"));
+      utimesSync(path, new Date(mtime), new Date(mtime));
+
+      expect(await contentStamp(Bun.file(path))).not.toBe(first);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("resolveFourcRoot prefers FOURC_ROOT override then existing candidate", () => {
-    expect(
-      resolveFourcRoot({ FOURC_ROOT: "/custom/fourc", HOME: "/fixtures/home" }),
-    ).toBe("/custom/fourc");
-    const fallback = resolveFourcRoot({
-      HOME: "/nonexistent-home",
-      CODE_ROOT: "/nonexistent-code",
-    });
-    expect(fallback).toBe("/nonexistent-home/4c-odds-integration");
+  test("padEndWidth pads by terminal width, not code units", () => {
+    expect(padEndWidth("AB", 4)).toBe("AB  ");
+    expect(padEndWidth("AB", 2)).toBe("AB");
+    // U+732B is double-width: "a" + cat = width 3, so exactly one space to reach 4.
+    expect(Bun.stringWidth(padEndWidth("a\u732b", 4))).toBe(4);
   });
 
-  test("desk-provenance CLI runs cleanly via direct call and bun x --no-install", async () => {
-    const tmp = mkdtempSync(join(tmpdir(), "desk-prov-"));
-    try {
-      const outFile = join(tmp, "prov.json");
-      const code = await runDeskProvenanceCli([
-        "--out",
-        outFile,
-        "--out-only",
-        "--no-oracle",
-      ]);
-      expect(code).toBe(0);
-      const written = (await Bun.file(outFile).json()) as {
-        bun: { version: string; revision: string };
-      };
-      expect(written.bun.version).toBe(Bun.version);
-      expect(written.bun.revision).toBe(Bun.revision);
+  test("run ids are unique strings and timers are monotonic", () => {
+    const a = newRunId();
+    const b = newRunId();
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    const stop = startTimer();
+    expect(stop()).toBeGreaterThanOrEqual(0);
+  });
 
-      const proc = Bun.spawn(
-        [
-          process.execPath,
-          "x",
-          "--no-install",
-          "desk-provenance",
-          "--yaml",
-          "--no-oracle",
-        ],
-        { cwd: root, stdout: "pipe", stderr: "pipe" },
-      );
-      const yamlOut = await new Response(proc.stdout).text();
-      expect(await proc.exited).toBe(0);
-      const parsed = Bun.YAML.parse(yamlOut) as {
-        bun: { version: string; revision: string };
+  test("isMainModule is false for non-entry paths under the test runner", () => {
+    expect(isMainModule("/definitely/not/the/entrypoint.ts")).toBe(false);
+  });
+
+  test("resolveCorpus prefers explicit, then an existing fallback, then the newest jsonl", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-runtime-corpus-"));
+    try {
+      const older = join(dir, "older-bets.jsonl");
+      const newer = join(dir, "newer-bets.jsonl");
+      const betLine = `${JSON.stringify({ Login: "ALICE1", AmountWagered: 5000 })}\n`;
+      writeFileSync(older, betLine);
+      writeFileSync(newer, betLine);
+      const past = new Date("2026-01-01T00:00:00Z");
+      const recent = new Date("2026-06-01T00:00:00Z");
+      utimesSync(older, past, past);
+      utimesSync(newer, recent, recent);
+
+      const throwing = () => {
+        throw new Error("canonical corpus missing");
       };
-      expect(parsed.bun.version).toBe(Bun.version);
-      expect(parsed.bun.revision).toBe(Bun.revision);
+
+      expect(await resolveCorpus("/x/explicit.jsonl", dir, throwing)).toBe(
+        "/x/explicit.jsonl",
+      );
+      expect(await resolveCorpus(undefined, dir, () => newer)).toBe(newer);
+      expect(await resolveCorpus(undefined, dir, throwing)).toBe(newer);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("resolveCorpus skips non-bet jsonl decoys when the fallback throws", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bun-runtime-decoy-"));
+    try {
+      const valid = join(dir, "f402-bets.jsonl");
+      const decoy = join(dir, "f402-ticker.jsonl");
+      writeFileSync(
+        valid,
+        `${JSON.stringify({ Login: "ALICE1", AmountWagered: 5000 })}\n`,
+      );
+      writeFileSync(decoy, `${JSON.stringify({ LIST: [] })}\n`);
+      const past = new Date("2026-01-01T00:00:00Z");
+      const recent = new Date("2026-06-01T00:00:00Z");
+      utimesSync(valid, past, past);
+      utimesSync(decoy, recent, recent);
+
+      const throwing = () => {
+        throw new Error("canonical corpus missing");
+      };
+      expect(await resolveCorpus(undefined, dir, throwing)).toBe(valid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

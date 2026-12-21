@@ -7,10 +7,7 @@ import {
   parseWeblogAccountCoverage,
   type WeblogAccountCoverage,
 } from "./f402_weblog_capture.ts";
-import {
-  resolveR2ProbeTransport,
-  type R2ProbeFetcher,
-} from "./r2_probe_fetch.ts";
+import { R2S3Client } from "./r2_s3_client.ts";
 import {
   BRIDGE_STALENESS_TARGETS,
   evaluateProbe,
@@ -22,12 +19,6 @@ import {
   type StalenessTarget,
 } from "./r2_staleness.ts";
 import { isRecord } from "./shared_primitives.ts";
-
-/**
- * The transport moved to `lib/r2_probe_fetch.ts` so the alerter and the live-feed reader use the
- * same one; the name stays for callers and tests written against this module.
- */
-export { createR2S3ProbeFetcher as createR2PipelineS3Fetcher } from "./r2_probe_fetch.ts";
 
 /** Data older than this is surfaced as `dataStale` (distinct from publish SLA stale). */
 export const R2_DATA_STALE_SECONDS = 86_400;
@@ -49,7 +40,10 @@ export interface R2PipelineSinkKpi {
 export type R2PipelineKpis = Readonly<Record<string, R2PipelineSinkKpi>>;
 
 /** Injectable for tests (avoids requiring full Bun `fetch` surface). */
-export type R2PipelineFetcher = R2ProbeFetcher;
+export type R2PipelineFetcher = (
+  url: string,
+  init: { readonly method: "HEAD" | "GET" },
+) => Promise<Response>;
 
 /** @deprecated Use {@link R2PipelineFetcher}. */
 export type R2HeadFetcher = R2PipelineFetcher;
@@ -108,11 +102,8 @@ async function readJsonBody(
     const response = await fetchImpl(url, { method: "GET" });
     if (!response.ok) return null;
     return (await response.json()) as unknown;
-  } catch (err) {
-    console.warn(
-      "[r2_pipeline_kpis] failed to fetch or parse R2 KPI JSON object:",
-      err instanceof Error ? err.message : String(err),
-    );
+  } catch {
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -169,11 +160,49 @@ function applyDataAge(
   };
 }
 
+const DEFAULT_R2_PROBE_TIMEOUT_MS = 5_000;
+const PUBLIC_R2_PREFIX = `${R2_PUBLIC_BASE.replace(/\/+$/, "")}/`;
+
+const defaultPlainFetch: R2PipelineFetcher = (url, init) =>
+  fetch(url, {
+    ...init,
+    proxy: false,
+    signal: AbortSignal.timeout(DEFAULT_R2_PROBE_TIMEOUT_MS),
+  });
+
+/**
+ * Route `R2_PUBLIC_BASE` requests through `R2S3Client.presign` (HEAD/GET) so R2 probes succeed even
+ * when public `*.r2.dev` hosting is disabled, while passing unrelated URLs through unchanged.
+ */
+export function createR2PipelineS3Fetcher(
+  client: Pick<R2S3Client, "presign">,
+  baseFetch: R2PipelineFetcher = defaultPlainFetch,
+): R2PipelineFetcher {
+  return (url, init) => {
+    if (!url.startsWith(PUBLIC_R2_PREFIX)) {
+      return baseFetch(url, init);
+    }
+    const key = url.slice(PUBLIC_R2_PREFIX.length).replace(/^\/+/, "");
+    const signedUrl = client.presign(key, {
+      method: init.method,
+      expiresIn: 60,
+    });
+    return baseFetch(signedUrl, init);
+  };
+}
+
 export async function probeR2PipelineKpis(
   now: Date = new Date(),
   fetchImpl?: R2PipelineFetcher,
 ): Promise<R2PipelineKpis> {
-  const { fetch: resolvedFetch } = await resolveR2ProbeTransport(fetchImpl);
+  let resolvedFetch: R2PipelineFetcher;
+  if (fetchImpl !== undefined) {
+    resolvedFetch = fetchImpl;
+  } else {
+    const client = await R2S3Client.fromEnvOrSecrets().catch(() => null);
+    resolvedFetch =
+      client !== null ? createR2PipelineS3Fetcher(client) : defaultPlainFetch;
+  }
   const nowMs = now.getTime();
   const out: Record<string, R2PipelineSinkKpi> = {};
   await Promise.all(
@@ -211,9 +240,10 @@ export async function probeR2PipelineKpis(
             : new Date(probe.lastModifiedMs).toISOString(),
         ageSeconds:
           verdict.ageMs === null ? null : Math.round(verdict.ageMs / 1000),
-        // Any non-fresh state means the pointer is not trustworthy; deriving it this way
-        // keeps a future state from silently reading as healthy.
-        stale: verdict.state !== "fresh",
+        stale:
+          verdict.state === "stale" ||
+          verdict.state === "missing" ||
+          verdict.state === "error",
         state: verdict.state,
         reason: verdict.reason,
         dataAgeSeconds: null,

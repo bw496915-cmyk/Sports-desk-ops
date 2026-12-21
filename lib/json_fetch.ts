@@ -71,6 +71,20 @@ export async function getJson(
     proxy: false,
     signal: AbortSignal.timeout(options?.timeoutMs ?? 15_000),
   } as RequestInit);
-  if (!response.ok) throw new Error(`HTTP ${response.status} ${url}`);
+  if (!response.ok) {
+    // Keep the `HTTP <status> <url>` prefix stable for callers that match on
+    // it, and append a bounded body excerpt so status-only checks can tell a
+    // terminal validation response (e.g. gamma's "offset too large") apart
+    // from a genuine request error.
+    const excerpt = (await response.text().catch(() => ""))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+    throw new Error(
+      excerpt === ""
+        ? `HTTP ${response.status} ${url}`
+        : `HTTP ${response.status} ${url}: ${excerpt}`,
+    );
+  }
   return response.json();
 }

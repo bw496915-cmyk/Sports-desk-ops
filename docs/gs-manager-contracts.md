@@ -6,7 +6,7 @@
 > network log (§2.2), but a URL is not a contract. Nothing in this document is an HTTP endpoint.
 > Do not build a live adapter from it; build the capture first.
 
-The GS Buckeye 2 deliverable is a **job-orchestration CLI**, not an API client. Its
+The GS Buckeye 2 / Partner 118 deliverable is a **job-orchestration CLI**, not an API client. Its
 own documentation states the rule plainly:
 
 > "Live acquisition is intentionally blocked: no GS endpoint/authentication/response contract is
@@ -79,7 +79,7 @@ Source: `zip:contracts/get-bet-report.observed.json:1-22`; typed reading in
 | 15  | `betId`             | string             | `""`             | Empty                                                            |
 | 16  | `betGroupId`        | string             | `""`             | Empty — the earlier fabricated example used `908412`             |
 | 17  | `group`             | null               | `null`           | Only `null` observed; do not broaden without evidence            |
-| 18  | `dateFilterBy`      | string             | `"calcTime"`     | Body: `calcTime` (grade), `logTime` (bet); see §2.13             |
+| 18  | `dateFilterBy`      | string             | `"calcTime"`     | Opaque code; hash URL also shows `betTime` (§2.1)                |
 | 19  | `partnerIds`        | string             | `""`             | Empty; **does not prove tenant 118**                             |
 | 20  | `period`            | string             | `"s3"`           | Opaque source code                                               |
 
@@ -90,17 +90,9 @@ partner scope. Do not insert partner `118` into `partnerIds` without capture evi
 UI route parameters (`bot`, `partnerId`, `searchBy`, ISO date strings) as the API query encoding
 (`zip:contracts/report-surfaces.md:39`).
 
-Builder defaults (issue #304): `buildGsLiveGetBetReportPayload` in
-`lib/gslive_manager_watchlist.ts` sends the unfiltered shape (`sId: ""`, `period: null`, as
-`scripts/fetch-bet-tally.ts` does) unless the caller passes a filter; the observed `"2"` / `"s3"`
-values above are capture evidence, not defaults. The `agent` field matches one exact agent code and
-does not roll up sub-agents, so agent-scoped pulls expand the downline explicitly
-(`lib/manager_downline.ts`). Every Manager Tools request on the shared fetch paths is checked
-against the read-only allow-list in `lib/manager_tools_allowlist.ts` before `fetch` runs.
-
 ### 2.1 Observed hash URLs — browser route state, not the request body
 
-Two live Manager URLs have been observed for GSLIVE. Both are **SPA hash state**: they do not
+Two live Manager URLs have been observed for Partner 118. Both are **SPA hash state**: they do not
 change the `blocked_contract` status of §1, and they are not the encoding of the `getBetReport` body
 in the table above. Evidence is separated per surface below.
 
@@ -122,9 +114,8 @@ https://plive.sportswidgets.pro/manager-tools/#/reports/users?bot=true&eventId=&
 https://plive.sportswidgets.pro/manager-tools/#/events/bet-history?minVolume=0&maxTimeUntilScore=0&from=<epoch s>&to=<epoch s>&toTime=86399&dateFilterBy=calcTime&t=<epoch ms>&partnerUserId=AF12
 ```
 
-- `dateFilterBy` — the hash route shows `calcTime` (settling/populating) and `betTime` (placement).
-  The **request body** uses `calcTime` (grade time) and `logTime` (bet time); `betTime` is a
-  hash-route value only and is not sent in the body (§2.13).
+- `dateFilterBy` — observed as `calcTime` (settling/populating) and `betTime` (placement). Whether
+  other values are accepted is unverified.
 - `partnerUserId` — the **raw login** (`AF12`), _not_ `player_AF12`. This does not imply the wire body
   carries the login: the captured body leaves the field empty (§2, row 2).
 - `from` / `to` — epoch **seconds**; `toTime` is an offset within the desk day, so it is `86399` on a
@@ -144,20 +135,20 @@ A second evidence level now exists: an operator's browser network log names the 
 calls. **URLs only** — no methods, request bodies, headers, cookies or responses were captured, and
 none are reproduced here.
 
-| URL observed                                          | Appears to be                                       | Contract status                                                                                                                                                                                                         |
-| ----------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/manager-tools/ajax.php` (4 calls)                   | Report/data transport                               | `blocked_contract` — action, method, auth, body, response all unknown                                                                                                                                                   |
-| `/manager-tools/usersList/?t=<ms>`                    | Player/user list (JSON)                             | `blocked_contract`; unauthenticated `GET` → **401** (`text/html`, `no-store`) — see §2.7                                                                                                                                |
-| `/api/v3/manager-tools/signin/`                       | Session sign-in / bootstrap                         | **observed 2026-11-05**: `POST {"username","password"}` → **403** + "Username or password are incorrect" for rejected credentials; `POST {"checkSession":true}` → `ganchrowSessionId` when a session exists — see §2.10 |
-| `/api/v3/manager-tools/login/`                        | Legacy credential login                             | **observed 2026-11-05**: `POST {"username","password"}` → **403** for rejected credentials and only a pre-auth `GSID` cookie; the SPA uses `signin/` — see §2.10                                                        |
-| `/api/v3/manager-tools/common/`                       | Session bootstrap                                   | **observed**: unauthenticated `GET` → `200` `{"FLAVOR":"live","partner":118}` — see §2.5                                                                                                                                |
-| `/manager-tools/partnerConfig/`                       | Partner configuration                               | `blocked_contract`; responds **401** to an unauthenticated GET (verified 2026-11-02); one response body observed — see §2.3                                                                                             |
-| `/manager-tools/groups/`                              | Group/agent hierarchy (the SPA preloads it as JSON) | `blocked_contract`; 401 unauthenticated GET; client builds `GET {group, withSle:true}` — §2.8                                                                                                                           |
-| `/manager-tools/liveEvents/`                          | Live-event list / admin actions (legacy)            | **observed 2026-11-05** (source): GET list + 16 actions; source-only, no response captured — see §2.11                                                                                                                  |
-| `/manager-tools/translations/v2/getI18nResources/...` | UI strings                                          | public, no report data                                                                                                                                                                                                  |
-| `/manager-tools/assets/components/*/*.html`           | UI component templates (ag-Grid/React fragments)    | public static assets; no data contract                                                                                                                                                                                  |
-| `/betLobbyV2/logic/`                                  | Bet lobby action dispatcher (`POST` + `{"a": …}`)   | **observed**: unauthenticated `POST {"a":"sportPeriods"}` → `200` JSON catalog — see §2.4                                                                                                                               |
-| `/live/data?...`                                      | Sports/league/country catalog                       | **observed**: unauthenticated `GET` → `200` JSON, 80/29,938/383 entries — see §2.6; not a manager report surface                                                                                                        |
+| URL observed                                          | Appears to be                                       | Contract status                                                                                                                                                                                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/manager-tools/ajax.php` (4 calls)                   | Report/data transport                               | `blocked_contract` for report rows; live `2026-12-14` probe: `getBetLog` → **200** `{"r":[],"e":0,"d":""}`, `getBetLogEntries` → **403** `{"e":1,"r":[],"d":"Action getBetLogEntries is not permitted"}` (§2.13)                                            |
+| `/manager-tools/usersList/?t=<ms>`                    | Player/user directory (JSON)                        | **observed 2026-11-02 (401), source re-read 2026-12-14**: legacy `usersList-30a60a1161.min.js` sends `GET` (`agentNames`/`groupNames`/`userNames`, `includeSubAgents`); see §2.7                                                                            |
+| `/api/v3/manager-tools/signin/`                       | Session sign-in / bootstrap                         | **observed 2026-11-05**: `POST {"username","password"}` → **403** + "Username or password are incorrect" for rejected credentials; `POST {"checkSession":true}` → `ganchrowSessionId` when a session exists — see §2.10                                     |
+| `/api/v3/manager-tools/login/`                        | Legacy credential login                             | **observed 2026-11-05**: `POST {"username","password"}` → **403** for rejected credentials and only a pre-auth `GSID` cookie; the SPA uses `signin/` — see §2.10                                                                                            |
+| `/api/v3/manager-tools/common/`                       | Session bootstrap                                   | **observed**: unauthenticated `GET` → `200` `{"FLAVOR":"live","partner":118}` — see §2.5                                                                                                                                                                    |
+| `/manager-tools/partnerConfig/`                       | Partner configuration                               | `blocked_contract`; responds **401** to an unauthenticated GET (verified 2026-11-02); re-probe attempt **2026-12-18**: stored keychain GSID returned text/html login page, browser GET 401 (record still unverified); one response body observed — see §2.3 |
+| `/manager-tools/groups/`                              | Group/agent hierarchy (the SPA preloads it as JSON) | `blocked_contract`; 401 unauthenticated GET; client builds `GET {group, withSle:true}` — §2.8                                                                                                                                                               |
+| `/manager-tools/liveEvents/`                          | Live-event list / admin actions (legacy)            | **observed 2026-11-05, re-read 2026-12-14** (source): actionless GET + 16 actions (3 GET, 13 POST-only; `blocked-markets` is GET+POST); verbs/payloads confirmed, no response captured — see §2.11                                                          |
+| `/manager-tools/translations/v2/getI18nResources/...` | UI strings                                          | public, no report data                                                                                                                                                                                                                                      |
+| `/manager-tools/assets/components/*/*.html`           | UI component templates (ag-Grid/React fragments)    | public static assets; no data contract                                                                                                                                                                                                                      |
+| `/betLobbyV2/logic/`                                  | Bet lobby action dispatcher (`POST` + `{"a": …}`)   | **observed**: unauthenticated `POST {"a":"sportPeriods"}` → `200` JSON catalog — see §2.4                                                                                                                                                                   |
+| `/live/data?...`                                      | Sports/league/country catalog                       | **observed**: unauthenticated `GET` → `200` JSON, 80/29,938/383 entries — see §2.6; not a manager report surface                                                                                                                                            |
 
 What this changes: the earlier statement that **no** URL had ever been observed is now too strong,
 so it is corrected at the top of this document. What it does **not** change: `ajax.php` remains
@@ -215,20 +206,30 @@ is display-label only; it asserts nothing about transport.
 One response body from an authenticated `GET /manager-tools/partnerConfig/` was supplied by an
 operator on 2026-11-02. The request was **not stored**: no capture file, no cookies, no request
 headers. It is recorded here only because it is small, carries no customer data, and names the
-tenant. Unauthenticated `GET` returns **401**.
+tenant. Unauthenticated `GET` returns **401**. Re-probe attempt **2026-12-18**: the stored keychain
+`GSLIVE_SESSION_ID` returned a text/html login page and a browser GET returned **401**, so the
+observed tenant record below remains unverified since 2026-11-02.
 
 ```json
 [{ "id": "118", "name": "Buckeye 2", "allow": "1" }]
 ```
 
-| Field   | Observed JSON type | Observed value | Notes                                                                     |
-| ------- | ------------------ | -------------- | ------------------------------------------------------------------------- |
-| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number       |
-| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                   |
-| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed |
+| Field   | Observed JSON type | Observed value | Notes                                                                                                                                                              |
+| ------- | ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`    | string             | `"118"`        | Same value the hash URLs carry as `partnerId`; string, not a number                                                                                                |
+| `name`  | string             | `"Buckeye 2"`  | Human label — not a wire identifier for any report call                                                                                                            |
+| `allow` | string             | `"1"`          | Flag semantics unverified; `"0"`, `false` and absence were never observed. Parser accepts optional bounded `string \| number \| boolean \| null`and missing`allow` |
 
-What this establishes: the path answers with a JSON **array** of partner records and the
-`"Buckeye 2"` tenant label (wire tenant id `118`). What it does **not**: the record set for any other session (one row is not "always one row"),
+**Parser contract (`scripts/fetch-config.ts`, 2026-12-18):** top-level partner array is recognised
+as `partner-array` with 1–64 unique records; `id` is a non-empty string ≤32 chars, `name` a non-empty
+string ≤128 chars, `allow` optional bounded `string | number | boolean | null`; raw response body is
+capped at 64KB (UTF-8 bytes) before `JSON.parse`. `partnerConfig.json` stores the validated parsed
+records (`summary.data`), and the CLI refuses to write on an unknown shape, empty array, or
+oversized/malformed body (exit 1). Legacy `partners-array`, `data-meta` and `keyed-map` shapes are
+still recognised for older fixtures.
+
+What this establishes: the path answers with a JSON **array** of partner records and Partner 118's
+label. What it does **not**: the record set for any other session (one row is not "always one row"),
 auth/CSRF behaviour, pagination, or whether `allow` gates the report surfaces in §1. A partner list is
 not a report transport, so §1 stays `blocked_contract` unchanged.
 
@@ -283,7 +284,7 @@ unattributed `{"FLAVOR":"live","partner":118}`: it is this endpoint's **response
 | `FLAVOR`  | string             | `"live"`       | Uppercase config key; only `live` observed — a `mock`/`demo` value is inferred, not verified                   |
 | `partner` | number             | `118`          | **number** here but `partnerConfig.id` is the **string** `"118"` (§2.3) — do not compare them without coercion |
 
-What this establishes: the console's bootstrap config is readable without a session and pins the wire tenant id `118`. What it does **not**: whether the value is tenant-pinned by host/origin or is simply a public
+What this establishes: the console's bootstrap config is readable without a session and pins Partner 118. What it does **not**: whether the value is tenant-pinned by host/origin or is simply a public
 default for anonymous callers (both fit the same body), the accepted `FLAVOR` values, or any endpoint
 behind it. The `partner`/`partnerConfig.id` type split is the kind of mismatch that breaks a join if it
 is assumed away.
@@ -325,7 +326,7 @@ What this establishes: the desk's sport/league/country vocabulary and the sport 
 What it does **not**: per-partner league visibility (nothing here is scoped), which sport ids a report
 filter accepts, or any manager transport.
 
-### 2.7 `/manager-tools/usersList/` — candidate `player`-report transport (401 only)
+### 2.7 `/manager-tools/usersList/` — player directory (401 probe + legacy bundle source)
 
 The console calls `GET /manager-tools/usersList/?t=<epoch ms>` and expects JSON. Probed
 unauthenticated on 2026-11-02 with the body deliberately **not read** (a `200` here would be customer
@@ -337,13 +338,45 @@ data):
 
 So the path is session-gated and never cached. Replaying a captured `t` (`1793679877750`, i.e.
 2026-11-02 22:24:37 CST) unauthenticated returns the same `401`, so `t` carries no authority — it is a
-cache-buster, not a token. What that does **not** give us: the method it accepts
-(a `401` may precede method validation), the auth scheme, any query encoding, or the response shape.
-It is a **candidate** for the `player` report grid in §1 — the name and the millisecond cache-buster
-both point that way — but a candidate is not a contract, and §1 stays `blocked_contract` until a
-redacted request+response pair exists. Note the path is not a literal in the main bundle (§2.8), so it
-is built in a lazy chunk or by concatenation; the bundle's player template id is `users-list`, and
-report ids are **not** uniformly suffixed (`last-bets-report` has it, `users-list` does not).
+cache-buster, not a token. No redacted request+response pair is committed in this doc, so §1 remains
+`blocked_contract` here. Note the path is not a literal in the main bundle (§2.8); the legacy
+component template id is `users-list`, and report ids are **not** uniformly suffixed
+(`last-bets-report` has it, `users-list` does not).
+
+**Legacy `usersList` bundle — source-observed (`2026-12-14`, unauthenticated):**
+
+- `assets/components/usersList/usersList-30a60a1161.min.js`: `HTTP/2 200`, `4,743` B,
+  `last-modified: Mon, 14 Dec 2026 19:16:23 GMT`, `etag: "6b204087-1287"`, SHA-256
+  `3e147516788868e02be54f7f579aa69f14d9f3439ca836e22f7ca0f9ee7e78cd`. Trailing
+  `//# sourceMappingURL=usersList-30a60a1161.min.js.map` returned `HTTP/2 404` (`nginx`,
+  `text/html`, `146` B).
+- Companion template `assets/components/usersList/usersList.html`: `HTTP/2 200`, `2,250` B, same
+  `last-modified`, `etag: "6b204087-8ca"`, SHA-256
+  `1b8fae3d215b43f63369ca5ba201899667b788ee5bbc2cf481d286fc7d9aabce`, loads
+  `<script src="usersList-30a60a1161.min.js"></script>`.
+- Defines two `gsDefine` modules: `users-list` (transport) and `users-list-controller` (registered
+  as component `"usersList"`, template `"users-list-template"`, view `"users-list"`, attrs
+  `["searchType", "searchText"]`).
+
+| Method         | Verb  | Path                              | Query params                                                  | Notes                                         |
+| -------------- | ----- | --------------------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `getUsers`     | `GET` | `/manager-tools/usersList/`       | `agentNames` / `groupNames` / `userNames`, `includeSubAgents` | `"List all"` omits `*Names`                   |
+| `getSubAgents` | `GET` | `/manager-tools/agents/index.php` | `name`                                                        | defined on `users-list`; unused by controller |
+
+**Query rules, row fields, and legacy quirks:**
+
+- **Search types (`#users-list__search-by`):** `agent` (default label `"Agent Name"`, maps to `agentNames`), `group` (`"Profile"`, maps to `groupNames`), `user` (`"Player Name"`, maps to `userNames`). Comma-separated multiple values are supported per template hint. Input `#users-list-partner` defaults to `managerTools.agentName`.
+- **`t=` cache-buster:** omitted by `users-list.getUsers` itself (the `t=<epoch ms>` observed in browser traces is either injected by `requestor` or sent by the React SPA).
+- **Row fields read by the grid (`rowData: t`, expects a JSON array directly):** `id` (`getRowId`), `username` (links to `users/find`, `events/bet-history`, and `reports/users`), `agent`, `groupName`, `groupId`, and `kind`. The legacy grid does **not** render `isSuspectedBot`, `isBlocked`, `rejectAll`, `regDate`, `currency`, `platform`, `idPlayer`, `store`, or `language`.
+- **Cross-reference:** `lib/gslive_users_directory.ts` (`buildUsersListUrl`, `parseUsersListRow`, `fetchGsliveUsersList`) matches the same `agentNames`/`groupNames`/`userNames`/`includeSubAgents` query contract (plus optional `t`), accepts either a raw array or `{ e: 0, r: [...] }`, and documents this as a full-book directory distinct from windowed `users-report`.
+- **Quirks and bugs in `usersList-30a60a1161.min.js` / `usersList.html`:**
+  - `getPlayers` unconditionally sends `includeSubAgents: this.includeSubagents` on every call — including `group`, `user`, and `"List all"` — even when the checkbox row is hidden (`searchType !== "agent"`).
+  - `getSubAgents` (`GET /manager-tools/agents/index.php?name=`) is dead code inside this bundle (never called by the controller).
+  - `options.context` is misnamed `{ regradesController: this }` (copy-paste leftover).
+  - Two columns share `headerName: "Profile"` (`groupName` and `editProfileLink`).
+  - Empty search input displays `"Need to fill the ${searchType} name"` and auto-hides after `3,000` ms.
+  - `do-search` fires on init whenever **either** `searchType` or `searchText` is present (`attrs.some(...)`), though `getPlayers` only runs when `searchText` is truthy.
+  - `usersList.html` puts `type="text"` on `<select id="users-list__search-by">` and `autofocus="true"` on both the `<select>` and `#users-list-partner`; `"Go"` and `"List all"` are both `type="submit"` inside `<form onsubmit="return false;">`.
 
 ### 2.8 The client bundle names the report transport (source-observed, 2026-11-02)
 
@@ -459,33 +492,104 @@ success. The bundle's `doServerRequest` also confirms `ajax.php` is the action d
 Limits: one operator, one trace, one invalid-credential attempt per route. A successful credential
 login was not observed in this checkout, so the 200 response shape remains unconfirmed.
 
-### 2.11 Legacy `liveEvents` actions — source-observed (2026-11-05)
+### 2.11 Legacy `liveEvents` actions — source-observed (2026-11-05, re-read 2026-12-14)
 
-The public `assets/components/liveEvents/liveEvents-2f8bec425e.min.js` module defines
-`/manager-tools/liveEvents/` and the actions below. This is static source, not a captured exchange:
-no response body, row shape or auth failure was recorded.
+The public `assets/components/liveEvents/liveEvents-2f8bec425e.min.js` bundle defines five
+`gsDefine` modules (`live-events-controller`, `regrade-modal-content`,
+`manage-market-modal-content`, `event-log-modal-content`, and `live-events`). Its `live-events`
+module calls `/manager-tools/liveEvents/` through `requestor.getJson` (`GET`) and
+`requestor.postJson` (`POST`). This is static source, not a captured exchange: no response body,
+HTTP status, auth header or failure envelope was recorded.
 
-| Method                       | Action                | Purpose                         |
-| ---------------------------- | --------------------- | ------------------------------- |
-| `getLiveEvents`              | — (GET)               | current live events             |
-| `getFinishedEvents`          | `finished`            | finished events in a window     |
-| `getFinishedEventsNoResults` | `finished-no-results` | finished events missing results |
-| `getBlockedMarkets`          | `blocked-markets`     | blocked markets for an event    |
-| `setBlockedMarkets`          | `blocked-markets`     | replace blocked markets         |
-| `finishEvent`                | `finish-event`        | finish one event                |
-| `setEventInactive`           | `inactivate-event`    | inactivate one event            |
-| `setEventActive`             | `unfinish-event`      | reactivate one event            |
-| `unfinishEvent`              | `unfinish-event`      | unfinish one event              |
-| `cancelEvent`                | `cancel-event`        | cancel one event                |
-| `regradeEvent`               | `regrade-event`       | regrade one event               |
-| `ungradeEvent`               | `ungrade-event`       | ungrade one event               |
-| `toggleHalftime`             | `toggle-halftime`     | halftime toggle                 |
-| `addEventMessage`            | `add-message`         | event note                      |
-| `showEventLog`               | `show-log`            | event log                       |
-| `getCoefficientsByEventId`   | `event-coefficients`  | event coefficients              |
-| `blockEvent`                 | `block-event`         | block one event                 |
-| `blockEvents`                | `block-events`        | block many events               |
-| `saveScores`                 | `save-scores`         | save scores                     |
+- **Artifact checked (`2026-12-14`, unauthenticated):**
+  - `liveEvents-2f8bec425e.min.js`: `HTTP/2 200`, `31,470` B, `last-modified: Mon, 14 Dec 2026 19:16:23 GMT`, `etag: "6b204087-7aee"`, SHA-256 `e435cbe86b77142781b99782c106067ff9743f1c04016665ed4bed15cb251fd1`. Trailing `//# sourceMappingURL=liveEvents-2f8bec425e.min.js.map` returned `HTTP/2 404` (`nginx`, `text/html`, `146` B).
+  - Companion template `assets/components/liveEvents/liveEvents.html`: `HTTP/2 200`, `3,630` B, same `last-modified`, `etag: "6b204087-e2e"`, SHA-256 `5bc9fe629f028ff6983879745897260a8747ae8b928cd25dc5b4257ec16b9c62`, loads `<script src="liveEvents-2f8bec425e.min.js"></script>`.
+- **Method count:** 19 endpoint methods plus local dispatcher
+  `getEvents(isFinished, withNoResults, from, to, eventId)`; 16 distinct `action` strings (`blocked-markets` is shared by `GET`/`POST`, `unfinish-event` is shared by `setEventActive` and `unfinishEvent`). Note `show-log` and `event-coefficients` use `POST`, not `GET`.
+
+| Method                       | Verb   | Action                | Query / JSON payload                      | Purpose                         |
+| ---------------------------- | ------ | --------------------- | ----------------------------------------- | ------------------------------- |
+| `getLiveEvents`              | `GET`  | —                     | none                                      | current live events             |
+| `getFinishedEvents`          | `GET`  | `finished`            | `{ action, eventId, from, to }`           | finished events in a window     |
+| `getFinishedEventsNoResults` | `GET`  | `finished-no-results` | `{ action }`                              | finished events missing results |
+| `getBlockedMarkets`          | `GET`  | `blocked-markets`     | `{ eventId, action }`                     | blocked markets for an event    |
+| `setBlockedMarkets`          | `POST` | `blocked-markets`     | `{ eventId, blockedMarkets, action }`     | replace blocked markets         |
+| `finishEvent`                | `POST` | `finish-event`        | `{ eventId, action }`                     | finish one event                |
+| `setEventInactive`           | `POST` | `inactivate-event`    | `{ eventId, action }`                     | inactivate one event            |
+| `setEventActive`             | `POST` | `unfinish-event`      | `{ eventId, action }`                     | reactivate one event            |
+| `unfinishEvent`              | `POST` | `unfinish-event`      | `{ eventId, action }`                     | unfinish one event              |
+| `cancelEvent`                | `POST` | `cancel-event`        | `{ eventId, action }`                     | cancel one event                |
+| `regradeEvent`               | `POST` | `regrade-event`       | `{ eventId, action }`                     | regrade one event               |
+| `ungradeEvent`               | `POST` | `ungrade-event`       | `{ eventId, action }`                     | ungrade one event               |
+| `toggleHalftime`             | `POST` | `toggle-halftime`     | `{ eventId, action, newHalftime }`        | halftime toggle                 |
+| `addEventMessage`            | `POST` | `add-message`         | `{ eventId, message, action }`            | event note                      |
+| `showEventLog`               | `POST` | `show-log`            | `{ eventId, action }`                     | event log                       |
+| `getCoefficientsByEventId`   | `POST` | `event-coefficients`  | `{ eventId, action }`                     | event coefficients              |
+| `blockEvent`                 | `POST` | `block-event`         | `{ eventId, state, action }`              | block/unblock one event         |
+| `blockEvents`                | `POST` | `block-events`        | `{ eventIds, state, action }`             | block/unblock many events       |
+| `saveScores`                 | `POST` | `save-scores`         | `{ eventId, scores, isFinished, action }` | save scores                     |
+
+**Event states and admin-block flag (`u` and `b` maps):**
+
+| Code | Map | Label         | Sort | Notes                                                         |
+| ---: | --- | ------------- | ---: | ------------------------------------------------------------- |
+|    0 | `u` | Bettable      |    3 | server event `state`                                          |
+|    1 | `u` | Blocked       |    5 | server event `state`                                          |
+|    2 | `u` | Not Bettable  |    1 | server event `state`                                          |
+|    3 | `u` | Finished      |    2 | server event `state`                                          |
+|  997 | `u` | None          |    7 | client pseudo-state (`isFinished` or missing/unknown `state`) |
+|  998 | `u` | Admin Blocked |    6 | client pseudo-state (`+row.isAdminBlocked` truthy)            |
+|  999 | `u` | Almost Over   |    4 | client pseudo-state (`state === 0` and `_isEnding(row)`)      |
+|    0 | `b` | Active        |    — | `isAdminBlocked`; button sends `state: 1` (Block)             |
+|    1 | `b` | Blocked       |    — | `isAdminBlocked`; button sends `state: 0` (Unblock)           |
+
+Do not conflate numeric `state` (`0..3`) or `isAdminBlocked` (`0`/`1`) with the string audit vocabulary (`blocked`/`unblocked`) used by `rowEventState` / `eventLogState` in `lib/gslive_bet_event_log.ts`.
+
+**`_isEnding` thresholds for pseudo-state `999` (Almost Over):**
+
+Sport names verified against `GET https://plive.sportswidgets.pro/live/data?sports=true` (`HTTP 200`, `85` sports, `2026-12-14`) and period nouns against `tests/fixtures/gslive-sport-periods-2026-11-03.json`:
+
+| Sport ID | Sport        | Unit      | Condition                           | Meaning                      |
+| -------: | ------------ | --------- | ----------------------------------- | ---------------------------- |
+|        1 | Baseball     | Inning    | `gp >= 9`                           | 9th inning or later          |
+|        2 | Basketball   | Quarter   | `(gp === 4 && t < 600) \|\| gp > 4` | under 10:00 in 4th Qtr or OT |
+|        3 | Football     | Quarter   | `(gp === 4 && t < 600) \|\| gp > 4` | under 10:00 in 4th Qtr or OT |
+|        4 | Hockey       | Period    | `gp >= 3`                           | 3rd period or later          |
+|        5 | Soccer       | Elapsed s | `t >= 5280`                         | 88:00 or later               |
+|        8 | Tennis       | Set       | `gp >= 2`                           | 2nd set or later             |
+|       88 | Volleyball   | Set       | `gp >= 3`                           | 3rd set or later             |
+|       92 | Rugby        | Elapsed s | `t >= 4740`                         | 79:00 or later               |
+|       93 | Table Tennis | Game      | `gp >= 5`                           | 5th game or later            |
+
+**Parameter shapes and client expectations (static source only):**
+
+- `finished`: `from` is day-start epoch seconds (`ymdToEpochSeconds(#live-events-from) || todayInEpochSeconds()`), `to` is `from + 86399`, `eventId` is the value of `#live-events-event-id`.
+- `blocked-markets`: `blockedMarkets` is `string[]` of `"<period>,<market>"` or `"<period>,<market>,<figure>"`; `createBlocked` splits each returned string on `,` and accepts 2- or 3-tuples.
+- `block-event` / `block-events`: `state` is the `isAdminBlocked` toggle (`0` = Active / unblock, `1` = Blocked / block), not the event `state` enum above; `eventIds` collects selected rows after grid filters.
+- `toggle-halftime`: `newHalftime` is boolean `!Boolean(row.results?.ht)`.
+- `add-message`: empty prompt input defaults to `"Event has been viewed"`.
+- `save-scores`: `scores` is `{ m: [t1, t2], s: Array<[p1, p2]>, tie_ok?: true }` (binary events sum per-period winners instead of points). `isFinished` is omitted (`undefined`) on the `live-events` view and `true` on finished views.
+- Event row fields read by the grid (`Object.values(resp)`): `id`, `sId`/`sportID`/`sportId`, `cId`/`countryID`/`countryId`, `lId`/`leagueID`/`leagueId`, `team1`/`team1name`, `team2`/`team2name`, `startTime` (epoch s), `updateTime` (epoch s, shown as Finish), `state`, `isAdminBlocked`, `wagerCount`, `manualLogExists`, `results` (`.ht`, `.s`, `.gp`, `.t`) or JSON string `eventResult`, `isBinary`, `templateNames`.
+- `show-log`: expects an array of `{ updateTime, isManuallyEntered, ... }`; `event-log-modal-content` passes `updateTime` directly to `new Date(+t.updateTime)` and `yyyymmdd(t.updateTime)` (epoch ms), matching `parseEventLog` / `parseEventResult` in `lib/gslive_bet_event_log.ts`.
+- Registered views: `live-events`, `finished-events`, `finished-events-no-result`. In `liveEvents.html`, `#live-events-auto-refresh` starts `checked` (re-polls every `30,000` ms after the first load). Circle removal delegates to external `circle-template-requestor.remove(eventId)`.
+
+**Observed legacy client quirks and bugs:**
+
+- Both `#regrade-tie-ok` (`"Ties are OK:"`) and `#regrade-force` (`"Force:"`) in `liveEvents.html` map to the same boolean `tie_ok: true`; no separate `force` field is sent.
+- `removeCircles` binds `#remove-circles-<id>`, which `createButtons()` never renders (dead handler).
+- `parseBlockedString` (JSON string, keeps length-`2` tuples only) is unused inside this bundle; `createBlocked` takes an array directly and accepts 2- or 3-tuples.
+- `currentState` `valueGetter` dereferences `u[e.data.state].label` and `b[e.data.isAdminBlocked].label` without guards (throws on unknown codes, unlike `_hasNoEventState`).
+- Mixed key casing: `S()`/`isSportVisible()` read `sId || sportID` (plus `countryID`/`leagueID`), hidden columns read `sId || sportId` (plus `countryId`/`leagueId`), and `_isEnding` plus `manage-market-modal-content` read `sId` only — rows lacking `sId` never trigger pseudo-state `999`.
+- Timestamp unit split: event row `startTime`/`updateTime` are epoch seconds (`* 1000`), while `show-log` entries use epoch milliseconds.
+- `regrade-modal-content` renders at least 4 period rows and `gatherPeriodScores(false)` throws `"Missing scores for row# N"` if a non-empty period follows an empty row.
+- `doAction`, `changeAdminState`, `changeAdminStates`, `toggleHalftime`, and `saveScores` reload the grid after completion; `addLogMessage` only adds CSS class `.manual-log` without reloading.
+
+**Capture checklist before lifting `liveEvents` out of source-only status:**
+
+- Capture read-only exchanges only: `GET` (no action), `GET ?action=finished`, `GET ?action=finished-no-results`, `GET ?action=blocked-markets`, `POST {"action":"show-log",...}`, and `POST {"action":"event-coefficients",...}`. Do not fire mutating actions during discovery.
+- Record HTTP status, `content-type`, whether `requestor` sends `x-gsid`/`x-gs-session` or cookie-only auth, and the envelope shape (top-level map vs `{ r }` wrapper, and `{"e":...,"d":...}` error shape).
+- Confirm whether `startTime`/`updateTime` are always epoch seconds and `show-log` `updateTime` is always epoch milliseconds, plus whether rows actually carry `sId` or `sportID`/`sportId`.
+- Cross-check `lib/gslive_bet_event_log.ts` (`parseEventLog`, `parseEventResult`) and `lib/gslive_period_logic.ts` (`sportPeriods`) before writing any typed parser; do not add a live adapter until captured exchanges exist.
 
 The legacy component is not the React SPA; a React render crash in `index-DB17VVxN.js` is a
 different surface.
@@ -498,50 +602,118 @@ body or row shape is implied. The §2.2 table remains the browser-observed surfa
 
 | Surface          | Route strings                                                                                                                                                                                                                                               |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agents / users   | `/manager-tools/agents/`, `/manager-tools/agents/?name=`, `/manager-tools/users/`, `/manager-tools/usersList/`                                                                                                                                              |
+| Agents / users   | `/manager-tools/agents/`, `/manager-tools/agents/index.php` (§2.7), `/manager-tools/agents/?name=`, `/manager-tools/users/`, `/manager-tools/usersList/` (§2.7)                                                                                             |
 | Groups / ratings | `/manager-tools/groups/`, `/manager-tools/groups/settings/`, `/manager-tools/groups/externalLimits/`, `/manager-tools/groups/index.php`, `/manager-tools/playerRatings/`, `/manager-tools/playerRatings/index.php`, `/manager-tools/partnerRatingTranches/` |
 | Reports / vigs   | `/manager-tools/reports/`, `/manager-tools/reports/periods/index.php`, `/manager-tools/vigs/`                                                                                                                                                               |
 | Limits / prefs   | `/manager-tools/externalLimits/books/`, `/manager-tools/partnerPreferences/`, `/manager-tools/partnerPreferences/index.php`, `/manager-tools/partnerPreferences/protected/index.php`, `/manager-tools/partnerPreferences/types/`                            |
 | Fixed odds       | `/manager-tools/fixedOddsParlays/index.php`                                                                                                                                                                                                                 |
 | Lines / events   | `/manager-tools/eventsWarehouse/getLines.php`, `/manager-tools/liveEvents/` (§2.11)                                                                                                                                                                         |
 | Translations     | `/manager-tools/translations/v2/index.php`, `/manager-tools/translations/v2/getByKey/index.php`, `/manager-tools/translations/v2/getI18nResources/index.php?lng=`                                                                                           |
-| Legacy admin     | `/manager-tools/login/`, `/manager-tools/outcomes/`, `/manager-tools/ajax.php`                                                                                                                                                                              |
+| Legacy admin     | `/manager-tools/login/`, `/manager-tools/outcomes/`, `/manager-tools/ajax.php` (§2.13)                                                                                                                                                                      |
 
 **Observed actions.** SPA: `getBetReport`, `getBetLog`, `getEventLog`, `changeBetResult`,
 `modifyTicketNumber`, `addBetLogEntries`, `deleteBetNote`, `removeOpenSpots`, `logout`.
 Legacy: `cancelBet`, `winningBet`, `losingBet`, `halfWinningBet`, `halfLosingBet`, `ungradeBet`,
 `markDeadHeatResults`, `toggleBetOffline`, `toggleOffline`, `toggleBlockDiffusion`,
-`toggleBlockPrimaryLinesFeed`, `getEventsFinishedWithNoResult`, `addBetLogEntries`, `logout`.
+`toggleBlockPrimaryLinesFeed`, `getEventsFinishedWithNoResult`, `getBetLogEntries` (§2.13), `addBetLogEntries`, `logout`.
 
 The address-bar route `/manager-tools/block/?group=<id>` is a client-side view; it is not present
 in either bundle's API strings, so it is not listed as a transport route.
 
-### 2.13 `getBetReport` vs `summary-report` — same words, different meanings
+### 2.13 Legacy `lastBets` shell — source-observed + live `getBetLogEntries` probe (2026-12-14)
 
-Two read-only reports carry money fields with overlapping names. Read them through
-`lib/plive_report_semantics.ts`, which converts each to integer-cents values with one explicit name
-per meaning (`ticketStake`, `actionAmount`, `toWin`, `playerNet`, `bookProfit`).
+The public `assets/components/lastBets/lastBets-b3ef607525.min.js` bundle is a thin hybrid shell
+wrapping React sub-widgets (`#react-date-filter`, `#react-last-bets__actions`, and
+`#react-last-bets-grid`). No `200` response body for `getBetLogEntries` or `lastBets` grid rows
+has been captured; the `2026-12-14` live read-only probe below records the `403` permission refusal
+for `getBetLogEntries` alongside the `200` control check on `getBetLog`.
 
-`dateFilterBy` (request body of `getBetReport`): `calcTime` = **grade time**, `logTime` = **bet
-time**. Nothing else is proven; `scripts/fetch-bet-tally.ts` rejects any other value (including the
-hash-route token `betTime`) before a request is built.
+- **Artifacts checked (`2026-12-14`, unauthenticated):**
+  - `assets/components/lastBets/lastBets-b3ef607525.min.js`: `HTTP/2 200`, `3,688` B,
+    `last-modified: Mon, 14 Dec 2026 19:16:23 GMT`, `etag: "6b204087-e68"`, SHA-256
+    `41ce7024fbf487205452876ff1f1997cf19e3779f413484099c3898967aa2ffc`. Trailing
+    `//# sourceMappingURL=lastBets-b3ef607525.min.js.map` returned `HTTP/2 404` (`nginx`,
+    `text/html`, `146` B).
+  - Companion template `assets/components/lastBets/lastBets.html`: `HTTP/2 200`, `931` B, same
+    `last-modified`, `etag: "6b204087-3a3"`, SHA-256
+    `5af62e6e7e4530ce1ade49e2bed02ffcd271cee88475eec58362ebb0442a482e`, loads
+    `<script src="lastBets-b3ef607525.min.js"></script>`.
+- **Two `gsDefine` modules:** `last-bets-requestor` (transport) and `last-bets-controller`
+  (registered as component `"lastBets"`, template `"last-bets-template"`, view `"last-bets"`, attrs
+  `["bets", "groups"]`).
 
-| Concept            | `getBetReport` row (`POST /manager-tools/ajax.php`) | `summary-report` row (`GET /manager-tools/reports/?kind=summary-report`) |
-| ------------------ | --------------------------------------------------- | ------------------------------------------------------------------------ |
-| Ticket stake       | `bet`                                               | `risk` (sum of ticket stakes)                                            |
-| Action amount      | not sent; derive `min(stake, toWin)`                | `bet` (sum of `min(stake, toWin)`)                                       |
-| To win             | `betGroupToWin`                                     | `toWin`                                                                  |
-| Net result         | `betGroupResult`, **player-positive**               | `profit`, **book-positive** (`= -sum(betGroupResult)`)                   |
-| Leg / wager counts | one row per leg                                     | `legCount` numeric **string**; `wagerCount` number (fractional parlays)  |
+| Module / Method                             | Verb   | Path                      | Payload                                  | Notes                                                                    |
+| ------------------------------------------- | ------ | ------------------------- | ---------------------------------------- | ------------------------------------------------------------------------ |
+| `last-bets-requestor.getBetManualLogsByIds` | `POST` | `/manager-tools/ajax.php` | `{ betIds, action: "getBetLogEntries" }` | not called by `last-bets-controller`; **403** on current session (below) |
 
-- `bet` is a stake in one report and an action amount in the other; never share a type or a sum
-  across them.
-- A positive `betGroupResult` means the player won; a positive summary `profit` means the book won.
-- A ticket's `bet`, `betGroupToWin` and `betGroupResult` repeat on every leg row, so total by
-  `betGroupId` (`rollUpBetReportTickets`), never by row.
-- Worked example (synthetic): a straight at -110 with stake 110.00 to win 100.00 that wins has
-  `betGroupResult = 100.00`, action 100.00 and book profit -100.00; a 3-leg parlay with stake 30.00
-  that loses has `betGroupResult = -30.00`, action 30.00 and book profit +30.00.
+**Live read-only probe (`2026-12-14`, keychain session cookie + `x-gs-session`, no secrets recorded):**
+
+| Action                                         | Content-Type                        | Status | Response bytes | Body envelope                                                   |
+| ---------------------------------------------- | ----------------------------------- | -----: | -------------: | --------------------------------------------------------------- |
+| `getBetLogEntries` (`betIds: []`)              | `application/json`                  |    403 |             61 | `{"e":1,"r":[],"d":"Action getBetLogEntries is not permitted"}` |
+| `getBetLogEntries` (`betIds="[]"`)             | `application/x-www-form-urlencoded` |    403 |             61 | `{"e":1,"r":[],"d":"Action getBetLogEntries is not permitted"}` |
+| `getBetLog` (`betId: "0"`, `partnerId: "118"`) | `application/json`                  |    200 |             21 | `{"r":[],"e":0,"d":""}`                                         |
+| `getBetLog` (`betId="0"`, `partnerId="118"`)   | `application/x-www-form-urlencoded` |    200 |             21 | `{"r":[],"e":0,"d":""}`                                         |
+
+All four responses carried `content-type: text/html; charset=UTF-8` despite JSON bodies. The `200` on `getBetLog` confirms the session was live and accepted under both JSON and form encoding, so the `403` on `getBetLogEntries` is an account/action permission denial (`not_permitted`), not an expired session or encoding mismatch. Use single-bet `getBetLog` with this operator role; bulk `getBetLogEntries` requires elevated permission (and its `200` row shape remains uncaptured).
+
+**Events, row fields, and totals math:**
+
+- **Inputs / events:** receives `bets` and `groups` as JSON-serialized DOM attributes; listens for `updateFormValue` (`detail.formState`) and `updateTotals` (`detail.bets`).
+- **Row fields consumed:** `betState`, `toWinAmount`, `betAmount`, `resultAmount`, `ev`, `evRisk`, and optional `timeUntilScore` (shown only when `managerTools.FLAVOR === "live"` and `bets[0]` has own property `"timeUntilScore"`).
+- **Bucket rules:** graded when `betState >= managerTools.BET_STATE_COMPLETE`; pending when `betState === managerTools.BET_STATE_PENDING`. When `formValue.state === "pending"`, prepends `"Displaying ALL pending bets (ignoring date filters)"` to `.last-bets__totals`.
+- **House sign convention:** `gradedBets.result -= resultAmount` (player-perspective `resultAmount`, negated for house profit).
+
+**Quirks and bugs in `lastBets-b3ef607525.min.js`:**
+
+- **EV display formula:** computes `(-sum(ev) * sum(bet)) / sum(evRisk) || null` rather than summing per-bet EV directly, and only guards `ev` with `|| 0` — a single missing `evRisk`, `betAmount`, `toWinAmount`, or `resultAmount` turns the accumulator into `NaN`.
+- `betsIncludeTimeUntilScoreColumn()` inspects only `this.bets[0]`, hiding `timeUntilScore` if row 0 omits it even when later rows carry it.
+- `toggleTimeUntilScoreVisibility()` runs on every `attributesChanged` callback and calls `this.gridOptions.setColumnsVisible(...)` without null-checking `this.gridOptions` (unlike `gsDestroy()`).
+- `constructor` calls `JSON.parse(e.attributes.bets.value)` and `JSON.parse(e.attributes.groups.value)` unguarded.
+- Error banner uses `{ errorClass: "block--error" }` and auto-hides after `2,000` ms (`3,000` ms in `usersList`).
+- Totals are written via `innerHTML` into every `.last-bets__totals` element (top and bottom panels in `lastBets.html`).
+
+**Local probe & MCP version contract (`lib/gslive_ajax_probe.ts`, `scripts/mcp_gslive_ajax_server.ts`):**
+
+- Declared contract metadata (local probe/MCP layer, not a captured `ajax.php` wire field): `{ "apiVersion": 2 }` (`GSLIVE_AJAX_API_VERSION = 2`, `MCP_SERVER_VERSION = "1.1.0"`). By contrast, `docs/openapi.json` `/api/v2/live-bets` encodes `apiVersion` as string `"2"`.
+- Transport switch: `MCP_TRANSPORT=stdio` (default; `bun --watch` restarts the process and drops the pipe, requiring client reconnect) vs `MCP_TRANSPORT=http` (`bun --hot` reloads routes on the loopback `Bun.serve` listener with `idleTimeout: 255` and a `15s` `: ping` SSE heartbeat on `/events`).
+
+**`PPM_IP_MASK_SALT` rotation semantics (`src/mcp_linepros_stream.ts`, `lib/ppm_manager_auth.ts`):**
+
+- Existing masked labels (`/24#<8-hex>`, `/48#<8-hex>`) in the ring and in restored `.jsonl.zst` snapshots remain valid; restore does not re-mask.
+- New masks computed for previously-seen IPs after rotation produce new labels, so `labelTableBytes` grows by one entry per distinct IP observed post-rotation.
+- `snapshot._meta.saltFingerprint` (`Bun.hash.xxHash64` hex, never the salt itself) differing from the current `saltFingerprint` in `/healthz` is expected after rotation and surfaced as `saltMismatch: true` without throwing.
+- No migration is required; the interned label table is append-only by design.
+
+**Snapshot runtime pins (`src/mcp_linepros_stream.ts`, verified on Bun `1.4.5+a7733435c`):**
+
+- `node:zlib.zstdDecompressSync(..., { maxOutputLength })` (bounded decompress) and per-line `JSON.parse` (bad lines counted in `rejected` without silently truncating later rows; CRC32/size/header mismatches throw `SnapshotCorruptError`). Measured alternatives on `1.4.5`: `DecompressionStream("zstd")` has no `maxOutputLength`; `Bun.JSONL.parse()` returns an `Array` and stops silently at the first invalid line; `Bun.JSONL.parseChunk()` is `2×` slower (`2.32 ms` vs `1.16 ms` on `4,157` live rows). Re-measure before changing either.
+- Operator triage tools: `bun repl` (history, highlighting, `-e`/`-p`) replaces ad-hoc `node -e` probes; `bun ./README.md` renders Markdown in the terminal without starting a VM.
+
+### 2.14 LinePros public doc anchors & 22-column TSV relay schema (verified 2026-12-14)
+
+Raw HTML fetched from `docs.linepros.com` on `2026-12-14` (`manager-tools-users-guide.html` and `pam-manual-v2.html`, `2,194,007` B). Do not attribute undisclosed fields or desk-specific identifiers to these public pages:
+
+| Anchor                                                                                     | Title / actual scope                                                                     | Not in this anchor                                                |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`#page-311`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-311)     | Last Bets dashboard: enable `User Group ID` column in the Columns sidebar (Jan 2026)     | no `calcTime`, `Min Wager`, `Max Time Until Score`, or TSV export |
+| [`#page-141`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-141)     | Defines `Max Time Until Score` sorting window                                            | not a Last Bets TSV spec                                          |
+| [`#page-454`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-454)     | Bot Report toggle filters Player/Summary/Event reports to `'suspected'` accounts         | no `IP`, `Bet time`, repeated-leg rules, or thresholds            |
+| [`#page-455`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-455)     | Bettor Report filters (sport, markets, categories, periods); Hold %, Profit, Wager count | no `IP`, `Bet time`, or repeated-leg rules                        |
+| [`#chapter-33`](https://docs.linepros.com/books/manager-tools-users-guide.html#chapter-33) | Player, Profiles and Limits intro (limits, duplicate wagers, blocking, odd ranges)       | no desk profile names                                             |
+| [`#page-146`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-146)     | Global Blocking: Blocked Sports, Leagues, Events (saved in Free Bet profile)             | no exposure-cap numbers                                           |
+| [`#page-147`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-147)     | Show Profile Details: Period × Market category exceptions + `Any+Any` override warning   | no desk event IDs                                                 |
+| [`#page-161`](https://docs.linepros.com/books/manager-tools-users-guide.html#page-161)     | Apply settings across multiple profiles with two confirmation windows                    | no desk profile names                                             |
+| [`pam-manual-v2.html`](https://docs.linepros.com/books/pam-manual-v2.html)                 | PAM Manual V2 (`Free Play` and `Free Bet` referenced)                                    | `Buckeye` does not appear                                         |
+
+Full-text check of `manager-tools-users-guide.html` (`2026-12-14`): `clipboard` (`0`), `TSV` (`0`), `calcTime` (`0`), `Bet group` (`0`), `Grade time` (`0`), `Max Time Until Score` (`1`, on `#page-141`), `Export` (`7`, CSS/profile settings only).
+
+**`POST /ingest` 22-column TSV status (`src/mcp_linepros_stream.ts`, `resolveTsvColumnMap`):**
+
+- Provenance: **operator-reported column list** (not specified by `#page-311` and not yet verified against a captured raw clipboard export).
+- Indexed into TypedArray / agent rollup columns (`9`): `Bet group`, `Bet id`, `Ticket #`, `Agent`, `Status`, `Bet`, `To win`, `Result`, `Event Id`.
+- Preserved verbatim in `rawTsvLines` only (`13`, not yet parsed into typed columns): `Player`, `Partner`, `Price`, `Premium`, `Free Bet`, `Sport/League`, `Teams`, `Period`, `Market`, `Bet time`, `Grade time`, `IP`, `Bet Log`.
+- **PII / IP boundary:** before adding `IP`-based correlation or emitting `rawTsvLines` externally, mask raw IPv4 to `/24#hash` and IPv6 to `/48#hash` at ingest.
 
 ## 3. CLI interfaces — local orchestration, not HTTP endpoints
 

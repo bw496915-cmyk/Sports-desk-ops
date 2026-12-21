@@ -247,12 +247,16 @@ describe("resolveWorkspaces agrees with the bun.lock Bun writes", () => {
     expect(graph.cycles).toEqual([["packages/alpha", "packages/beta"]]);
 
     const containment = await auditWorkspaceSelfContainment(root);
+    expect(
+      containment.importsByKind["import-statement"],
+    ).toBeGreaterThanOrEqual(1);
     expect(containment.undeclaredImports).toEqual([
       {
         dir: "packages/beta",
         file: "packages/beta/index.ts",
         specifier: "zod",
         packageName: "zod",
+        kind: "import-statement",
       },
     ]);
   });

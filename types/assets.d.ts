@@ -26,7 +26,14 @@ declare module "*.svg" {
   export default path;
 }
 
-declare module "*.png" {
-  const path: string;
-  export default path;
+/**
+ * `?raw` import suffix: decoded file text (works in `bun run` and `bun test`; `bun build` on
+ * Bun 1.4.5 rejects query-string imports). On 1.4.5, `?raw` matches the exact suffix only
+ * (`?raw=1` falls back), preserves CRLF, strips a UTF-8 BOM, decodes a UTF-16LE BOM as UTF-16LE,
+ * and reads a UTF-16BE BOM as raw Latin-1 bytes — do not use it for binary files or byte-exact
+ * digests unless a test checks raw on-disk bytes.
+ */
+declare module "*.yaml?raw" {
+  const content: string;
+  export default content;
 }

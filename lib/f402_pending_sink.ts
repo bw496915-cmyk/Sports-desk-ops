@@ -17,6 +17,8 @@ export interface PendingSinkResult {
 export interface PendingSinkOptions {
   readonly liveBets: boolean;
   readonly r2: boolean;
+  /** Explicitly opt in to writing non-live captures to R2 (default false: fail closed against zombie replays). */
+  readonly allowOfflineR2?: boolean;
   readonly gatewayUrl?: string;
   readonly apiToken?: string;
   readonly fetchImpl?: (
@@ -83,6 +85,14 @@ export function createF402PendingSink(
     },
     async publishR2(rollup) {
       if (!options.r2) return { ok: true, skipped: true };
+      if (rollup.provenance.live !== true && options.allowOfflineR2 !== true) {
+        return {
+          ok: true,
+          skipped: true,
+          error:
+            "refusing to overwrite f402-pending/latest.json with non-live capture (provenance.live !== true)",
+        };
+      }
       try {
         assertSanitizedPendingArtifact(rollup);
       } catch (e) {
@@ -94,8 +104,24 @@ export function createF402PendingSink(
           : options.r2Client;
       if (client === null)
         return { ok: false, error: "R2 credentials are unavailable" };
+      const payloadWithMeta = {
+        _meta: {
+          version: Date.parse(rollup.generatedAt) || Date.now(),
+          asOf: rollup.generatedAt,
+          slaSeconds: 3600,
+          live: rollup.provenance.live === true,
+          complete: true,
+          // The f402-pending feed room reads `cells` (rotation/period aggregates), so count
+          // rows as cells — ticketCount is a different unit and made the room look PARTIAL.
+          totalCount: rollup.cells.length,
+          returnedCount: rollup.cells.length,
+          producer: "f402_pending_bridge3b",
+          source: rollup.provenance.source,
+        },
+        ...rollup,
+      };
       const body = new TextEncoder().encode(
-        `${JSON.stringify(rollup, null, 2)}\n`,
+        `${JSON.stringify(payloadWithMeta, null, 2)}\n`,
       );
       try {
         await client.writeWithMetadata(F402_PENDING_R2_KEY, body, {

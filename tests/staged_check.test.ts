@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import {
   TYPECHECK_EXTENSIONS,
+  filterFollowImportDiagnostics,
   isTypecheckable,
   parseStagedFiles,
   typecheckableStagedFiles,
@@ -18,13 +19,17 @@ import {
  *   whole project instead of nothing);
  * - a path containing a space survives, because the listing is NUL-separated;
  * - a staged type error exits nonzero, so the hook blocks the commit.
+ *
+ * `--no-follow-imports` is emulated: the pin (1.4.5) rejects the upstream flag, so the script filters
+ * diagnostics instead. These cases pin both halves — an error in a staged file still fails, and an
+ * error only in a file the staged set imports becomes a visible "hid N" note with exit 0.
  */
 
 const ROOT = join(import.meta.dir, "..");
 
-const spawnCheck = (root: string) => {
+const spawnCheck = (root: string, args: readonly string[] = []) => {
   const result = Bun.spawnSync(
-    ["bun", "run", "scripts/check_staged.ts", "--root", root],
+    ["bun", "run", "scripts/check_staged.ts", "--root", root, ...args],
     { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
   );
   // `bun check` writes its success summary to stderr and type errors to stdout. Assertions target
@@ -39,6 +44,9 @@ const spawnCheck = (root: string) => {
 const TSCONFIG = JSON.stringify(
   {
     compilerOptions: {
+      // Import-following needs real module resolution; `Preserve`+`bundler` is the repo baseline.
+      module: "Preserve",
+      moduleResolution: "bundler",
       strict: true,
       noEmit: true,
       skipLibCheck: true,
@@ -84,6 +92,51 @@ describe("staged file selection", () => {
       "a.tsx",
       "b.ts",
     ]);
+  });
+});
+
+describe("follow-import diagnostic filter", () => {
+  test("keeps staged-file diagnostics and hides imported ones", () => {
+    const stdout = [
+      "dep.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "entry.ts(2,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+      "",
+    ].join("\n");
+
+    const filtered = filterFollowImportDiagnostics(
+      stdout,
+      ["entry.ts"],
+      "/repo",
+    );
+    expect(filtered.kept).toBe(1);
+    expect(filtered.hidden).toBe(1);
+    expect(filtered.hasProgramError).toBe(false);
+    expect(filtered.lines).toEqual([
+      "entry.ts(2,14): error TS2322: Type 'number' is not assignable to type 'string'.",
+    ]);
+  });
+
+  test("always keeps tsconfig and program errors", () => {
+    const stdout = [
+      "tsconfig.json(5,18): error TS5069: Option 'isolatedDeclarations' cannot be specified without 'declaration'.",
+      "error TS2688: Cannot find type definition file for 'missing'.",
+      "  The file is in the program because:",
+    ].join("\n");
+
+    const filtered = filterFollowImportDiagnostics(stdout, [], "/repo");
+    expect(filtered.hidden).toBe(0);
+    expect(filtered.hasProgramError).toBe(true);
+    expect(filtered.lines).toHaveLength(3);
+  });
+
+  test("matches absolute diagnostic paths against relative staged paths", () => {
+    const filtered = filterFollowImportDiagnostics(
+      "/repo/entry.ts(1,1): error TS1: x",
+      ["entry.ts"],
+      "/repo",
+    );
+    expect(filtered.kept).toBe(1);
+    expect(filtered.hidden).toBe(0);
   });
 });
 
@@ -138,5 +191,49 @@ describe("scripts/check_staged.ts", () => {
     const checkAt = hook.indexOf("exec bun run scripts/check_staged.ts");
     expect(formatAt).toBeGreaterThan(-1);
     expect(checkAt).toBeGreaterThan(formatAt);
+  });
+
+  test("--no-follow-imports hides imported-only errors", async () => {
+    const { repo, git } = await tempRepo();
+    await writeFile(
+      join(repo, "dep.ts"),
+      "export const dep: number = 'bad';\n",
+    );
+    await writeFile(
+      join(repo, "entry.ts"),
+      'import { dep } from "./dep";\nexport const use: number = dep;\n',
+    );
+    git(["add", "entry.ts"]);
+
+    const plain = spawnCheck(repo);
+    expect(plain.exitCode).not.toBe(0);
+    expect(plain.output).toContain("dep.ts");
+
+    const filtered = spawnCheck(repo, ["--no-follow-imports"]);
+    expect(filtered.exitCode).toBe(0);
+    expect(filtered.output).toContain("hid 1 error");
+    expect(filtered.output).not.toContain("dep.ts(1,14)");
+  });
+
+  test("--no-follow-imports still fails on a staged error", async () => {
+    const { repo, git } = await tempRepo();
+    await writeFile(
+      join(repo, "bad.ts"),
+      "export const bad: number = 'nope';\n",
+    );
+    git(["add", "bad.ts"]);
+
+    const filtered = spawnCheck(repo, ["--no-follow-imports"]);
+    expect(filtered.exitCode).not.toBe(0);
+    expect(filtered.output).toContain("TS2322");
+    expect(filtered.output).not.toContain("hid");
+  });
+
+  test("--no-follow-imports keeps the empty-set skip", async () => {
+    const { repo } = await tempRepo();
+
+    const filtered = spawnCheck(repo, ["--no-follow-imports"]);
+    expect(filtered.exitCode).toBe(0);
+    expect(filtered.output).toContain("nothing to check");
   });
 });

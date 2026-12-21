@@ -27,7 +27,7 @@ export const DEFAULT_WAGERS_CAPTURE_CONFIG_PATH = "config/wagers-capture.toml";
 export const DEFAULT_CAPTURE_CRON = "*/15 * * * *";
 export const DEFAULT_TIMEOUT_MS = 15_000;
 export const DEFAULT_KEEP_RUNS = 20;
-export const DEFAULT_LOOKBACK_DAYS = 7;
+export const DEFAULT_LOOKBACK_DAYS = 1;
 
 const dateFilterSchema = z.enum(["calcTime", "logTime"]);
 

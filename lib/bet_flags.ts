@@ -13,10 +13,9 @@
  *    `ticketKey` that names the ticket-leg pair.
  *
  * Timestamps: `InsertDateTime` and the Pending `acceptedAt` carry no zone. They are the portal's
- * wall clock, and the portal writes America/New_York (evidence and the same constant live in
- * `lib/f402_eastern_time.ts` `F402_SERVER_TIME_ZONE`; reading them as UTC is ~5 h early and as
- * the desk's own Central clock ~56 min in the future). This module converts them to ISO here, from
- * the same documented finding, so ages never depend on the host zone.
+ * wall clock, and the portal writes America/New_York (evidence below; reading them as UTC is ~5 h
+ * early and as the desk's own Central clock ~56 min in the future). `lib/portal_clock.ts` is the
+ * one place that converts them, so ages never depend on the host zone.
  *
  * Money: `AmountWagered`/`ToWinAmount`/`VolumeAmount` are whole-dollar wire integers. Sentinel
  * channels (`ALERT` mirrors a real ticket, `BLOCKED` and `NON_SPORTS_DROP` are not wagers) are
@@ -55,8 +54,7 @@ import {
 } from "./bet_market_parse.ts";
 import type { ParsedMarket } from "./bet_market_parse.ts";
 import { parseShortDesc } from "./live_wagers.ts";
-import { parseF402ServerTimestampMs } from "./f402_eastern_time.ts";
-import { isF402VipFlag } from "./f402_vip_flag.ts";
+import { portalIso } from "./portal_clock.ts";
 import { isRecord } from "./shared_primitives.ts";
 
 export type FlagSeverity = "info" | "low" | "medium" | "high" | "critical";
@@ -331,6 +329,10 @@ export type RuleLoadResult =
       path: string;
     };
 
+// -------------------------------------------------------------------------------------------------
+// Scalar helpers
+// -------------------------------------------------------------------------------------------------
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -374,18 +376,10 @@ function firstNumber(...values: readonly (number | null)[]): number | null {
 // -------------------------------------------------------------------------------------------------
 
 /**
- * A portal timestamp -> ISO instant. An explicit zone (`Z`, `+05:30`) is already an instant and is
- * taken as written; a bare wall clock is read as the portal zone (`lib/f402_eastern_time.ts`). Any
- * other text falls back to `Date.parse`. `null` when unparseable.
+ * A portal timestamp -> ISO instant. The zone reading lives in `lib/portal_clock.ts`, shared with
+ * the watchlist and the F402 ticker/weblog readers so the three cannot drift.
  */
-export function portalIso(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (text === "") return null;
-  let instant = parseF402ServerTimestampMs(text);
-  if (Number.isNaN(instant)) instant = Date.parse(text);
-  return Number.isNaN(instant) ? null : new Date(instant).toISOString();
-}
+export { portalIso };
 
 function isoFromOptions(value: string | undefined, fallback: string): string {
   if (value === undefined) return fallback;
@@ -446,6 +440,11 @@ function collapseDescription(value: unknown): string {
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .join(" | ");
+}
+
+function vipFromWire(value: unknown): boolean {
+  const text = asText(value);
+  return text !== "" && text !== "0" && text.toLowerCase() !== "false";
 }
 
 const CHANNEL_BY_WRITER: Readonly<
@@ -685,7 +684,7 @@ function buildTickerRecord(
     riskUsd: stakeUsd,
     ...derived,
     isLive: parsed.isLive,
-    isVip: isF402VipFlag(wire["VIP"]),
+    isVip: vipFromWire(wire["VIP"]),
     acceptedAt: acceptedAtIso,
     observedAt,
     ageSeconds: ageSecondsBetween(acceptedAtIso, observedAt),
@@ -1607,7 +1606,8 @@ function compareLeaf(op: string, actual: unknown, expected: unknown): boolean {
       try {
         return new RegExp(expected).test(actual);
       } catch {
-        // ignore: invalid regex fails closed (unreachable for validated flag packs)
+        // ignore: Unreachable for a parsed pack (the regex is compiled at validation); fail closed.
+        // Unreachable for a parsed pack (the regex is compiled at validation); fail closed.
         return false;
       }
     case "exists":

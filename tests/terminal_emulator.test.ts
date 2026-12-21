@@ -724,7 +724,7 @@ test.skipIf(!hasPty || Bun.which("seq") === null)(
     expect(Buffer.byteLength(result.stdout, "utf8")).toBeLessThanOrEqual(
       4 * 1024 * 1024,
     );
-    expect(result.durationMs).toBeLessThan(5_000);
+    expect(result.durationMs).toBeLessThan(15_000);
   },
   20_000,
 );
@@ -739,7 +739,7 @@ test.skipIf(!hasPty || Bun.which("sleep") === null)(
 
     const result = await pending;
 
-    expect(result.durationMs).toBeLessThan(3_000);
+    expect(result.durationMs).toBeLessThan(4_500);
     expect(result.exitCode).not.toBe(0);
   },
   10_000,

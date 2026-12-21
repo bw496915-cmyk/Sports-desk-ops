@@ -6,7 +6,13 @@
  * `model fit --write` can never touch the real `reports/security/`.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +20,8 @@ export const FIXTURE_DIR = import.meta.dir;
 export const BASE_EPOCH_SEC = 1_793_163_600;
 /** Pinned clock for tests; fixture artifacts are dated around it. */
 export const FIXED_NOW_ISO = "2026-11-04T20:00:00.000Z";
+/** Fixture files are stamped with the pinned clock so mtime ages are deterministic. */
+const FIXTURE_MTIME = new Date(FIXED_NOW_ISO);
 export const CLI_PATH = join(
   import.meta.dir,
   "..",
@@ -57,6 +65,8 @@ export function writeAt(
       ? content
       : `${JSON.stringify(content, null, 2)}\n`,
   );
+  // Pin the mtime: a wall-clock stamp would drift ahead of the pinned test clock.
+  utimesSync(absolute, FIXTURE_MTIME, FIXTURE_MTIME);
   return absolute;
 }
 

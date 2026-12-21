@@ -1,38 +1,32 @@
 /**
  * @file lib/gslive_manager_watchlist.ts
- * @description Cross-Venue Watchlist & GSLive Manager (`https://plive.sportswidgets.pro/manager-tools/`)
- *              integration module (`player_[customerlogin]` widget & `getBetReport` contract).
+ * @description Canonical Cross-Venue Watchlist & GSLive Manager (`https://plive.sportswidgets.pro/manager-tools/`)
+ *              Integration Module (`player_[customerlogin]` Widget & `getBetReport` Contract).
  *
- * Every watchlist entity carries the 4-part identity tuple:
- *   1. `customerLogin`  : Fantasy402 customer login (`Login` / `CustomerID`)
- *   2. `agentId`        : direct owning Fantasy402 sub-agent (`AgentID`), an exact code
- *   3. `gsLivePlayerId` : GSLive Manager widget identifier (`player_[customerlogin]`)
- *   4. `proxyWallet`    : bridged Polymarket CTF `0x` proxy wallet, or `null`
- *
- * No identity, agent code, wallet or partner id lives in this file (issue #304). The roster is
- * loaded from a configured source (`configureWatchlistSource`, or a JSON file named by
- * `GSLIVE_WATCHLIST_PATH`), validated once, cached in memory with `fetchedAt`/`cachedAtMs`, and
- * re-read only when the cache is missing or older than the TTL. A missing, unreadable or invalid
- * source throws `WatchlistSourceError`; there is no in-code fallback roster.
- * `tests/gslive_manager_watchlist_source.test.ts` scans this file for reintroduced literals.
+ * Enforces the 4-Part Identity Tuple on every Watchlist Entity:
+ *   1. `customerLogin`    : Fantasy402 customer login (`Login` / `CustomerID`)
+ *   2. `agentId`          : direct owning Fantasy402 sub-agent (`AgentID`), an exact code
+ *   3. `gsLivePlayerId`   : GSLive Manager widget identifier (`player_[customerlogin]`)
+ *   4. `proxyWallet`      : Bridged Polymarket CTF `0x` Proxy Wallet (or `null` for internal-only F402 sharp accounts)
  */
 
-import { readFileSync } from "node:fs";
-
-import { z } from "zod";
 import {
   GSLIVE_MANAGER_BASE_URL as CANONICAL_GSLIVE_MANAGER_BASE_URL,
   addDaysYmd,
   buildGsLiveManagerSurfaceUrls,
   computeDeskDayStartEpochSeconds,
+  computeDeskDayToTimeSeconds,
   formatGsLivePlayerToken,
   resolveDeskDateYmd,
 } from "./gslive_manager_deeplink_sidecar.ts";
 import {
   DEFAULT_BET_REPORT_DATE_FILTER,
-  type DateFilterBy,
   assertDateFilterBy,
+  type DateFilterBy,
 } from "./plive_date_filter.ts";
+import { readFileSync } from "node:fs";
+
+import { z } from "zod";
 
 export const GSLIVE_MANAGER_BASE_URL = CANONICAL_GSLIVE_MANAGER_BASE_URL;
 export const GSLIVE_MANAGER_ORIGIN = CANONICAL_GSLIVE_MANAGER_BASE_URL.replace(
@@ -82,7 +76,7 @@ export interface WatchlistUnifiedEntry {
 
 /**
  * Formats a raw Fantasy402 customer login into GSLive Manager's `player_[customerlogin]` identifier.
- * Delegates to the canonical formatter so every surface agrees (including underscore-bearing logins).
+ * Delegates to the canonical formatter so every surface agrees (including `FUNDING_ROOT`).
  */
 export function toGsLivePlayerId(customerLogin: string): string {
   return formatGsLivePlayerToken(customerLogin);
@@ -125,62 +119,9 @@ export function buildGsLiveManagerUrls(
   };
 }
 
-interface DeskTodayWindow {
-  readonly dayStartEpoch: number;
-  readonly dayEndEpoch: number;
-  readonly toTimeSec: number;
-}
-
-/** A desk-day window plus the instants (ms) it is valid for: `[validFromMs, validUntilMs)`. */
-interface DeskTodayMemo extends DeskTodayWindow {
-  readonly validFromMs: number;
-  readonly validUntilMs: number;
-}
-
-let deskTodayMemo: DeskTodayMemo | null = null;
-
 /**
- * The current desk day's `from` / `to` / `toTime` defaults. The Intl date lookup and the
- * DST-aware epoch math run once per desk day, not once per payload: a memo is only reused while
- * `Date.now()` is inside the exact `[start, next start)` instants it was computed for, so a
- * payload built at any instant is identical to a fresh computation (DST transition days
- * included). A payload that supplies both `fromEpochSec` and `toEpochSec` still carries today's
- * `toTime`, so it reads the same memo instead of recomputing.
- */
-function deskTodayWindow(): DeskTodayWindow {
-  const nowMs = Date.now();
-  const memo = deskTodayMemo;
-  if (memo !== null && nowMs >= memo.validFromMs && nowMs < memo.validUntilMs) {
-    return memo;
-  }
-  const dateYmd = resolveDeskDateYmd(new Date(nowMs));
-  const dayStartEpoch = computeDeskDayStartEpochSeconds(dateYmd);
-  const nextDayStartEpoch = computeDeskDayStartEpochSeconds(
-    addDaysYmd(dateYmd, 1),
-  );
-  const window: DeskTodayWindow = {
-    dayStartEpoch,
-    dayEndEpoch: nextDayStartEpoch - 1,
-    toTimeSec: nextDayStartEpoch - dayStartEpoch - 1,
-  };
-  const validFromMs = dayStartEpoch * 1000;
-  const validUntilMs = nextDayStartEpoch * 1000;
-  // Only memoise when "now" provably sits inside the computed day; otherwise stay uncached.
-  deskTodayMemo =
-    nowMs >= validFromMs && nowMs < validUntilMs
-      ? { ...window, validFromMs, validUntilMs }
-      : null;
-  return window;
-}
-
-/**
- * Builds the observed GSLive `getBetReport` payload with `partnerUserId` as the raw login,
- * matching the live `#/events/bet-history` filter.
- *
- * Unfiltered by default (issue #304): `sId: ""` and `period: null`, the same shape
- * `scripts/fetch-bet-tally.ts` sends. A sport id or period token narrows the report only when the
- * caller passes one. `agent` is an EXACT agent-code filter in Manager Tools and does not roll up
- * sub-agents; use `lib/manager_downline.ts` to expand a parent into explicit per-agent queries.
+ * Builds the observed GSLive `getBetReport` payload with `partnerUserId` as the raw login
+ * (e.g. `AF12`), matching the live `#/events/bet-history` filter.
  */
 export function buildGsLiveGetBetReportPayload(options: {
   customerLogin?: string;
@@ -191,15 +132,20 @@ export function buildGsLiveGetBetReportPayload(options: {
   fromEpochSec?: number;
   toEpochSec?: number;
   period?: string | null;
-  /** `calcTime` (grade time, default) or `logTime` (bet time); anything else throws. */
   dateFilterBy?: DateFilterBy;
+  /** Desk date (America/Chicago) for a historical window; defaults to today. */
+  dateYmd?: string;
 }) {
   const dateFilterBy = assertDateFilterBy(
     options.dateFilterBy,
     "getBetReport",
     DEFAULT_BET_REPORT_DATE_FILTER,
   );
-  const today = deskTodayWindow();
+  const dateYmd = options.dateYmd?.trim() || resolveDeskDateYmd();
+  const dayStartEpoch = computeDeskDayStartEpochSeconds(dateYmd);
+  const dayEndEpoch =
+    computeDeskDayStartEpochSeconds(addDaysYmd(dateYmd, 1)) - 1;
+  const toTimeSec = computeDeskDayToTimeSeconds(dateYmd);
   return {
     action: "getBetReport" as const,
     partnerUserId:
@@ -214,10 +160,10 @@ export function buildGsLiveGetBetReportPayload(options: {
     minVolume: "0",
     maxTimeUntilScore: "0",
     mId: "",
-    from: options.fromEpochSec ?? today.dayStartEpoch,
+    from: options.fromEpochSec ?? dayStartEpoch,
     fromTime: 0,
-    to: options.toEpochSec ?? today.dayEndEpoch,
-    toTime: today.toTimeSec,
+    to: options.toEpochSec ?? dayEndEpoch,
+    toTime: toTimeSec,
     betId: "",
     betGroupId: options.betGroupId ?? "",
     group: null,
@@ -226,10 +172,6 @@ export function buildGsLiveGetBetReportPayload(options: {
     period: options.period === undefined ? null : options.period,
   };
 }
-
-/* -------------------------------------------------------------------------- */
-/* Watchlist source: configured, validated, cached with a timestamp           */
-/* -------------------------------------------------------------------------- */
 
 export const WATCHLIST_PATH_ENV = "GSLIVE_WATCHLIST_PATH" as const;
 export const WATCHLIST_TTL_ENV = "GSLIVE_WATCHLIST_TTL_MS" as const;

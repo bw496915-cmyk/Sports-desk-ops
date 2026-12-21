@@ -27,6 +27,9 @@ import {
   storedWeeklyFigureLite,
 } from "./f402_weekly_figure_lite.ts";
 
+const VIEWS_FILE_PATTERN = new URLPattern({ pathname: "/views/*" });
+const AGENT_PATH_PATTERN = new URLPattern({ pathname: "/agent/*" });
+
 export interface AgentGraphViewPaths {
   readonly repoRoot: string;
   readonly graphJson: string;
@@ -360,8 +363,9 @@ export async function handleAgentGraphViewRequest(
     return html(viewsIndexPage(views, weekly));
   }
 
-  if (pathname.startsWith("/views/")) {
-    const name = pathname.slice("/views/".length);
+  const viewsMatch = VIEWS_FILE_PATTERN.exec(req.url);
+  if (viewsMatch) {
+    const name = viewsMatch.pathname.groups[0] ?? "";
     if (!VIEW_FILE_RE.test(name))
       return new Response("Not found", { status: 404 });
     if ((await loadFreshViews(paths)) === null) return staleViews();
@@ -376,12 +380,13 @@ export async function handleAgentGraphViewRequest(
     });
   }
 
-  if (pathname === "/agent" || pathname.startsWith("/agent/")) {
+  const agentMatch = AGENT_PATH_PATTERN.exec(req.url);
+  if (pathname === "/agent" || agentMatch) {
     const url = new URL(req.url);
     const raw =
       pathname === "/agent"
         ? (url.searchParams.get("id") ?? "")
-        : decodeURIComponent(pathname.slice("/agent/".length));
+        : decodeURIComponent(agentMatch?.pathname.groups[0] ?? "");
     const id = raw.trim().toUpperCase();
     if (pathname === "/agent" && id !== "") {
       return new Response(null, {

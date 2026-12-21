@@ -419,11 +419,17 @@ describe("the vipListInsert write and its audit trail", () => {
       resolve(import.meta.dir, "../lib/f402_probe.ts"),
       "utf8",
     );
+    // "Writable" here is the docs-admitted set: ops kept out of the default sweep. That is
+    // `readOnly: false` mutations plus `deferred: true` reads (PendingDelete: a confirmed read
+    // that needs a real ticket, so it stays out of a blanket sweep on the deferred axis).
     const writable = [...probe.matchAll(/operation: "([A-Za-z]+)"/g)]
       .filter((match) => {
-        // An entry declares readOnly within a few lines of its operation name.
+        // An entry declares its axis flags within a few lines of its operation name.
         const from = match.index ?? 0;
-        return probe.slice(from, from + 260).includes("readOnly: false");
+        const head = probe.slice(from, from + 260);
+        return (
+          head.includes("readOnly: false") || head.includes("deferred: true")
+        );
       })
       .map((match) => match[1] ?? "");
 

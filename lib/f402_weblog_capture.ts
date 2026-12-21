@@ -1,7 +1,25 @@
 /** Account-scoped Mode A capture for the existing hourly weblog bridge. */
+import { deskDateOf } from "./desk_clock.ts";
 import { parseAccessMs } from "./f402_weblog.ts";
 import { parseWebLogListPayload } from "./f402_weblog_fetch.ts";
 import { isRecord } from "./shared_primitives.ts";
+
+/** Hard ceiling for one capture run: provider concurrency + the 120 s capture budget. */
+export const WEBLOG_CAPTURE_SCOPE_LIMIT = 200;
+/** Default width of a rotating account slice when the pending snapshot exceeds the ceiling. */
+export const WEBLOG_CAPTURE_SLICE_SIZE = 100;
+/** Per-run capture budget; a slice that cannot finish inside it fails without publishing. */
+export const WEBLOG_CAPTURE_BUDGET_MS = 120_000;
+
+/** Metadata for a rotating account slice: only present when the snapshot exceeded the cap. */
+export interface WeblogAccountSlice {
+  /** 0-based slice position in the rotation. */
+  readonly index: number;
+  /** Number of slices that walk the whole pending account set once. */
+  readonly total: number;
+  /** 0-based offset into the sorted account list where this slice begins. */
+  readonly startOffset: number;
+}
 
 export interface WeblogAccountCoverage {
   readonly scope: "live-pending-accounts";
@@ -18,6 +36,8 @@ export interface WeblogAccountCoverage {
   readonly emptyAccounts: number;
   readonly failedAccounts: number;
   readonly activityRows: number;
+  /** Present only for a rotating slice: the snapshot had more accounts than one run may request. */
+  readonly slice?: WeblogAccountSlice | undefined;
 }
 
 /** Reconstruct count-only public coverage; never forward private capture fields. */
@@ -78,10 +98,33 @@ export function parseWeblogAccountCoverage(
       activityRows,
     ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     unidentifiedTicketRows > snapshotTicketRows ||
-    requestedAccounts !== eligibleAccounts ||
+    requestedAccounts > eligibleAccounts ||
     completedAccounts + failedAccounts !== requestedAccounts ||
     accountsWithActivity + emptyAccounts !== completedAccounts
   )
+    return null;
+  let slice: WeblogAccountSlice | undefined;
+  if (value.slice !== undefined) {
+    if (!isRecord(value.slice)) return null;
+    const { index, total, startOffset } = value.slice;
+    if (
+      typeof index !== "number" ||
+      typeof total !== "number" ||
+      typeof startOffset !== "number" ||
+      !Number.isSafeInteger(index) ||
+      !Number.isSafeInteger(total) ||
+      !Number.isSafeInteger(startOffset) ||
+      index < 0 ||
+      total < 1 ||
+      index >= total ||
+      startOffset < 0 ||
+      startOffset >= Math.max(1, eligibleAccounts)
+    )
+      return null;
+    slice = { index, total, startOffset };
+  }
+  // A partial request is only valid as a rotating slice (eligible > requested needs the proof).
+  if (requestedAccounts !== eligibleAccounts && slice === undefined)
     return null;
   return {
     scope: "live-pending-accounts",
@@ -98,6 +141,7 @@ export function parseWeblogAccountCoverage(
     emptyAccounts,
     failedAccounts,
     activityRows,
+    ...(slice === undefined ? {} : { slice }),
   };
 }
 
@@ -106,6 +150,14 @@ export async function capturePendingAccountWeblog(options: {
   readonly agentId: string;
   readonly fetchActivity: (body: URLSearchParams) => Promise<Response>;
   readonly now?: () => number;
+  /**
+   * Rotating capture: when set, capture only the `sliceIndex`-th slice of the sorted account list
+   * (width `sliceSize`, capped at 200). Required when the snapshot has more than 200 accounts.
+   * Omitting it keeps the legacy all-or-nothing behaviour and its 1..200 account cap.
+   */
+  readonly sliceIndex?: number | undefined;
+  readonly sliceSize?: number | undefined;
+  readonly budgetMs?: number | undefined;
 }): Promise<{
   readonly rows: readonly Record<string, unknown>[];
   readonly coverage: WeblogAccountCoverage;
@@ -117,7 +169,8 @@ export async function capturePendingAccountWeblog(options: {
     !isRecord(snapshot) ||
     typeof snapshot.capturedAt !== "string" ||
     typeof snapshot.dataSource !== "string" ||
-    !snapshot.dataSource.startsWith("live:") ||
+    (!snapshot.dataSource.startsWith("live:") &&
+      !snapshot.dataSource.startsWith("capture:")) ||
     !Array.isArray(snapshot.games)
   )
     throw new Error("weblog capture requires a live pending-ticket snapshot");
@@ -141,27 +194,45 @@ export async function capturePendingAccountWeblog(options: {
     }
     customers.add(game.customerID.trim());
   }
-  if (customers.size === 0 || customers.size > 200)
+  const accounts = [...customers].sort();
+  const rotating = options.sliceIndex !== undefined;
+  if (
+    accounts.length === 0 ||
+    (!rotating && accounts.length > WEBLOG_CAPTURE_SCOPE_LIMIT)
+  )
     throw new Error(
       "weblog capture requires 1..200 pending accounts; refusing an empty or truncated scope",
     );
   if (!options.agentId.trim())
     throw new Error("weblog capture requires F402_AGENT_ID");
-  const reportDate = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(startedAt));
+  const sliceSize = Math.max(
+    1,
+    Math.min(
+      WEBLOG_CAPTURE_SCOPE_LIMIT,
+      Math.trunc(options.sliceSize ?? WEBLOG_CAPTURE_SLICE_SIZE),
+    ),
+  );
+  let selectedAccounts: readonly string[] = accounts;
+  let slice: WeblogAccountSlice | undefined;
+  if (rotating) {
+    const total = Math.ceil(accounts.length / sliceSize);
+    const index =
+      ((Math.trunc(options.sliceIndex as number) % total) + total) % total;
+    const startOffset = index * sliceSize;
+    selectedAccounts = accounts.slice(startOffset, startOffset + sliceSize);
+    slice = { index, total, startOffset };
+  }
+  const budgetMs = options.budgetMs ?? WEBLOG_CAPTURE_BUDGET_MS;
+  const reportDate = deskDateOf(startedAt);
   const [year, month, day] = reportDate.split("-");
   const rows: Record<string, unknown>[] = [];
   let completedAccounts = 0;
   let accountsWithActivity = 0;
   let failedAccounts = 0;
   // Sequential reads stay below the existing two-request provider concurrency ceiling.
-  for (const customer of customers) {
-    if (now() - startedAt >= 120_000) {
-      failedAccounts = customers.size - completedAccounts;
+  for (const customer of selectedAccounts) {
+    if (now() - startedAt >= budgetMs) {
+      failedAccounts = selectedAccounts.length - completedAccounts;
       break;
     }
     try {
@@ -206,13 +277,13 @@ export async function capturePendingAccountWeblog(options: {
       completedAccounts++;
       if (activity.length > 0) accountsWithActivity++;
     } catch {
-      failedAccounts = customers.size - completedAccounts;
+      failedAccounts = selectedAccounts.length - completedAccounts;
       break;
     }
   }
   if (failedAccounts > 0 || rows.length === 0)
     throw new Error(
-      `weblog capture incomplete: completed=${completedAccounts}/${customers.size}, failed-or-unattempted=${failedAccounts}, rows=${rows.length}; previous artifact not republished`,
+      `weblog capture incomplete: completed=${completedAccounts}/${selectedAccounts.length}, failed-or-unattempted=${failedAccounts}, rows=${rows.length}; previous artifact not republished`,
     );
   return {
     rows,
@@ -224,13 +295,14 @@ export async function capturePendingAccountWeblog(options: {
       reportDate,
       snapshotTicketRows: snapshot.games.length,
       unidentifiedTicketRows,
-      eligibleAccounts: customers.size,
-      requestedAccounts: customers.size,
+      eligibleAccounts: accounts.length,
+      requestedAccounts: selectedAccounts.length,
       completedAccounts,
       accountsWithActivity,
       emptyAccounts: completedAccounts - accountsWithActivity,
       failedAccounts: 0,
       activityRows: rows.length,
+      ...(slice === undefined ? {} : { slice }),
     },
   };
 }

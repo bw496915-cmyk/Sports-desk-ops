@@ -56,6 +56,7 @@
     "check:spec-citations-blob": "bun ./src/scripts/check_spec_citations.ts",
     "sql:query": "bun ./bin/sql-query.ts",
     "desk:provenance": "bun ./bin/desk-provenance.ts",
+    "desk-mcp": "bun ./bin/desk-mcp.ts",
     "assets:diagnostics": "bun ./bin/sportsdesk-assets.ts",
     "cli:bins": "bun run --cwd ../.. cli:bins",
     "cli:bins:verify": "bun run --cwd ../.. cli:bins:verify",

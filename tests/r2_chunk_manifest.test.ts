@@ -327,6 +327,23 @@ describe("chunk manifests with a CAS latest pointer", () => {
     expect(r2.text(latestPointerKey(TICKER))).toBe("{not json");
   });
 
+  test("a pointer at generation 0xffffffff blocks the writer instead of wrapping to 0", async () => {
+    const r2 = new FakeR2();
+    await writeChunkManifest(r2, chunk({ timestamp_ns: "100" }));
+    const key = latestPointerKey(TICKER);
+    const pointer = JSON.parse(r2.text(key)!) as Record<string, unknown>;
+    pointer.generation_u32 = 0xffff_ffff;
+    r2.put(key, JSON.stringify(pointer));
+    const writesBefore = pointerWrites(r2).length;
+    const error = await writeChunkManifest(
+      r2,
+      chunk({ slot: "slot-8", timestamp_ns: "200" }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ManifestStoreError);
+    expect((error as Error).message).toContain("generation_u32 exhausted");
+    expect(pointerWrites(r2)).toHaveLength(writesBefore);
+  });
+
   test("backend failures surface as ManifestStoreError", async () => {
     const r2 = new FakeR2();
     r2.failGets = true;
@@ -616,6 +633,163 @@ describe("R2S3Client.getObject and the CAS path over a local fetch stub", () => 
     await expect(client.getObject("k", { fetchImpl: failing })).rejects.toThrow(
       "R2 GET k failed (503)",
     );
+  });
+
+  test("signed HEAD refuses a non-identity content-encoding", async () => {
+    const client = stubbedClient();
+    const encoded = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: { etag: '"v1"', "content-encoding": "gzip" },
+      })) as unknown as typeof fetch;
+    await expect(
+      client.headEtag("k", { fetchImpl: encoded }),
+    ).rejects.toBeInstanceOf(R2EncodedResponseError);
+  });
+
+  test("signed HEAD refuses a quoted weak ETag", async () => {
+    const client = stubbedClient();
+    const weak = (async () =>
+      new Response(null, {
+        status: 200,
+        headers: { etag: '"W/v1"' },
+      })) as unknown as typeof fetch;
+    await expect(client.headEtag("k", { fetchImpl: weak })).rejects.toThrow(
+      "weak ETag",
+    );
+  });
+
+  test("headWriteId forwards AbortSignal and reads x-amz-meta-write-id", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response(null, {
+        status: 200,
+        headers: { etag: '"v1"', "x-amz-meta-write-id": "write-123" },
+      });
+    }) as unknown as typeof fetch;
+    const head = await client.headWriteId("k", {
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+    expect(head).toEqual({ etag: '"v1"', writeId: "write-123" });
+  });
+
+  test("getObject forwards AbortSignal to the signed GET fetch", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response("{}", {
+        status: 200,
+        headers: { etag: '"v1"' },
+      });
+    }) as unknown as typeof fetch;
+    const read = await client.getObject("k", {
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+    expect(read).toMatchObject({ status: 200, etag: '"v1"' });
+  });
+
+  test("writeWithMetadata forwards AbortSignal to the signed PUT fetch", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined | null;
+    const capturing = (async (_url: unknown, init?: RequestInit) => {
+      seenSignal = init?.signal;
+      return new Response(null, { status: 200, headers: { etag: '"v1"' } });
+    }) as unknown as typeof fetch;
+    await client.writeWithMetadata("k", "{}", {
+      metadata: { a: "b" },
+      fetchImpl: capturing,
+      signal: controller.signal,
+    });
+    expect(seenSignal).toBe(controller.signal);
+  });
+
+  test("getObject fails fast on an already-aborted signal without fetching", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    controller.abort();
+    let fetched = false;
+    const capturing = (async () => {
+      fetched = true;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    const err = await client
+      .getObject("k", { fetchImpl: capturing, signal: controller.signal })
+      .catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetched).toBe(false);
+  });
+
+  test("writeWithMetadata fails fast on an already-aborted signal without fetching", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    controller.abort();
+    let fetched = false;
+    const capturing = (async () => {
+      fetched = true;
+      return new Response(null, { status: 200 });
+    }) as unknown as typeof fetch;
+    const err = await client
+      .writeWithMetadata("k", "{}", {
+        metadata: { a: "b" },
+        fetchImpl: capturing,
+        signal: controller.signal,
+      })
+      .catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetched).toBe(false);
+  });
+
+  test("signal-only writeWithMetadata on an unauthenticated client fails with a signed-upload config error", async () => {
+    const backend = new NoopBackend();
+    const client = new R2S3Client(backend, "bucket", "https://pub.test");
+    const controller = new AbortController();
+    const err = await client
+      .writeWithMetadata("k", "{}", { signal: controller.signal })
+      .catch((caught: unknown) => caught);
+    expect((err as Error).message).toContain(
+      "signed upload requires auth options",
+    );
+    expect(backend.writes.size).toBe(0);
+  });
+
+  test("writeWithMetadata aborts an in-flight PUT and does not retry after abort", async () => {
+    const client = stubbedClient();
+    const controller = new AbortController();
+    const arrived = Promise.withResolvers<void>();
+    let fetches = 0;
+    const hanging = (async (_url: unknown, init?: RequestInit) => {
+      fetches++;
+      arrived.resolve();
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(controller.signal.reason),
+          { once: true },
+        );
+      });
+    }) as unknown as typeof fetch;
+    const promise = client.writeWithMetadata("k", "{}", {
+      metadata: { a: "b" },
+      retry: 3,
+      retryDelayMs: 1,
+      fetchImpl: hanging,
+      signal: controller.signal,
+    });
+    await arrived.promise;
+    controller.abort();
+    const err = await promise.catch((caught: unknown) => caught);
+    expect(err).toBe(controller.signal.reason);
+    expect(fetches).toBe(1);
   });
 
   test("a concurrent pointer write returns HTTP 412 and the CAS error", async () => {

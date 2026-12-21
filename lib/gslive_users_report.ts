@@ -26,6 +26,13 @@ export const USERS_REPORT_BASE_URL =
 export const USERS_REPORT_KIND = "users-report";
 export const USERS_REPORT_PARTNER_ID = 118;
 export const USERS_REPORT_STRING_HASH_HEX = 16;
+/** Wire token the SPA inserts inside `player` to return only `isSuspectedBot` rows. */
+export const USERS_REPORT_BOTS_TOKEN = "*BOTS*" as const;
+
+const GSLIVE_ORIGIN = "https://plive.sportswidgets.pro";
+const GSLIVE_MANAGER_REFERER = `${GSLIVE_ORIGIN}/manager-tools/`;
+const GSLIVE_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
 
 export type UsersReportErrorCode =
   "auth_expired" | "http_error" | "report_error" | "invalid_response";
@@ -50,6 +57,49 @@ export interface UsersReportRequest {
   readonly fromEpochSec: number;
   readonly toEpochSec: number;
   readonly partnerId?: number;
+  /** Literal `"*BOTS*"` or raw login(s). Trimmed, deduped, empty/`"null"`/`"undefined"` omitted. */
+  readonly player?: string | readonly string[];
+  readonly agent?: string;
+}
+
+function normalizeQueryToken(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (
+    trimmed === "" ||
+    trimmed.toLowerCase() === "undefined" ||
+    trimmed.toLowerCase() === "null"
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/** Normalize `player` filter input into a clean comma-joined string, or `undefined` if empty. */
+export function normalizeUsersReportPlayerParam(
+  player: string | readonly string[] | undefined,
+): string | undefined {
+  if (player === undefined) return undefined;
+  const rawParts =
+    typeof player === "string"
+      ? player.split(",")
+      : player.flatMap((entry) => entry.split(","));
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const part of rawParts) {
+    const token = normalizeQueryToken(part);
+    if (token === null || seen.has(token)) continue;
+    seen.add(token);
+    cleaned.push(token);
+  }
+  return cleaned.length > 0 ? cleaned.join(",") : undefined;
+}
+
+/** Normalize `agent` filter input, omitting empty/`"undefined"`/`"null"` values. */
+export function normalizeUsersReportAgentParam(
+  agent: string | undefined,
+): string | undefined {
+  if (agent === undefined) return undefined;
+  return normalizeQueryToken(agent) ?? undefined;
 }
 
 /** Build the authenticated report URL (parameters only; no secrets). */
@@ -81,6 +131,10 @@ export function buildUsersReportUrl(request: UsersReportRequest): string {
   params.set("to", String(request.toEpochSec));
   params.set("partnerId", String(partnerId));
   params.set("kind", USERS_REPORT_KIND);
+  const player = normalizeUsersReportPlayerParam(request.player);
+  if (player !== undefined) params.set("player", player);
+  const agent = normalizeUsersReportAgentParam(request.agent);
+  if (agent !== undefined) params.set("agent", agent);
   return `${USERS_REPORT_BASE_URL}?${params.toString()}`;
 }
 
@@ -214,34 +268,164 @@ export interface UsersReportFetchOptions extends UsersReportRequest {
   readonly baseUrl?: string;
 }
 
+export interface LiveUsersReportRow {
+  readonly userId: string;
+  readonly partnerUserId: string;
+  readonly partnerId: number;
+  readonly agent: string;
+  readonly groupName: string;
+  readonly isSuspectedBot: boolean;
+  readonly wagerCount: number;
+  readonly legCount: number;
+  readonly betUsd: number;
+  readonly riskUsd: number;
+  readonly toWinUsd: number;
+  readonly profitUsd: number;
+  readonly premiumUsd: number;
+}
+
+export interface UsersReportBotRow extends LiveUsersReportRow {
+  readonly isSuspectedBot: true;
+  readonly fromEpochSec: number;
+  readonly toEpochSec: number;
+  readonly capturedAt: string;
+}
+
+export interface LiveUsersReportResult {
+  readonly url: string;
+  readonly fromEpochSec: number;
+  readonly toEpochSec: number;
+  readonly partnerId: number;
+  readonly player?: string;
+  readonly agent?: string;
+  readonly capturedAt: string;
+  readonly rawSha256: string;
+  readonly envelope: "array" | "object-r";
+  readonly sessionSource: string;
+  readonly rows: readonly LiveUsersReportRow[];
+}
+
+export interface SuspectedBotsReportResult extends Omit<
+  LiveUsersReportResult,
+  "rows" | "player"
+> {
+  readonly player: typeof USERS_REPORT_BOTS_TOKEN;
+  readonly rows: readonly UsersReportBotRow[];
+}
+
+function parseFiniteNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value : fallback;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+/** Parse GSLive's polymorphic boolean flag (`true`, `1`, `"1"`, `"true"` -> `true`). */
+export function parseGsliveTruthyFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0 || value === null || value === undefined) {
+    return false;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes";
+}
+
+function parseStringField(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
 /**
- * Fetch one users-report and return the redacted artifact. Session-gated: a missing/expired
- * session fails closed with `auth_expired`; nothing is written here.
+ * Parse one live (unredacted) `users-report` wire object. Coerces stringified numerics
+ * (`"498"`, `"3"`, `"-159"`) and `"1"`/`true` bot flags BEFORE any redaction.
  */
-export async function captureUsersReport(
+export function parseLiveUsersReportRow(
+  raw: unknown,
+  fallbackPartnerId = USERS_REPORT_PARTNER_ID,
+): LiveUsersReportRow | null {
+  const record = asRecord(raw);
+  if (record === null) return null;
+  const userId = parseStringField(
+    record["userId"] ?? record["userID"] ?? record["id"],
+  );
+  const partnerUserId = parseStringField(
+    record["partnerUserId"] ?? record["partnerUserID"] ?? record["username"],
+  );
+  if (userId === "" && partnerUserId === "") return null;
+  const partnerId = Math.trunc(
+    parseFiniteNumber(
+      record["partnerId"] ?? record["partnerID"],
+      fallbackPartnerId,
+    ),
+  );
+  return {
+    userId,
+    partnerUserId,
+    partnerId: partnerId > 0 ? partnerId : fallbackPartnerId,
+    agent: parseStringField(record["agent"] ?? record["agentName"]),
+    groupName: parseStringField(record["groupName"]),
+    isSuspectedBot: parseGsliveTruthyFlag(record["isSuspectedBot"]),
+    wagerCount: Math.trunc(parseFiniteNumber(record["wagerCount"], 0)),
+    legCount: Math.trunc(parseFiniteNumber(record["legCount"], 0)),
+    betUsd: parseFiniteNumber(record["bet"], 0),
+    riskUsd: parseFiniteNumber(record["risk"], 0),
+    toWinUsd: parseFiniteNumber(record["toWin"], 0),
+    profitUsd: parseFiniteNumber(record["profit"], 0),
+    premiumUsd: parseFiniteNumber(record["premium"], 0),
+  };
+}
+
+interface RawUsersReportFetch {
+  readonly url: string;
+  readonly fromEpochSec: number;
+  readonly toEpochSec: number;
+  readonly partnerId: number;
+  readonly player: string | undefined;
+  readonly agent: string | undefined;
+  readonly capturedAt: string;
+  readonly rawSha256: string;
+  readonly envelope: "array" | "object-r";
+  readonly sessionSource: string;
+  readonly rawRows: readonly unknown[];
+}
+
+async function fetchUsersReportRaw(
   options: UsersReportFetchOptions,
-): Promise<UsersReportCapture> {
+): Promise<RawUsersReportFetch> {
   if (options.cookieHeader.trim() === "") {
     throw new UsersReportError(
       "auth_expired",
       "users-report: no GSLive manager session (cookie header is empty); reauthenticate before capturing",
     );
   }
+  const normalizedPlayer = normalizeUsersReportPlayerParam(options.player);
+  const normalizedAgent = normalizeUsersReportAgentParam(options.agent);
   const request: UsersReportRequest = {
     fromEpochSec: options.fromEpochSec,
     toEpochSec: options.toEpochSec,
     ...(options.partnerId === undefined
       ? {}
       : { partnerId: options.partnerId }),
+    ...(normalizedPlayer === undefined ? {} : { player: normalizedPlayer }),
+    ...(normalizedAgent === undefined ? {} : { agent: normalizedAgent }),
   };
   const base = options.baseUrl ?? USERS_REPORT_BASE_URL;
   const url = buildUsersReportUrl(request).replace(USERS_REPORT_BASE_URL, base);
   const headers: Record<string, string> = {
-    accept: "application/json",
+    accept: "application/json, gzip, deflate, br",
     cookie: options.cookieHeader,
-    referer: "https://plive.sportswidgets.pro/manager-tools/",
-    "user-agent":
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)",
+    origin: GSLIVE_ORIGIN,
+    referer: GSLIVE_MANAGER_REFERER,
+    "user-agent": GSLIVE_USER_AGENT,
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
   };
   if (options.sessionGate !== undefined && options.sessionGate !== "") {
     headers["x-gs-session"] = options.sessionGate;
@@ -252,6 +436,7 @@ export async function captureUsersReport(
     response = await fetchImpl(url, {
       method: "GET",
       headers,
+      redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
     });
   } catch (error) {
@@ -262,7 +447,7 @@ export async function captureUsersReport(
   }
   if (!response.ok) {
     const status = response.status;
-    if (status === 401 || status === 403) {
+    if (status === 401 || status === 403 || (status >= 300 && status < 400)) {
       throw new UsersReportError(
         "auth_expired",
         `users-report: HTTP ${status} — AUTH_EXPIRED (login required); reauthenticate, then retry once`,
@@ -286,18 +471,112 @@ export async function captureUsersReport(
     );
   }
   const { rows, envelope } = parseReportRows(parsed);
-  const report = redactUsersReportRows(rows);
   const partnerId = request.partnerId ?? USERS_REPORT_PARTNER_ID;
   return {
     url,
     fromEpochSec: request.fromEpochSec,
     toEpochSec: request.toEpochSec,
     partnerId,
+    player: normalizedPlayer,
+    agent: normalizedAgent,
     capturedAt: new Date().toISOString(),
     rawSha256,
     envelope,
     sessionSource: options.sessionSource ?? "unknown",
+    rawRows: rows,
+  };
+}
+
+/**
+ * Fetch one users-report and return the redacted, committed-safe artifact. Session-gated: a
+ * missing/expired session fails closed with `auth_expired`; nothing is written here.
+ */
+export async function captureUsersReport(
+  options: UsersReportFetchOptions,
+): Promise<UsersReportCapture> {
+  const fetched = await fetchUsersReportRaw(options);
+  const report = redactUsersReportRows(fetched.rawRows);
+  return {
+    url: fetched.url,
+    fromEpochSec: fetched.fromEpochSec,
+    toEpochSec: fetched.toEpochSec,
+    partnerId: fetched.partnerId,
+    ...(fetched.player === undefined ? {} : { player: fetched.player }),
+    ...(fetched.agent === undefined ? {} : { agent: fetched.agent }),
+    capturedAt: fetched.capturedAt,
+    rawSha256: fetched.rawSha256,
+    envelope: fetched.envelope,
+    sessionSource: fetched.sessionSource,
     report,
+  };
+}
+
+/**
+ * Operational live reader: fetches `users-report` and parses numeric strings & boolean flags
+ * BEFORE redaction. Never persist raw rows to committed artifacts — use `captureUsersReport`
+ * for committed-safe redacted captures.
+ */
+export async function fetchLiveUsersReport(
+  options: UsersReportFetchOptions,
+): Promise<LiveUsersReportResult> {
+  const fetched = await fetchUsersReportRaw(options);
+  const rows: LiveUsersReportRow[] = [];
+  for (const raw of fetched.rawRows) {
+    const row = parseLiveUsersReportRow(raw, fetched.partnerId);
+    if (row !== null) rows.push(row);
+  }
+  return {
+    url: fetched.url,
+    fromEpochSec: fetched.fromEpochSec,
+    toEpochSec: fetched.toEpochSec,
+    partnerId: fetched.partnerId,
+    ...(fetched.player === undefined ? {} : { player: fetched.player }),
+    ...(fetched.agent === undefined ? {} : { agent: fetched.agent }),
+    capturedAt: fetched.capturedAt,
+    rawSha256: fetched.rawSha256,
+    envelope: fetched.envelope,
+    sessionSource: fetched.sessionSource,
+    rows,
+  };
+}
+
+/**
+ * Live convenience helper: forces `player=*BOTS*` on `users-report` and returns typed
+ * `UsersReportBotRow[]` for suspected bots with betting activity inside `[fromEpochSec, toEpochSec]`.
+ * Pair with `fetchGsliveUsersList()` in `lib/gslive_users_directory.ts` for the full-book roster
+ * including inactive accounts.
+ */
+export async function fetchSuspectedBotsReport(
+  options: Omit<UsersReportFetchOptions, "player">,
+): Promise<SuspectedBotsReportResult> {
+  const live = await fetchLiveUsersReport({
+    ...options,
+    player: USERS_REPORT_BOTS_TOKEN,
+  });
+  const rows: UsersReportBotRow[] = [];
+  for (const row of live.rows) {
+    if (row.isSuspectedBot) {
+      rows.push({
+        ...row,
+        isSuspectedBot: true,
+        fromEpochSec: live.fromEpochSec,
+        toEpochSec: live.toEpochSec,
+        capturedAt: live.capturedAt,
+      });
+    }
+  }
+  return {
+    url: live.url,
+    fromEpochSec: live.fromEpochSec,
+    toEpochSec: live.toEpochSec,
+    partnerId: live.partnerId,
+    ...(live.agent === undefined ? {} : { agent: live.agent }),
+    player: USERS_REPORT_BOTS_TOKEN,
+    capturedAt: live.capturedAt,
+    rawSha256: live.rawSha256,
+    envelope: live.envelope,
+    sessionSource: live.sessionSource,
+    rows,
   };
 }
 

@@ -5,11 +5,15 @@ import { join } from "node:path";
 
 import {
   USERS_REPORT_BASE_URL,
+  USERS_REPORT_BOTS_TOKEN,
   UsersReportError,
   aggregateCorpusTickets,
   buildUsersReportUrl,
   captureUsersReport,
   compareUsersReportToCorpus,
+  fetchLiveUsersReport,
+  fetchSuspectedBotsReport,
+  parseLiveUsersReportRow,
   readUsersReportArtifact,
   redactUsersReportRows,
   usersReportStringHash,
@@ -488,5 +492,214 @@ describe("compare CLI statuses", () => {
     const result = runCompare(report, corpusPath);
     expect(result.code).toBe(4);
     expect(result.body["status"]).toBe("invalid_artifact");
+  });
+});
+
+describe("users-report filters, live reader, and --bots CLI", () => {
+  test("normalizes player/agent filters, dedupes values, and strips empty/null/undefined", () => {
+    expect(
+      buildUsersReportUrl({
+        fromEpochSec: 1_795_000_000,
+        toEpochSec: 1_795_600_000,
+        player: [" *BOTS* ", "", "null", "undefined", "*BOTS*", "player_AF12"],
+        agent: " ADAM ",
+      }),
+    ).toBe(
+      `${USERS_REPORT_BASE_URL}?from=1795000000&to=1795600000&partnerId=118&kind=users-report&player=*BOTS*%2Cplayer_AF12&agent=ADAM`,
+    );
+
+    expect(
+      buildUsersReportUrl({
+        fromEpochSec: 1_795_000_000,
+        toEpochSec: 1_795_600_000,
+        player: " , undefined , null ",
+        agent: "   ",
+      }),
+    ).toBe(
+      `${USERS_REPORT_BASE_URL}?from=1795000000&to=1795600000&partnerId=118&kind=users-report`,
+    );
+  });
+
+  test("captureUsersReport forwards player/agent filters while preserving sha256 redaction", async () => {
+    let requestedUrl = "";
+    const capture = await captureUsersReport(
+      captureOptions({
+        player: USERS_REPORT_BOTS_TOKEN,
+        agent: "ADAM",
+        fetchImpl: (url) => {
+          requestedUrl = url;
+          return Promise.resolve(
+            jsonResponse([
+              {
+                userId: "2374924",
+                partnerUserId: "WC9380_0",
+                isSuspectedBot: true,
+                risk: 2211,
+              },
+            ]),
+          );
+        },
+      }),
+    );
+    expect(requestedUrl).toContain("player=*BOTS*");
+    expect(requestedUrl).toContain("agent=ADAM");
+    expect(capture.player).toBe("*BOTS*");
+    expect(capture.agent).toBe("ADAM");
+    expect(JSON.stringify(capture)).not.toContain("WC9380_0");
+  });
+
+  test("parses stringified numeric cells and polymorphic isSuspectedBot flags BEFORE redaction", async () => {
+    const row = parseLiveUsersReportRow({
+      userId: "1776351",
+      partnerUserId: "DEC100",
+      partnerId: "118",
+      agent: "FSU15MA1",
+      groupName: "AGENT_TESTMA9",
+      isSuspectedBot: "1",
+      wagerCount: "3",
+      legCount: "4",
+      bet: "450.25",
+      risk: "498",
+      toWin: "500.5",
+      profit: "-153.75",
+      premium: "0",
+    });
+    expect(row).toEqual({
+      userId: "1776351",
+      partnerUserId: "DEC100",
+      partnerId: 118,
+      agent: "FSU15MA1",
+      groupName: "AGENT_TESTMA9",
+      isSuspectedBot: true,
+      wagerCount: 3,
+      legCount: 4,
+      betUsd: 450.25,
+      riskUsd: 498,
+      toWinUsd: 500.5,
+      profitUsd: -153.75,
+      premiumUsd: 0,
+    });
+
+    const live = await fetchLiveUsersReport(
+      captureOptions({
+        fetchImpl: () =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  userId: "2861566",
+                  partnerUserId: "MD23550",
+                  agent: "MONDO",
+                  groupName: "JOSH2024",
+                  isSuspectedBot: "1",
+                  wagerCount: "5",
+                  legCount: "5",
+                  risk: "971",
+                  profit: "-159",
+                },
+                {
+                  userId: "9999999",
+                  partnerUserId: "NORMAL1",
+                  agent: "MAIN",
+                  groupName: "MAIN",
+                  isSuspectedBot: "0",
+                  wagerCount: "2",
+                  risk: "100",
+                  profit: "10",
+                },
+              ]),
+              {
+                status: 200,
+                headers: { "content-type": "text/html; charset=UTF-8" },
+              },
+            ),
+          ),
+      }),
+    );
+    expect(live.rows).toHaveLength(2);
+    expect(live.rows[0]?.isSuspectedBot).toBe(true);
+    expect(live.rows[1]?.isSuspectedBot).toBe(false);
+  });
+
+  test("fetchSuspectedBotsReport forces player=*BOTS*, filters non-bots, and keeps rawSha256", async () => {
+    let seenUrl = "";
+    const result = await fetchSuspectedBotsReport({
+      fromEpochSec: 1_795_002_729,
+      toEpochSec: 1_795_607_529,
+      cookieHeader: "GSID=test-session",
+      sessionSource: "keychain",
+      fetchImpl: (url) => {
+        seenUrl = url;
+        return Promise.resolve(
+          jsonResponse([
+            {
+              userId: "2822241",
+              partnerUserId: "RB33272",
+              partnerId: 118,
+              agent: "COLMCG50",
+              groupName: "RB33272",
+              isSuspectedBot: "1",
+              wagerCount: "16",
+              legCount: "16",
+              bet: "1926",
+              risk: "1926",
+              toWin: "1926",
+              profit: "342",
+              premium: "0",
+            },
+            {
+              userId: "123",
+              partnerUserId: "FALSE_POSITIVE",
+              partnerId: 118,
+              agent: "MAIN",
+              groupName: "MAIN",
+              isSuspectedBot: "0",
+              wagerCount: "1",
+              risk: "50",
+              profit: "0",
+            },
+          ]),
+        );
+      },
+    });
+    expect(seenUrl).toContain("player=*BOTS*");
+    expect(result.player).toBe("*BOTS*");
+    expect(result.rawSha256).toHaveLength(64);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]?.partnerUserId).toBe("RB33272");
+    expect(result.rows[0]?.wagerCount).toBe(16);
+    expect(result.rows[0]?.riskUsd).toBe(1926);
+    expect(result.rows[0]?.profitUsd).toBe(342);
+    expect(result.rows[0]?.fromEpochSec).toBe(1_795_002_729);
+    expect(result.rows[0]?.toEpochSec).toBe(1_795_607_529);
+  });
+
+  test("capture CLI --bots --dry-run sets player=*BOTS* and suffixes artifact path", () => {
+    const script = join(
+      import.meta.dir,
+      "..",
+      "scripts",
+      "capture",
+      "gslive_users_report.ts",
+    );
+    const proc = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        script,
+        "--from",
+        "1795002729",
+        "--to",
+        "1795607529",
+        "--bots",
+        "--dry-run",
+      ],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    const plan = JSON.parse(proc.stderr.toString()) as Record<string, unknown>;
+    expect(plan["player"]).toBe("*BOTS*");
+    expect(String(plan["url"])).toContain("player=*BOTS*");
+    expect(String(plan["out"])).toContain("-bots.redacted.json");
   });
 });

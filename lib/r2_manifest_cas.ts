@@ -8,6 +8,7 @@ import { z } from "zod";
 import { readStrictUtf8R2Object } from "./r2_text.ts";
 import { R2PreconditionFailedError, R2S3Client } from "./r2_s3_client.ts";
 import { R2_PUBLIC_BASE } from "./r2_staleness.ts";
+import { ageMs, isFutureTimestamp } from "./mtime.ts";
 
 const R2ManifestPayloadSchema = z.record(z.string(), z.unknown());
 
@@ -125,6 +126,32 @@ export function assertZeroReconciliationGapCents(rawGap: unknown): void {
   }
 }
 
+/**
+ * Derive the next CAS generation from a probed payload generation.
+ * Fail closed on invalid values: a schema-failed probe returns the
+ * raw payload, where a missing generation field would otherwise
+ * derive generation 1 against a live etag and rewind the sink.
+ * The top u32 value is rejected because +1 would wrap to 0.
+ */
+export function deriveNextGenerationU32(
+  prevGenerationU32: unknown,
+  manifestKey: string,
+): number {
+  if (
+    typeof prevGenerationU32 !== "number" ||
+    !Number.isInteger(prevGenerationU32) ||
+    prevGenerationU32 < 0 ||
+    prevGenerationU32 >= 0xffff_ffff
+  ) {
+    throw new R2ManifestCasError(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+      `ERR_R2_MANIFEST_CAS_REJECTED: refusing to derive next generation from invalid generation ${String(prevGenerationU32)} on ${manifestKey}`,
+      74,
+    );
+  }
+  return ((prevGenerationU32 >>> 0) + 1) >>> 0;
+}
+
 export function resolveR2EndpointFromEnv(
   env: R2CasEnv = Bun.env,
 ): string | undefined {
@@ -166,8 +193,22 @@ export function createScopedR2S3Client(env: R2CasEnv = Bun.env): R2S3Client {
 export interface CasR2ClientLike {
   headEtag(
     key: string,
-    options?: { readonly fetchImpl?: typeof fetch },
+    options?: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    },
   ): Promise<string | null>;
+  /** Optional: ETag + `x-amz-meta-write-id` for matched-self CAS reconcile. */
+  headWriteId?(
+    key: string,
+    options?: {
+      readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<{
+    readonly etag: string | null;
+    readonly writeId: string | null;
+  }>;
   write(
     key: string,
     data: Uint8Array | string,
@@ -184,6 +225,7 @@ export interface CasR2ClientLike {
       readonly retry?: number;
       readonly retryDelayMs?: number;
       readonly fetchImpl?: typeof fetch;
+      readonly signal?: AbortSignal;
     },
   ): Promise<number>;
   file(key: string): {
@@ -307,7 +349,11 @@ export async function writeContentAddressedChunkWithRetry(
 
   const chunkKey = `chunks/${merkleRootSha256}.bin`;
   const contentType = options?.contentType ?? "application/octet-stream";
-  const maxRetries = Math.max(0, Math.trunc(options?.maxRetries ?? 2));
+  // Bound retries so a bad caller config cannot loop unboundedly.
+  const maxRetries = Math.min(
+    3,
+    Math.max(0, Math.trunc(options?.maxRetries ?? 2)),
+  );
   const baseDelayMs = Math.max(0, Math.trunc(options?.baseDelayMs ?? 15));
 
   try {
@@ -326,8 +372,9 @@ export async function writeContentAddressedChunkWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0 && baseDelayMs > 0) {
-      const jitterMs = Math.floor(Math.random() * 5);
-      await Bun.sleep(baseDelayMs * attempt + jitterMs);
+      // Full jitter: uniform in [0, baseDelayMs * 2^attempt).
+      const capMs = baseDelayMs * 2 ** attempt;
+      await Bun.sleep(Math.floor(Math.random() * capMs));
     }
     try {
       const written = await client.write(chunkKey, chunkBytes, {
@@ -374,6 +421,37 @@ export async function writeContentAddressedChunkWithRetry(
   );
 }
 
+/**
+ * Matched-self reconcile for an ambiguous CAS PUT (response lost
+ * after the write committed, or a 412 from our own earlier attempt):
+ * the current object is ours iff its `x-amz-meta-write-id` equals the
+ * write id sent and its body is byte-identical to what we sent.
+ * Positive evidence only — any read failure or mismatch returns null
+ * and the caller keeps the original mapped error. Never rebases.
+ */
+async function reconcileSelfCasWrite(
+  client: CasR2ClientLike,
+  manifestKey: string,
+  serialized: string,
+  writeId: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<string | null> {
+  if (client.headWriteId === undefined) return null;
+  try {
+    const head = await client.headWriteId(
+      manifestKey,
+      fetchImpl === undefined ? {} : { fetchImpl },
+    );
+    if (head.writeId !== writeId) return null;
+    const current = await readStrictUtf8R2Object(client.file(manifestKey));
+    if (current !== serialized) return null;
+    return normalizeStrongETag(head.etag);
+  } catch {
+    // ignore: any read failure means the self-landed write is unconfirmed, so null is the fail-closed verdict (signal-honesty: intentional-cas-probe-fail-closed)
+    return null;
+  }
+}
+
 export async function promoteCanonicalManifestWithCas<TManifest>(params: {
   readonly client: CasR2ClientLike;
   readonly sinkId: string;
@@ -389,6 +467,8 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
   readonly manifestKey: string;
   readonly generationKey: string;
   readonly newETag: string | null;
+  /** True when a failed PUT was reconciled as this run's own landed write. */
+  readonly reconciled?: boolean;
 }> {
   assertZeroReconciliationGapCents(params.unresolvedGapCents ?? "0");
 
@@ -424,17 +504,46 @@ export async function promoteCanonicalManifestWithCas<TManifest>(params: {
       ? { ifNoneMatch: "*" }
       : { ifMatch: normalizedPrevETag };
 
+  // Stable write id for this PUT (honor a caller-supplied one) so an
+  // ambiguous outcome can be reconciled against the stored object.
+  const callerWriteId = Object.entries(params.metadata ?? {})
+    .find(([name]) => name.toLowerCase() === "write-id")?.[1]
+    ?.trim();
+  const writeId =
+    callerWriteId !== undefined && callerWriteId !== ""
+      ? callerWriteId
+      : crypto.randomUUID();
+  const casMetadata = { ...params.metadata, "write-id": writeId };
+
   try {
     await params.client.writeWithMetadata(manifestKey, serialized, {
       type: "application/json",
       retry: 0,
       ...casHeaders,
-      ...(params.metadata === undefined ? {} : { metadata: params.metadata }),
+      metadata: casMetadata,
       ...(params.fetchImpl === undefined
         ? {}
         : { fetchImpl: params.fetchImpl }),
     });
   } catch (error) {
+    const reconciledETag = await reconcileSelfCasWrite(
+      params.client,
+      manifestKey,
+      serialized,
+      writeId,
+      params.fetchImpl,
+    );
+    if (reconciledETag !== null) {
+      console.warn(
+        `[r2_manifest_cas] reconciled self-landed CAS write for ${manifestKey} (write-id ${writeId})`,
+      );
+      return {
+        manifestKey,
+        generationKey,
+        newETag: reconciledETag,
+        reconciled: true,
+      };
+    }
     const status =
       typeof error === "object" && error !== null && "status" in error
         ? (error as { readonly status?: unknown }).status
@@ -699,7 +808,7 @@ export async function publishOpsSupervisorManifestToR2(options: {
     options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl },
   );
   const nextGenerationU32 = probe.exists
-    ? ((probe.payload.generation_u32 >>> 0) + 1) >>> 0
+    ? deriveNextGenerationU32(probe.payload.generation_u32, spec.manifestKey)
     : 1;
   const nowMs = options.nowMs ?? Date.now();
   const dataWindowMaxEpochMs = options.dataWindowMaxEpochMs ?? nowMs;
@@ -795,10 +904,12 @@ export async function publishEdgeTopologyManifestToR2(options: {
     spec.manifestKey,
     options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl },
   );
-  const prevGen = probe.exists
-    ? (probe.payload.snapshot_gen_u32 ?? probe.payload.generation_u32) >>> 0
-    : 0;
-  const nextGenerationU32 = (prevGen + 1) >>> 0;
+  const nextGenerationU32 = probe.exists
+    ? deriveNextGenerationU32(
+        probe.payload.snapshot_gen_u32 ?? probe.payload.generation_u32,
+        spec.manifestKey,
+      )
+    : 1;
   const nowMs = options.nowMs ?? Date.now();
   const dataWindowMaxEpochMs = options.dataWindowMaxEpochMs ?? nowMs;
   const accountScope =
@@ -1079,12 +1190,26 @@ export async function verifyCanonicalR2Manifests(options: {
     const driftExitCode = Number(probe.payload.drift_exit_code ?? 0);
     const merkleRoot =
       probe.payload.merkle_root_sha256 ?? probe.payload.sha256 ?? null;
+    // Canonical sinks must carry a real generation integer; the
+    // sha256-shaped gen-1 fallback in parseManifestGapAndGeneration
+    // is legacy bridge tolerance only. Validate the raw field
+    // (with the same ?? precedence): >>> 0 coercion alone would
+    // pass negatives/fractions as large positive generations.
+    const isBridgeSink = spec.sinkId in BRIDGE_R2_SINK_SPECS;
+    const rawGeneration =
+      probe.payload.generation_u32 ?? probe.payload.snapshot_gen_u32;
+    const hasValidGeneration =
+      typeof rawGeneration === "number" &&
+      Number.isInteger(rawGeneration) &&
+      rawGeneration >= 1 &&
+      rawGeneration <= 0xffff_ffff;
     const sinkOk =
       gapValid &&
       circuitState === "CLOSED" &&
       poisonBit === 0 &&
       driftExitCode === 0 &&
-      generationU32 > 0;
+      generationU32 > 0 &&
+      (isBridgeSink || hasValidGeneration);
 
     sinks.push({
       sink_id: spec.sinkId,
@@ -1140,6 +1265,12 @@ export interface CanonicalSinkStalenessEntry {
   readonly unresolved_gap_cents: string;
   readonly reason: string;
 }
+
+/**
+ * Clock differences up to an hour are treated as skew and measured from the manifest's own
+ * clock; beyond it the timestamp is more likely corrupt than skewed, and the sink stays stale.
+ */
+const MAX_TRUSTED_CLOCK_SKEW_MS = 3_600_000;
 
 export async function evaluateCanonicalR2ManifestStaleness(options: {
   readonly client: CasR2ClientLike;
@@ -1221,9 +1352,17 @@ export async function evaluateCanonicalR2ManifestStaleness(options: {
       Number.isFinite(p.r2_published_at_epoch_ms)
         ? p.r2_published_at_epoch_ms
         : null;
+    // A manifest stamped slightly ahead of this reader is skew, not staleness: measure from
+    // the later clock. Beyond the trusted cap the stamp is more likely corrupt than skewed.
+    const skewMs = pubMs !== null ? pubMs - nowMs : 0;
+    const evalNowMs =
+      skewMs > 0 && skewMs <= MAX_TRUSTED_CLOCK_SKEW_MS ? pubMs! : nowMs;
+    const dataWinFuture =
+      dataWinMs !== null && isFutureTimestamp(evalNowMs, dataWinMs);
+    const pubFuture = pubMs !== null && isFutureTimestamp(evalNowMs, pubMs);
     const dataWinAgeMs =
-      dataWinMs === null ? null : Math.max(0, nowMs - dataWinMs);
-    const pubAgeMs = pubMs === null ? null : Math.max(0, nowMs - pubMs);
+      dataWinMs === null ? null : ageMs(evalNowMs, dataWinMs);
+    const pubAgeMs = pubMs === null ? null : ageMs(evalNowMs, pubMs);
     const poisonBit = Number(p.poison_bit ?? 0);
     const circuitState = p.circuit_state ?? "CLOSED";
     const { rawGap, gapBig, generationU32 } = parseManifestGapAndGeneration(p);
@@ -1231,9 +1370,13 @@ export async function evaluateCanonicalR2ManifestStaleness(options: {
 
     const reasons: string[] = [];
     if (dataWinAgeMs === null) reasons.push("missing data_window_max_epoch_ms");
+    else if (dataWinFuture)
+      reasons.push("data window timestamp is in the future (clock skew)");
     else if (dataWinAgeMs > slaMs)
       reasons.push(`data_window age ${dataWinAgeMs}ms > sla ${slaMs}ms`);
     if (pubAgeMs === null) reasons.push("missing r2_published_at_epoch_ms");
+    else if (pubFuture)
+      reasons.push("published timestamp is in the future (clock skew)");
     else if (pubAgeMs > slaMs)
       reasons.push(`published age ${pubAgeMs}ms > sla ${slaMs}ms`);
     if (poisonBit !== 0) reasons.push(`poison_bit=${poisonBit}`);

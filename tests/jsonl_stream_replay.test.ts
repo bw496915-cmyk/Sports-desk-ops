@@ -123,6 +123,31 @@ describe("jsonl_stream_replay SSOT", () => {
     expect(result.recordCount).toBe(2);
   });
 
+  test("trailingPartialBytes measures the record, not the delimiter left by parseChunk", async () => {
+    // `parseChunk` excludes the record terminator from `read`, so the leftover starts with `\n`.
+    const replay = async (text: string) =>
+      replayHistoricalJsonlStream(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(enc.encode(text));
+            c.close();
+          },
+        }),
+        { onRecord() {} },
+      );
+
+    const partial = '{"a":1}\n{"b":';
+    expect(enc.encode('{"b":').length).toBe(5);
+    expect((await replay(partial)).trailingPartialBytes).toBe(5);
+
+    // A bad trailing line with no terminator is a partial too: 3 bytes of `BAD`, not `\nBAD`.
+    const badTail = '{"a":1}\nBAD';
+    expect((await replay(badTail)).trailingPartialBytes).toBe(3);
+
+    // A stream that ends on a boundary leaves nothing partial.
+    expect((await replay('{"a":1}\n{"b":2}\n')).trailingPartialBytes).toBe(0);
+  });
+
   test("Bun.JSONL.parse / parseChunk handle blank lines and stray delimiters", () => {
     // Measured on 1.4.4. The v1.4.4 Bun APIs changelog has no JSONL hardening entry:
     // this pins runtime behaviour, not a fix version.

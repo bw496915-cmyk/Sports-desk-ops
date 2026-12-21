@@ -260,6 +260,37 @@ describe("parseShortDesc", () => {
     expect(legs[0]?.pick).toBe("Over 11.5 / and more");
   });
 
+  test("hostile cells parse as empty instead of throwing", () => {
+    const throwing = {
+      toString(): string {
+        throw new Error("must not stringify");
+      },
+    };
+    expect(parseShortDesc(throwing)).toEqual({
+      legs: [],
+      descCode: null,
+      isLive: false,
+    });
+    expect(parseShortDesc({})).toEqual({
+      legs: [],
+      descCode: null,
+      isLive: false,
+    });
+    expect(parseShortDesc(["S.Basketball #1 A -110 - For Game"])).toEqual({
+      legs: [],
+      descCode: null,
+      isLive: false,
+    });
+  });
+
+  test("caps oversized descriptions at the bound instead of ballooning the parse", () => {
+    const padded = `S.Basketball #1 A -110 - For Game${" y".repeat(2_200_000)}TAILMARKER`;
+    const { legs } = parseShortDesc(padded);
+    expect(legs).toHaveLength(1);
+    expect(legs[0]?.raw).not.toContain("TAILMARKER");
+    expect((legs[0]?.raw ?? "").length).toBeLessThanOrEqual(4 * 1024 * 1024);
+  });
+
   test("empty description yields no legs", () => {
     expect(parseShortDesc("")).toEqual({
       legs: [],
@@ -333,6 +364,58 @@ describe("toLiveWager", () => {
     );
     expect(wager.amountWagered).toBe(21600);
     expect(wager.toWinAmount).toBe(20000);
+  });
+
+  test("hostile cells fail closed instead of throwing or coercing", () => {
+    const throwing = {
+      toString(): string {
+        throw new Error("must not stringify");
+      },
+    };
+    const hostile = toLiveWager({
+      WagerNumber: 1,
+      CustomerID: throwing,
+      AgentID: ["FAKEMONEY"],
+      AmountWagered: Symbol("x"),
+      ToWinAmount: true,
+      VolumeAmount: { valueOf: () => 5 },
+      ShortDesc: throwing,
+    });
+    expect(hostile.customerId).toBe("");
+    expect(hostile.agentId).toBe("");
+    expect(hostile.amountWagered).toBe(0);
+    expect(hostile.toWinAmount).toBe(0);
+    expect(hostile.volumeAmount).toBe(0);
+    expect(hostile.legs).toEqual([]);
+  });
+
+  test("numeric ids are preserved as text, overlong ids fail closed", () => {
+    const numeric = toLiveWager({
+      WagerNumber: 2,
+      AgentID: 42,
+      CustomerID: 9001,
+    });
+    expect(numeric.agentId).toBe("42");
+    expect(numeric.customerId).toBe("9001");
+    const overlong = toLiveWager({
+      WagerNumber: 3,
+      CustomerID: "X".repeat(257),
+      WagerType: "S",
+    });
+    expect(overlong.customerId).toBe("");
+  });
+
+  test("rounds fractional wire numbers to integer cents and ids", () => {
+    const wager = toLiveWager({
+      WagerNumber: 7.9,
+      AmountWagered: 100.49,
+      ToWinAmount: "10.99",
+      VolumeAmount: -50.25,
+    });
+    expect(wager.wagerNumber).toBe(8);
+    expect(wager.amountWagered).toBe(100);
+    expect(wager.toWinAmount).toBe(11);
+    expect(wager.volumeAmount).toBe(-50);
   });
 
   test("VIP flag treats the padded '0' as false", () => {
@@ -460,6 +543,42 @@ describe("summarizeLiveWagers", () => {
     // The `L` row without the marker is pregame, which is why the type cannot stand in for it.
     expect(rows[3]?.wagerType).toBe("L");
     expect(rows[3]?.live).toBe(false);
+  });
+
+  test("wire-controlled group keys cannot corrupt the counters", () => {
+    const rows = [
+      toLiveWager({
+        WagerNumber: 1,
+        WagerType: "__proto__",
+        AmountWagered: 100,
+        ShortDesc: "__proto__ - A vs B / Game / Winner / A",
+      }),
+      toLiveWager({
+        WagerNumber: 2,
+        WagerType: "constructor",
+        AmountWagered: 100,
+        ShortDesc: "Football - A vs B / Game / Winner / A",
+      }),
+      toLiveWager({
+        WagerNumber: 3,
+        WagerType: "__proto__",
+        AmountWagered: 100,
+        ShortDesc: "Football - A vs B / Game / Winner / A",
+      }),
+    ];
+    const summary = summarizeLiveWagers(rows);
+    expect(Object.hasOwn(summary.byType, "__proto__")).toBe(true);
+    expect(summary.byType["__proto__"]).toBe(2);
+    expect(summary.byType["constructor"]).toBe(1);
+    expect(Object.hasOwn(summary.bySport, "__proto__")).toBe(true);
+    expect(summary.bySport["__proto__"]).toBe(1);
+    expect(JSON.parse(JSON.stringify(summary.byType))).toEqual({
+      ["__proto__"]: 2,
+      constructor: 1,
+    });
+    expect(
+      (Object.prototype as Record<string, unknown>)["polluted"],
+    ).toBeUndefined();
   });
 
   test("alert and blocked rows stay in the chips but out of every figure", () => {
@@ -610,6 +729,12 @@ describe("replayTickerFile", () => {
     expect(() =>
       replayTickerFile([], { ...clock, streamMtimeMs: NaN }),
     ).toThrow();
+    expect(() => replayTickerFile([], { ...clock, streamMtimeMs: -1 })).toThrow(
+      /streamMtimeMs/,
+    );
+    expect(() =>
+      replayTickerFile([], { ...clock, generatedAtIso: "  " }),
+    ).toThrow(/generatedAtIso/);
   });
 });
 
@@ -626,6 +751,13 @@ describe("betTickerFile", () => {
       captureNote: null,
       partial: false,
     });
+  });
+
+  test("copies LIST so caller mutation cannot rewrite the capture", () => {
+    const body = { LIST: [{ WagerNumber: 1 }] };
+    const file = betTickerFile(body, at);
+    body.LIST.push({ WagerNumber: 2 });
+    expect(file.LIST).toEqual([{ WagerNumber: 1 }]);
   });
 
   test("refuses a body with no LIST, so an error page never replaces a capture", () => {

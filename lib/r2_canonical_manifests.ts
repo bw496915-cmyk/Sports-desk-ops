@@ -212,6 +212,7 @@ export async function probeCanonicalManifestKpis(
   fetchImpl: CanonicalManifestFetcher = (url, init) =>
     fetch(url, {
       ...init,
+      proxy: false,
       signal: AbortSignal.timeout(DEFAULT_PROBE_TIMEOUT_MS),
     }),
 ): Promise<CanonicalManifestKpis> {

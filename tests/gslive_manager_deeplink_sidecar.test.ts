@@ -297,6 +297,24 @@ describe("GSLive Manager 7-Param Deep-Link Builder & Live Bet-History Sidecar", 
     expect(
       buildGsLiveGetBetReportPayload({ customerLogin: "AF12" }).partnerUserId,
     ).toBe("AF12");
+    expect(
+      buildGsLiveGetBetReportPayload({ customerLogin: "AF12" }).dateFilterBy,
+    ).toBe("calcTime");
+    expect(() =>
+      buildGsLiveGetBetReportPayload({
+        customerLogin: "AF12",
+        // @ts-expect-error betTime is outside the plive DateFilterBy contract
+        dateFilterBy: "betTime",
+      }),
+    ).toThrow();
+    const dated = buildGsLiveGetBetReportPayload({
+      customerLogin: "AF12",
+      dateYmd: "2026-11-01",
+    });
+    expect(dated.from).toBe(computeDeskDayStartEpochSeconds("2026-11-01"));
+    expect(dated.to).toBe(
+      computeDeskDayStartEpochSeconds(addDaysYmd("2026-11-01", 1)) - 1,
+    );
   });
 
   test("test_sidecar_cache_buster_defaults_to_now_and_never_freezes", () => {
@@ -427,5 +445,24 @@ describe("GSLive Manager 7-Param Deep-Link Builder & Live Bet-History Sidecar", 
     expect(portalWallClockIso("")).toBeNull();
     expect(portalWallClockIso("not a timestamp")).toBeNull();
     expect(portalWallClockIso(1793469958152)).toBeNull();
+  });
+
+  test("buildGsLiveDualSurfaceDescriptor supports agent searchBy, eventId, and bot=false filters", () => {
+    const desc = buildGsLiveDualSurfaceDescriptor("AF12", {
+      dateYmd: "2026-12-14",
+      bot: false,
+      eventId: "212359131",
+      searchBy: "agent",
+      filters: { agent: "MARCO1022" },
+    });
+
+    expect(desc.usersReportDeepLink7Day).toContain("bot=false");
+    expect(desc.usersReportDeepLink7Day).toContain("eventId=212359131");
+    expect(desc.usersReportDeepLink7Day).toContain("searchBy=agent");
+    expect(desc.usersReportDeepLink7Day).toContain("text=AF12");
+    expect(desc.playerBetHistoryDeepLinkUrl).toContain("eventId=212359131");
+    expect(desc.playerBetHistoryDeepLinkUrl).toContain("agent=MARCO1022");
+    expect(desc.getBetReportObservedPayload.eventId).toBe("212359131");
+    expect(desc.getBetReportObservedPayload.agent).toBe("MARCO1022");
   });
 });

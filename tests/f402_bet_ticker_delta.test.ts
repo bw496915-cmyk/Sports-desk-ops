@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { heapStats } from "bun:jsc";
-import {
-  createBoardDeltaColumnStore,
-  diffBoardSnapshots,
-} from "../src/lib/board_delta.ts";
-import { probeBoardKey } from "../src/lib/board_probe_table.ts";
-import {
-  BoardSnapshotPair,
-  reindexBoardSnapshot,
-} from "../src/lib/board_snapshot.ts";
 
 import {
   amountToCents,
@@ -30,6 +21,7 @@ import {
   numericWagerNumber,
   ORD_CHANNEL_INTERNET,
   ORD_CHANNEL_UNKNOWN,
+  parsePortalEpochMs,
   ticketWriterToChannelOrdinal,
   type F402BetTickerWagerType,
   projectF402TickerDelta,
@@ -677,46 +669,59 @@ test("a rejected overflow row cannot advance the covered-event clock", () => {
   expect(store.dataWindowMaxEpochMs).toBe(Date.parse("2026-11-03T16:00:00Z"));
 });
 
-// Lives beside the ticker heapStats check: lib/bun_shapes.generated.ts lists every bun:jsc importer.
-describe("board Tier-0 JSC shape stability", () => {
-  test("board probe, rebuild and diff keep JSC shapes stable in steady state", () => {
-    const maxRows = 2048;
-    const pair = new BoardSnapshotPair(maxRows);
-    const delta = createBoardDeltaColumnStore(maxRows);
-    const fill = (round: number): void => {
-      const store = pair.back.store;
-      for (let row = 0; row < maxRows; row++) {
-        store.eventId32Col[row] = 1 + (row >>> 1);
-        store.packedComboKey15Col[row] = row & 7;
-        store.lineHundredthsI32Col[row] = (row + round) % 97;
-      }
-      store.count = maxRows;
-      reindexBoardSnapshot(pair.back);
-      pair.swap();
-    };
-    const cycle = (round: number): number => {
-      fill(round);
-      let hits = 0;
-      const index = pair.front.index;
-      for (let row = 0; row < maxRows; row++) {
-        if (probeBoardKey(index, 1 + (row >>> 1), row & 7) >= 0) hits++;
-      }
-      diffBoardSnapshots(pair.back, pair.front, delta);
-      return hits;
-    };
-    for (let round = 0; round < 30; round++) cycle(round);
-    if (typeof Bun.gc === "function") Bun.gc(true);
-    const base = heapStats().objectTypeCounts;
-    for (let round = 30; round < 60; round++) {
-      expect(cycle(round)).toBe(maxRows);
-    }
-    if (typeof Bun.gc === "function") Bun.gc(true);
-    const after = heapStats().objectTypeCounts;
-    // No object on these paths falls into dictionary mode, and steady-state iterations do not
-    // mint new hidden classes beyond test-runner noise.
-    expect(
-      (after.PropertyTable ?? 0) - (base.PropertyTable ?? 0),
-    ).toBeLessThanOrEqual(1);
-    expect((after.Structure ?? 0) - (base.Structure ?? 0)).toBeLessThan(120);
+describe("parsePortalEpochMs & ET InsertDateTime handling", () => {
+  test("converts timezone-less portal timestamps in America/New_York across EST, EDT, and DST boundaries", () => {
+    // EST (UTC-5)
+    expect(parsePortalEpochMs("2026-11-21 13:29:58.810")).toBe(
+      Date.parse("2026-11-21T18:29:58.810Z"),
+    );
+    expect(parsePortalEpochMs("2026-11-21T13:29:58.810")).toBe(
+      Date.parse("2026-11-21T18:29:58.810Z"),
+    );
+    // EDT (UTC-4)
+    expect(parsePortalEpochMs("2026-07-15 13:29:58.810")).toBe(
+      Date.parse("2026-07-15T17:29:58.810Z"),
+    );
+    expect(parsePortalEpochMs("2026-07-15T13:29:58.810")).toBe(
+      Date.parse("2026-07-15T17:29:58.810Z"),
+    );
+    // Spring-forward gap (2026-03-08 02:30 advances across 02:00 -> 03:00 EDT = 07:30Z)
+    expect(parsePortalEpochMs("2026-03-08 02:30:00.000")).toBe(
+      Date.parse("2026-03-08T07:30:00.000Z"),
+    );
+    // Fall-back fold (2026-11-01 01:30 prefers first occurrence EDT = 05:30Z)
+    expect(parsePortalEpochMs("2026-11-01 01:30:00.000")).toBe(
+      Date.parse("2026-11-01T05:30:00.000Z"),
+    );
+  });
+
+  test("preserves explicit timezone offsets verbatim and propagates true ET max epoch to snapshots", () => {
+    expect(parsePortalEpochMs("2026-11-21T13:29:58.810Z")).toBe(
+      Date.parse("2026-11-21T13:29:58.810Z"),
+    );
+    expect(parsePortalEpochMs("2026-11-21T13:29:58.810-05:00")).toBe(
+      Date.parse("2026-11-21T18:29:58.810Z"),
+    );
+    expect(parsePortalEpochMs("2026-11-21T13:29:58.810+02:00")).toBe(
+      Date.parse("2026-11-21T11:29:58.810Z"),
+    );
+
+    const estRows = [row({ insertedAt: "2026-11-21 13:29:58.810" })];
+    const estSnap = buildF402TickerSnapshot(
+      projectF402TickerDelta([], estRows, "2026-11-21T18:30:00.000Z"),
+      1,
+    );
+    expect(estSnap.data_window_max_epoch_ms).toBe(
+      Date.parse("2026-11-21T18:29:58.810Z"),
+    );
+
+    const edtRows = [row({ insertedAt: "2026-07-15 13:29:58.810" })];
+    const edtSnap = buildF402TickerSnapshot(
+      projectF402TickerDelta([], edtRows, "2026-07-15T17:30:00.000Z"),
+      1,
+    );
+    expect(edtSnap.data_window_max_epoch_ms).toBe(
+      Date.parse("2026-07-15T17:29:58.810Z"),
+    );
   });
 });

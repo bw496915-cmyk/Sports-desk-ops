@@ -589,6 +589,20 @@ describe("source discovery and provenance", () => {
     }
   });
 
+  test("a corpus mtime in the future is stale, not fresh", async () => {
+    const root = track(buildFixtureRoot());
+    const now = new Date("2026-12-01T00:00:00.000Z");
+    const future = new Date("2026-12-20T00:00:00.000Z");
+    utimesSync(join(root, CORPUS_PRIMARY_REL), future, future);
+    const perception = await loadFraudPerception({ root, now });
+    const corpus = perception.sources.find(
+      (source) => source.id === "gslive_bet_report",
+    );
+    expect(corpus?.ageSeconds).toBe(0);
+    expect(corpus?.stale).toBe(true);
+    expect(corpus?.state).toBe("stale");
+  });
+
   test("an unparseable corpus is reported unreadable, not zero", async () => {
     const root = track(makeRoot());
     writeAt(root, CORPUS_PRIMARY_REL, "{not json");

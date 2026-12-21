@@ -2,7 +2,7 @@
 
 Operational and governance standard for token compilation, design systems, verification gates, agent sandbox boundaries, and subprocess execution.
 
-Current pin: Bun 1.4.5+a7733435c. Observed `Bun.color` output shapes below were first checked on the earlier `1.4.4+38afee6c8` build.
+Pinned runtime: Bun 1.4.5+a7733435c. Observed `Bun.color` output shapes below were checked on this build.
 
 ---
 
@@ -32,13 +32,13 @@ All design tokens, RGB color channels, and semantic styling originate strictly f
 Design tokens span three distinct rendering surfaces compiled synchronously by `scripts/generate_tokens.ts`:
 
 1. **Terminal / CLI Surface (24-bit TrueColor ANSI via `Bun.color`)**:
-   - `Bun.color(raw, "number")` returns a JavaScript `number` (`typeof` is `"number"`; the domain name `ColorHexInt` is a branded alias of `number`, not a distinct runtime shape): the 24-bit packed value `0xRRGGBB`. On the then-pinned Bun (`bun --revision` → `1.4.4+38afee6c8`), `Bun.color("#f59e0b", "number")` returns `16096779` (`0xf59e0b`): a non-negative 24-bit integer with alpha dropped (`#f59e0b80` returns the same number). This shape is observed behavior, not documented in Bun's reference.
+   - `Bun.color(raw, "number")` returns a JavaScript `number` (`typeof` is `"number"`; the domain name `ColorHexInt` is a branded alias of `number`, not a distinct runtime shape): the 24-bit packed value `0xRRGGBB`. On the pinned Bun (`bun --revision` → `1.4.5+a7733435c`), `Bun.color("#f59e0b", "number")` returns `16096779` (`0xf59e0b`): a non-negative 24-bit integer with alpha dropped (`#f59e0b80` returns the same number). This shape is observed behavior, not documented in Bun's reference.
    - `Bun.color(raw, "[rgba]")` returns a channel array (`[245, 158, 11, 255]`), not a packed integer.
    - DirectColor ANSI escape sequences come from `Bun.color` directly:
      ```typescript
      const escape = Bun.color(hex, "ansi-16m"); // "\x1b[38;2;245;158;11m" for #f59e0b
      ```
-   - Guarantees identical photometric rendering between terminal outputs (`bun cli/sportsdesk_cli.ts -N`) and web interfaces.
+   - Guarantees identical photometric rendering between terminal outputs (`bun sportsdesk_cli.ts -N`) and web interfaces.
 
 2. **DOM / Webview Surface (CSS Houdini `@property` Typed Tokens)**:
    - Every token in `tokens.toml` generates an explicit CSS Houdini `@property` registration in both production dashboards, `customer-churn-simulation-dashboard.html` and `telegram-miniapp-dashboard.html`:
@@ -70,13 +70,13 @@ Design tokens span three distinct rendering surfaces compiled synchronously by `
      Because the prototype is outside `gen:tokens` and CI (`tests/prototype_boundary.test.ts`), the ΔE00 gate currently does not evaluate any of the 8 — that is a boundary exclusion, not a pass.
    - `test_assert_every_registered_sd_property_initial_value_equals_root_value` asserts `initial-value` ↔ `:root` equality for every registered `--sd-*` in both dashboards, in the same 18-test run — this is tested, not out of scope.
    - The prototype `docs/prototypes/sportsdesk-surveillance-dashboard.html` is excluded by design. It lives in the dotfiles repo, where `tests/prototype_boundary.test.ts` keeps it outside `gen:tokens`.
-   - `lib/validation/token_validator.ts` checks that every token has a unique packed integer, a $\Delta E_{00} \ge 7.0$ separation floor and WCAG 2.1 contrast. Its `hexToRgb` parses through `Bun.color(_, "{rgb}")` and throws on unparseable input.
+   - `validation/token_validator.ts` checks that every token has a unique packed integer, a $\Delta E_{00} \ge 7.0$ separation floor and WCAG 2.1 contrast. Its `hexToRgb` parses through `Bun.color(_, "{rgb}")` and throws on unparseable input.
 
 ### 1.3 Copies, CI scope & pinned evidence
 
 Exactly one canonical architecture document exists: this file in `sportsdesk-ops`. The dotfiles repo holds two tracked pointers that only name this file (`token_architecture_and_verification_runbook.md` and `docs/token_architecture_and_verification_runbook.md`), plus one untracked vault-style pointer (`docs/bun-color-css-houdini-at-property-architecture.md`) that states it is not tracked in git and not covered by CI. No vault copy participates in CI; none should be edited as if it were canonical. The prototype boundary and the 8-token grade palette pin are enforced by the dotfiles CI job, which runs `bun test ./tests/` (40 tests across 9 files, including `prototype_boundary.test.ts` and `prototype_grade_palette.test.ts`); this repo's CI cannot see them.
 
-Pinned on 2026-10-28 on `bun --revision` → `1.4.4+38afee6c8`:
+Re-verified 2026-12-04 on `bun --revision` → `1.4.5+a7733435c`:
 
 ```console
 $ bun -e 'console.log(Bun.color("#f59e0b","number"), Bun.color("#f59e0b","ansi-16m"), Bun.color("#f59e0b","hex"))'
@@ -147,7 +147,7 @@ That run covers exactly the 18 `tokens.toml` tokens in both production dashboard
 
 ## 2. Perceptual Distance & Contrast Gates
 
-All color assignments must satisfy automated mathematical validation in `lib/validation/token_validator.ts`:
+All color assignments must satisfy automated mathematical validation in `validation/token_validator.ts`:
 
 - **CIEDE2000 Separation Floor:** $\Delta E_{00} \ge 7.0$ across all token pairs to guarantee distinct perceptual legibility on DirectColor terminals and OLED displays.
 - **WCAG 2.1 Relative Luminance & Contrast Standards:**

@@ -333,6 +333,29 @@ describe("bridge 3b", () => {
         ok: true,
         skipped: true,
       });
+
+      // Zombie-replay guard: publishR2 MUST refuse non-live captures (provenance.live === false)
+      let r2Writes = 0;
+      const r2Sink = createF402PendingSink({
+        liveBets: false,
+        r2: true,
+        r2Client: {
+          publicBase: "https://example.invalid",
+          writeWithMetadata: async () => {
+            r2Writes += 1;
+          },
+          stat: async () => ({ size: 0 }),
+        } as unknown as import("../lib/r2_s3_client.ts").R2S3Client,
+      });
+      const offlineCapture = await buildF402PendingRollup(
+        await fixture([row(1)]),
+        { live: false, sourceKind: "capture" },
+      );
+      const r2Res = await r2Sink.publishR2(offlineCapture);
+      expect(r2Res.ok).toBe(true);
+      expect(r2Res.skipped).toBe(true);
+      expect(r2Writes).toBe(0);
+
       ws.close();
     } finally {
       server.close(true);

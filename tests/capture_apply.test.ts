@@ -32,6 +32,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { PROBE_OPS } from "../lib/f402_probe.ts";
 import { buildCaptureRecord } from "../scripts/capture/recorder.ts";
 import { captureHash } from "../scripts/capture/recorder.ts";
 import {
@@ -39,7 +40,9 @@ import {
   captureRecordDigest,
   ISSUE_CODES,
   main,
+  MUTATION_OPERATIONS,
   parseCaptureValue,
+  READ_ONLY_OPERATIONS,
   sha256Hex,
   type ApplyDeps,
   type ApplyResult,
@@ -462,6 +465,23 @@ describe("apply_captures", () => {
     expect(result.upgrades).toHaveLength(0);
     expect(result.rejections[0]?.code).toBe(ISSUE_CODES.REDACTION);
     expect(result.rejections[0]?.message).toMatch(/secrets|PII|clean/i);
+  });
+
+  test("refuses the audit-log view-transition write and names it as a mutation", () => {
+    const { root, capturesDir, dateDir } = makeRoot();
+    writeCapture(
+      dateDir,
+      "log-write.post.json",
+      captureFixture({ path: "/cloud/api/Log/write" }),
+    );
+    const result = applyCaptures(
+      { root, capturesDir, write: false, json: false },
+      makeDeps().deps,
+    );
+    expect(result.upgrades).toHaveLength(0);
+    expect(result.rejections[0]?.code).toBe(ISSUE_CODES.OP_NOT_ALLOWED);
+    expect(result.rejections[0]?.message).toMatch(/state mutation/i);
+    expect(result.rejections[0]?.message).toContain("write");
   });
 
   test("refuses a mutation capture", () => {
@@ -1006,5 +1026,153 @@ describe("capture digest single implementation", () => {
       'import { captureRecordDigest } from "./apply_captures.ts"',
     );
     expect(source).not.toMatch(/function\s+canonicalizeJsonValue\s*\(/);
+  });
+});
+
+/**
+ * The applier trusts two hand-maintained lists — `READ_ONLY_OPERATIONS` (replayable) and
+ * `MUTATION_OPERATIONS` (refused for a named reason). Nothing derives them from the probe catalog,
+ * so a probe marked `readOnly: false` can drift into the replayable list unnoticed.
+ */
+describe("capture operation classification", () => {
+  // Widened on purpose: these are `as const` literal unions, and the assertions below name
+  // operations that must NOT be members (which is exactly what the literal type rejects).
+  const readOnlyOps: readonly string[] = READ_ONLY_OPERATIONS;
+  const mutationOps: readonly string[] = MUTATION_OPERATIONS;
+  /**
+   * No known divergence: `PendingDelete` was resolved as a read (report.js:8578, tier-A capture) and
+   * the catalog now agrees. The set stays as a ratchet — a new divergence fails the test below.
+   */
+  const KNOWN_CATALOG_READ_LIST_DIVERGENCE = new Set<string>();
+
+  /**
+   * Replayable operations with no `PROBE_OPS` row. They predate the catalog and cannot be validated
+   * against it, so they are enumerated: a new read-only operation must either gain a catalog row or
+   * be added here deliberately.
+   */
+  const UNCATALOGED_READ_OPERATIONS = new Set<string>([
+    "getWeeklyFigureByAgentLite",
+    "getWebLog",
+    "getBetTicker",
+    "getBetTickerConfig",
+    "getPending",
+    "getInfoManager",
+    "getCustomerNotes",
+    "getAccountInfoOwner",
+    "getSportsType",
+    "getMessage",
+    "getNewEmailsCount",
+    "searchCustomerAdmin",
+    "getReportPlayerAnalysis",
+    "getScoresLiveDynamic",
+    "getReportDeletedTransactions",
+    "getHeriarchy",
+    "getMasterSheet",
+    "search",
+    "getWeeklyFigure",
+    "getAgentPerformance",
+    "getSettledFigure",
+    "getDeletedWagerReport",
+    "getDailyFigure",
+    "getMessages",
+    "get3rdPartyLimits",
+    "getAnalysis",
+    "getScores",
+    "getAgentTree",
+    "getBilling",
+    "getRules",
+    "getFinancialReport",
+  ]);
+
+  test("read-only and mutation lists are disjoint, and the audit-log write is never replayable", () => {
+    const overlap = readOnlyOps.filter((op) => mutationOps.includes(op));
+    expect(overlap).toEqual([]);
+    expect(readOnlyOps).not.toContain("write");
+    expect(
+      PROBE_OPS.some((op) => op.operation === "write" && op.readOnly === false),
+    ).toBe(true);
+  });
+
+  test("the applier's verdict follows the allowlist for every catalogued operation", () => {
+    // Static list checks are necessary but not sufficient: the decision lives in the applier, so
+    // drive every catalogued operation through it and compare verdicts with the allowlist.
+    const mismatches: string[] = [];
+    for (const op of PROBE_OPS) {
+      const path = `${op.defaultPrefix ?? "/cloud/api/Manager"}/${op.operation}`;
+      const { root, capturesDir, dateDir } = makeRoot();
+      writeCapture(
+        dateDir,
+        `${op.operation.replace(/[^A-Za-z0-9_.-]/g, "_")}.post.json`,
+        captureFixture({ path }),
+      );
+      const result = applyCaptures(
+        { root, capturesDir, write: false, json: false },
+        makeDeps().deps,
+      );
+      const refused = result.rejections.some(
+        (r) => r.code === ISSUE_CODES.OP_NOT_ALLOWED,
+      );
+      const allowed = readOnlyOps.includes(op.operation);
+      if (refused === allowed) {
+        mismatches.push(
+          `${op.operation}: allowlisted=${allowed} refused=${refused}`,
+        );
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  test("no probe marked readOnly:false is replayable without an explicit exception", () => {
+    const catalog = new Map(PROBE_OPS.map((op) => [op.operation, op]));
+    const replayableMutations = readOnlyOps.filter(
+      (op) =>
+        catalog.get(op)?.readOnly === false &&
+        !KNOWN_CATALOG_READ_LIST_DIVERGENCE.has(op),
+    );
+    expect(replayableMutations).toEqual([]);
+
+    // Every replayable operation is either validated against the catalog or explicitly listed.
+    const catalogued = new Set(PROBE_OPS.map((op) => op.operation));
+    const unclassified = readOnlyOps.filter(
+      (op) => !catalogued.has(op) && !UNCATALOGED_READ_OPERATIONS.has(op),
+    );
+    expect(unclassified).toEqual([]);
+
+    // The list may only shrink: once an operation gains a catalog row it must leave this set.
+    for (const op of UNCATALOGED_READ_OPERATIONS) {
+      expect(
+        catalogued.has(op),
+        `${op} now has a catalog row — drop it from the set`,
+      ).toBe(false);
+      expect(readOnlyOps, `${op} should still be replayable`).toContain(op);
+    }
+
+    expect(mutationOps).toContain("write");
+    // A login capture must never be admitted as evidence.
+    expect(readOnlyOps).not.toContain("authenticateCustomer");
+    expect(mutationOps).toContain("authenticateCustomer");
+
+    // Session family: verifySession is a client-side gate and renewToken rotates a JWT — neither is
+    // a read, and neither may be replayed as evidence.
+    expect(readOnlyOps).not.toContain("verifySession");
+    expect(mutationOps).toContain("verifySession");
+    expect(readOnlyOps).not.toContain("renewToken");
+    expect(
+      PROBE_OPS.some(
+        (op) => op.operation === "renewToken" && op.readOnly === false,
+      ),
+    ).toBe(true);
+
+    // The Ticket Detail modal lookup is a read, and the catalog now agrees.
+    expect(
+      PROBE_OPS.some(
+        (op) => op.operation === "PendingDelete" && op.readOnly === true,
+      ),
+    ).toBe(true);
+    expect(readOnlyOps).toContain("PendingDelete");
+    // The exception set is a ratchet: a new divergence fails here, not in production.
+    for (const op of KNOWN_CATALOG_READ_LIST_DIVERGENCE) {
+      expect(readOnlyOps, `${op} should still be replayable`).toContain(op);
+    }
   });
 });

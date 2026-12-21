@@ -38,6 +38,7 @@ test("replay proof requires matching account response and closes transport", asy
       now: () => now,
       transport: async () => ({
         label: "session-file",
+        state: undefined,
         fetch: async (_url, init) => {
           expect(init.method).toBe("POST");
           return Response.json(body, { status });
@@ -74,6 +75,7 @@ test("session health uses the renewal base URL and refuses host drift before rep
         opened = true;
         return {
           label: "session-file",
+          state: undefined,
           fetch: async (url) => {
             urls.push(String(url));
             return Response.json({

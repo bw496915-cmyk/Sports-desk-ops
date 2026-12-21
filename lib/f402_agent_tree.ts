@@ -1,7 +1,11 @@
 /**
  * Structural agent tree from GENERAL row order (pre-order DFS, one row per agent).
- * Parent = nearest preceding row at level − 1. This is the envelope's own nesting,
- * independent of the pinned portal parser's `Master` field.
+ * Parent = nearest preceding row at level − 1. This is an **unvalidated stack heuristic**,
+ * not the authoritative hierarchy: on the 2026-11-05 snapshot it disagrees with the pinned
+ * portal parser's `Master` on 320 / 2,278 agents (209 at level 6, 111 at level 12).
+ * Do not use it to derive `masterAgent`; use portal-parser parents (agent-tree `nodes[].p`).
+ * A display fallback must be labelled inferred and warn where parents diverge.
+ * See docs/evidence/agent-hierarchy-field-contract-2026-12-17.md.
  */
 
 import { PORTAL_HIERARCHY_PARSER_MAX_LEVEL } from "./f402_manager_hierarchy_ingest.ts";

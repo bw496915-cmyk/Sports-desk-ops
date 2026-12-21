@@ -4596,4 +4596,49 @@ import {
   connectDashboardStream();
   loadGameState();
   hydrateValueArtifacts();
+  // Floating section navigator for the very long single-page graph.
+  (function installSectionNavigator() {
+    const main = document.getElementById("main");
+    if (!main) return;
+    const sections = Array.from(main.querySelectorAll("section[id]"));
+    const items = [];
+    for (const section of sections) {
+      if (!section.id) continue;
+      const heading = section.querySelector("h2, h3, h1");
+      const label = (
+        heading?.textContent ||
+        section.getAttribute("aria-label") ||
+        section.id
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      if (label) items.push({ id: section.id, label });
+    }
+    if (items.length < 2) return;
+    const details = document.createElement("details");
+    details.id = "graph-section-nav";
+    details.className = "section-nav";
+    const summary = document.createElement("summary");
+    summary.textContent = "📑 Sections (" + items.length + ")";
+    details.appendChild(summary);
+    const list = document.createElement("ol");
+    for (const item of items) {
+      const li = document.createElement("li");
+      const anchor = document.createElement("a");
+      anchor.href = "#" + item.id;
+      anchor.textContent = item.label;
+      anchor.addEventListener("click", () => {
+        details.open = false;
+      });
+      li.appendChild(anchor);
+      list.appendChild(li);
+    }
+    details.appendChild(list);
+    const back = document.createElement("a");
+    back.href = "#topbar";
+    back.className = "section-nav-top";
+    back.textContent = "↑ Back to top";
+    details.appendChild(back);
+    document.body.appendChild(details);
+  })();
 })();

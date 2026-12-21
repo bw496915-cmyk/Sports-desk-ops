@@ -18,6 +18,7 @@ import {
   type IsoDateTimeUtc,
   type Sha256Hex,
 } from "../../design/domain-branded-types.ts";
+import type { GameIdentity } from "@sportsdesk-ops/contracts/team-identity";
 import type { WagerTypeLabel } from "../../lib/game_admin.ts";
 import type {
   AgentScope,
@@ -104,6 +105,8 @@ export interface LiveBetsV2Game extends LiveBetGame {
   readonly position: WagerTypeLabel;
   readonly category: SportCategory;
   readonly scoreboard: WagerScore | null;
+  /** 4C-style sport/league/participant identity, including feed short names and logos. */
+  readonly identity: GameIdentity;
 }
 
 export interface LiveBetsV2Scoreboard {

@@ -4,6 +4,7 @@
  */
 
 import { sportCategoryFor } from "./sport_taxonomy.ts";
+import { type CliInspectContext, defineInspect } from "./cli_inspect.ts";
 
 export interface PendingBlobLeg {
   readonly catalogId: string;
@@ -13,11 +14,6 @@ export interface PendingBlobLeg {
   readonly period: string;
   readonly market: string;
   readonly selection: string;
-}
-
-/** Structural subset of Bun's inspect options used by the pending-blob renderer. */
-interface InspectRenderOptions {
-  readonly colors?: boolean;
 }
 
 export interface ParsedPendingBlob {
@@ -35,7 +31,8 @@ export interface ParsedPendingBlob {
   readonly channel: "GSBUILDER" | "GSLIVE" | "CONTEST" | "OTHER";
   readonly [Bun.inspect.custom]?: (
     depth: number,
-    options?: InspectRenderOptions,
+    options: CliInspectContext,
+    inspect: typeof Bun.inspect,
   ) => string;
   readonly toString?: () => string;
 }
@@ -194,7 +191,7 @@ export function formatParsedPendingBlob(
     readonly desc?: string;
     readonly selection?: string;
   },
-  options: InspectRenderOptions = {},
+  options: Pick<Partial<CliInspectContext>, "colors"> = {},
 ): string {
   const colors = options?.colors === true;
   const dim = (s: string) => (colors ? `\x1b[2m${s}\x1b[0m` : s);
@@ -240,12 +237,13 @@ export function parsePendingBlobDescription(
     legCount: legs.length,
     legs,
     channel: isContest ? "CONTEST" : "OTHER",
-    [Bun.inspect.custom](
-      _depth: number,
-      options: InspectRenderOptions = {},
-    ): string {
+    [Bun.inspect.custom]: defineInspect(function (
+      this: ParsedPendingBlob,
+      _depth,
+      options,
+    ) {
       return formatParsedPendingBlob(this, options);
-    },
+    }),
     toString(): string {
       return formatParsedPendingBlob(this, { colors: false });
     },

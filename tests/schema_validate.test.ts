@@ -10,8 +10,7 @@ describe("schema_validate", () => {
 
   test("detects key referencing missing column", () => {
     const report = buildSqliteSchemaReport();
-    const broken = {
-      ...report,
+    const broken = Object.assign({}, report, {
       keys: [
         ...report.keys,
         {
@@ -22,7 +21,7 @@ describe("schema_validate", () => {
           partial: "",
         },
       ],
-    };
+    });
     const issues = validateSchemaReport(broken);
     expect(issues.some((i) => i.code === "key_unknown_column")).toBe(true);
   });

@@ -164,6 +164,48 @@ describe("f402 weblog bridge", () => {
     expect(rollup.gates.every((g) => g.status === "pass")).toBe(true);
     expect(rollup.flags.sniperTwins).toBe(0);
   });
+
+  test("GATE-WL-01 fails on excessive malformed rate and GATE-WL-03 fails if a negative control triggers", () => {
+    const cleanRow = event(1_000, "A", "8.8.8.8", "Login successful");
+    const badParseRollup = buildWeblogRollup(
+      {
+        rows: [cleanRow],
+        malformed: 2,
+        total: 3,
+        templates: new Set([cleanRow.template]),
+      },
+      [],
+      0,
+      10_000,
+    );
+    expect(
+      badParseRollup.gates.find((g) => g.gate === "GATE-WL-01")?.status,
+    ).toBe("fail");
+
+    // Negative control BB7884 placed from BOT_RING_140_248 must trip GATE-WL-03 instead of passing tautologically
+    const negCtrlRow = event(
+      1_000,
+      "BB7884",
+      "140.248.1.2",
+      "Login successful",
+    );
+    const negCtrlRollup = buildWeblogRollup(
+      {
+        rows: [negCtrlRow],
+        malformed: 0,
+        total: 1,
+        templates: new Set([negCtrlRow.template]),
+      },
+      [],
+      0,
+      10_000,
+    );
+    expect(
+      negCtrlRollup.gates.find((g) => g.gate === "GATE-WL-03")?.status,
+    ).toBe("fail");
+    expect(negCtrlRollup.negativeControls.falsePositiveFlags).toBe(1);
+    expect(negCtrlRollup.flags.botRingAccounts).toBe(0);
+  });
 });
 
 describe("streaming JSONL reader", () => {
@@ -440,5 +482,88 @@ describe("streaming JSONL reader", () => {
         toMs: 2_001,
       },
     );
+  });
+
+  test("parseAccessMs converts timezone-less portal timestamps in America/New_York and preserves explicit Z offsets", () => {
+    expect(parseAccessMs("2026-11-21 13:05:47.244")).toBe(
+      Date.parse("2026-11-21T18:05:47.244Z"),
+    );
+    expect(parseAccessMs("2026-07-15 13:05:47.244")).toBe(
+      Date.parse("2026-07-15T17:05:47.244Z"),
+    );
+    expect(parseAccessMs("2026-11-21T13:05:47.244Z")).toBe(
+      Date.parse("2026-11-21T13:05:47.244Z"),
+    );
+  });
+
+  test("buildWeblogRollup tallies LinePros signals without leaking raw ids and omits when zero", () => {
+    const cleanRows = [
+      event(1_000, "ALPHA1", "203.0.113.10", "login successful"),
+    ];
+    const cleanRollup = buildWeblogRollup(
+      {
+        rows: cleanRows,
+        malformed: 0,
+        total: 1,
+        templates: new Set(["LOGIN"]),
+      },
+      [],
+      1_000,
+      2_000,
+    );
+    expect(cleanRollup.lineprosSignals).toBeUndefined();
+
+    const signalRows = [
+      event(
+        1_000,
+        "ALPHA1",
+        "203.0.113.10",
+        "API log | error 11002 geo restricted",
+      ),
+      event(
+        1_100,
+        "ALPHA1",
+        "203.0.113.10",
+        "API log | error 12006 security code",
+      ),
+      event(
+        1_200,
+        "ALPHA1",
+        "203.0.113.10",
+        "API log | error 12064 session mismatch",
+      ),
+      event(1_300, "ALPHA1", "203.0.113.10", "Login android-go-pay WebView"),
+      event(
+        1_400,
+        "ALPHA1",
+        "203.0.113.10",
+        "Open /iframe-session/secretSess99",
+      ),
+      event(
+        1_500,
+        "ALPHA1",
+        "203.0.113.10",
+        "Wallet 0x120640a1deffe6b53e291eba74acf1dbe8274528",
+      ),
+    ];
+    const rollup = buildWeblogRollup(
+      {
+        rows: signalRows,
+        malformed: 0,
+        total: signalRows.length,
+        templates: new Set(["PLAIN"]),
+      },
+      [],
+      1_000,
+      2_000,
+    );
+    expect(rollup.lineprosSignals).toEqual({
+      geoRestricted: 1,
+      securityCodeFailure: 1,
+      sessionCustomerMismatch: 1,
+      androidGoPayWebView: 1,
+      iframeSessionPaths: 1,
+    });
+    expect(JSON.stringify(rollup)).not.toContain("secretSess99");
   });
 });

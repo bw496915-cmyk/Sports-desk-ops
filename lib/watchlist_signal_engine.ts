@@ -14,6 +14,7 @@
 import { join } from "node:path";
 import { getUnifiedWatchlistRegistry } from "./gslive_manager_watchlist.ts";
 import type { WatchlistUnifiedEntry } from "./gslive_manager_watchlist.ts";
+import { portalEpochMs } from "./portal_clock.ts";
 
 export type League = "NBA" | "NFL" | "CFB" | "EPL" | "NHL" | "MLB" | "UNKNOWN";
 export type OverUnder = "over" | "under";
@@ -754,111 +755,9 @@ function rowProvenance(
 /** How far ahead of "now" a portal timestamp may sit before the clock is treated as wrong. */
 const FUTURE_TOLERANCE_SECONDS = 120;
 
-/** The portal's wall-clock zone. Evidence (2026-11-04): live-captured rows land 3.7 min
- * before the measurement instant only when read as America/New_York — UTC is ~5 h early
- * and the desk's own Central clock is ~56 min in the future — so the portal writes Eastern. */
-const PORTAL_TIME_ZONE = "America/New_York";
-
-/**
- * One `Intl.DateTimeFormat` per zone, built once and reused.
- *
- * Constructing a formatter costs ~25 µs (measured 2026-11-04), while `formatToParts` on a
- * shared instance costs ~1 µs. A per-row `new Intl.DateTimeFormat(...)` therefore turned a
- * 550-row capture into ~28 ms of pure formatter allocation; the zone offset is a property of
- * the instant, not of the row, so the formatter belongs to the layout, not the row loop.
- */
-const ZONE_PARTS_FORMATTERS: Record<string, Intl.DateTimeFormat> = {
-  [PORTAL_TIME_ZONE]: new Intl.DateTimeFormat("en-US", {
-    timeZone: PORTAL_TIME_ZONE,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }),
-};
-
-function zonePartsFormatter(timeZone: string): Intl.DateTimeFormat {
-  const known = ZONE_PARTS_FORMATTERS[timeZone];
-  if (known !== undefined) return known;
-  const created = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  ZONE_PARTS_FORMATTERS[timeZone] = created;
-  return created;
-}
-
-/** Offset of `timeZone` from UTC at the instant whose *wall clock* is `wallMs` (two-pass for DST). */
-function zoneOffsetMs(timeZone: string, wallMs: number): number {
-  return offsetAt(timeZone, wallMs - offsetAt(timeZone, wallMs));
-}
-
-function offsetAt(timeZone: string, instantMs: number): number {
-  const parts = zonePartsFormatter(timeZone).formatToParts(new Date(instantMs));
-  const part = (type: string): number => {
-    const value = parts.find((entry) => entry.type === type)?.value;
-    return value === undefined ? Number.NaN : Number(value);
-  };
-  const asUtc = Date.UTC(
-    part("year"),
-    part("month") - 1,
-    part("day"),
-    part("hour"),
-    part("minute"),
-    part("second"),
-  );
-  return asUtc - instantMs;
-}
-
-/**
- * Portal wall-clock → epoch milliseconds. `getBetTicker` `InsertDateTime` and
- * `Report/Pending` `acceptedAt` carry no zone. Reading them as host-local (what `Date.parse`
- * does) put the desk's own Central offset on an Eastern clock, i.e. ~56 min *in the future*
- * for a just-captured row; that made old activity look indefinitely fresh. The point is the
- * clock the portal wrote — when the bet was placed — not the moment this capture re-read a
- * frozen page, so a capture that keeps returning the same tickets cannot read as fresh.
- *
- * Returns the instant as a number: the row layout carries epoch milliseconds, so downstream
- * age/staleness/aggregation arithmetic never re-parses a string.
- */
+/** Portal timestamp → epoch milliseconds. The zone reading lives in `lib/portal_clock.ts`. */
 function portalClockEpochMs(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (text === "") return null;
-  // An explicit zone is already an instant; let Date.parse own it.
-  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
-    const ms = Date.parse(text);
-    return Number.isNaN(ms) ? null : ms;
-  }
-  const wall =
-    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(
-      text,
-    );
-  if (wall === null) {
-    const ms = Date.parse(text);
-    return Number.isNaN(ms) ? null : ms;
-  }
-  const [, year, month, day, hour, minute, second = "00", fraction = "0"] =
-    wall;
-  const wallMs = Date.UTC(
-    Number(year),
-    Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute),
-    Number(second),
-    Number(fraction.padEnd(3, "0")),
-  );
-  return wallMs - zoneOffsetMs(PORTAL_TIME_ZONE, wallMs);
+  return portalEpochMs(value);
 }
 
 /** Candidate logins come from the same fields as signal logins; trailing dots are noise. */

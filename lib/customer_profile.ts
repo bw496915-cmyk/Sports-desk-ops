@@ -15,6 +15,7 @@
  *    as a *proxy* and says so. Period (`Game` vs halves) is a market property, not a timing one.
  */
 
+import type { SignalChannelCode } from "@sportsdesk-ops/contracts";
 import type {
   AgentDownlineRollup,
   AgentExposure,
@@ -61,7 +62,6 @@ import {
   type WagerTiming,
 } from "./signatures/index.ts";
 import { sportCategoryFor } from "./sport_taxonomy.ts";
-import { trimmedText as text } from "./shared_primitives.ts";
 
 export {
   compareSignatures,
@@ -148,7 +148,11 @@ export {
   type TimingFingerprintProfile,
 } from "./customer_profiling_enhanced.ts";
 
-export type Channel = "GSLIVE" | "GSBUILDER" | "Internet" | string;
+/**
+ * Customer wager channel code aligned to canonical `SignalChannelCode` from `@sportsdesk-ops/contracts`
+ * (keeping `(string & {})` for unmapped legacy wire writers without polluting bare `Channel`).
+ */
+export type CustomerWagerChannel = SignalChannelCode | (string & {});
 
 /**
  * Deterministic, locale-independent integer formatter (ASCII `,` thousands separator).
@@ -284,7 +288,7 @@ export interface PositionRow {
 }
 
 /** Artifact a synthesized row came from; the book's own rows leave this unset. */
-type CustomerRowProvenance =
+export type CustomerRowProvenance =
   | "harvested-live-profiles"
   | "live-wagers"
   | "live-bets"
@@ -293,7 +297,7 @@ type CustomerRowProvenance =
   | "rankings-30d";
 
 /** Measured per-writer counts from the live wager capture, not from the five-ticket sample. */
-interface ChannelEvidenceBucket {
+export interface ChannelEvidenceBucket {
   readonly n: number;
   readonly riskUsd: number;
 }
@@ -335,7 +339,7 @@ export interface Bucket {
   readonly netUsd: number;
 }
 
-interface TicketSummary {
+export interface TicketSummary {
   /** The window these rows cover. Five rows per customer, so this is a sample, not a history. */
   readonly window: "recent-sample";
   readonly sampleOnly: true;
@@ -417,7 +421,7 @@ export interface CustomerProfile {
 }
 
 /** The same `SYNTH_` sentinel convention `lib/profile_query_tools.ts` uses for fixture profiles. */
-const SYNTHETIC_CUSTOMER_PREFIX = "SYNTH_";
+export const SYNTHETIC_CUSTOMER_PREFIX = "SYNTH_";
 
 /** A book row with this id is a demo fixture, not an observed customer. */
 export function isSyntheticCustomerId(customerId: string): boolean {
@@ -426,6 +430,8 @@ export function isSyntheticCustomerId(customerId: string): boolean {
 
 const num = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
+const text = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
 const key = (value: unknown): string => text(value).toUpperCase();
 
 function addBucket(
@@ -533,7 +539,7 @@ export function placementOf(login: string, tree: TreeIndex): Placement {
  * A live-derived context label. These are model outputs from a short ticket/position sample,
  * never a book assignment — every profile that gets one also gets a `CONTEXT_MODEL:` flag.
  */
-type LiveContextLabel =
+export type LiveContextLabel =
   | "INSUFFICIENT_SAMPLE"
   | "HIGH_LIMIT_CONDUIT"
   | "VELOCITY_SNIPER"
@@ -542,7 +548,7 @@ type LiveContextLabel =
   | "CASUAL_SMALL_STAKER"
   | "ACTIVE_MIXED_PLAYER";
 
-interface DerivedLiveContext {
+export interface DerivedLiveContext {
   readonly contextType: LiveContextLabel;
   /** The measured signals that produced the label, quoted into the provenance flag. */
   readonly reason: string;
@@ -700,7 +706,7 @@ export function buildCustomerProfile(
   };
 }
 
-interface PortfolioSummary {
+export interface PortfolioSummary {
   readonly customers: number;
   readonly tickets: number;
   readonly lifetimeNetUsd: number;
@@ -930,7 +936,7 @@ export class CustomerObservations {
   }
 }
 
-interface SignatureBuckets {
+export interface SignatureBuckets {
   readonly cbb_under_concentration: readonly RankedSignatureEntry<"cbb_under_concentration">[];
   readonly football_key_number_discipline: readonly RankedSignatureEntry<"football_key_number_discipline">[];
   readonly in_play_activity: readonly RankedSignatureEntry<"in_play_activity">[];
@@ -942,7 +948,7 @@ interface SignatureBuckets {
   readonly second_half_concentration: readonly RankedSignatureEntry<"second_half_concentration">[];
 }
 
-interface CustomerSignaturePipelineResult {
+export interface CustomerSignaturePipelineResult {
   readonly observations: ReadonlyMap<string, CustomerObservations>;
   readonly bySignature: SignatureBuckets;
 }
@@ -1403,6 +1409,199 @@ export function normalizeObservationTicket(
 }
 
 /**
+ * Converts American odds (`-110`, `+120`) to implied probability in cents (`0..100`).
+ */
+export function americanOddsToImpliedCents(odds: number): number | null {
+  if (!Number.isFinite(odds) || odds === 0) return null;
+  if (odds < 0) {
+    const abs = Math.abs(odds);
+    return (abs / (abs + 100)) * 100;
+  }
+  return (100 / (odds + 100)) * 100;
+}
+
+/**
+ * Normalizes a batch of raw wager rows and attaches closing/reference price deltas
+ * (`priceVsCloseCents` and `movedInFavor`) with separate pregame vs. live reference windows:
+ * 1. **F402 pregame rows**: Compared against the final pregame closing line on
+ *    `F402:${rot1}:${canonicalPeriod}:${marketKind}:${sideKey}` (with numeric `Team1RotNum`
+ *    stringification and base `-110` juice normalization on point-buy tickets).
+ * 2. **GSLive in-play rows**: Never compared against full-game closes. Uses explicit
+ *    acceptance-delay repricing (`fVal !== fVal_new`), or the latest wager on the exact same
+ *    `GSLIVE:${eid}:${canonicalPeriod}:${m}:${sk}:${k}` within `liveReferenceWindowSec` (`60s`)
+ *    after placement.
+ */
+export function normalizeObservationCorpus(
+  rawRows: readonly (FigureDateWagerRow | Record<string, unknown>)[],
+  liveReferenceWindowSec: number = DEFAULT_THRESHOLDS.preMove
+    .liveReferenceWindowSec,
+): NormalizedObservationTicket[] {
+  const normalized = rawRows.map((row) => normalizeObservationTicket(row));
+
+  interface PregameMarketPoint {
+    readonly index: number;
+    readonly timeKey: string;
+    readonly line: number;
+    readonly impliedCents: number;
+  }
+
+  interface LiveMarketPoint {
+    readonly index: number;
+    readonly logSec: number;
+    readonly impliedCents: number;
+  }
+
+  const pregameGroups = new Map<string, PregameMarketPoint[]>();
+  const liveGroups = new Map<string, LiveMarketPoint[]>();
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const raw = rawRows[i] as Record<string, unknown>;
+    const t = normalized[i]!;
+
+    if (raw["partnerUserID"] !== undefined && raw["sID"] !== undefined) {
+      // GSLive in-play row: collect all timestamped wagers on `(eid, period, m, sk, k)`
+      // so rows without explicit `fVal !== fVal_new` can reference the latest wager within `liveReferenceWindowSec`.
+      const eid = String(raw["eID"] ?? "").trim();
+      if (eid === "") continue;
+      let m = "";
+      let sk = "";
+      let kRaw = "";
+      try {
+        const bd = JSON.parse(String(raw["betDetails"] ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        m = String(bd["m"] ?? "");
+        sk = String(bd["sk"] ?? "");
+        kRaw = String(bd["k"] ?? "");
+      } catch {
+        // ignore: skip wager row with malformed betDetails JSON
+        continue;
+      }
+      const fVal = Number(raw["fVal"]);
+      const logSec = Number(raw["logTime"]);
+      if (!Number.isFinite(fVal) || fVal <= 1 || !Number.isFinite(logSec)) {
+        continue;
+      }
+      const eventKey = `GSLIVE:${eid}:${t.canonicalPeriod}:${m}:${sk}:${kRaw}`;
+      const point: LiveMarketPoint = {
+        index: i,
+        logSec,
+        impliedCents: (1 / fVal) * 100,
+      };
+      const list = liveGroups.get(eventKey);
+      if (list === undefined) liveGroups.set(eventKey, [point]);
+      else list.push(point);
+    } else {
+      // F402 Pending / Ticker row: convert numeric Team1RotNum (`477`) via String(...)
+      if (t.priceVsCloseCents !== null && t.movedInFavor !== null) continue;
+      const rot1 = String(raw["Team1RotNum"] ?? "").trim();
+      if (rot1 === "" || rot1 === "0") continue;
+      const chosen = String(raw["ChosenTeamID"] ?? "").trim();
+      const sideKey =
+        t.marketKind === "total" ? t.side : chosen !== "" ? chosen : t.side;
+      const eventKey = `F402:${rot1}:${t.canonicalPeriod}:${t.marketKind}:${sideKey}`;
+      let line = 0;
+      if (t.marketKind === "spread") {
+        line = t.origSpread ?? t.adjSpread ?? 0;
+      } else if (t.marketKind === "total") {
+        const rawPts = Number(
+          raw["OrigTotalPoints"] ?? raw["AdjTotalPoints"] ?? t.adjSpread ?? 0,
+        );
+        line = t.side === "over" ? -rawPts : rawPts;
+      } else {
+        line = 0;
+      }
+      // Strip the half-point purchase fee when comparing `origSpread` against pregame close
+      const finalMoney = Number(raw["FinalMoney"]);
+      const baseMoney =
+        t.buyPoints > 0 && t.marketKind === "spread" ? -110 : finalMoney;
+      const impliedCents = americanOddsToImpliedCents(baseMoney);
+      if (impliedCents === null) continue;
+      const timeKey = String(
+        raw["AcceptedDateTime"] ??
+          raw["InsertDateTime"] ??
+          raw["TicketNumber"] ??
+          i,
+      ).trim();
+      const point: PregameMarketPoint = {
+        index: i,
+        timeKey,
+        line,
+        impliedCents,
+      };
+      const list = pregameGroups.get(eventKey);
+      if (list === undefined) pregameGroups.set(eventKey, [point]);
+      else list.push(point);
+    }
+  }
+
+  // 1. Evaluate F402 pregame closing-line deltas
+  for (const points of pregameGroups.values()) {
+    if (points.length < 2) continue;
+    points.sort((a, b) =>
+      a.timeKey < b.timeKey
+        ? -1
+        : a.timeKey > b.timeKey
+          ? 1
+          : a.index - b.index,
+    );
+    const closing = points[points.length - 1]!;
+    for (let j = 0; j < points.length - 1; j++) {
+      const pt = points[j]!;
+      const lineDeltaPts = pt.line - closing.line;
+      const priceDeltaCents = closing.impliedCents - pt.impliedCents;
+      const totalEdgeCents =
+        Math.round((lineDeltaPts * 8 + priceDeltaCents) * 100) / 100;
+      if (pt.line === closing.line && Math.abs(priceDeltaCents) < 1e-6) {
+        continue;
+      }
+      const prev = normalized[pt.index]!;
+      normalized[pt.index] = {
+        ...prev,
+        priceVsCloseCents: prev.priceVsCloseCents ?? totalEdgeCents,
+        movedInFavor: prev.movedInFavor ?? totalEdgeCents > 0,
+      };
+    }
+  }
+
+  // 2. Evaluate GSLive local-window (`<= liveReferenceWindowSec`) deltas for rows without `fVal !== fVal_new`
+  for (const points of liveGroups.values()) {
+    if (points.length < 2) continue;
+    points.sort((a, b) =>
+      a.logSec !== b.logSec ? a.logSec - b.logSec : a.index - b.index,
+    );
+    for (let j = 0; j < points.length - 1; j++) {
+      const pt = points[j]!;
+      const prev = normalized[pt.index]!;
+      if (prev.priceVsCloseCents !== null && prev.movedInFavor !== null) {
+        continue;
+      }
+      let localRef: LiveMarketPoint | null = null;
+      for (let k = j + 1; k < points.length; k++) {
+        const cand = points[k]!;
+        if (cand.logSec - pt.logSec <= liveReferenceWindowSec) {
+          localRef = cand;
+        } else {
+          break;
+        }
+      }
+      if (localRef === null) continue;
+      const priceDeltaCents =
+        Math.round((localRef.impliedCents - pt.impliedCents) * 100) / 100;
+      if (Math.abs(priceDeltaCents) < 1e-6) continue;
+      normalized[pt.index] = {
+        ...prev,
+        priceVsCloseCents: priceDeltaCents,
+        movedInFavor: priceDeltaCents > 0,
+      };
+    }
+  }
+
+  return normalized;
+}
+
+/**
  * Stage 4.2 pipeline: executes all 5 active `SIGNATURE_SPECS` per customer, deduplicates
  * `CustomerTotals` (`nTickets`, `totalRiskUsd`, `netUsd`) across multi-leg `wagerGroupKey`s,
  * computes `sportMix` and `competitionFamilyMix` descriptors on `CustomerObservations`, and
@@ -1582,7 +1781,7 @@ export function runCustomerSignaturePipeline(
 /* Behavioral Profiling & Key-Number Hook Surveillance                        */
 /* -------------------------------------------------------------------------- */
 
-const FOOTBALL_KEY_NUMBERS = [3, 7, 10, 14, 21] as const;
+export const FOOTBALL_KEY_NUMBERS = [3, 7, 10, 14, 21] as const;
 export type FootballKeyNumber = (typeof FOOTBALL_KEY_NUMBERS)[number];
 
 export type CustomerBehavioralArchetype =
@@ -1621,7 +1820,7 @@ export interface CustomerBehavioralProfile {
   readonly toString?: () => string;
 }
 
-function formatCustomerBehavioralProfile(
+export function formatCustomerBehavioralProfile(
   profile: CustomerBehavioralProfile,
   options: BunInspectOptions = {},
 ): string {
@@ -1650,7 +1849,7 @@ function formatCustomerBehavioralProfile(
   );
 }
 
-function createCustomerBehavioralProfile(
+export function createCustomerBehavioralProfile(
   data: Omit<CustomerBehavioralProfile, typeof Bun.inspect.custom | "toString">,
 ): CustomerBehavioralProfile {
   return {
@@ -1664,7 +1863,7 @@ function createCustomerBehavioralProfile(
   };
 }
 
-interface KeyNumberBuyCheck {
+export interface KeyNumberBuyCheck {
   readonly isKey: boolean;
   readonly is3or7: boolean;
   readonly key: FootballKeyNumber | null;

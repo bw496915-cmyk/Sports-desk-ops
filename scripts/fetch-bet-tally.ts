@@ -1,4 +1,4 @@
-/** Per-state tally from the Manager Tools `ajax.php` endpoint (GSLIVE).
+/** Per-state tally from the Manager Tools `ajax.php` endpoint (GSLive Partner 118).
  *
  *  Sends `state:""` (the SPA's "All" option) and tallies states client-side, because the
  *  endpoint's `state` field is a filter: sending `"rejected"` narrows the result to it.
@@ -28,12 +28,6 @@ import {
   isOpenGsliveBet,
   parseCentsStrict,
 } from "../lib/gslive_tally_rollup.ts";
-import { isRecord, scalarTextOrNull } from "../lib/shared_primitives.ts";
-import {
-  ERR_SD_RESULT_SIGN_MISMATCH,
-  WagerIntegrityError,
-  verifyWagerResult,
-} from "../lib/wager_integrity.ts";
 import { sessionFromGsliveProfile } from "../lib/gslive_session.ts";
 import {
   requireManagerSession,
@@ -41,18 +35,16 @@ import {
   sessionGateFromEnv,
   writeManagerSessionGate,
 } from "../lib/manager_session.ts";
+import { assertManagerRequestAllowed } from "../lib/manager_tools_allowlist.ts";
+import { isRecord, scalarTextOrNull } from "../lib/shared_primitives.ts";
+import {
+  ERR_SD_RESULT_SIGN_MISMATCH,
+  WagerIntegrityError,
+  verifyWagerResult,
+} from "../lib/wager_integrity.ts";
 
 import { z } from "zod";
 import { argv, env, write } from "bun";
-
-import { assertManagerRequestAllowed } from "../lib/manager_tools_allowlist.ts";
-import {
-  BET_REPORT_DATE_FILTERS,
-  DEFAULT_BET_REPORT_DATE_FILTER,
-  type DateFilterBy,
-  assertDateFilterBy,
-  isDateFilterBy,
-} from "../lib/plive_date_filter.ts";
 
 export const AJAX_URL =
   "https://plive.sportswidgets.pro/manager-tools/ajax.php";
@@ -95,16 +87,16 @@ export const GSLIVE_NUMERIC_STATE_MAP: Readonly<Record<number, string>> = {
   8: "half lose",
 };
 
-/**
- * `dateFilterBy` values the `getBetReport` body accepts (`calcTime` = grade time, `logTime` =
- * bet time). The contract lives in `lib/plive_date_filter.ts`; re-exported here so the script's
- * public surface is unchanged. `betTime` is rejected (SPA hash-route only, never a body value).
- */
-export {
+import {
   BET_REPORT_DATE_FILTERS,
-  type DateFilterBy,
   isDateFilterBy,
+  type DateFilterBy,
 } from "../lib/plive_date_filter.ts";
+
+export { BET_REPORT_DATE_FILTERS, isDateFilterBy, type DateFilterBy };
+
+/** CLI default when `--date-filter-by` is omitted (desk-live `logTime`). */
+export const DEFAULT_CLI_DATE_FILTER: DateFilterBy = "logTime";
 
 const STATE_FIELD_CANDIDATES = [
   "state",
@@ -117,8 +109,54 @@ const STATE_FIELD_CANDIDATES = [
   "BetStatus",
 ];
 
-export const USER_AGENT =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
+/** Chrome major shared by the UA and the client hints below. */
+const GSLIVE_CHROME_MAJOR = "156";
+
+export const USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${GSLIVE_CHROME_MAJOR}.0.0.0 Safari/537.36`;
+
+/** Browser context the SPA uses for plive manager requests. */
+export const GSLIVE_ORIGIN = "https://plive.sportswidgets.pro";
+export const GSLIVE_MANAGER_REFERER = `${GSLIVE_ORIGIN}/manager-tools/`;
+/** Chrome 156 client hints captured from the manager boot HAR. */
+export const GSLIVE_SEC_CH_UA = `"Not:A-Brand";v="8", "Chromium";v="${GSLIVE_CHROME_MAJOR}", "Google Chrome";v="${GSLIVE_CHROME_MAJOR}"`;
+export const GSLIVE_ACCEPT_LANGUAGE = "en-US,en;q=0.9";
+export const GSLIVE_XHR_ACCEPT =
+  "application/json, text/javascript, */*; q=0.01";
+
+export interface GsliveRequestHeadersOptions {
+  readonly accept?: string | undefined;
+  readonly contentType?: string | undefined;
+  readonly cookie?: string | undefined;
+  readonly sessionGate?: string | undefined;
+}
+
+/**
+ * Browser-faithful headers for same-origin plive XHR calls. `Origin`, client hints, and
+ * `Sec-Fetch-*` are normally browser-managed; Bun lets us set them so the manager endpoints see
+ * the same request shape as the real page.
+ */
+export function buildGsliveRequestHeaders(
+  options: GsliveRequestHeadersOptions = {},
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    accept: options.accept ?? GSLIVE_XHR_ACCEPT,
+    "accept-language": GSLIVE_ACCEPT_LANGUAGE,
+    origin: GSLIVE_ORIGIN,
+    referer: GSLIVE_MANAGER_REFERER,
+    "user-agent": USER_AGENT,
+    "sec-ch-ua": GSLIVE_SEC_CH_UA,
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"macOS"',
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
+    priority: "u=1, i",
+  };
+  if (options.contentType) headers["content-type"] = options.contentType;
+  if (options.cookie) headers.cookie = options.cookie;
+  if (options.sessionGate) headers["x-gs-session"] = options.sessionGate;
+  return headers;
+}
 
 export interface BetReportPayload {
   readonly action: "getBetReport";
@@ -209,141 +247,19 @@ export function buildBetReportPayload(opts: {
     betId: "",
     betGroupId: "",
     group: null,
-    dateFilterBy: assertDateFilterBy(
-      opts.dateFilterBy,
-      "bet-report",
-      DEFAULT_BET_REPORT_DATE_FILTER,
-    ),
+    dateFilterBy: opts.dateFilterBy ?? "calcTime",
     partnerIds: "",
     period: null,
   };
 }
 
-/** Date basis used when the caller supplies none: bet (placement) time. */
-export const DEFAULT_CLI_DATE_FILTER: DateFilterBy = "logTime";
-
-/**
- * Normalise the `--date-filter-by` flag. Absent or empty input selects `logTime` (bet time);
- * any other value that is not `calcTime` or `logTime` throws, so an unproven token such as
- * `betTime` can never reach the request body.
- */
+/** Normalise the `--date-filter-by` flag; unknown values are rejected. */
 export function parseDateFilterBy(value: string | undefined): DateFilterBy {
   if (value === undefined || value === "") return DEFAULT_CLI_DATE_FILTER;
   if (isDateFilterBy(value)) return value;
   throw new Error(
     `bet-report: unknown --date-filter-by ${JSON.stringify(value)}; expected ${BET_REPORT_DATE_FILTERS.join(" | ")}`,
   );
-}
-
-/**
- * Session resolution moved to `lib/manager_session.ts` so the daemon can read it without
- * importing this CLI. These re-exports keep the script's public surface unchanged.
- */
-export {
-  cookieHeaderFromEnv,
-  GSID_SECRET,
-  GSID_SECRET_PRE_RENAME,
-  GSID_SECRET_LEGACY,
-  GANCHROW_SESSION_SECRET,
-  resolveManagerSession,
-  resolveManagerSessionGate,
-  requireManagerSession,
-  sessionGateFromEnv,
-  writeManagerSessionGate,
-} from "../lib/manager_session.ts";
-export type {
-  SecretReader,
-  ManagerSessionSource,
-  ActiveManagerSession,
-  NoManagerSession,
-  ManagerSession,
-} from "../lib/manager_session.ts";
-
-const envelopeSchema = z.union([
-  z.array(z.unknown()),
-  z.record(z.string(), z.unknown()),
-]);
-
-const ROW_COLLECTIONS = [
-  "bets",
-  "rows",
-  "data",
-  "items",
-  "result",
-  "list",
-] as const;
-
-/**
- * Extract bet rows from the endpoint's polymorphic envelope. Zero rows is a real observation;
- * a payload that is neither an array nor a row-bearing object throws, so an HTML login page or
- * an error envelope cannot degrade into "no bets".
- */
-export function extractBetRows(payload: unknown): readonly unknown[] {
-  const parsed = envelopeSchema.safeParse(payload);
-  if (!parsed.success) {
-    throw new Error(
-      `unexpected getBetReport payload: ${describeShape(payload)} (expected an array or object)`,
-    );
-  }
-  if (Array.isArray(parsed.data)) return parsed.data;
-  const errorCode = parsed.data.e;
-  if (
-    errorCode != null &&
-    errorCode !== 0 &&
-    errorCode !== "0" &&
-    errorCode !== false
-  ) {
-    throw new Error("unexpected getBetReport error envelope");
-  }
-
-  for (const key of ROW_COLLECTIONS) {
-    const value = parsed.data[key];
-    if (Array.isArray(value)) return value;
-  }
-  // Live `getBetReport` wraps the rows one level down: `{ r: { bets: [...] }, e, d, from, to }`.
-  const nested = parsed.data["r"];
-  if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
-    for (const key of ROW_COLLECTIONS) {
-      const value = (nested as Record<string, unknown>)[key];
-      if (Array.isArray(value)) return value;
-    }
-  }
-  throw new Error(
-    `unexpected getBetReport envelope: object without an array under ${ROW_COLLECTIONS.join("/")} or r.<collection> (keys: ${
-      Object.keys(parsed.data).join(", ") || "(none)"
-    })`,
-  );
-}
-
-function describeShape(value: unknown): string {
-  if (value === null) return "null";
-  if (Array.isArray(value)) return "array";
-  return typeof value;
-}
-
-const rowSchema = z.record(z.string(), z.unknown());
-
-/** Pick the field the rows actually carry, not just the first row's. */
-export function selectStateField(rows: readonly unknown[]): string {
-  const scores = new Uint32Array(STATE_FIELD_CANDIDATES.length);
-  for (const row of rows) {
-    const parsed = rowSchema.safeParse(row);
-    if (!parsed.success) continue;
-    for (const [index, field] of STATE_FIELD_CANDIDATES.entries()) {
-      if (parsed.data[field] !== undefined)
-        scores[index] = (scores[index] ?? 0) + 1;
-    }
-  }
-  let best = "state";
-  let bestScore = 0;
-  for (const [index, field] of STATE_FIELD_CANDIDATES.entries()) {
-    const score = scores[index] ?? 0;
-    if (score > bestScore) {
-      best = field;
-      bestScore = score;
-    }
-  }
-  return best;
 }
 
 /** Mixed exports may also carry a display label. The raw lifecycle takes precedence. */
@@ -461,6 +377,112 @@ export function resolvePartner118Leg(
   return { state, resultCents: cents };
 }
 
+/**
+ * Session resolution moved to `lib/manager_session.ts` so the daemon can read it without
+ * importing this CLI. These re-exports keep the script's public surface unchanged.
+ */
+export {
+  cookieHeaderFromEnv,
+  GSID_SECRET,
+  GSID_SECRET_PRE_RENAME,
+  GSID_SECRET_LEGACY,
+  GANCHROW_SESSION_SECRET,
+  resolveManagerSession,
+  resolveManagerSessionGate,
+  requireManagerSession,
+  sessionGateFromEnv,
+  writeManagerSessionGate,
+} from "../lib/manager_session.ts";
+export type {
+  SecretReader,
+  ManagerSessionSource,
+  ActiveManagerSession,
+  NoManagerSession,
+  ManagerSession,
+} from "../lib/manager_session.ts";
+
+const envelopeSchema = z.union([
+  z.array(z.unknown()),
+  z.record(z.string(), z.unknown()),
+]);
+
+const ROW_COLLECTIONS = [
+  "bets",
+  "rows",
+  "data",
+  "items",
+  "result",
+  "list",
+] as const;
+
+/**
+ * Extract bet rows from the endpoint's polymorphic envelope. Zero rows is a real observation;
+ * a payload that is neither an array nor a row-bearing object throws, so an HTML login page or
+ * an error envelope cannot degrade into "no bets".
+ */
+export function extractBetRows(payload: unknown): readonly unknown[] {
+  const parsed = envelopeSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new Error(
+      `unexpected getBetReport payload: ${describeShape(payload)} (expected an array or object)`,
+    );
+  }
+  if (Array.isArray(parsed.data)) return parsed.data;
+  const errorCode = parsed.data.e;
+  if (
+    errorCode != null &&
+    errorCode !== 0 &&
+    errorCode !== "0" &&
+    errorCode !== false
+  ) {
+    throw new Error("unexpected getBetReport error envelope");
+  }
+
+  for (const key of ROW_COLLECTIONS) {
+    const value = parsed.data[key];
+    if (Array.isArray(value)) return value;
+  }
+  // Live `getBetReport` wraps the rows one level down: `{ r: { bets: [...] }, e, d, from, to }`.
+  const nested = parsed.data["r"];
+  if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
+    for (const key of ROW_COLLECTIONS) {
+      const value = (nested as Record<string, unknown>)[key];
+      if (Array.isArray(value)) return value;
+    }
+  }
+  throw new Error(
+    `unexpected getBetReport envelope: object without an array under ${ROW_COLLECTIONS.join("/")} or r.<collection> (keys: ${
+      Object.keys(parsed.data).join(", ") || "(none)"
+    })`,
+  );
+}
+
+function describeShape(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+const rowSchema = z.record(z.string(), z.unknown());
+
+/** Pick the field the rows actually carry, not just the first row's. */
+export function selectStateField(rows: readonly unknown[]): string {
+  let best = "state";
+  let bestScore = -1;
+  for (const field of STATE_FIELD_CANDIDATES) {
+    let score = 0;
+    for (const row of rows) {
+      const parsed = rowSchema.safeParse(row);
+      if (parsed.success && parsed.data[field] !== undefined) score += 1;
+    }
+    if (score > bestScore) {
+      best = field;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /** Map one state cell to a label. Numeric codes resolve through the observed map. */
 export function stateLabel(
   row: unknown,
@@ -541,22 +563,13 @@ async function readManagerJson(
   response: Response,
   label: string,
 ): Promise<unknown> {
-  // An injected transport may already have followed a redirect. Never echo Location.
-  if (
-    response.redirected ||
-    (response.status >= 300 && response.status < 400)
-  ) {
-    throw new Error(
-      `${label} returned HTTP ${response.status} (redirect refused). Check whether the session expired`,
-    );
-  }
   const contentType = response.headers.get("content-type") ?? "";
   if (!response.ok) {
     throw new Error(
       `${label} returned HTTP ${response.status} (${contentType || "no content-type"})` +
-        (label === "signin"
-          ? "; an HTML response means the GSID session is expired"
-          : "; an HTML login page means the session expired"),
+        (contentType.includes("html")
+          ? "; an HTML login page means the session expired"
+          : ""),
     );
   }
   const text = await response.text();
@@ -587,26 +600,31 @@ async function postBetReport(opts: {
   /** Endpoint override for a local stand-in or proxy. Defaults to `AJAX_URL`. */
   readonly url?: string;
 }): Promise<unknown> {
-  const headers: Record<string, string> = {
+  const headers = buildGsliveRequestHeaders({
     accept: "application/json",
-    "content-type": "application/json",
+    contentType: "application/json",
     cookie: opts.cookieHeader,
-    referer: "https://plive.sportswidgets.pro/manager-tools/",
-    "user-agent": USER_AGENT,
-  };
-  if (opts.sessionGate !== "") headers["x-gs-session"] = opts.sessionGate;
+    ...(opts.sessionGate !== "" ? { sessionGate: opts.sessionGate } : {}),
+  });
 
   const url = opts.url ?? AJAX_URL;
   // Read-only allow-list before the request leaves the process: only action "getBetReport".
   assertManagerRequestAllowed({ method: "POST", url, body: opts.payload });
   const response = await opts.fetchImpl(url, {
     method: "POST",
-    redirect: "manual",
     headers,
     body: JSON.stringify(opts.payload),
     signal: AbortSignal.timeout(opts.timeoutMs),
   });
 
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!response.ok) {
+    // Never echo the request headers or body: the cookie is in them.
+    throw new Error(
+      `getBetReport returned HTTP ${response.status} (${contentType || "no content-type"}); ` +
+        "an HTML login page means the session expired",
+    );
+  }
   return await readManagerJson(response, "getBetReport");
 }
 
@@ -823,17 +841,27 @@ export async function bootstrapGanchrowSession(
   });
   const response = await (opts.fetchImpl ?? fetch)(SIGNIN_URL, {
     method: "POST",
-    redirect: "manual",
-    headers: {
+    headers: buildGsliveRequestHeaders({
       accept: "application/json",
-      "content-type": "application/json",
+      contentType: "application/json",
       cookie: opts.cookieHeader,
-      referer: "https://plive.sportswidgets.pro/manager-tools/",
-      "user-agent": USER_AGENT,
-    },
-    body: JSON.stringify(probeBody),
+    }),
+    body: JSON.stringify({ checkSession: true }),
+    redirect: "manual",
     signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
   });
+  const contentType = response.headers.get("content-type") ?? "";
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error(
+      `signin redirected (HTTP ${response.status}); the GSID session is expired`,
+    );
+  }
+  if (!response.ok) {
+    throw new Error(
+      `signin returned HTTP ${response.status} (${contentType || "no content-type"}); ` +
+        "an HTML response means the GSID session is expired",
+    );
+  }
   const parsed = signinResponseSchema.safeParse(
     await readManagerJson(response, "signin"),
   );
@@ -858,11 +886,7 @@ export async function runBetTally(
   const timeoutMs = opts.timeoutMs ?? 15_000;
   const probe = opts.probe ?? "auto";
   const states = opts.states ?? GSLIVE_STATES;
-  const dateFilterBy = assertDateFilterBy(
-    opts.dateFilterBy,
-    "bet-report",
-    DEFAULT_BET_REPORT_DATE_FILTER,
-  );
+  const dateFilterBy = opts.dateFilterBy ?? "calcTime";
   const sessionGate = opts.sessionGate ?? "";
   const warnings: string[] = [];
   const capturedAt = new Date().toISOString();

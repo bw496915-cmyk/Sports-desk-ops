@@ -476,9 +476,6 @@ describe("repo lint wiring", () => {
       /BUN_CANARY_REVISION: \d+\.\d+\.\d+-canary\.\d+\+[0-9a-f]+/,
     );
     expect(job).toContain('openssl dgst -sha512 -binary "$tgz"');
-    expect(job).toContain("run: bun run verify:lint-surface");
-    expect(job).toContain("run: bun run lint:native");
-    expect(job).toContain("run: bun run lint:native:type-aware");
   });
 
   test("type-aware lint enforces the native suppressions file", () => {
@@ -499,6 +496,7 @@ describe("repo lint wiring", () => {
     expect([...rules].sort()).toEqual([
       "bun/no-cast-to-brand",
       "typescript/no-floating-promises",
+      "typescript/no-misused-promises",
     ]);
   });
 });

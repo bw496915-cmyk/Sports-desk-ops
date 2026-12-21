@@ -70,6 +70,15 @@ export function parseRouteSpec(input: {
   };
 }
 
+/** Extract named and wildcard `URLPattern` pathname groups without throwing on misses or bad URLs. */
+export function matchRouteSpec(
+  spec: RouteSpec,
+  input: string | URL,
+): Readonly<Record<string, string | undefined>> | null {
+  const result = spec.pattern.exec(input);
+  return result ? result.pathname.groups : null;
+}
+
 /** Render an aligned ANSI table of `URLPattern` match checks and clickable OSC-8 doc links. */
 export function renderRouteAuditTable(
   routes: readonly RouteSpec[],

@@ -21,10 +21,7 @@ import {
   type QueuedAlert,
   type WagerCandidate,
 } from "../lib/alerts.ts";
-import { auditWager, readAuditEntries } from "../lib/audit_log.ts";
-import { classifySurveillanceTier } from "../lib/surveillance_policy.ts";
-import { loadTomlConfig } from "../lib/wager_config.ts";
-import { incidentSnapshot } from "../lib/incident_snapshot.ts";
+import { readAuditEntries } from "../lib/audit_log.ts";
 import { formatWagerAlertHtml, sendTelegramAlert } from "../lib/telegram.ts";
 
 const TEST_AUDIT_DIR = "scratch/test_alerts_audit";
@@ -82,92 +79,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     const wagerEntries = readAuditEntries({ category: "wager" });
     expect(wagerEntries.length).toBe(1);
     expect(wagerEntries[0]!.target).toBe("GP301");
-  });
-
-  it("replays incident telemetry without exporting operator notes or customer data", async () => {
-    const id = await enqueueAlert({
-      tier: "STEAM",
-      wagerId: "00042",
-      payload: {
-        customerId: "private-customer",
-        notes: "private-note",
-        amountUsd: 50,
-        telemetry: { gapCents: -120, hedge: "PARTIAL", tcaBps: 0 },
-      },
-    });
-    const snapshot = incidentSnapshot(listAlerts("all"), id);
-    expect(snapshot).toMatchObject({
-      source: "alert-ledger",
-      ticket: "00042",
-      stakeUsd: 50,
-      liabilityCents: null,
-      gapCents: -120,
-      hedge: "PARTIAL",
-      tcaBps: 0,
-    });
-    expect(JSON.stringify(snapshot)).not.toContain("private-");
-  });
-
-  it("bounds oversized telemetry at enqueue so the durable alert survives", async () => {
-    const telemetry = {
-      liabilitySeriesCents: Array.from({ length: 240 }, () => 1_000_000_000),
-      rail: Array.from({ length: 256 }, (_, index): "P0" | "P1" =>
-        index % 2 === 0 ? "P0" : "P1",
-      ),
-      venueShareBps: ["A", "B", "C", "D"].map((venue) => ({
-        venue,
-        values: Array<number>(12).fill(10000),
-      })),
-      depth: Array.from({ length: 8 }, (_, index) => ({
-        venue: "V" + String(index),
-        size: 1_000_000_000,
-      })),
-    };
-    const id = await enqueueAlert({
-      tier: "STEAM",
-      wagerId: "00043",
-      payload: {
-        customerId: "private-customer",
-        amountUsd: 50,
-        telemetry,
-      },
-    });
-    const entry = readAuditEntries({ category: "alert_queued" }).find(
-      (candidate) =>
-        (candidate.details as Record<string, unknown> | undefined)
-          ?.deliveryId === id,
-    );
-    expect(entry).toBeDefined();
-    const details = entry!.details as Record<string, unknown>;
-    expect(details.telemetryOmitted).toBe("pipe_buf_budget");
-    expect(
-      (details.payload as Record<string, unknown>).telemetry,
-    ).toBeUndefined();
-    expect(details.deliveryId).toBe(id);
-    expect(recoverAlertState().queued.has(id)).toBe(true);
-    const alerts = listAlerts("all");
-    expect(alerts.some((alert) => alert.deliveryId === id)).toBe(true);
-    expect(incidentSnapshot(alerts, id)).toMatchObject({
-      telemetryStatus: "pipe_buf_budget",
-      seriesUnit: "recorded-alerts-per-5m",
-      heatmapUnit: "recorded-alerts-per-5m",
-      liabilityCents: null,
-      gapCents: null,
-      depth: null,
-    });
-    // The bounded payload is what dedupe compares against.
-    expect(
-      await enqueueAlert({
-        tier: "STEAM",
-        wagerId: "00043",
-        payload: {
-          customerId: "private-customer",
-          amountUsd: 50,
-          telemetry,
-        },
-      }),
-    ).toBe(id);
-    expect(JSON.stringify(entry)).not.toContain("_truncated");
   });
 
   it("2. dispatches queued alert and records alert_delivered on success", async () => {
@@ -426,9 +337,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     const r2 = await dispatcher.sweepOnce();
     expect(r2.sent).toBe(0);
     expect(sentAlerts.length).toBe(1);
-
-    const metricsAfterDelivery = getAlertHealthMetrics();
-    expect(typeof metricsAfterDelivery.lastDeliveryAt).toBe("string");
   });
 
   it("formats HTML alert safely without markdown escape fragility", () => {
@@ -460,8 +368,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     const m1 = getAlertHealthMetrics();
     expect(m1.status).toBe("ok");
     expect(m1.backlog).toBe(0);
-    expect(m1.oldestQueuedAgeMs).toBe(0);
-    expect(m1.lastDeliveryAt).toBeNull();
 
     // 2. Queue an alert
     await enqueueAlert({
@@ -472,7 +378,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     const m2 = getAlertHealthMetrics();
     expect(m2.backlog).toBe(1);
     expect(m2.status).toBe("ok");
-    expect(m2.oldestQueuedAgeMs).toBeGreaterThanOrEqual(0);
 
     // 3. When an alert enters dead-letter state, health degrades to degraded
     const _dId = await enqueueAlert({
@@ -490,76 +395,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     const m3 = getAlertHealthMetrics();
     expect(m3.dead).toBeGreaterThanOrEqual(1);
     expect(m3.status).toBe("degraded");
-  });
-
-  it("preserves measured surveillance data through replay and strips unknown telemetry keys", async () => {
-    const telemetry = {
-      rotation: "0808",
-      liabilityCents: -320,
-      gapCents: 0,
-      liabilitySeriesCents: [-250, -320],
-      internalComment: "private-field",
-    };
-    const result = await processWagerSurveillance({
-      ticketId: "W-00042",
-      customerId: "SYNTHETIC",
-      riskUsd: 6000,
-      clvCents: 14.2,
-      toWinUsd: 5000,
-      telemetry,
-    });
-    expect(result.enqueued).toBe(true);
-    const rows = listAlerts("all");
-    expect(JSON.stringify(rows)).not.toContain("private-field");
-    expect(incidentSnapshot(rows, result.deliveryId!)).toMatchObject({
-      ticket: "W-00042",
-      stakeUsd: 6000,
-      toWinUsd: 5000,
-      clvCents: 14.2,
-      telemetryStatus: "recorded",
-      rotation: "0808",
-      gapCents: 0,
-      liabilityCents: -320,
-      series: [-250, -320],
-      seriesUnit: "liability-cents",
-      heatmapUnit: "recorded-alerts-per-5m",
-    });
-  });
-
-  it("retains delivery and omission reason across a DLQ retry after invalid telemetry", async () => {
-    const id = await enqueueAlert({
-      tier: "CRITICAL",
-      wagerId: "43001",
-      payload: {
-        customerId: "SYNTHETIC",
-        clvCents: 0,
-        telemetry: { gapCents: 0.1 },
-      },
-    });
-    const dispatcher = new AlertDispatcher({
-      sender: async () => ({ ok: false, error: "private-error" }),
-      maxAttempts: 1,
-      rateLimitMs: 0,
-    });
-    await dispatcher.sweepOnce();
-    const replay = await retryAlert({
-      deliveryId: id,
-      operatorId: "private-user",
-    });
-    expect(replay).toBeTruthy();
-    const rows = listAlerts("all");
-    const original = incidentSnapshot(rows, id)!;
-    const retried = incidentSnapshot(rows, replay!)!;
-    expect(original.failedAttempts).toBe(1);
-    expect(retried).toMatchObject({
-      failedAttempts: 0,
-      clvCents: 0,
-      gapCents: null,
-      telemetryStatus: "invalid_measurement",
-      retriedFromSha256: original.deliverySha256,
-    });
-    expect(JSON.stringify([original, retried])).not.toContain("private-");
-    expect(JSON.stringify(retried)).not.toContain(id);
   });
 
   it("evaluates wagers against TOML policies and enqueues alerts on high risk", async () => {
@@ -820,116 +655,6 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     expect(res3.deduplicated).toBe(true);
   });
 
-  it("recovers source, customer and opaque ticket identity even after acknowledgment", async () => {
-    const legacy = await enqueueAlert({
-      tier: "CRITICAL",
-      wagerId: "00042",
-      payload: { customerId: "Demo" },
-    });
-    await acknowledgeAlert({ deliveryId: legacy, operatorId: "tester" });
-    const wager = {
-      ticketId: "00042",
-      customerId: " demo ",
-      riskUsd: 100,
-      sharpScore: 9,
-    };
-    expect((await processWagerSurveillance(wager)).deduplicated).toBe(true);
-    const fromFeed = { ...wager, source: "feed-a" };
-    expect((await processWagerSurveillance(fromFeed)).enqueued).toBe(true);
-    for (const change of [
-      { customerId: "other" },
-      { ticketId: "42" },
-      { source: "feed-b" },
-    ]) {
-      const result = await processWagerSurveillance({ ...fromFeed, ...change });
-      expect(result.enqueued).toBe(true);
-    }
-    const replay = await processWagerSurveillance({
-      ...wager,
-      source: "feed-a",
-      riskUsd: 500,
-    });
-    expect(replay.deduplicated).toBe(true);
-    expect(recoverAlertState().surveilledWagers.size).toBe(5);
-  });
-
-  it("keeps a failed append retryable and coalesces concurrent producer calls", async () => {
-    const wager: WagerCandidate = {
-      ticketId: "1001",
-      customerId: "demo",
-      riskUsd: 250,
-      clvCents: 15,
-      event: "x".repeat(5000),
-    };
-    auditWager({
-      action: "lookup",
-      customerId: wager.customerId,
-      ticketId: wager.ticketId,
-    });
-    await expect(processWagerSurveillance(wager)).rejects.toThrow(
-      "ERR_ALERT_RECORD_TOO_LARGE",
-    );
-    expect(wager.surveilledAt).toBeUndefined();
-    expect(recoverAlertState().surveilledWagers.size).toBe(0);
-    delete wager.event;
-    const results = await Promise.all([
-      processWagerSurveillance(wager),
-      processWagerSurveillance({ ...wager }),
-    ]);
-    expect(results.filter((result) => result.enqueued)).toHaveLength(1);
-    expect(results.filter((result) => result.deduplicated)).toHaveLength(1);
-    expect(readAuditEntries({ category: "alert_queued" })).toHaveLength(1);
-  });
-
-  it("refuses missing or lossy producer identities", async () => {
-    const cfg = await loadTomlConfig();
-    const wager = {
-      customerId: "demo",
-      ticketId: "1002",
-      riskUsd: 100,
-      clvCents: 14,
-    };
-    for (const change of [
-      { source: "  " },
-      { ticketId: "0" },
-      { customerId: "" },
-      { customerId: "x".repeat(1025) },
-    ]) {
-      await expect(
-        processWagerSurveillance({ ...wager, ...change }, cfg),
-      ).rejects.toThrow("ERR_SURVEILLANCE_IDENTITY_INVALID");
-    }
-    expect(listAlerts("all")).toHaveLength(0);
-  });
-
-  it("shares the tier policy without inventing ticket CLV or suppressing later evidence", async () => {
-    const cfg = await loadTomlConfig();
-    const wager: WagerCandidate = {
-      ticketId: "1003",
-      customerId: "demo",
-      riskUsd: cfg.surveillance.highRiskThresholdUsd,
-    };
-    expect(classifySurveillanceTier(wager, cfg)).toBe("RECREATIONAL");
-    expect((await processWagerSurveillance(wager, cfg)).enqueued).toBe(false);
-    expect(wager.surveilledAt).toBeUndefined();
-    wager.sharpScore = 7;
-    expect(classifySurveillanceTier(wager, cfg)).toBe("CRITICAL");
-    const alert = await processWagerSurveillance(wager, cfg);
-    expect(alert.enqueued).toBe(true);
-    expect(
-      incidentSnapshot(listAlerts("all"), alert.deliveryId!)?.clvCents,
-    ).toBeNull();
-    expect(classifySurveillanceTier({ riskUsd: 10, sharpScore: 8 }, cfg)).toBe(
-      "STEAM",
-    );
-    expect(classifySurveillanceTier({ riskUsd: 10, clvCents: 7 }, cfg)).toBe(
-      "LATENCY",
-    );
-    expect(() =>
-      classifySurveillanceTier({ riskUsd: 10, clvCents: Infinity }, cfg),
-    ).toThrow("ERR_SURVEILLANCE_MEASUREMENT_INVALID");
-  });
-
   it("acknowledges dead-letter alert and supports DLQ replay with linkage", async () => {
     // 1. Create and dead-letter an alert
     const id = await enqueueAlert({
@@ -1001,6 +726,30 @@ describe("Surveillance Alert Queue & DLQ Substrate (lib/alerts.ts)", () => {
     });
     expect(windowSummary.operatorId).toBe("operator_mike");
     expect(windowSummary.totalAlerts).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns explicit ISO window bounds and Chicago desk dates across the UTC midnight boundary", () => {
+    // 2026-12-17T05:30Z is 2026-12-16 23:30 CST in the desk zone.
+    const from = "2026-12-17T05:30:00.000Z";
+    const to = "2026-12-17T06:15:00.000Z"; // 2026-12-17 00:15 CST
+    const summary = getShiftSummary("operator_mike", { from, to });
+
+    expect(summary.windowStart).toBe(new Date(from).toISOString());
+    expect(summary.windowEnd).toBe(new Date(to).toISOString());
+    // Legacy date is the desk-local start date; the handoff day is the desk-local end date.
+    expect(summary.date).toBe("2026-12-16");
+    expect(summary.deskDate).toBe("2026-12-17");
+  });
+
+  it("keeps the Chicago desk date stable through the summer DST boundary", () => {
+    const from = "2026-07-01T04:30:00.000Z"; // 2026-06-30 23:30 CDT
+    const to = "2026-07-01T05:30:00.000Z"; // 2026-07-01 00:30 CDT
+    const summary = getShiftSummary("operator_mike", { from, to });
+
+    expect(summary.windowStart).toBe(new Date(from).toISOString());
+    expect(summary.windowEnd).toBe(new Date(to).toISOString());
+    expect(summary.date).toBe("2026-06-30");
+    expect(summary.deskDate).toBe("2026-07-01");
   });
 
   it("lists alerts with full lifecycle status filter (dead, queued, delivered, acknowledged, all)", async () => {

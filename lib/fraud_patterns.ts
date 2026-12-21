@@ -15,6 +15,10 @@
  * codes) this module calls that definition instead of re-deriving it.
  */
 
+import {
+  BOT_RING_IP_CLASS,
+  WEBLOG_DETECTOR_THRESHOLDS,
+} from "@sportsdesk-ops/contracts/weblog-detectors";
 import { classifyDelayElapsedSec } from "./gslive_bet_event_log.ts";
 import {
   ipGraphSummary,
@@ -821,6 +825,15 @@ function rollupFinding(
 function rollupDetectors(context: RollupDetectorContext): FraudFinding[] {
   const { posture } = context;
   const flags = posture?.flags;
+  const burstSec = Math.trunc(
+    WEBLOG_DETECTOR_THRESHOLDS.SNIPER_BURST_MAX_MS / 1_000,
+  );
+  const twinSec = Math.trunc(
+    WEBLOG_DETECTOR_THRESHOLDS.SNIPER_TWIN_WINDOW_MS / 1_000,
+  );
+  const lineShopSec = Math.trunc(
+    WEBLOG_DETECTOR_THRESHOLDS.LINE_SHOPPER_MIN_DURATION_MS / 1_000,
+  );
   return [
     rollupFinding(
       context,
@@ -834,13 +847,13 @@ function rollupDetectors(context: RollupDetectorContext): FraudFinding[] {
         accounts: flags?.executionSnipers ?? null,
         rowsObserved: posture?.rows.parsed ?? null,
       },
-      "Rollup definition: first wager within 15 s of session start, or wager-to-wager gap <= 15 s. The rollup carries counts only, so account attribution is unavailable here (insufficientData for per-account work).",
+      `Rollup definition: first wager within ${burstSec} s of session start, or wager-to-wager gap <= ${burstSec} s. The rollup carries counts only, so account attribution is unavailable here (insufficientData for per-account work).`,
       "flags.executionSnipers",
     ),
     rollupFinding(
       context,
       "SNIPER_TWINS",
-      "Same-/24 login pairs placing within 60 s",
+      `Same-/24 login pairs placing within ${twinSec} s`,
       "multi_accounting",
       (flags?.sniperTwins ?? 0) > 0 ? "high" : "info",
       {
@@ -849,7 +862,7 @@ function rollupDetectors(context: RollupDetectorContext): FraudFinding[] {
           posture?.gates.find((gate) => gate.gate === "GATE-WL-03")?.detail ??
           null,
       },
-      "Rollup definition: two accounts on the same IPv4 /24 or IPv6 /64, at least one fast, placing within 60 s, with the desk's negative controls excluded (GATE-WL-03 checks 7 controls, 0 false positives).",
+      `Rollup definition: ${WEBLOG_DETECTOR_THRESHOLDS.SNIPER_TWIN_MIN_ACCOUNTS} accounts on the same IPv4 /24 or IPv6 /64, at least one fast, placing within ${twinSec} s, with the desk's negative controls excluded (GATE-WL-03 checks 7 controls, 0 false positives).`,
       "flags.sniperTwins",
     ),
     rollupFinding(
@@ -862,20 +875,20 @@ function rollupDetectors(context: RollupDetectorContext): FraudFinding[] {
         sessions: flags?.lineShoppers ?? null,
         zeroWagerSessions: posture?.sessions.zeroWagerSessions ?? null,
       },
-      "Rollup definition: a session with no wagers lasting >= 120 s. The count is large and mostly reflects normal browsing; it is included because the detector id is frozen, not because it is evidence of fraud.",
+      `Rollup definition: a session with no wagers lasting >= ${lineShopSec} s. The count is large and mostly reflects normal browsing; it is included because the detector id is frozen, not because it is evidence of fraud.`,
       "flags.lineShoppers",
     ),
     rollupFinding(
       context,
       "BOT_RING_ACCOUNTS",
-      "Accounts seen from the bot-ring IP range",
+      "Accounts seen from the bot-ring IP range or robotic cadence",
       "ip_network",
       (flags?.botRingAccounts ?? 0) > 0 ? "high" : "info",
       {
         accounts: flags?.botRingAccounts ?? null,
-        ipClass: posture?.ipClasses["BOT_RING_140_248"] ?? null,
+        ipClass: posture?.ipClasses[BOT_RING_IP_CLASS] ?? null,
       },
-      "Count of distinct logins seen from the 140.248.0.0/16 range in the WebLog rollup. Counts only: the rollup deliberately carries no login↔IP rows.",
+      `Count of distinct logins matching ${BOT_RING_IP_CLASS} (140.248.0.0/16) or robotic shared-subnet cadence (CV <= ${WEBLOG_DETECTOR_THRESHOLDS.BOT_RING_MAX_CADENCE_CV}) in the WebLog rollup. Counts only: the rollup deliberately carries no login↔IP rows.`,
       "flags.botRingAccounts",
     ),
     rollupFinding(

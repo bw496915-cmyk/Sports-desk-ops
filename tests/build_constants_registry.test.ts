@@ -511,6 +511,9 @@ console.log(JSON.stringify({ env, codegen }));
     // Contrast, measured on Bun 1.4.5: `--compile` alone ("implies --production" in
     // `bun build --help`) bakes in whatever NODE_ENV the *building* process has, so the
     // binary depends on the build host's environment. With the registry define it does not.
+    // Bun 1.5 changed the bare-compile default: it now always bakes "production"
+    // regardless of builder env (measured on 1.5.0 with fresh content). Branch on
+    // the running version so the contrast asserts each runtime's actual behavior.
     const leakyRunner = (argv: readonly string[]) => {
       const proc = Bun.spawnSync([...argv], {
         stdout: "pipe",
@@ -535,7 +538,11 @@ console.log(JSON.stringify({ env, codegen }));
       { entrypoint: probe, outfile: bare, constants: null },
       leakyRunner,
     );
-    expect(runEnv(bare)).toBe("leaked-build-env");
+    expect(runEnv(bare)).toBe(
+      Bun.semver.order(Bun.version, "1.5.0-0") >= 0
+        ? "production"
+        : "leaked-build-env",
+    );
     const pinned = join(dir, "probe-pinned");
     await compileBinary(
       { entrypoint: probe, outfile: pinned, constants: "prod" },

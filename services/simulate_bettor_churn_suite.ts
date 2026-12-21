@@ -16,6 +16,8 @@
  *     both Bettor-level CLV and Agent-level shared liability perspectives.
  */
 
+import type { SignalChannelCode } from "@sportsdesk-ops/contracts";
+
 // ============================================================================
 // 1. BRANDED DOMAIN PRIMITIVES & SPECIFICATION-GRADE TYPES
 // ============================================================================
@@ -88,8 +90,10 @@ export function createCompositeTicketId(
 export type RawWagerTypeCode =
   "A" | "M" | "C" | "S" | "T" | "L" | "E" | "I" | "P" | "F" | "G";
 export type RawShortDescCode = "S" | "P" | "L" | "C" | "T" | "G" | "M" | "E";
-export type RawTicketWriterChannel =
-  "Internet" | "ALERT" | "GSLIVE" | "GSBUILDER" | "CSLEVEL2" | "BLOCKED";
+export type RawTicketWriterChannel = Extract<
+  SignalChannelCode,
+  "Internet" | "ALERT" | "GSLIVE" | "GSBUILDER" | "CSLEVEL2" | "BLOCKED"
+>;
 
 export interface RawGradingLegRow {
   readonly CustomerID: string;

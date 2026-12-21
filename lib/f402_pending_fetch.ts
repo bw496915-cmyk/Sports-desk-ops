@@ -1,13 +1,14 @@
 /** Direct 4C `Manager/getPending` fetch, validation and capture persistence. */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { deskDateAddDays, deskDateOf } from "./desk_clock.ts";
 import { firstF402AgentId, normalizeF402AgentId } from "./f402_agent_id.ts";
+import { isRecord } from "./shared_primitives.ts";
 import { readF402Session, type F402Session } from "./f402_session.ts";
 import {
   F402_KEYCHAIN_NAMES,
   readSecretCanonicalThenLegacy,
 } from "./secrets.ts";
-import { isRecord } from "./shared_primitives.ts";
 
 /** Desk-server path: the keychain holds the agent id when the cron env does not. */
 const defaultResolveAgentId = (): Promise<string | null> =>
@@ -21,14 +22,6 @@ export class F402PendingFetchError extends Error {
 }
 
 const MIN_TOKEN_LENGTH = 24;
-
-/** Built once: `new Intl.DateTimeFormat` costs ~20 us (measured 2026-11-04). */
-const CHICAGO_YMD_FORMAT = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
 
 const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
@@ -78,7 +71,7 @@ export function readF402TokenFile(
   try {
     return validateF402Token(readFile(path));
   } catch {
-    // ignore: missing or invalid token file returns null
+    // ignore: fail-closed fallback return (null) when the guarded operation throws
     return null;
   }
 }
@@ -159,7 +152,7 @@ export function f402BearerResolvable(
     resolveF402BearerTokenDetailed(options);
     return true;
   } catch {
-    // ignore: bearer token availability probe converts missing token throw to false
+    // ignore: fail-closed fallback return (false) when the guarded operation throws
     return false;
   }
 }
@@ -198,12 +191,7 @@ export function defaultPendingDate(
     }
     return override;
   }
-  const parts = CHICAGO_YMD_FORMAT.formatToParts(
-    new Date(now.getTime() - 6 * 86_400_000),
-  );
-  const get = (type: string) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return deskDateAddDays(deskDateOf(now.getTime()), -6);
 }
 
 export interface PendingFetchOptions {

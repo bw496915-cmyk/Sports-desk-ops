@@ -21,7 +21,7 @@
  *   bun run verify:fast --no-lint            # skip lint when no native binary is available
  */
 
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -37,6 +37,7 @@ export const ROOT_BLAST_FILES = new Set([
   "package.json",
   "tsconfig.json",
   "tsconfig.workspaces.json",
+  "types/bun-dom-compat.d.ts",
   "bun.lock",
   "bunfig.toml",
 ]);
@@ -420,6 +421,26 @@ function fullTypecheckSpecs(): TypecheckTaskSpec[] {
       cmd: ["bun", "check", "--no-script", "-p", `${ws}/tsconfig.json`],
     })),
     {
+      name: "typecheck:nsh-desk",
+      cmd: [
+        "bun",
+        "check",
+        "--no-script",
+        "-p",
+        "packages/nsh-desk/tsconfig.json",
+      ],
+    },
+    {
+      name: "typecheck:workers:ppm-live-ticks",
+      cmd: [
+        "bun",
+        "check",
+        "--no-script",
+        "-p",
+        "workers/ppm-live-ticks/tsconfig.json",
+      ],
+    },
+    {
       name: "ensure:tsconfig",
       cmd: ["bun", "run", "scripts/ensure_deep_tsconfig.ts"],
     },
@@ -609,10 +630,24 @@ export function inferTestsForFiles(
         "tests/wager_tiers_toml.test.ts",
         "tests/slice_metrics.test.ts",
       );
-    } else if (f === "design/tokens.toml") {
+    } else if (
+      f === "design/tokens.toml" ||
+      f === "packages/contracts/src/tokens.toml"
+    ) {
       candidates.push(
         "tests/verify_tokens.test.ts",
         "tests/gen_tokens_tokens_ssot.test.ts",
+        "tests/contracts_channel_ssot.test.ts",
+        "tests/contracts_package_boundary.test.ts",
+      );
+    } else if (
+      f === "packages/contracts/package.json" ||
+      f === "packages/contracts/src/tokens.loader.js" ||
+      f.startsWith("packages/contracts/scripts/")
+    ) {
+      candidates.push(
+        "tests/contracts_channel_ssot.test.ts",
+        "tests/contracts_package_boundary.test.ts",
       );
     } else if (
       f.startsWith("packages/ui/src/config/") ||
@@ -843,15 +878,80 @@ interface TaskResult {
   output: string;
 }
 
+/**
+ * Whether a task runs the Bun test runner, directly (`bun test`) or through a
+ * `test`/`test:<script>` script (`bun run test:changed`), wherever the token
+ * sits after flags and their values (`bun run --filter pkg test`). A false
+ * positive only drops color, a false negative breaks plain-text assertions,
+ * so the scan is deliberately permissive. `tests:render` is not a test run.
+ * Spawned tests must not inherit FORCE_COLOR: it outranks the NO_COLOR their
+ * assertions rely on.
+ */
+/**
+ * Bun binary for stage spawns, pinned by `.bun-version` when a matching binary
+ * is installed locally (`~/.bun/bin/bun-<version>.bak`, the name bunup leaves
+ * for the previous install). Stage results — typecheck above all — depend on
+ * the binary's bundled types, so an unpinned default `bun` makes verify
+ * describe the wrong toolchain (measured: 1.5.0 reports 7 drift errors that
+ * the pinned 1.4.5 does not). `BUN_BIN` overrides; fallback is plain `bun`.
+ */
+export function resolveStageBun(env: NodeJS.ProcessEnv = Bun.env): string {
+  const override = env.BUN_BIN?.trim();
+  if (override) return override;
+  try {
+    const version = readFileSync(
+      path.join(ROOT, ".bun-version"),
+      "utf8",
+    ).trim();
+    const home = env.HOME ?? "";
+    if (home !== "" && /^\d+\.\d+\.\d+$/.test(version)) {
+      for (const suffix of [".bak", ""]) {
+        const candidate = path.join(
+          home,
+          ".bun",
+          "bin",
+          `bun-${version}${suffix}`,
+        );
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  } catch {
+    // No readable pin: fall through to PATH resolution.
+  }
+  return "bun";
+}
+
+const STAGE_BUN = resolveStageBun();
+
+export function spawnsBunTest(cmd: readonly string[]): boolean {
+  const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
+  if (bin !== "bun" && bin !== "bun.exe" && !/^bun-\d+\.\d+\.\d+/.test(bin)) {
+    return false;
+  }
+  return cmd.slice(1).some((arg) => arg === "test" || arg.startsWith("test:"));
+}
+
 async function runTask(
   name: string,
   cmd: readonly string[],
   extraEnv?: Record<string, string>,
 ): Promise<TaskResult> {
   const t0 = performance.now();
-  const proc = Bun.spawn([...cmd], {
+  const env: Record<string, string | undefined> = {
+    FORCE_COLOR: "1",
+    ...Bun.env,
+    ...extraEnv,
+  };
+  // Color is for verify_fast's own output only: a colorized child breaks the
+  // plain-text assertions test suites make.
+  if (spawnsBunTest(cmd)) delete env.FORCE_COLOR;
+  const resolvedCmd =
+    cmd[0] === "bun" || cmd[0] === "bun.exe"
+      ? [STAGE_BUN, ...cmd.slice(1)]
+      : cmd;
+  const proc = Bun.spawn([...resolvedCmd], {
     cwd: ROOT,
-    env: { FORCE_COLOR: "1", ...Bun.env, ...extraEnv },
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });

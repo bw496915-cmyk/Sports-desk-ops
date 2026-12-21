@@ -194,7 +194,7 @@ export function summarizePendingBets(pendingBets) {
 export function liveWagerToTickPreview(wager) {
   if (!isRecord(wager)) return null;
   const legs = Array.isArray(wager.legs) ? wager.legs : [];
-  const shortDesc =
+  const legsShortDesc =
     legs.length === 0
       ? ""
       : legs
@@ -205,13 +205,26 @@ export function liveWagerToTickPreview(wager) {
           })
           .filter(Boolean)
           .join(" · ");
+  // The current /api/live-wagers contract is the projected wager shape:
+  // ticketId/customerId/agentId/selection/occurredAtEpochMs. Keep the old
+  // insertedAt/login/legs shape readable for older captures and persisted feeds.
+  const shortDesc =
+    legsShortDesc || asString(wager.selection) || asString(wager.description);
+  const epochMs = asNumber(wager.occurredAtEpochMs, NaN);
+  const insertedAt =
+    asString(wager.insertedAt) ||
+    (Number.isFinite(epochMs) ? new Date(epochMs).toISOString() : "") ||
+    asString(wager.timestamp);
   return {
-    insertedAt: asString(wager.insertedAt),
-    login: asString(wager.login),
-    agentLogin: asString(wager.agentLogin),
+    insertedAt,
+    login: asString(wager.login) || asString(wager.customerId),
+    agentLogin:
+      asString(wager.agentLogin) ||
+      asString(wager.masterAgent) ||
+      asString(wager.agentId),
     agentId: asString(wager.agentId),
     ticketWriter: asString(wager.ticketWriter),
-    wagerNumber: String(wager.wagerNumber ?? ""),
+    wagerNumber: String(wager.wagerNumber ?? wager.ticketId ?? ""),
     shortDesc,
   };
 }

@@ -165,15 +165,100 @@ function isChildElementKey(key: string): boolean {
   return !key.startsWith("@") && !key.startsWith("#");
 }
 
+function stringAttr(
+  element: Record<string, unknown>,
+  name: string,
+): string | null {
+  const value = element[`@${name}`];
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function fnv1a32(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const unsigned = hash >>> 0;
+  return unsigned === 0 ? 1 : unsigned;
+}
+
+/**
+ * BookDesk quotes put the decimal line on `odds:selection`, not on the event.
+ * A moneyline `price` is not a line and is left for the tick ring.
+ */
+function selectionLineEvents(doc: Bun.XML.Document): Record<string, unknown>[] {
+  const projected: Record<string, unknown>[] = [];
+  const visit = (element: Record<string, unknown>, name: string): void => {
+    if (localNameOf(name) !== EVENT_LOCAL_NAME) return;
+    const sport = stringAttr(element, "sport") ?? "";
+    const subSport =
+      stringAttr(element, "subSport") ?? stringAttr(element, "league");
+    const eventId = stringAttr(element, "id") ?? "";
+    for (const [childName, childValue] of Object.entries(element)) {
+      if (
+        !isChildElementKey(childName) ||
+        localNameOf(childName) !== "market"
+      ) {
+        continue;
+      }
+      for (const market of normalizeEvents(childValue)) {
+        const marketKey = stringAttr(market, "key") ?? "";
+        for (const [selectionName, selectionValue] of Object.entries(market)) {
+          if (
+            !isChildElementKey(selectionName) ||
+            localNameOf(selectionName) !== "selection"
+          ) {
+            continue;
+          }
+          for (const selection of normalizeEvents(selectionValue)) {
+            const line = stringAttr(selection, "line");
+            if (line === null) continue;
+            const identity = [
+              eventId,
+              marketKey,
+              stringAttr(selection, "side") ?? "",
+              stringAttr(selection, "rot") ?? "",
+              line,
+            ].join("|");
+            projected.push({
+              "@id": String(fnv1a32(identity)),
+              "@sport": sport,
+              ...(subSport === null ? {} : { "@subSport": subSport }),
+              "@line": line,
+            });
+          }
+        }
+      }
+    }
+  };
+  const walk = (node: unknown): void => {
+    if (!isRecord(node)) return;
+    for (const [childName, childValue] of Object.entries(node)) {
+      if (!isChildElementKey(childName)) continue;
+      for (const child of normalizeEvents(childValue)) {
+        visit(child, childName);
+        walk(child);
+      }
+    }
+  };
+  walk(doc);
+  return projected;
+}
+
 /**
  * Resolve the feed root by local name: `<m:feed>` and `<feed>` hydrate alike.
- * A document with no feed root is mis-shaped, not an empty feed — fail closed so a
- * typo or a proxy error page cannot look like a healthy zero-row ingest.
+ * A BookDesk RSS document has no `<feed>`; its spread and total lines are
+ * projected from `odds:selection/@line`. A document with neither is mis-shaped,
+ * not an empty feed — fail closed so a typo or a proxy error page cannot look
+ * like a healthy zero-row ingest.
  */
 function resolveFeedRoot(doc: Bun.XML.Document): unknown {
   for (const [rootName, rootValue] of Object.entries(doc)) {
     if (localNameOf(rootName) === FEED_ROOT_LOCAL_NAME) return rootValue;
   }
+  const projected = selectionLineEvents(doc);
+  if (projected.length > 0) return { event: projected };
   const rootNames = Object.keys(doc).join(", ");
   throw new Error(
     `ERR_XML_FEED_ROOT_MISSING: expected a <feed> root element, found ${rootNames || "none"}`,

@@ -25,6 +25,11 @@ import {
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 import { join } from "node:path";
 
+import {
+  DEFAULT_JSONC_MAX_BYTES,
+  readJsoncStrictSync,
+} from "../lib/jsonc_strict.ts";
+
 export type RuleResult = {
   readonly id: string;
   readonly ok: boolean;
@@ -122,9 +127,8 @@ export function envFiles(root: string): string[] {
 export function checkLockfiles(root: string): RuleResult[] {
   const results: RuleResult[] = [];
   const lockPath = join(root, "bun.lock");
-  const text = readText(lockPath);
 
-  if (text === null) {
+  if (!existsSync(lockPath)) {
     return [
       {
         id: "lockfile/single-text",
@@ -141,7 +145,12 @@ export function checkLockfiles(root: string): RuleResult[] {
   });
 
   try {
-    const parsed = Bun.JSONC.parse(text) as { lockfileVersion?: unknown };
+    const parsed = readJsoncStrictSync(
+      lockPath,
+      DEFAULT_JSONC_MAX_BYTES * 8,
+    ) as {
+      lockfileVersion?: unknown;
+    };
     const version = parsed.lockfileVersion;
     results.push({
       id: "lockfile/version",

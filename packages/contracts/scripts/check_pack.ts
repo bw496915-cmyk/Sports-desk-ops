@@ -8,8 +8,11 @@
  *    loader against the packed `src/tokens.toml`.
  *  - `default` (dist): the bundled `dist/index.js` runs with no package files needed.
  *
- * `bun pm pack` runs `prepack` (sync + build), so this checks the artifact a consumer installs,
- * not the working tree. Usage: `bun run check:pack` (`--keep` leaves the temp dir).
+ * `bun pm pack` did not run the package lifecycle in probes on the pinned Bun (measured
+ * 2026-12-04 on 1.4.4 and 1.4.5: `prepack` never executed), so this runs `prepack` itself and
+ * then checks the
+ * artifact a consumer installs, not the working tree. Usage: `bun run check:pack` (`--keep`
+ * leaves the temp dir).
  */
 
 import { spawnSyncBounded } from "../../../lib/spawn_sync_bounded.ts";
@@ -118,6 +121,7 @@ async function main(): Promise<void> {
     mkdirSync(tarballDir, { recursive: true });
     mkdirSync(packageDir, { recursive: true });
 
+    run("bun", ["run", "prepack"], PKG_DIR);
     run("bun", ["pm", "pack", "--destination", tarballDir, "--quiet"], PKG_DIR);
     const tarball = readdirSync(tarballDir).find((name) =>
       name.endsWith(".tgz"),
