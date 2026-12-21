@@ -53,6 +53,10 @@
     "tests/density_and_theme_variants.test.tsx",
     "tests/theme_toggle.test.tsx",
     "tests/dashboard_ws_backpressure.test.ts",
-    "workers"
+    "workers",
+    "Scratch",
+    "scratch",
+    ".worktrees",
+    ".agents/worktrees"
   ]
 }

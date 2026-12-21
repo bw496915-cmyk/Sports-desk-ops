@@ -122,8 +122,41 @@ export interface WagerListArtifact {
   readonly provenance: WagerListProvenance;
 }
 
+/**
+ * Field-length bounds for boundary parsing. Id/type/status cells are short on every
+ * observed capture (≤50 chars in fixtures; `TicketWriter` is padded to 50), so 256 is
+ * headroom, not a guess at the wire maximum. Overlong cells fail closed to `""` rather
+ * than truncating into a wrong-but-plausible identifier.
+ */
+const MAX_TEXT_FIELD_LENGTH = 256;
+const MAX_META_FIELD_LENGTH = 1_024;
+/**
+ * Generous on purpose: legit descriptions are ≤ ~1 KiB, but `legCountOf`
+ * (`lib/f402_bet_ticker_delta.ts`) depends on parsing a ~70k-leg (~2 MiB) payload so
+ * the count can clamp at `MAX_UINT16_LEGS`. The bound exists to cap a single corrupt
+ * cell's memory/CPU, not to fit typical rows.
+ */
+const MAX_SHORT_DESC_LENGTH = 4 * 1024 * 1024;
+
+/**
+ * String-only boundary (numbers/bigints preserved for XML-shaped numeric ids): never
+ * invokes a cell's `toString`/`valueOf`, so a hostile or corrupt row cannot crash the
+ * whole list parse the way `String(value)` did on a throwing `toString`.
+ */
+function boundedText(value: unknown, maxLength: number): string {
+  if (
+    typeof value !== "string" &&
+    typeof value !== "number" &&
+    typeof value !== "bigint"
+  ) {
+    return "";
+  }
+  const coerced = String(value).trim();
+  return coerced.length > maxLength ? "" : coerced;
+}
+
 function text(value: unknown): string {
-  return value === null || value === undefined ? "" : String(value).trim();
+  return boundedText(value, MAX_TEXT_FIELD_LENGTH);
 }
 
 /**
@@ -150,9 +183,22 @@ function oneOrMany(value: unknown): unknown[] | undefined {
   return undefined;
 }
 
+/**
+ * Wire amounts are integer cents and `WagerNumber` is an integer id, so the boundary
+ * rounds once (matching the cron's `Math.round(Number(...))`) instead of letting
+ * fractional cells drift through sums. Non-scalar cells (`true`, `Symbol()`, objects
+ * with throwing `valueOf`) are `0`, never a coercion or a throw.
+ */
 function number(value: unknown): number {
+  if (
+    typeof value !== "number" &&
+    typeof value !== "string" &&
+    typeof value !== "bigint"
+  ) {
+    return 0;
+  }
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Number.isFinite(parsed) ? Math.round(parsed) : 0;
 }
 
 /**
@@ -328,18 +374,6 @@ function parseCompactLeg(header: string): {
 }
 
 /**
- * Splits `ShortDesc` into legs and each leg into sport / game / period / market / pick.
- *
- * Lines are separated by `\r\n` (and stray `&#x0D;\n` artefacts); a leg is
- * `"Sport - Game / Period / Market / Pick"`. Segments are taken positionally, and a leg with
- * fewer segments keeps what it has rather than inventing the rest.
- *
- * The client's bet-ticker renderer strips non-ASCII from `ShortDesc` before painting the DOM
- * (`replace(/[^(\x20-\x7F)½]+/g, "")`), so DOM captures mangle names like `Culiacán`. This
- * parser deliberately preserves them: the JSON source is correct, and if the client bug is
- * fixed the two stay aligned.
- */
-/**
  * Leg count for a bet description.
  *
  * Delegates to {@link parseShortDesc}: the previous fast path split only on
@@ -351,13 +385,35 @@ export function countShortDescLegs(shortDesc: unknown): number {
   return parseShortDesc(shortDesc).legs.length;
 }
 
+/**
+ * Splits `ShortDesc` into legs and each leg into sport / game / period / market / pick.
+ *
+ * Lines are separated by `\r\n` (and stray `&#x0D;\n` artefacts); a leg is
+ * `"Sport - Game / Period / Market / Pick"`. Segments are taken positionally, and a leg with
+ * fewer segments keeps what it has rather than inventing the rest.
+ *
+ * The client's bet-ticker renderer strips non-ASCII from `ShortDesc` before painting the DOM
+ * (`replace(/[^(\x20-\x7F)½]+/g, "")`), so DOM captures mangle names like `Culiacán`. This
+ * parser deliberately preserves them: the JSON source is correct, and if the client bug is
+ * fixed the two stay aligned.
+ *
+ * Non-scalar input (including objects with a throwing `toString`) parses as an empty
+ * description, and input past {@link MAX_SHORT_DESC_LENGTH} is cut at the bound: this runs
+ * per row on the hot tail path, so one corrupt cell must not crash or balloon the parse.
+ */
 export function parseShortDesc(shortDesc: unknown): {
   legs: LiveWagerLeg[];
   descCode: string | null;
   /** Any leg carries the live marker. `WagerType` cannot answer this. */
   isLive: boolean;
 } {
-  const raw = String(shortDesc ?? "")
+  const boundedInput =
+    typeof shortDesc === "string" ||
+    typeof shortDesc === "number" ||
+    typeof shortDesc === "bigint"
+      ? String(shortDesc).slice(0, MAX_SHORT_DESC_LENGTH)
+      : "";
+  const raw = boundedInput
     .replace(/&#x0D;?/gi, "\n")
     .replace(/\\r\\n|\\n/g, "\n");
 
@@ -513,7 +569,8 @@ export function betTickerFile(
     source: `capture:${BET_TICKER_OPERATION}@${observedAt}`,
     observedAt,
     partial: false,
-    LIST: list,
+    // Copy so later mutation of the caller's array cannot rewrite the capture.
+    LIST: [...list],
   };
 }
 
@@ -543,6 +600,14 @@ export function replayTickerFile(
   rows: readonly Record<string, unknown>[],
   clock: { readonly streamMtimeMs: number; readonly generatedAtIso: string },
 ) {
+  if (!Number.isFinite(clock.streamMtimeMs) || clock.streamMtimeMs < 0) {
+    throw new Error(
+      `replayTickerFile: streamMtimeMs must be a finite non-negative epoch ms, got ${clock.streamMtimeMs}`,
+    );
+  }
+  if (clock.generatedAtIso.trim() === "") {
+    throw new Error("replayTickerFile: generatedAtIso must be non-empty");
+  }
   const sourceStreamMtimeIso = new Date(clock.streamMtimeMs).toISOString();
   return {
     schemaVersion: 1,
@@ -577,11 +642,18 @@ export function readWagerListArtifact(payload: unknown): WagerListArtifact {
     .map(toLiveWager);
 
   const meta = (payload ?? {}) as Record<string, unknown>;
-  const captureNote = text(
+  const captureNote = boundedText(
     meta.captureNote === undefined ? null : meta.captureNote,
+    MAX_META_FIELD_LENGTH,
   );
-  const source = text(meta.source ?? meta.dataSource);
-  const observedAt = text(meta.observedAt ?? meta.capturedAt);
+  const source = boundedText(
+    meta.source ?? meta.dataSource,
+    MAX_META_FIELD_LENGTH,
+  );
+  const observedAt = boundedText(
+    meta.observedAt ?? meta.capturedAt,
+    MAX_META_FIELD_LENGTH,
+  );
 
   return {
     wagers,
@@ -627,13 +699,23 @@ export interface LiveWagerSummary {
   readonly pregameRisk: number;
 }
 
-/** Aggregates over the parsed rows; sports come from the legs, so parlays count each leg. */
+/**
+ * Aggregates over the parsed rows; sports come from the legs, so parlays count each leg.
+ *
+ * Counters are `Map`s internally: group keys are wire-controlled (`WagerType`, leg sport),
+ * and a plain `{}` loses or corrupts keys like `__proto__`/`constructor` (prototype
+ * assignment instead of a count). `Object.fromEntries` then materialises them as own
+ * data properties, so any string key round-trips faithfully.
+ */
 export function summarizeLiveWagers(
   wagers: readonly LiveWager[],
 ): LiveWagerSummary {
-  const byWriter: Record<string, number> = {};
-  const byType: Record<string, number> = {};
-  const bySport: Record<string, number> = {};
+  const byWriter = new Map<string, number>();
+  const byType = new Map<string, number>();
+  const bySport = new Map<string, number>();
+  const bump = (counters: Map<string, number>, key: string): void => {
+    counters.set(key, (counters.get(key) ?? 0) + 1);
+  };
   let counted = 0;
   let excludedAlert = 0;
   let excludedBlocked = 0;
@@ -648,9 +730,9 @@ export function summarizeLiveWagers(
   let liveRisk = 0;
 
   for (const wager of wagers) {
-    byWriter[wager.writer] = (byWriter[wager.writer] ?? 0) + 1;
+    bump(byWriter, wager.writer);
     const type = wager.wagerType === "" ? "unknown" : wager.wagerType;
-    byType[type] = (byType[type] ?? 0) + 1;
+    bump(byType, type);
 
     if (isTickerNoise(wager)) {
       if (wager.writer === "alert") excludedAlert += 1;
@@ -674,7 +756,7 @@ export function summarizeLiveWagers(
     for (const leg of wager.legs) {
       legs += 1;
       const sport = leg.sport === "" ? "unknown" : leg.sport;
-      bySport[sport] = (bySport[sport] ?? 0) + 1;
+      bump(bySport, sport);
     }
   }
 
@@ -691,9 +773,9 @@ export function summarizeLiveWagers(
     volume,
     vip,
     volumeMismatches,
-    byWriter,
-    byType,
-    bySport,
+    byWriter: Object.fromEntries(byWriter),
+    byType: Object.fromEntries(byType),
+    bySport: Object.fromEntries(bySport),
     legs,
     live,
     pregame: counted - live,

@@ -21,7 +21,7 @@
  *   bun run verify:fast --no-lint            # skip lint when no native binary is available
  */
 
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -887,9 +887,47 @@ interface TaskResult {
  * Spawned tests must not inherit FORCE_COLOR: it outranks the NO_COLOR their
  * assertions rely on.
  */
+/**
+ * Bun binary for stage spawns, pinned by `.bun-version` when a matching binary
+ * is installed locally (`~/.bun/bin/bun-<version>.bak`, the name bunup leaves
+ * for the previous install). Stage results — typecheck above all — depend on
+ * the binary's bundled types, so an unpinned default `bun` makes verify
+ * describe the wrong toolchain (measured: 1.5.0 reports 7 drift errors that
+ * the pinned 1.4.5 does not). `BUN_BIN` overrides; fallback is plain `bun`.
+ */
+export function resolveStageBun(env: NodeJS.ProcessEnv = Bun.env): string {
+  const override = env.BUN_BIN?.trim();
+  if (override) return override;
+  try {
+    const version = readFileSync(
+      path.join(ROOT, ".bun-version"),
+      "utf8",
+    ).trim();
+    const home = env.HOME ?? "";
+    if (home !== "" && /^\d+\.\d+\.\d+$/.test(version)) {
+      for (const suffix of [".bak", ""]) {
+        const candidate = path.join(
+          home,
+          ".bun",
+          "bin",
+          `bun-${version}${suffix}`,
+        );
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  } catch {
+    // No readable pin: fall through to PATH resolution.
+  }
+  return "bun";
+}
+
+const STAGE_BUN = resolveStageBun();
+
 export function spawnsBunTest(cmd: readonly string[]): boolean {
   const bin = (cmd[0] ?? "").split(/[\\/]/).pop() ?? "";
-  if (bin !== "bun" && bin !== "bun.exe") return false;
+  if (bin !== "bun" && bin !== "bun.exe" && !/^bun-\d+\.\d+\.\d+/.test(bin)) {
+    return false;
+  }
   return cmd.slice(1).some((arg) => arg === "test" || arg.startsWith("test:"));
 }
 
@@ -907,7 +945,11 @@ async function runTask(
   // Color is for verify_fast's own output only: a colorized child breaks the
   // plain-text assertions test suites make.
   if (spawnsBunTest(cmd)) delete env.FORCE_COLOR;
-  const proc = Bun.spawn([...cmd], {
+  const resolvedCmd =
+    cmd[0] === "bun" || cmd[0] === "bun.exe"
+      ? [STAGE_BUN, ...cmd.slice(1)]
+      : cmd;
+  const proc = Bun.spawn([...resolvedCmd], {
     cwd: ROOT,
     env,
     stdout: "pipe",
