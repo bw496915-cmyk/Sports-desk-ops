@@ -434,7 +434,13 @@ export function findTrivialClockWrappers(
   source: string,
   filePath: string,
 ): PolicyHit[] {
-  if (!/Date\.now|Bun\.nanoseconds|performance\.now/.test(source)) return [];
+  if (
+    !source.includes("Date.now") &&
+    !source.includes("nanoseconds") &&
+    !source.includes("performance.now")
+  ) {
+    return [];
+  }
   const sf = ts.createSourceFile(
     filePath,
     source,
