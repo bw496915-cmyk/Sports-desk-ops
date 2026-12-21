@@ -6,6 +6,7 @@
  *  - optional `updateByColumn` VIP-shield payloads
  *  - unsigned Polymarket / Kalshi maker-taker order drafts (operator signing happens out of band)
  */
+import type { ExternalExchangeVenueId } from "./domain_venue_registry.ts";
 import type { F402TickerRow } from "./f402_ingest.ts";
 import { padCustomerIdCanonical } from "../design/domain-branded-types.ts";
 import { parseShortDesc } from "./live_wagers.ts";
@@ -162,7 +163,7 @@ export interface ManagerUpdateByColumnDraft {
   readonly note: string;
 }
 
-export type ExternalVenue = "polymarket" | "kalshi";
+export type ExternalVenue = ExternalExchangeVenueId;
 
 export interface ExternalMarketOrderDraft {
   readonly kind: "external_market_order";

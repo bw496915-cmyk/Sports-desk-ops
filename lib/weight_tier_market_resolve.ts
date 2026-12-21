@@ -1,6 +1,7 @@
 /**
  * Offline Kalshi series resolution for bet-ticker rows (no network).
  */
+import type { ExternalExchangeVenueId } from "./domain_venue_registry.ts";
 import type { F402TickerRow } from "./f402_ingest.ts";
 import { parseShortDesc } from "./live_wagers.ts";
 import { seriesTickerFor } from "./kalshi_signal_join.ts";
@@ -117,7 +118,7 @@ export function resolveTickerMarketOffline(
 export function applyMarketResolveToWireDraft(
   wireDraft: Record<string, unknown>,
   resolve: TickerMarketResolve,
-  venue: "polymarket" | "kalshi",
+  venue: ExternalExchangeVenueId,
 ): Record<string, unknown> {
   if (venue === "kalshi" && resolve.kalshiSeriesTicker !== null) {
     return {

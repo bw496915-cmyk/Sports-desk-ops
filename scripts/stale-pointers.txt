@@ -7,3 +7,4 @@
 # name here in the same commit so CI guards against its return.
 test:colocated:coverage	deduped to test:colocated --coverage (see package.json)
 TENNIS_NPM_TOKEN	tennis-hq registry dropped 2026-11-10 (dotfiles c0afcb0); export removed from kalshi.sh 2026-12-18
+handwritten-venue-unions-baseline.json	all 8 handwritten venue unions eliminated; check_code_hygiene_baselines.ts enforces a hard zero ceiling without a baseline file

@@ -16,6 +16,7 @@
  */
 
 import type { BetVenueBreakdown } from "./bet_venue_breakdown.ts";
+import type { ExternalExchangeVenueId } from "./domain_venue_registry.ts";
 
 export type RebetStyle = "taker" | "maker";
 
@@ -37,7 +38,7 @@ export interface RebetOpportunity {
   readonly marketType: string;
   readonly line: number | null;
   readonly side: string | null;
-  readonly venue: "kalshi" | "polymarket";
+  readonly venue: ExternalExchangeVenueId;
   readonly style: RebetStyle;
   readonly fairProb: number;
   /** Taker price or maker limit price (0..1). */
@@ -54,7 +55,7 @@ export interface RebetOpportunity {
 
 export interface RebetRejection {
   readonly betKey: string;
-  readonly venue: "kalshi" | "polymarket";
+  readonly venue: ExternalExchangeVenueId;
   readonly style: RebetStyle;
   readonly reason: string;
 }
