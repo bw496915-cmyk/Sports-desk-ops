@@ -2,13 +2,19 @@ import { describe, expect, test } from "bun:test";
 
 import type { F402Probe, F402TickerRow } from "./f402_ingest.ts";
 import {
+  MatchupBoardIndex,
   RepeatedLogCoalescer,
   SessionBackoffProbe,
   WatchedTickerTracker,
   clipTickerHtml,
   discoverTelegramChats,
+  extractTeamFromCompactSingle,
   formatTickerRowHtml,
   isValidTelegramChatId,
+  normalizeBoardRotation,
+  normalizeTeamLookupKey,
+  parseF402SelectionField,
+  parseGsliveSlashPayload,
   parseWatchLogins,
   pollWatchedTickerOnce,
   resolveTelegramApiBase,
@@ -1254,5 +1260,226 @@ describe("discoverTelegramChats", () => {
     });
     // Only id + type survive: sender/message fields are deliberately dropped.
     expect(chats).toEqual([{ chatId: "555", chatType: "private" }]);
+  });
+});
+
+describe("Captured Dec 13, 2026 F402 & GSLive wire fixtures", () => {
+  test("parses expanded F402 Selection with padded whitespace and resolves collapsed singles", () => {
+    const board = new MatchupBoardIndex();
+
+    // Seed pregame board with Jets matchup (Row 11 has no expanded sibling in the poll batch)
+    board.upsert({
+      awayRot: 111,
+      homeRot: 112,
+      awayTeam: "New York Jets",
+      homeTeam: "Miami Dolphins",
+      subSport: "NFL",
+    });
+
+    // Row 1 (expanded): Ticket#1093353094-1
+    const sel1 = parseF402SelectionField(
+      "NFL                  - 123 Game Spread",
+    );
+    expect(sel1).toEqual({
+      subSport: "NFL",
+      rotNum: 123,
+      periodAndMarket: "Game Spread",
+    });
+    expect(
+      board.learnFromExpandedF402(
+        "New York Giants / Seattle Seahawks",
+        "NFL                  - 123 Game Spread",
+      ),
+    ).toBe("New York Giants / Seattle Seahawks");
+
+    // Row 2 (expanded): Ticket#1093277605-1 -> teaches board "Los Angeles Rams / San Francisco 49ers"
+    expect(
+      board.learnFromExpandedF402(
+        "Los Angeles Rams / San Francisco 49ers",
+        "NFL                  - 125 Game Spread",
+      ),
+    ).toBe("Los Angeles Rams / San Francisco 49ers");
+
+    // Row 3 (collapsed single, no RotNum, attached "ML"): "Los Angeles RamsML +200"
+    expect(extractTeamFromCompactSingle("Los Angeles RamsML +200")).toBe(
+      "Los Angeles Rams",
+    );
+    expect(
+      board.resolveCompactSingleEvent({
+        SummaryLine: "Los Angeles RamsML +200",
+      }),
+    ).toBe("Los Angeles Rams / San Francisco 49ers");
+
+    // Row 11 (collapsed single, no RotNum, pre-seeded board): "New York Jets +3 -105"
+    expect(extractTeamFromCompactSingle("New York Jets +3 -105")).toBe(
+      "New York Jets",
+    );
+    expect(
+      board.resolveCompactSingleEvent({
+        SummaryLine: "New York Jets +3 -105",
+      }),
+    ).toBe("New York Jets / Miami Dolphins");
+
+    // Unicode fraction spread extraction: "New York Giants +9½ -105"
+    expect(extractTeamFromCompactSingle("New York Giants +9½ -105")).toBe(
+      "New York Giants",
+    );
+    expect(board.lookupByRotation(5124)).toBe(
+      "New York Giants / Seattle Seahawks",
+    );
+  });
+
+  test("parses Partner 118 G<id> 4-segment slash strings and feeds dual-key board lookup", () => {
+    const g1 = parseGsliveSlashPayload(
+      "G17102639",
+      "Hockey - Anaheim Ducks vs Toronto Maple Leafs / Match (Including OT) / Total Goals / Ryan Poehling Over 1.5 +5500",
+    );
+    expect(g1).toEqual({
+      betGroupId: "G17102639",
+      sport: "Hockey",
+      awayTeam: "Anaheim Ducks",
+      homeTeam: "Toronto Maple Leafs",
+      event: "Anaheim Ducks / Toronto Maple Leafs",
+      period: "Match (Including OT)",
+      market: "Total Goals",
+      selection: "Ryan Poehling Over 1.5",
+      odds: "+5500",
+    });
+
+    const g2 = parseGsliveSlashPayload(
+      "G17086758",
+      "Football - New Orleans Saints vs Carolina Panthers / Game / total player touchdowns / Ja'tavion Sanders Over 0.5 +1100",
+    );
+    expect(g2?.market).toBe("total player touchdowns");
+    expect(g2?.selection).toBe("Ja'tavion Sanders Over 0.5");
+    expect(g2?.odds).toBe("+1100");
+
+    const board = new MatchupBoardIndex();
+    if (g1 !== null) {
+      expect(board.learnFromGsliveRow(g1)).toBe(
+        "Anaheim Ducks / Toronto Maple Leafs",
+      );
+    }
+    expect(board.lookupByTeam("Toronto Maple Leafs")).toBe(
+      "Anaheim Ducks / Toronto Maple Leafs",
+    );
+    expect(
+      board.resolveCompactSingleEvent({
+        SummaryLine: "Anaheim DucksML -115",
+      }),
+    ).toBe("Anaheim Ducks / Toronto Maple Leafs");
+  });
+
+  test("handles rotation offsets, team key normalization, compact edge cases, and precedence", () => {
+    expect(normalizeBoardRotation(123)).toBe(123);
+    expect(normalizeBoardRotation(" 5123 ")).toBe(123);
+    expect(normalizeBoardRotation(9125)).toBe(125);
+    expect(normalizeBoardRotation(0)).toBeNull();
+    expect(normalizeBoardRotation(5000)).toBeNull();
+    expect(normalizeBoardRotation(6000)).toBeNull();
+    expect(normalizeBoardRotation(9000)).toBeNull();
+    expect(normalizeBoardRotation(10_000)).toBeNull();
+    expect(normalizeBoardRotation(123.5)).toBeNull();
+    expect(normalizeBoardRotation("abc")).toBeNull();
+    expect(normalizeBoardRotation(null)).toBeNull();
+    expect(normalizeBoardRotation(undefined)).toBeNull();
+
+    expect(normalizeTeamLookupKey("  los   angeles\tRams  ")).toBe(
+      "LOS ANGELES RAMS",
+    );
+
+    expect(extractTeamFromCompactSingle("")).toBeNull();
+    expect(extractTeamFromCompactSingle("ML")).toBeNull();
+    expect(extractTeamFromCompactSingle("Buffalo Bills ML EV")).toBe(
+      "Buffalo Bills",
+    );
+    expect(extractTeamFromCompactSingle("Kansas City Chiefs -2.5 EVEN")).toBe(
+      "Kansas City Chiefs",
+    );
+    expect(extractTeamFromCompactSingle("Green Bay Packers +3¼ -110")).toBe(
+      "Green Bay Packers",
+    );
+    expect(extractTeamFromCompactSingle("Detroit Lions -6¾ -108")).toBe(
+      "Detroit Lions",
+    );
+
+    expect(parseF402SelectionField("not a selection")).toBeNull();
+    expect(parseF402SelectionField("NFL - 0 Game Spread")).toBeNull();
+    expect(parseF402SelectionField("nfl   - 401   1st Half Total")).toEqual({
+      subSport: "NFL",
+      rotNum: 401,
+      periodAndMarket: "1st Half Total",
+    });
+
+    expect(
+      parseGsliveSlashPayload("   ", "Hockey - A vs B / Game / ML / A -110"),
+    ).toBeNull();
+    expect(
+      parseGsliveSlashPayload("G1", "Hockey - A vs B / Game / ML"),
+    ).toBeNull();
+    expect(
+      parseGsliveSlashPayload("G2", "Hockey vs B / Game / ML / A -110"),
+    ).toBeNull();
+    expect(
+      parseGsliveSlashPayload(
+        "G3",
+        "Hockey - A vs B vs C / Game / ML / A -110",
+      ),
+    ).toBeNull();
+    expect(
+      parseGsliveSlashPayload(
+        "G4",
+        "Basketball - Celtics vs Knicks / Game / Alternate / Over / Under",
+      ),
+    ).toEqual({
+      betGroupId: "G4",
+      sport: "Basketball",
+      awayTeam: "Celtics",
+      homeTeam: "Knicks",
+      event: "Celtics / Knicks",
+      period: "Game",
+      market: "Alternate",
+      selection: "Over / Under",
+      odds: null,
+    });
+
+    const board = new MatchupBoardIndex();
+    // Upserting identical event reuses slot; even awayRot maps only that canonical slot
+    const first = board.upsert({
+      awayRot: 202,
+      awayTeam: "Team Away",
+      homeTeam: "Team Home",
+    });
+    const second = board.upsert({
+      awayRot: 204,
+      homeRot: 205,
+      awayTeam: "Team Away",
+      homeTeam: "Team Home",
+    });
+    expect(first).toBe("Team Away / Team Home");
+    expect(second).toBe("Team Away / Team Home");
+    expect(board.lookupByRotation(201)).toBe("Team Away / Team Home");
+    expect(board.lookupByRotation(204)).toBe("Team Away / Team Home");
+    expect(board.lookupByRotation(205)).toBe("Team Away / Team Home");
+    expect(board.lookupByRotation(9205)).toBe("Team Away / Team Home");
+
+    // Explicit Event/Game takes precedence, then ChosenRotNum, then RotNum, then SummaryLine
+    expect(
+      board.resolveCompactSingleEvent({
+        Event: "Explicit Event",
+        ChosenRotNum: 204,
+        SummaryLine: "Other TeamML +100",
+      }),
+    ).toBe("Explicit Event");
+    expect(
+      board.resolveCompactSingleEvent({
+        ChosenRotNum: 5204,
+        RotNum: 9999,
+      }),
+    ).toBe("Team Away / Team Home");
+
+    board.clear();
+    expect(board.lookupByRotation(204)).toBeUndefined();
+    expect(board.lookupByTeam("Team Away")).toBeUndefined();
   });
 });
