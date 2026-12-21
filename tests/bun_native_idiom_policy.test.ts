@@ -470,7 +470,8 @@ export function findTrivialClockWrappers(
       (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
       node.parameters.length === 0 &&
       (ts.isVariableDeclaration(node.parent) ||
-        ts.isPropertyDeclaration(node.parent))
+        ts.isPropertyDeclaration(node.parent) ||
+        ts.isPropertyAssignment(node.parent))
     ) {
       let returned: ts.Expression | undefined;
       if (ts.isBlock(node.body)) {
@@ -599,6 +600,7 @@ describe("Bun-native idiom fixtures", () => {
       "class MonotonicClock { static nowNs(): bigint { return BigInt(Math.trunc(Bun.nanoseconds())); } }",
       "export function nowMs(): number { return Date.now(); }",
       "const wallNow = () => Date.now();",
+      "const objClock = { nowMs: () => Date.now() };",
       "export const defaultWallClock = { nowMs: Date.now };",
       "const now = options.now ?? Date.now;",
     ].join("\n");
@@ -607,6 +609,7 @@ describe("Bun-native idiom fixtures", () => {
       { line: 2 },
       { line: 3 },
       { line: 4 },
+      { line: 5 },
     ]);
   });
 });
