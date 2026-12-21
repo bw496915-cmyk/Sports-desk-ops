@@ -388,6 +388,8 @@
     "artifacts:cron": "bun --no-orphans run scripts/artifacts_cron.ts",
     "health:watcher": "bun --env-file=.env --env-file=.env.local --no-orphans run workers/health_watcher.ts",
     "weblog:sentinel": "bun --no-orphans run workers/weblog_sentinel.ts",
+    "nhl:odds:report": "bun run scripts/nhl_pretip_odds_report.ts",
+    "nhl:odds:watcher": "bun --no-orphans run workers/nhl_odds_watcher.ts",
     "rankings:daily": "bun --no-env-file --no-orphans run workers/customer_rankings_daily.ts",
     "positions:cron": "bun --no-env-file --no-orphans run scripts/live_positions_cron.ts",
     "probes:index": "bun run scripts/capture/probe_index.ts",
