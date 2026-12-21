@@ -28,6 +28,8 @@ import {
 export const GSLIVE_UNCLASSIFIED_CATEGORY = "UNCLASSIFIED" as const;
 export type GSLiveMarketCategoryKey =
   PpmMarketCategoryName | typeof GSLIVE_UNCLASSIFIED_CATEGORY;
+export type GSLiveMarketCodecKey =
+  PpmMarketCodec | typeof GSLIVE_UNCLASSIFIED_CATEGORY;
 
 export type GSLiveMarketCatalogStatus =
   | "resolved"
@@ -96,6 +98,26 @@ export interface GSLiveCategoryBreakdownRow {
   readonly betShare: number;
 }
 
+/**
+ * Aggregated rollup by real PPM codec (`UNCLASSIFIED` for `unassigned` or
+ * `non_numeric` rows where no codec applies). Distinct player counts are
+ * intentionally omitted because per-market `playerCount` is not additive
+ * across markets without raw per-row player identifiers.
+ */
+export interface GSLiveCodecBreakdownRow {
+  readonly codec: GSLiveMarketCodecKey;
+  readonly isLineKeyedCodec: boolean;
+  readonly marketCount: number;
+  readonly rowCount: number;
+  readonly profitCents: number;
+  readonly betCents: number;
+  readonly toWinCents: number;
+  readonly wagerCount: number;
+  readonly holdPercent: number;
+  /** Fraction of total bet cents (`0` when `totalBetCents === 0`). */
+  readonly betShare: number;
+}
+
 export interface GSLiveEnrichedMarketBreakdownSummary extends Omit<
   GSLiveMarketBreakdownSummary,
   "markets"
@@ -104,6 +126,8 @@ export interface GSLiveEnrichedMarketBreakdownSummary extends Omit<
   readonly catalogCoverage: GSLiveMarketCatalogCoverage;
   readonly categoryBreakdownConservationVerified: boolean;
   readonly categoryBreakdown: readonly GSLiveCategoryBreakdownRow[];
+  readonly codecBreakdownConservationVerified: boolean;
+  readonly codecBreakdown: readonly GSLiveCodecBreakdownRow[];
 }
 
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
@@ -328,16 +352,21 @@ export class GSLiveMarketCatalog {
 
     const totalMarkets = markets.length;
     const usableCount = resolvedCount + uncatalogedHardcodedCount;
-    const {
-      rows: categoryBreakdown,
-      conservationVerified: categoryBreakdownConservationVerified,
-    } = GSLiveMarketCatalog.computeCategoryBreakdown(markets, {
+    const expectedTotals = {
       rowCount: summary.totalRowCount,
       profitCents: summary.totalProfitCents,
       betCents: summary.totalBetCents,
       toWinCents: summary.totalToWinCents,
       wagerCount: summary.totalWagerCount,
-    });
+    };
+    const {
+      rows: categoryBreakdown,
+      conservationVerified: categoryBreakdownConservationVerified,
+    } = GSLiveMarketCatalog.computeCategoryBreakdown(markets, expectedTotals);
+    const {
+      rows: codecBreakdown,
+      conservationVerified: codecBreakdownConservationVerified,
+    } = GSLiveMarketCatalog.computeCodecBreakdown(markets, expectedTotals);
 
     return {
       ...summary,
@@ -355,7 +384,134 @@ export class GSLiveMarketCatalog {
       },
       categoryBreakdownConservationVerified,
       categoryBreakdown,
+      codecBreakdownConservationVerified,
+      codecBreakdown,
     };
+  }
+
+  private static rollupByKey<K extends string>(
+    markets: readonly GSLiveEnrichedMarketBreakdownRow[],
+    expectedTotals: {
+      readonly rowCount: number;
+      readonly profitCents: number;
+      readonly betCents: number;
+      readonly toWinCents: number;
+      readonly wagerCount: number;
+    },
+    getKey: (row: GSLiveEnrichedMarketBreakdownRow) => K,
+  ): {
+    readonly entries: readonly {
+      readonly key: K;
+      readonly isLineKeyedCodec: boolean;
+      readonly marketCount: number;
+      readonly rowCount: number;
+      readonly profitCents: number;
+      readonly betCents: number;
+      readonly toWinCents: number;
+      readonly wagerCount: number;
+      readonly holdPercent: number;
+      readonly betShare: number;
+    }[];
+    readonly conservationVerified: boolean;
+  } {
+    const accumulators = new Map<
+      K,
+      {
+        isLineKeyedCodec: boolean;
+        marketCount: number;
+        rowCount: number;
+        profitCents: number;
+        betCents: number;
+        toWinCents: number;
+        wagerCount: number;
+      }
+    >();
+
+    for (const row of markets) {
+      const key = getKey(row);
+      let acc = accumulators.get(key);
+      if (acc === undefined) {
+        acc = {
+          isLineKeyedCodec: row.isLineKeyedCodec,
+          marketCount: 0,
+          rowCount: 0,
+          profitCents: 0,
+          betCents: 0,
+          toWinCents: 0,
+          wagerCount: 0,
+        };
+        accumulators.set(key, acc);
+      } else if (row.isLineKeyedCodec) {
+        acc.isLineKeyedCodec = true;
+      }
+      acc.marketCount += 1;
+      acc.rowCount += row.rowCount;
+      acc.profitCents += row.profitCents;
+      acc.betCents += row.betCents;
+      acc.toWinCents += row.toWinCents;
+      acc.wagerCount += row.wagerCount;
+    }
+
+    let sumMarketCount = 0;
+    let sumRowCount = 0;
+    let sumProfitCents = 0;
+    let sumBetCents = 0;
+    let sumToWinCents = 0;
+    let sumWagerCount = 0;
+
+    const entries: {
+      key: K;
+      isLineKeyedCodec: boolean;
+      marketCount: number;
+      rowCount: number;
+      profitCents: number;
+      betCents: number;
+      toWinCents: number;
+      wagerCount: number;
+      holdPercent: number;
+      betShare: number;
+    }[] = [];
+
+    for (const [key, acc] of accumulators) {
+      sumMarketCount += acc.marketCount;
+      sumRowCount += acc.rowCount;
+      sumProfitCents += acc.profitCents;
+      sumBetCents += acc.betCents;
+      sumToWinCents += acc.toWinCents;
+      sumWagerCount += acc.wagerCount;
+      entries.push({
+        key,
+        isLineKeyedCodec: acc.isLineKeyedCodec,
+        marketCount: acc.marketCount,
+        rowCount: acc.rowCount,
+        profitCents: acc.profitCents,
+        betCents: acc.betCents,
+        toWinCents: acc.toWinCents,
+        wagerCount: acc.wagerCount,
+        holdPercent: computeHoldPercent(acc.profitCents, acc.betCents),
+        betShare:
+          expectedTotals.betCents === 0
+            ? 0
+            : acc.betCents / expectedTotals.betCents,
+      });
+    }
+
+    entries.sort((a, b) => {
+      if (b.betCents !== a.betCents) return b.betCents - a.betCents;
+      const absDiff = Math.abs(b.profitCents) - Math.abs(a.profitCents);
+      if (absDiff !== 0) return absDiff;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+
+    const conservationVerified =
+      sumMarketCount === markets.length &&
+      sumRowCount === expectedTotals.rowCount &&
+      sumProfitCents === expectedTotals.profitCents &&
+      sumBetCents === expectedTotals.betCents &&
+      sumToWinCents === expectedTotals.toWinCents &&
+      sumWagerCount === expectedTotals.wagerCount;
+
+    return { entries, conservationVerified };
   }
 
   /**
@@ -377,88 +533,66 @@ export class GSLiveMarketCatalog {
     readonly rows: readonly GSLiveCategoryBreakdownRow[];
     readonly conservationVerified: boolean;
   } {
-    const accumulators = new Map<
-      GSLiveMarketCategoryKey,
-      {
-        marketCount: number;
-        rowCount: number;
-        profitCents: number;
-        betCents: number;
-        toWinCents: number;
-        wagerCount: number;
-      }
-    >();
+    const { entries, conservationVerified } = GSLiveMarketCatalog.rollupByKey(
+      markets,
+      expectedTotals,
+      (row) => row.category ?? GSLIVE_UNCLASSIFIED_CATEGORY,
+    );
+    return {
+      rows: entries.map((e) => ({
+        category: e.key,
+        marketCount: e.marketCount,
+        rowCount: e.rowCount,
+        profitCents: e.profitCents,
+        betCents: e.betCents,
+        toWinCents: e.toWinCents,
+        wagerCount: e.wagerCount,
+        holdPercent: e.holdPercent,
+        betShare: e.betShare,
+      })),
+      conservationVerified,
+    };
+  }
 
-    for (const row of markets) {
-      const key: GSLiveMarketCategoryKey =
-        row.category ?? GSLIVE_UNCLASSIFIED_CATEGORY;
-      let acc = accumulators.get(key);
-      if (acc === undefined) {
-        acc = {
-          marketCount: 0,
-          rowCount: 0,
-          profitCents: 0,
-          betCents: 0,
-          toWinCents: 0,
-          wagerCount: 0,
-        };
-        accumulators.set(key, acc);
-      }
-      acc.marketCount += 1;
-      acc.rowCount += row.rowCount;
-      acc.profitCents += row.profitCents;
-      acc.betCents += row.betCents;
-      acc.toWinCents += row.toWinCents;
-      acc.wagerCount += row.wagerCount;
-    }
-
-    let sumMarketCount = 0;
-    let sumRowCount = 0;
-    let sumProfitCents = 0;
-    let sumBetCents = 0;
-    let sumToWinCents = 0;
-    let sumWagerCount = 0;
-
-    const rows: GSLiveCategoryBreakdownRow[] = [];
-    for (const [category, acc] of accumulators) {
-      sumMarketCount += acc.marketCount;
-      sumRowCount += acc.rowCount;
-      sumProfitCents += acc.profitCents;
-      sumBetCents += acc.betCents;
-      sumToWinCents += acc.toWinCents;
-      sumWagerCount += acc.wagerCount;
-      rows.push({
-        category,
-        marketCount: acc.marketCount,
-        rowCount: acc.rowCount,
-        profitCents: acc.profitCents,
-        betCents: acc.betCents,
-        toWinCents: acc.toWinCents,
-        wagerCount: acc.wagerCount,
-        holdPercent: computeHoldPercent(acc.profitCents, acc.betCents),
-        betShare:
-          expectedTotals.betCents === 0
-            ? 0
-            : acc.betCents / expectedTotals.betCents,
-      });
-    }
-
-    rows.sort((a, b) => {
-      if (b.betCents !== a.betCents) return b.betCents - a.betCents;
-      const absDiff = Math.abs(b.profitCents) - Math.abs(a.profitCents);
-      if (absDiff !== 0) return absDiff;
-      return a.category < b.category ? -1 : a.category > b.category ? 1 : 0;
-    });
-
-    const conservationVerified =
-      sumMarketCount === markets.length &&
-      sumRowCount === expectedTotals.rowCount &&
-      sumProfitCents === expectedTotals.profitCents &&
-      sumBetCents === expectedTotals.betCents &&
-      sumToWinCents === expectedTotals.toWinCents &&
-      sumWagerCount === expectedTotals.wagerCount;
-
-    return { rows, conservationVerified };
+  /**
+   * Roll up enriched per-`marketId` rows by real PPM codec
+   * (`UNCLASSIFIED` when no codec applies, e.g. `unassigned`/`non_numeric`).
+   * Verifies exact `0¢` integer-cent conservation against `expectedTotals`
+   * without summing non-additive per-market distinct player counts.
+   */
+  static computeCodecBreakdown(
+    markets: readonly GSLiveEnrichedMarketBreakdownRow[],
+    expectedTotals: {
+      readonly rowCount: number;
+      readonly profitCents: number;
+      readonly betCents: number;
+      readonly toWinCents: number;
+      readonly wagerCount: number;
+    },
+  ): {
+    readonly rows: readonly GSLiveCodecBreakdownRow[];
+    readonly conservationVerified: boolean;
+  } {
+    const { entries, conservationVerified } = GSLiveMarketCatalog.rollupByKey(
+      markets,
+      expectedTotals,
+      (row) => row.codec ?? GSLIVE_UNCLASSIFIED_CATEGORY,
+    );
+    return {
+      rows: entries.map((e) => ({
+        codec: e.key,
+        isLineKeyedCodec: e.isLineKeyedCodec,
+        marketCount: e.marketCount,
+        rowCount: e.rowCount,
+        profitCents: e.profitCents,
+        betCents: e.betCents,
+        toWinCents: e.toWinCents,
+        wagerCount: e.wagerCount,
+        holdPercent: e.holdPercent,
+        betShare: e.betShare,
+      })),
+      conservationVerified,
+    };
   }
 }
 

@@ -1289,6 +1289,8 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     expect(parsedOut.reconciled).toBe(true);
     expect(parsedOut.categoryBreakdown).toBeNull();
     expect(parsedOut.categoryBreakdownConservationVerified).toBeNull();
+    expect(parsedOut.codecBreakdown).toBeNull();
+    expect(parsedOut.codecBreakdownConservationVerified).toBeNull();
     expect(parsedOut.marketBreakdown[0].marketId).toBe("MKT-2");
     expect(stdout.join("")).not.toContain("cli_secret_");
 
@@ -1448,6 +1450,23 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     );
     expect(catProfit).toBe(2000);
     expect(catBet).toBe(17_500);
+    expect(parsed.codecBreakdownConservationVerified).toBe(true);
+    expect(parsed.codecBreakdown).toMatchObject([
+      {
+        codec: "figureSpread",
+        isLineKeyedCodec: true,
+        marketCount: 1,
+        profitCents: 1250,
+        betCents: 10_000,
+      },
+      {
+        codec: "unknown",
+        isLineKeyedCodec: false,
+        marketCount: 2,
+        profitCents: 750,
+        betCents: 7500,
+      },
+    ]);
   });
 
   test("fails closed with exit 2 on invalid --ppm-catalog-file JSON", async () => {
@@ -1618,6 +1637,59 @@ describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
     );
     expect(truncatedEnriched.truncated).toBe(true);
     expect(truncatedEnriched.categoryBreakdownConservationVerified).toBe(false);
+    expect(truncatedEnriched.codecBreakdownConservationVerified).toBe(false);
+
+    expect(enriched.codecBreakdownConservationVerified).toBe(true);
+    const codecByName = new Map(
+      enriched.codecBreakdown.map((c) => [c.codec, c]),
+    );
+    expect(codecByName.get("figureSpread")).toMatchObject({
+      codec: "figureSpread",
+      isLineKeyedCodec: true,
+      marketCount: 1, // 6 (Spread)
+      profitCents: 30_000,
+      betCents: 300_000,
+      wagerCount: 12,
+      holdPercent: 0.1,
+    });
+    expect(codecByName.get("figureTotal")).toMatchObject({
+      codec: "figureTotal",
+      isLineKeyedCodec: true,
+      marketCount: 2, // 5 (Total) + 2373 (Total Tackles)
+      profitCents: 30_000,
+      betCents: 300_000,
+      wagerCount: 12,
+      holdPercent: 0.1,
+    });
+    expect(codecByName.get("figureLess")).toMatchObject({
+      codec: "figureLess",
+      isLineKeyedCodec: false,
+      marketCount: 2, // 3 (Money Line) + 1 (uncataloged hardcoded)
+      profitCents: 12_000,
+      betCents: 120_000,
+      wagerCount: 6,
+      holdPercent: 0.1,
+    });
+    expect(codecByName.get("UNCLASSIFIED")).toMatchObject({
+      codec: "UNCLASSIFIED",
+      isLineKeyedCodec: false,
+      marketCount: 2, // MKT-SPREAD + UNASSIGNED
+      profitCents: 2_500,
+      betCents: 25_000,
+      wagerCount: 2,
+      holdPercent: 0.1,
+    });
+    expect(enriched.codecBreakdown.map((c) => c.codec)).toEqual([
+      "figureSpread",
+      "figureTotal",
+      "figureLess",
+      "UNCLASSIFIED",
+    ]);
+    const codecBetShareSum = enriched.codecBreakdown.reduce(
+      (sum, c) => sum + c.betShare,
+      0,
+    );
+    expect(Math.abs(codecBetShareSum - 1)).toBeLessThan(1e-12);
   });
 
   test("classifies all 2,820 union markets from wager-types.census.2026-12-11.json.gz with zero fabrication", () => {
