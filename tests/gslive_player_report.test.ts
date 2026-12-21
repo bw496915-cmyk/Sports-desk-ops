@@ -1287,6 +1287,8 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     expect(parsedOut.ok).toBe(true);
     expect(parsedOut.dryRun).toBe(true);
     expect(parsedOut.reconciled).toBe(true);
+    expect(parsedOut.categoryBreakdown).toBeNull();
+    expect(parsedOut.categoryBreakdownConservationVerified).toBeNull();
     expect(parsedOut.marketBreakdown[0].marketId).toBe("MKT-2");
     expect(stdout.join("")).not.toContain("cli_secret_");
 
@@ -1434,6 +1436,18 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
       resolvedRatio: 1 / 3,
       unresolvedMarketIds: ["190", "2425"],
     });
+    expect(parsed.categoryBreakdownConservationVerified).toBe(true);
+    expect(Array.isArray(parsed.categoryBreakdown)).toBe(true);
+    const catProfit = parsed.categoryBreakdown.reduce(
+      (sum: number, r: { profitCents: number }) => sum + r.profitCents,
+      0,
+    );
+    const catBet = parsed.categoryBreakdown.reduce(
+      (sum: number, r: { betCents: number }) => sum + r.betCents,
+      0,
+    );
+    expect(catProfit).toBe(2000);
+    expect(catBet).toBe(17_500);
   });
 
   test("fails closed with exit 2 on invalid --ppm-catalog-file JSON", async () => {
@@ -1550,6 +1564,60 @@ describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
       resolvedRatio: 5 / 7,
       unresolvedMarketIds: ["MKT-SPREAD", "UNASSIGNED"],
     });
+
+    expect(enriched.categoryBreakdownConservationVerified).toBe(true);
+    const catByName = new Map(
+      enriched.categoryBreakdown.map((c) => [c.category, c]),
+    );
+    expect(catByName.get("MAIN_LINES")).toMatchObject({
+      category: "MAIN_LINES",
+      marketCount: 3, // 3 (ML), 5 (Total), 6 (Spread)
+      rowCount: 3,
+      profitCents: 65_000,
+      betCents: 650_000,
+      wagerCount: 27,
+      holdPercent: 0.1,
+    });
+    expect(catByName.get("GAME_PROPS")).toMatchObject({
+      category: "GAME_PROPS",
+      marketCount: 1, // 2373 (Total Tackles)
+      rowCount: 1,
+      profitCents: 5_000,
+      betCents: 50_000,
+      wagerCount: 2,
+      holdPercent: 0.1,
+    });
+    expect(catByName.get("UNCLASSIFIED")).toMatchObject({
+      category: "UNCLASSIFIED",
+      marketCount: 3, // 1 (uncataloged hardcoded), MKT-SPREAD, UNASSIGNED
+      rowCount: 3,
+      profitCents: 4_500,
+      betCents: 45_000,
+      wagerCount: 3,
+      holdPercent: 0.1,
+    });
+    expect(enriched.categoryBreakdown.map((c) => c.category)).toEqual([
+      "MAIN_LINES",
+      "GAME_PROPS",
+      "UNCLASSIFIED",
+    ]);
+    const betShareSum = enriched.categoryBreakdown.reduce(
+      (sum, c) => sum + c.betShare,
+      0,
+    );
+    expect(Math.abs(betShareSum - 1)).toBeLessThan(1e-12);
+
+    // Truncated breakdown slice must honestly report categoryBreakdownConservationVerified === false
+    const truncatedBreakdown = computeFlatMarketBreakdown(flat, {
+      sortBy: "bet",
+      limit: 2,
+    });
+    const truncatedEnriched = enrichMarketBreakdownWithPpm(
+      truncatedBreakdown,
+      catalog,
+    );
+    expect(truncatedEnriched.truncated).toBe(true);
+    expect(truncatedEnriched.categoryBreakdownConservationVerified).toBe(false);
   });
 
   test("classifies all 2,820 union markets from wager-types.census.2026-12-11.json.gz with zero fabrication", () => {

@@ -29,6 +29,7 @@ import {
 import {
   buildGSLivePpmMarketCatalog,
   enrichMarketBreakdownWithPpm,
+  type GSLiveCategoryBreakdownRow,
   type GSLiveEnrichedMarketBreakdownRow,
   type GSLiveMarketCatalogCoverage,
   type GSLivePpmMarketMeta,
@@ -167,6 +168,8 @@ export interface GSLiveUsersWindowSummary {
   readonly marketCount: number;
   readonly marketBreakdownTruncated: boolean;
   readonly catalogCoverage: GSLiveMarketCatalogCoverage | null;
+  readonly categoryBreakdownConservationVerified: boolean | null;
+  readonly categoryBreakdown: readonly GSLiveCategoryBreakdownRow[] | null;
   readonly marketBreakdown: readonly (
     GSLiveMarketBreakdownRow | GSLiveEnrichedMarketBreakdownRow
   )[];
@@ -426,6 +429,9 @@ export class GSLiveUsersRunner {
       marketCount: breakdown.marketCount,
       marketBreakdownTruncated: breakdown.truncated,
       catalogCoverage: enriched?.catalogCoverage ?? null,
+      categoryBreakdownConservationVerified:
+        enriched?.categoryBreakdownConservationVerified ?? null,
+      categoryBreakdown: enriched?.categoryBreakdown ?? null,
       marketBreakdown: enriched?.markets ?? breakdown.markets,
     };
 
