@@ -1,6 +1,0 @@
-{
-  "schemaVersion": 1,
-  "gate": "lint:native",
-  "command": "bun run scripts/lint_native.ts --deny-warnings -f json",
-  "diagnostics": []
-}
