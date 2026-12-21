@@ -30,6 +30,10 @@ export const HIGH_CONTRAST_THEME_SELECTOR = HIGH_CONTRAST_SELECTOR;
 export const DEFAULT_THEME: SdTheme = "dark";
 /** `localStorage` key; `sd-` keeps it inside the canonical SportsDesk Ops namespace. */
 export const THEME_STORAGE_KEY = "sd-theme";
+/** Cookie name mirroring `THEME_STORAGE_KEY` for zero-FOUC SSR `data-theme` injection. */
+export const THEME_COOKIE_NAME = "sd-theme";
+/** Cookie persistence window: 30 days. */
+export const THEME_COOKIE_MAX_AGE_SECONDS = 2_592_000;
 /**
  * Attribute the generated light selector keys on (`LIGHT_THEME_SELECTOR`,
  * `:root[data-theme="light"]`; tests/theme_toggle.test.tsx pins the match).
@@ -149,4 +153,77 @@ export function toggleTheme(
 ): { readonly theme: SdTheme; readonly persisted: boolean } {
   const theme = nextTheme(current);
   return { theme, persisted: setTheme(theme, storage, root) };
+}
+
+/** Reads and strictly validates the `sd-theme` cookie from a `Cookie` header. */
+export function readThemeCookie(
+  cookieHeader: string | null | undefined,
+): SdTheme | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    if (name !== THEME_COOKIE_NAME) continue;
+    return parseTheme(part.slice(eq + 1).trim());
+  }
+  return null;
+}
+
+/** Formats the `sd-theme` cookie string (`Path=/; Max-Age=2592000; SameSite=Lax[; Secure]`). */
+export function formatThemeCookie(
+  theme: SdTheme,
+  options: { readonly secure?: boolean; readonly maxAgeSeconds?: number } = {},
+): string {
+  const maxAge = options.maxAgeSeconds ?? THEME_COOKIE_MAX_AGE_SECONDS;
+  return `${THEME_COOKIE_NAME}=${theme}; Path=/; Max-Age=${maxAge}; SameSite=Lax${options.secure ? "; Secure" : ""}`;
+}
+
+/** Writes the `sd-theme` cookie when running on a writable document (skips SSR / file:// / blocked contexts). */
+export function writeThemeCookie(
+  theme: SdTheme,
+  doc: Pick<Document, "cookie"> | null = typeof document === "undefined"
+    ? null
+    : document,
+  options: { readonly secure?: boolean } = {},
+): boolean {
+  if (doc === null) return false;
+  const proto =
+    typeof globalThis.location === "undefined"
+      ? ""
+      : globalThis.location.protocol;
+  if (proto === "file:") return false;
+  const secure = options.secure ?? proto === "https:";
+  try {
+    doc.cookie = formatThemeCookie(theme, { secure });
+    return true;
+  } catch {
+    // ignore: cookie writes can fail in sandboxed iframes or restricted contexts
+    return false;
+  }
+}
+
+/**
+ * Best-effort `POST /api/theme/:theme` so the server emits `Set-Cookie` and injects
+ * `data-theme` on the next navigation before first paint. Silently skips `file://`
+ * or offline/static hosts.
+ */
+export function syncThemeToServer(
+  theme: SdTheme,
+  fetchImpl: typeof globalThis.fetch | undefined = globalThis.fetch,
+): void {
+  if (typeof fetchImpl !== "function") return;
+  const proto =
+    typeof globalThis.location === "undefined"
+      ? ""
+      : globalThis.location.protocol;
+  if (proto !== "http:" && proto !== "https:") return;
+  try {
+    void fetchImpl(`/api/theme/${encodeURIComponent(theme)}`, {
+      method: "POST",
+      credentials: "same-origin",
+    }).catch(() => {});
+  } catch {
+    // ignore: fire-and-forget theme cookie sync
+  }
 }

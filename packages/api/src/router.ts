@@ -1325,7 +1325,8 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       ): Promise<Response> => {
         const denied = await enforceAuth(req);
         if (denied) return denied;
-        const agentId = decodeURIComponent(req.params.id);
+        // `BunRequest.params` is already percent-decoded once; re-decoding throws on literal `%` (e.g. `50%25`).
+        const agentId = req.params.id;
         if (!deps.getAgentDetailPayload) {
           return Response.json({
             schemaVersion: 1,
@@ -1350,7 +1351,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       GET: async (
         req: RouteRequestWithParams<{ readonly id: string }>,
       ): Promise<Response> => {
-        const agentId = decodeURIComponent(req.params.id);
+        const agentId = req.params.id;
         // `/api/agents/search` is a distinct daemon route (not an agent ID lookup).
         if (agentId.trim().toLowerCase() === "search") {
           return apiFallbackResponse();
@@ -1378,6 +1379,8 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
     },
   } satisfies Record<string, IdParamMethodHandlers>;
 
+  // `Bun.serve({ routes })` specificity order (most specific first):
+  // 1) exact staticRoutes  2) :id paramRoutes  3) /incident/*, /heatmap/*, /api/* wildcards
   const routes = {
     ...staticRoutes,
     ...paramRoutes,
@@ -1413,6 +1416,15 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       return method === "HEAD" ? headOnly(response) : response;
     }
 
+    const decodeBunRouteParam = (raw: string): string =>
+      raw.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+        const bytes = new Uint8Array(run.length / 3);
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = Number.parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16);
+        }
+        return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      });
+
     const alertActionMatch = /^\/api\/alerts\/([^/]+)\/(ack|retry)$/.exec(
       url.pathname,
     );
@@ -1425,7 +1437,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
       const handler =
         handlers[method] ?? (method === "HEAD" ? handlers.GET : undefined);
       if (!handler) return methodNotAllowed(handlers);
-      const id = decodeURIComponent(alertActionMatch[1]);
+      const id = decodeBunRouteParam(alertActionMatch[1]);
       const reqWithParams = Object.assign(req, {
         params: { id },
       }) as RouteRequestWithParams<{ readonly id: string }>;
@@ -1435,7 +1447,7 @@ export function createDashboardApi<TWs extends WsLike = WsLike>(
 
     const agentDetailMatch = /^\/api\/agents?\/([^/]+)$/.exec(url.pathname);
     if (agentDetailMatch?.[1]) {
-      const id = decodeURIComponent(agentDetailMatch[1]);
+      const id = decodeBunRouteParam(agentDetailMatch[1]);
       const isPluralSearch =
         url.pathname.startsWith("/api/agents/") &&
         id.trim().toLowerCase() === "search";

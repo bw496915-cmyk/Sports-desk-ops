@@ -9,7 +9,10 @@ import {
 } from "./f402_portal_hierarchy_oracle.ts";
 import { parseProductionOracleFixtureText } from "./f402_production_fixture_redaction.ts";
 import {
+  AGENT_RATE_SQL_COLUMNS,
+  AGENTS_SELECT_COLUMNS_SQL,
   countAgentTreeCteRows,
+  ensureAgentsSchema,
   flatAgentsFromPortalParse,
   flattenNormalizedHierarchyTree,
   ingestFlatAgentsWithTiming,
@@ -49,31 +52,40 @@ describe("f402_sqlite_agents_ingest", () => {
         .query(`SELECT level FROM agents WHERE agent_id = ?`)
         .get(level2.parent_id!) as { level: number | bigint };
       expect(Number(parent.level)).toBe(1);
+      const nonZeroInet = db
+        .query(`SELECT count(*) AS c FROM agents WHERE inet_head_count_rate_m > 0`)
+        .get() as { c: number | bigint };
+      expect(Number(nonZeroInet.c)).toBeGreaterThan(0);
       db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("Levels 1–3 chain parent_id links", () => {
+  test("Levels 1–3 chain parent_id links and persist rates, trimmed type, and login fallback", () => {
     const tree = normalizeNested({
       ROOT: {
         AgentID: "ROOT ",
-        Login: "ROOT",
+        Login: "   ",
         Level: 1,
-        AgentType: "M",
+        AgentType: "M ",
         SeqNumber: 1,
+        HeadCountRateM: 1,
         CHILD: {
           AgentID: "CHILD ",
           Login: "CHILD",
           Level: 2,
           AgentType: "M",
           SeqNumber: 2,
+          BetBuilderRate: 0.5,
+          InetHeadCountRateM: 3.5,
+          LiveBetting2RateM: 12.5,
+          PropBuilderRateM: 0.5,
           GRAND: {
             AgentID: "GRAND ",
             Login: "GRAND",
             Level: 3,
-            AgentType: "A",
+            AgentType: "A ",
             SeqNumber: 3,
           },
         },
@@ -83,12 +95,61 @@ describe("f402_sqlite_agents_ingest", () => {
     expect(flat).toHaveLength(3);
     const byId = new Map(flat.map((r) => [r.agent_id, r]));
     expect(byId.get("ROOT")?.parent_id).toBeNull();
+    expect(byId.get("ROOT")?.login).toBe("ROOT");
+    expect(byId.get("ROOT")?.agent_type).toBe("M");
+    expect(byId.get("ROOT")?.head_count_rate_m).toBe(1);
     expect(byId.get("CHILD")?.parent_id).toBe("ROOT");
+    expect(byId.get("CHILD")?.inet_head_count_rate_m).toBe(3.5);
+    expect(byId.get("CHILD")?.live_betting_2_rate_m).toBe(12.5);
     expect(byId.get("GRAND")?.parent_id).toBe("CHILD");
+    expect(byId.get("GRAND")?.agent_type).toBe("A");
 
     const db = openSportsdeskSqlite(":memory:");
     ingestFlatAgentsWithTiming(db, flat);
     expect(countAgentTreeCteRows(db)).toBe(3);
+    const childRow = db
+      .query(
+        `SELECT ${AGENTS_SELECT_COLUMNS_SQL} FROM agents WHERE agent_id = ?`,
+      )
+      .get("CHILD") as Record<string, unknown>;
+    expect(childRow.bet_builder_rate).toBe(0.5);
+    expect(childRow.inet_head_count_rate_m).toBe(3.5);
+    expect(childRow.live_betting_2_rate_m).toBe(12.5);
+    expect(childRow.prop_builder_rate_m).toBe(0.5);
+    expect(childRow.crash_rate).toBe(0);
+    db.close();
+  });
+
+  test("ensureAgentsSchema migrates legacy 6-column table without losing rows", () => {
+    const db = openSportsdeskSqlite(":memory:");
+    db.exec(`
+      CREATE TABLE agents (
+        agent_id TEXT PRIMARY KEY,
+        login TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        agent_type TEXT NOT NULL,
+        seq_number INTEGER,
+        parent_id TEXT
+      );
+      INSERT INTO agents (agent_id, login, level, agent_type, seq_number, parent_id)
+      VALUES ('LEGACY1', 'LEGACY1', 1, 'A', 5264, NULL);
+    `);
+    ensureAgentsSchema(db);
+    ensureAgentsSchema(db); // idempotent second call
+    const cols = new Set(
+      (
+        db.query("PRAGMA table_info(agents)").all() as {
+          readonly name: string;
+        }[]
+      ).map((c) => c.name),
+    );
+    for (const rateCol of AGENT_RATE_SQL_COLUMNS) {
+      expect(cols.has(rateCol)).toBe(true);
+    }
+    const row = db
+      .query(`SELECT agent_id, head_count_rate_m FROM agents WHERE agent_id = ?`)
+      .get("LEGACY1") as { agent_id: string; head_count_rate_m: number };
+    expect(row).toEqual({ agent_id: "LEGACY1", head_count_rate_m: 0 });
     db.close();
   });
 });

@@ -89,8 +89,8 @@ const INK_BADGE: React.CSSProperties = {
   gap: "5px",
   padding: "2px 8px",
   borderRadius: "4px",
-  backgroundColor: "var(--sd-palette-ink-481)",
-  border: "1px solid var(--sd-palette-slate-800)",
+  backgroundColor: "var(--sd-surface-elevated)",
+  border: "1px solid var(--sd-surface-border)",
 };
 
 /**
