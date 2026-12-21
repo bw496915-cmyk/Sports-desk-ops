@@ -220,7 +220,7 @@ export interface GSLiveUsersCliParsed {
 
 export interface GSLiveUsersCliIo {
   readonly readFileText?: (path: string) => Promise<string>;
-  readonly readFileBytes?: (path: string) => Promise<Uint8Array>;
+  readonly readFileBytes?: (path: string) => Promise<Uint8Array<ArrayBuffer>>;
   readonly readStdinText?: () => Promise<string>;
   readonly writeStdout?: (text: string) => void;
   readonly writeStderr?: (text: string) => void;
