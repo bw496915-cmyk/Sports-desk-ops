@@ -30,6 +30,7 @@ import {
   UPSTREAM_ONLY_COMPILE_KEYS,
 } from "../lib/bun_compile.ts";
 import { BuildMetadataDefines } from "../lib/build_constants.ts";
+import { OpsError } from "../lib/ops_error.ts";
 import {
   canonicalJsonString,
   canonicalJsonStringify,
@@ -88,14 +89,25 @@ describe("compileBuild() allow-list (stable Bun only)", () => {
       [...UPSTREAM_ONLY_COMPILE_KEYS].sort(compareAscii),
     );
     expect(() => assertCompileBuildRuntime()).not.toThrow();
-    expect(errorOf(() => assertCompileBuildRuntime("1.4.4")).code).toBe(
+    // Runtime-gate failures are the unified OpsError (lib/ops_error.ts); the
+    // compile-option failures below stay UnsupportedCompileOptionError via errorOf.
+    const runtimeErrorOf = (version: string): OpsError => {
+      try {
+        assertCompileBuildRuntime(version);
+      } catch (err) {
+        expect(err).toBeInstanceOf(OpsError);
+        return err as OpsError;
+      }
+      throw new Error("expected an OpsError");
+    };
+    expect(runtimeErrorOf("1.4.4").code).toBe(
       "ERR_COMPILE_RUNTIME_UNSUPPORTED",
     );
     for (const newer of ["1.4.6-canary.3", "1.4.5+a7733435c", "1.5.0"]) {
       expect(() => assertCompileBuildRuntime(newer)).not.toThrow();
     }
     for (const rejected of ["1.4.5-canary.1", "1.4", "garbage"]) {
-      expect(errorOf(() => assertCompileBuildRuntime(rejected)).code).toBe(
+      expect(runtimeErrorOf(rejected).code).toBe(
         "ERR_COMPILE_RUNTIME_UNSUPPORTED",
       );
     }

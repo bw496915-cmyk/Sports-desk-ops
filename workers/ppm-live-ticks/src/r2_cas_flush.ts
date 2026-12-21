@@ -16,6 +16,7 @@
 
 import { defaultWallClock, deskDateUtc, type WallClock } from "./clocks.ts";
 import { sha256Hex } from "./spandora_wire.ts";
+import { OpsError } from "../../../lib/ops_error.ts";
 
 export const PPM_TICKS_MANIFEST_KEY = "manifests/ppm-live-ticks/latest";
 
@@ -163,8 +164,9 @@ function parseRecentChunks(
   manifestKey: string,
 ): PpmTicksManifest["recent_chunks"][number][] {
   if (!Array.isArray(raw)) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: recent_chunks must be an array at ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `recent_chunks must be an array at ${manifestKey}`,
     );
   }
   const out: PpmTicksManifest["recent_chunks"][number][] = [];
@@ -179,8 +181,9 @@ function parseRecentChunks(
       typeof item.max_ts_ms !== "number" ||
       !Number.isFinite(item.max_ts_ms)
     ) {
-      throw new Error(
-        `ERR_R2_MANIFEST_CORRUPT: invalid recent_chunks entry at ${manifestKey}`,
+      throw new OpsError(
+        "ERR_R2_MANIFEST_CORRUPT",
+        `invalid recent_chunks entry at ${manifestKey}`,
       );
     }
     out.push({
@@ -202,8 +205,9 @@ function parseChunkManifestStrict<
     parsed = JSON.parse(rawText);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: invalid JSON at ${manifestKey}: ${detail}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `invalid JSON at ${manifestKey}: ${detail}`,
       { cause: err },
     );
   }
@@ -221,8 +225,9 @@ function parseChunkManifestStrict<
     !Number.isFinite(parsed.data_window_max_epoch_ms) ||
     !isNonNegFinite(parsed.r2_published_at_epoch_ms)
   ) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: invalid chunk manifest shape at ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `invalid chunk manifest shape at ${manifestKey}`,
     );
   }
   parseRecentChunks(parsed.recent_chunks, manifestKey);
@@ -329,8 +334,9 @@ export async function flushTicksBatchToR2(
   if (existingObj !== null) {
     prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
     if (!prevEtag) {
-      throw new Error(
-        `ERR_R2_MANIFEST_ETAG_MISSING: existing manifest at ${manifestKey} has no valid strong ETag`,
+      throw new OpsError(
+        "ERR_R2_MANIFEST_ETAG_MISSING",
+        `existing manifest at ${manifestKey} has no valid strong ETag`,
       );
     }
     prevManifest = parseChunkManifestStrict<PpmTicksManifest>(
@@ -415,8 +421,9 @@ export async function flushTicksBatchToR2(
   );
 
   if (manifestPut === null) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CAS_REJECTED: R2 CAS conflict updating ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+      `R2 CAS conflict updating ${manifestKey}`,
     );
   }
 
@@ -558,8 +565,9 @@ export async function flushLineTicksBatchToR2(
   if (existingObj !== null) {
     prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
     if (!prevEtag) {
-      throw new Error(
-        `ERR_R2_MANIFEST_ETAG_MISSING: existing manifest at ${manifestKey} has no valid strong ETag`,
+      throw new OpsError(
+        "ERR_R2_MANIFEST_ETAG_MISSING",
+        `existing manifest at ${manifestKey} has no valid strong ETag`,
       );
     }
     prevManifest = parseChunkManifestStrict<PpmLineTicksManifest>(
@@ -644,8 +652,9 @@ export async function flushLineTicksBatchToR2(
   );
 
   if (manifestPut === null) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CAS_REJECTED: R2 CAS conflict updating ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+      `R2 CAS conflict updating ${manifestKey}`,
     );
   }
 
@@ -779,8 +788,9 @@ function parseRecentCatalogSnapshots(
   manifestKey: string,
 ): PpmCatalogManifest["recent_snapshots"][number][] {
   if (!Array.isArray(raw)) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: recent_snapshots must be an array at ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `recent_snapshots must be an array at ${manifestKey}`,
     );
   }
   const out: PpmCatalogManifest["recent_snapshots"][number][] = [];
@@ -792,8 +802,9 @@ function parseRecentCatalogSnapshots(
       !isValidCatalogCounts(item.counts) ||
       !isNonNegFinite(item.published_at_ms)
     ) {
-      throw new Error(
-        `ERR_R2_MANIFEST_CORRUPT: invalid recent_snapshots entry at ${manifestKey}`,
+      throw new OpsError(
+        "ERR_R2_MANIFEST_CORRUPT",
+        `invalid recent_snapshots entry at ${manifestKey}`,
       );
     }
     out.push({
@@ -820,8 +831,9 @@ function parseCatalogManifestStrict(
     parsed = JSON.parse(rawText);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: invalid JSON at ${manifestKey}: ${detail}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `invalid JSON at ${manifestKey}: ${detail}`,
       { cause: err },
     );
   }
@@ -845,8 +857,9 @@ function parseCatalogManifestStrict(
     !isValidCatalogCounts(parsed.counts) ||
     !isNonNegFinite(parsed.r2_published_at_epoch_ms)
   ) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CORRUPT: invalid catalog manifest shape at ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CORRUPT",
+      `invalid catalog manifest shape at ${manifestKey}`,
     );
   }
   const recentSnapshots = parseRecentCatalogSnapshots(
@@ -1028,8 +1041,9 @@ export async function flushCatalogSnapshotToR2(
   if (existingObj !== null) {
     prevEtag = normalizeStrongEtag(existingObj.httpEtag ?? existingObj.etag);
     if (!prevEtag) {
-      throw new Error(
-        `ERR_R2_MANIFEST_ETAG_MISSING: existing manifest at ${manifestKey} has no valid strong ETag`,
+      throw new OpsError(
+        "ERR_R2_MANIFEST_ETAG_MISSING",
+        `existing manifest at ${manifestKey} has no valid strong ETag`,
       );
     }
     prevManifest = parseCatalogManifestStrict(
@@ -1127,8 +1141,9 @@ export async function flushCatalogSnapshotToR2(
   );
 
   if (manifestPut === null) {
-    throw new Error(
-      `ERR_R2_MANIFEST_CAS_REJECTED: R2 CAS conflict updating ${manifestKey}`,
+    throw new OpsError(
+      "ERR_R2_MANIFEST_CAS_REJECTED",
+      `R2 CAS conflict updating ${manifestKey}`,
     );
   }
 

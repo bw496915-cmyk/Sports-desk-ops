@@ -15,6 +15,7 @@
 import type { BunRequestInit, BunResponse } from "../types/bun-api";
 import type { RetryPolicy } from "../types/wagers";
 import { assertManagerRequestAllowed } from "./manager_tools_allowlist.ts";
+import { OpsError } from "./ops_error.ts";
 
 export {
   EndpointNotAllowedError,
@@ -44,7 +45,8 @@ export const BUN_FLOOR_BOUNDARY = "1.4.4-0";
 /** Fail fast on a stale runtime instead of hitting cryptic API errors later. */
 export function assertBunFloor(tool: string): void {
   if (Bun.semver.order(Bun.version, BUN_FLOOR_BOUNDARY) < 0) {
-    throw new Error(
+    throw new OpsError(
+      "ERR_BUN_VERSION_BELOW_FLOOR",
       `${tool}: requires Bun ${BUN_FLOOR} (have ${Bun.version}) — see AGENTS.md floor`,
     );
   }

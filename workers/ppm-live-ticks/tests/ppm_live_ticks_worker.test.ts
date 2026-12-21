@@ -2125,6 +2125,7 @@ describe("wrangler.jsonc production guardrails", () => {
       "collector_do.ts",
       "collector_watchdog.ts",
       "index.ts",
+      "json_body.ts",
       "r2_cas_flush.ts",
       "spandora_wire.ts",
       "sqlite_inspect.ts",
@@ -2574,6 +2575,19 @@ describe("PPM reference catalog & R2 sink edge cases", () => {
         nowMs: () => 1_795_626_160_000,
       }),
     ).rejects.toThrow(/ERR_R2_MANIFEST_CORRUPT/);
+
+    // Byte-identical rendering after the OpsError migration: code prefix at
+    // position 0 and inherited "Error:" name in String(err) serialization.
+    const rendered = await flushCatalogSnapshotToR2(
+      corruptBucket,
+      baseSnapshot,
+      {
+        nowMs: () => 1_795_626_160_000,
+      },
+    ).catch((err: unknown) => String(err));
+    expect(String(rendered)).toMatch(
+      /^Error: ERR_R2_MANIFEST_CORRUPT: invalid JSON at /,
+    );
   });
 
   test("flushLineTicksBatchToR2 honors custom prematch sinkId, fails closed on CAS/corrupt manifests, and avoids alreadyCommitted double-counting", async () => {
