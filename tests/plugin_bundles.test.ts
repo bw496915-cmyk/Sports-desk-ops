@@ -10,8 +10,18 @@
  * ESM scripts, and the larger ones (dsh-plugin) import the checkout's TypeScript.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSyncBounded } from "../lib/spawn_sync_bounded.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const BUNDLES = readdirSync(ROOT, { withFileTypes: true })
@@ -37,6 +47,81 @@ const hasDownlineData = existsSync(join(ROOT, "sportsdesk_downline_data.json"));
 describe("DSH plugin bundles", () => {
   test("discovers at least one dsh-plugin* bundle at repository root", () => {
     expect(BUNDLES.length).toBeGreaterThan(0);
+  });
+
+  test("check-plugin-boundaries enforces bundle isolation and canonical repo_path_resolve.js parity", () => {
+    const script = join(ROOT, "scripts/check-plugin-boundaries.sh");
+    const live = spawnSyncBounded(["bash", script, "--root", ROOT], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(live.exitCode, live.stdout.toString() + live.stderr.toString()).toBe(
+      0,
+    );
+
+    const canonical = readFileSync(
+      join(ROOT, "dsh-plugin/repo_path_resolve.js"),
+      "utf8",
+    );
+
+    const withFakeRepo = (
+      setup: (dir: string) => void,
+    ): { exitCode: number; output: string } => {
+      const dir = mkdtempSync(join(tmpdir(), "plugin-boundaries-"));
+      try {
+        mkdirSync(join(dir, "dsh-plugin"), { recursive: true });
+        writeFileSync(join(dir, "dsh-plugin/repo_path_resolve.js"), canonical);
+        setup(dir);
+        const res = spawnSyncBounded(["bash", script, "--root", dir], {
+          cwd: ROOT,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        return {
+          exitCode: res.exitCode ?? -1,
+          output: res.stdout.toString() + res.stderr.toString(),
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    const drifted = withFakeRepo((dir) => {
+      mkdirSync(join(dir, "dsh-plugin-security"), { recursive: true });
+      writeFileSync(
+        join(dir, "dsh-plugin-security/repo_path_resolve.js"),
+        `${canonical}\n// drift\n`,
+      );
+    });
+    expect(drifted.exitCode).toBe(1);
+    expect(drifted.output).toContain(
+      "drifted repo_path_resolve.js in dsh-plugin-security",
+    );
+
+    const extraCopy = withFakeRepo((dir) => {
+      mkdirSync(join(dir, "dsh-plugin-new-report"), { recursive: true });
+      writeFileSync(
+        join(dir, "dsh-plugin-new-report/repo_path_resolve.js"),
+        canonical,
+      );
+    });
+    expect(extraCopy.exitCode).toBe(1);
+    expect(extraCopy.output).toContain(
+      "unlisted repo_path_resolve.js copy in dsh-plugin-new-report",
+    );
+
+    const parentEscape = withFakeRepo((dir) => {
+      mkdirSync(join(dir, "dsh-plugin-security"), { recursive: true });
+      writeFileSync(
+        join(dir, "dsh-plugin-security/index.js"),
+        'import { x } from "../lib/shared.js";\nexport { x };\n',
+      );
+    });
+    expect(parentEscape.exitCode).toBe(1);
+    expect(parentEscape.output).toContain(
+      "parent-escape import in runtime bundle dsh-plugin-security",
+    );
   });
 
   if (BUNDLES.length === 0) {
