@@ -1287,6 +1287,8 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
     expect(parsedOut.ok).toBe(true);
     expect(parsedOut.dryRun).toBe(true);
     expect(parsedOut.reconciled).toBe(true);
+    expect(parsedOut.statusBreakdown).toBeNull();
+    expect(parsedOut.statusBreakdownConservationVerified).toBeNull();
     expect(parsedOut.categoryBreakdown).toBeNull();
     expect(parsedOut.categoryBreakdownConservationVerified).toBeNull();
     expect(parsedOut.codecBreakdown).toBeNull();
@@ -1436,8 +1438,30 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
       unassignedCount: 0,
       nonNumericCount: 0,
       resolvedRatio: 1 / 3,
+      resolvedBetShare: 10_000 / 17_500,
       unresolvedMarketIds: ["190", "2425"],
     });
+    expect(parsed.statusBreakdownConservationVerified).toBe(true);
+    expect(parsed.statusBreakdown).toMatchObject([
+      {
+        status: "resolved",
+        marketCount: 1,
+        profitCents: 1250,
+        betCents: 10_000,
+      },
+      {
+        status: "unknown_codec",
+        marketCount: 1,
+        profitCents: 500,
+        betCents: 5000,
+      },
+      {
+        status: "destroyed",
+        marketCount: 1,
+        profitCents: 250,
+        betCents: 2500,
+      },
+    ]);
     expect(parsed.categoryBreakdownConservationVerified).toBe(true);
     expect(Array.isArray(parsed.categoryBreakdown)).toBe(true);
     const catProfit = parsed.categoryBreakdown.reduce(
@@ -1581,8 +1605,46 @@ describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
       unassignedCount: 1,
       nonNumericCount: 1,
       resolvedRatio: 5 / 7,
+      resolvedBetShare: 720_000 / 745_000,
       unresolvedMarketIds: ["MKT-SPREAD", "UNASSIGNED"],
     });
+
+    expect(enriched.statusBreakdownConservationVerified).toBe(true);
+    expect(enriched.statusBreakdown).toMatchObject([
+      {
+        status: "resolved",
+        marketCount: 4,
+        profitCents: 70_000,
+        betCents: 700_000,
+        wagerCount: 29,
+      },
+      {
+        status: "uncataloged_hardcoded",
+        marketCount: 1,
+        profitCents: 2_000,
+        betCents: 20_000,
+        wagerCount: 1,
+      },
+      {
+        status: "non_numeric",
+        marketCount: 1,
+        profitCents: 1_500,
+        betCents: 15_000,
+        wagerCount: 1,
+      },
+      {
+        status: "unassigned",
+        marketCount: 1,
+        profitCents: 1_000,
+        betCents: 10_000,
+        wagerCount: 1,
+      },
+    ]);
+    const statusBetShareSum = enriched.statusBreakdown.reduce(
+      (sum, r) => sum + r.betShare,
+      0,
+    );
+    expect(Math.abs(statusBetShareSum - 1)).toBeLessThan(1e-12);
 
     expect(enriched.categoryBreakdownConservationVerified).toBe(true);
     const catByName = new Map(
@@ -1636,6 +1698,7 @@ describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
       catalog,
     );
     expect(truncatedEnriched.truncated).toBe(true);
+    expect(truncatedEnriched.statusBreakdownConservationVerified).toBe(false);
     expect(truncatedEnriched.categoryBreakdownConservationVerified).toBe(false);
     expect(truncatedEnriched.codecBreakdownConservationVerified).toBe(false);
 

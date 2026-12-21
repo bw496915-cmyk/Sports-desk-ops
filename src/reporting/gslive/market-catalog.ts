@@ -76,7 +76,29 @@ export interface GSLiveMarketCatalogCoverage {
   readonly nonNumericCount: number;
   /** Fraction of breakdown markets with a known non-destroyed codec (`0..1`). */
   readonly resolvedRatio: number;
+  /** Fraction of total bet cents covered by usable markets (`resolved` + `uncataloged_hardcoded`). */
+  readonly resolvedBetShare: number;
   readonly unresolvedMarketIds: readonly GSLiveMarketKey[];
+}
+
+/**
+ * Aggregated rollup by fail-honest catalog resolution `status`. Shows exact
+ * handle and profit exposure sitting in `resolved`, `unknown_codec`,
+ * `destroyed`, `uncataloged_hardcoded`, `unassigned`, and `non_numeric` rows.
+ * Distinct player counts are intentionally omitted because per-market
+ * `playerCount` is not additive across markets without raw per-row player IDs.
+ */
+export interface GSLiveStatusBreakdownRow {
+  readonly status: GSLiveMarketCatalogStatus;
+  readonly marketCount: number;
+  readonly rowCount: number;
+  readonly profitCents: number;
+  readonly betCents: number;
+  readonly toWinCents: number;
+  readonly wagerCount: number;
+  readonly holdPercent: number;
+  /** Fraction of total bet cents (`0` when `totalBetCents === 0`). */
+  readonly betShare: number;
 }
 
 /**
@@ -124,6 +146,8 @@ export interface GSLiveEnrichedMarketBreakdownSummary extends Omit<
 > {
   readonly markets: readonly GSLiveEnrichedMarketBreakdownRow[];
   readonly catalogCoverage: GSLiveMarketCatalogCoverage;
+  readonly statusBreakdownConservationVerified: boolean;
+  readonly statusBreakdown: readonly GSLiveStatusBreakdownRow[];
   readonly categoryBreakdownConservationVerified: boolean;
   readonly categoryBreakdown: readonly GSLiveCategoryBreakdownRow[];
   readonly codecBreakdownConservationVerified: boolean;
@@ -319,6 +343,7 @@ export class GSLiveMarketCatalog {
     let destroyedCount = 0;
     let unassignedCount = 0;
     let nonNumericCount = 0;
+    let usableBetCents = 0;
     const unresolvedMarketIds: GSLiveMarketKey[] = [];
 
     const markets = summary.markets.map((row) => {
@@ -326,9 +351,11 @@ export class GSLiveMarketCatalog {
       switch (enriched.status) {
         case "resolved":
           resolvedCount += 1;
+          usableBetCents += row.betCents;
           break;
         case "uncataloged_hardcoded":
           uncatalogedHardcodedCount += 1;
+          usableBetCents += row.betCents;
           break;
         case "unknown_codec":
           unknownCodecCount += 1;
@@ -360,6 +387,10 @@ export class GSLiveMarketCatalog {
       wagerCount: summary.totalWagerCount,
     };
     const {
+      rows: statusBreakdown,
+      conservationVerified: statusBreakdownConservationVerified,
+    } = GSLiveMarketCatalog.computeStatusBreakdown(markets, expectedTotals);
+    const {
       rows: categoryBreakdown,
       conservationVerified: categoryBreakdownConservationVerified,
     } = GSLiveMarketCatalog.computeCategoryBreakdown(markets, expectedTotals);
@@ -380,12 +411,57 @@ export class GSLiveMarketCatalog {
         unassignedCount,
         nonNumericCount,
         resolvedRatio: totalMarkets === 0 ? 0 : usableCount / totalMarkets,
+        resolvedBetShare:
+          summary.totalBetCents === 0
+            ? 0
+            : usableBetCents / summary.totalBetCents,
         unresolvedMarketIds,
       },
+      statusBreakdownConservationVerified,
+      statusBreakdown,
       categoryBreakdownConservationVerified,
       categoryBreakdown,
       codecBreakdownConservationVerified,
       codecBreakdown,
+    };
+  }
+
+  /**
+   * Roll up enriched per-`marketId` rows by fail-honest catalog resolution
+   * `status`. Verifies exact `0¢` integer-cent conservation against
+   * `expectedTotals` without summing non-additive per-market player counts.
+   */
+  static computeStatusBreakdown(
+    markets: readonly GSLiveEnrichedMarketBreakdownRow[],
+    expectedTotals: {
+      readonly rowCount: number;
+      readonly profitCents: number;
+      readonly betCents: number;
+      readonly toWinCents: number;
+      readonly wagerCount: number;
+    },
+  ): {
+    readonly rows: readonly GSLiveStatusBreakdownRow[];
+    readonly conservationVerified: boolean;
+  } {
+    const { entries, conservationVerified } = GSLiveMarketCatalog.rollupByKey(
+      markets,
+      expectedTotals,
+      (row) => row.status,
+    );
+    return {
+      rows: entries.map((e) => ({
+        status: e.key,
+        marketCount: e.marketCount,
+        rowCount: e.rowCount,
+        profitCents: e.profitCents,
+        betCents: e.betCents,
+        toWinCents: e.toWinCents,
+        wagerCount: e.wagerCount,
+        holdPercent: e.holdPercent,
+        betShare: e.betShare,
+      })),
+      conservationVerified,
     };
   }
 

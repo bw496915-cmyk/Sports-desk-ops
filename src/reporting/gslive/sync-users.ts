@@ -34,6 +34,7 @@ import {
   type GSLiveEnrichedMarketBreakdownRow,
   type GSLiveMarketCatalogCoverage,
   type GSLivePpmMarketMeta,
+  type GSLiveStatusBreakdownRow,
 } from "./market-catalog.ts";
 import {
   GSLIVE_MARKET_SORT_KEYS,
@@ -169,6 +170,8 @@ export interface GSLiveUsersWindowSummary {
   readonly marketCount: number;
   readonly marketBreakdownTruncated: boolean;
   readonly catalogCoverage: GSLiveMarketCatalogCoverage | null;
+  readonly statusBreakdownConservationVerified: boolean | null;
+  readonly statusBreakdown: readonly GSLiveStatusBreakdownRow[] | null;
   readonly categoryBreakdownConservationVerified: boolean | null;
   readonly categoryBreakdown: readonly GSLiveCategoryBreakdownRow[] | null;
   readonly codecBreakdownConservationVerified: boolean | null;
@@ -432,6 +435,9 @@ export class GSLiveUsersRunner {
       marketCount: breakdown.marketCount,
       marketBreakdownTruncated: breakdown.truncated,
       catalogCoverage: enriched?.catalogCoverage ?? null,
+      statusBreakdownConservationVerified:
+        enriched?.statusBreakdownConservationVerified ?? null,
+      statusBreakdown: enriched?.statusBreakdown ?? null,
       categoryBreakdownConservationVerified:
         enriched?.categoryBreakdownConservationVerified ?? null,
       categoryBreakdown: enriched?.categoryBreakdown ?? null,
