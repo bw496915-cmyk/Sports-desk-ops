@@ -111,17 +111,22 @@ describe("DSH plugin bundles", () => {
       "unlisted repo_path_resolve.js copy in dsh-plugin-new-report",
     );
 
-    const parentEscape = withFakeRepo((dir) => {
-      mkdirSync(join(dir, "dsh-plugin-security"), { recursive: true });
-      writeFileSync(
-        join(dir, "dsh-plugin-security/index.js"),
-        'import { x } from "../lib/shared.js";\nexport { x };\n',
+    const parentEscapeForms = [
+      'import { x } from "../lib/shared.js";\nexport { x };\n',
+      'import "../shared.js";\n',
+      'export const load = () => import("../shared.js");\n',
+      'export const shared = require("../shared.js");\n',
+    ];
+    for (const source of parentEscapeForms) {
+      const parentEscape = withFakeRepo((dir) => {
+        mkdirSync(join(dir, "dsh-plugin-security"), { recursive: true });
+        writeFileSync(join(dir, "dsh-plugin-security/index.js"), source);
+      });
+      expect(parentEscape.exitCode, source).toBe(1);
+      expect(parentEscape.output, source).toContain(
+        "parent-escape import in runtime bundle dsh-plugin-security",
       );
-    });
-    expect(parentEscape.exitCode).toBe(1);
-    expect(parentEscape.output).toContain(
-      "parent-escape import in runtime bundle dsh-plugin-security",
-    );
+    }
   });
 
   if (BUNDLES.length === 0) {

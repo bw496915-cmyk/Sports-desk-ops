@@ -31,7 +31,7 @@ for bundle in "$ROOT"/dsh-plugin "$ROOT"/dsh-plugin-*; do
     echo "cross-bundle import in $name: $hit"
     failed=1
   done < <(
-    rg -n "from ['\"]\\.\\./dsh-plugin" "$bundle" --glob '*.js' --glob '*.mjs' 2>/dev/null || true
+    rg -n "(from\\s+|import\\s+|(import|require)\\s*\\(\\s*)['\"]\\.\\./dsh-plugin" "$bundle" --glob '*.js' --glob '*.mjs' 2>/dev/null || true
   )
 
   while IFS= read -r hit; do
@@ -39,7 +39,7 @@ for bundle in "$ROOT"/dsh-plugin "$ROOT"/dsh-plugin-*; do
     echo "parent-escape import in runtime bundle $name: $hit"
     failed=1
   done < <(
-    rg -n "from ['\"]\\.\\./" "$bundle" --glob '*.js' 2>/dev/null || true
+    rg -n "(from\\s+|import\\s+|(import|require)\\s*\\(\\s*)['\"]\\.\\./" "$bundle" --glob '*.js' 2>/dev/null || true
   )
 
   resolver="${bundle}/repo_path_resolve.js"
