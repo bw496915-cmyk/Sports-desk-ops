@@ -1538,7 +1538,7 @@ describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
     expect(enriched.catalogCoverage.resolvedCount).toBe(1);
     expect(enriched.catalogCoverage.unknownCodecCount).toBe(1);
     expect(enriched.catalogCoverage.destroyedCount).toBe(1);
-    expect(enriched.catalogCoverage.unresolvedMarketIds.sort()).toEqual([
+    expect([...enriched.catalogCoverage.unresolvedMarketIds].sort()).toEqual([
       "190",
       "2425",
     ]);

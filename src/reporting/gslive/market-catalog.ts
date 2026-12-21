@@ -92,6 +92,9 @@ function readOptionalString(value: unknown): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
+const CATEGORY_NAME_BY_MC_ID: Readonly<Record<number, PpmMarketCategoryName>> =
+  PPM_MARKET_CATEGORY_NAMES;
+
 function readOptionalCategory(value: unknown): {
   mcId: number | null;
   category: PpmMarketCategoryName | null;
@@ -99,7 +102,7 @@ function readOptionalCategory(value: unknown): {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) {
     return { mcId: null, category: null };
   }
-  const category = PPM_MARKET_CATEGORY_NAMES[value] ?? null;
+  const category = CATEGORY_NAME_BY_MC_ID[value] ?? null;
   return { mcId: value, category };
 }
 
