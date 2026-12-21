@@ -38,6 +38,10 @@ import {
   syncPlayerReport,
 } from "../src/reporting/gslive/sync-player-report.ts";
 import {
+  buildGSLivePpmMarketCatalog,
+  enrichMarketBreakdownWithPpm,
+} from "../src/reporting/gslive/market-catalog.ts";
+import {
   GSLIVE_SYNC_USERS_COMPILE_CONTRACT,
   GSLiveUsersRunner,
   GSLiveUsersRunnerError,
@@ -1395,6 +1399,152 @@ describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () =
   });
 });
 
+describe("PPM market-catalog enrichment (real checked-in fixtures)", () => {
+  test("enriches real partner 118 numeric marketIds from event-210767261.probe.json and flags synthetic/unassigned IDs honestly", () => {
+    const probe = JSON.parse(
+      readFileSync(
+        resolve(REPO_ROOT, "tests/fixtures/ppm/event-210767261.probe.json"),
+        "utf8",
+      ),
+    ) as { wagerTypes: Record<string, unknown> };
+    const catalog = buildGSLivePpmMarketCatalog(probe.wagerTypes);
+    expect(catalog.size).toBe(19);
+
+    const flat = parseGSLiveFlatPlayerCsv(
+      [
+        "\uFEFFPlayer,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+        "p1,3,100.00,1000.00,10%,5,900.00",
+        "p2,5,250.00,2500.00,10%,10,2250.00",
+        "p3,6,300.00,3000.00,10%,12,2700.00",
+        "p4,2373,50.00,500.00,10%,2,450.00",
+        "p5,1,20.00,200.00,10%,1,180.00",
+        "p6,MKT-SPREAD,15.00,150.00,10%,1,135.00",
+        "p7,,10.00,100.00,10%,1,90.00",
+      ].join("\n"),
+    );
+
+    const breakdown = computeFlatMarketBreakdown(flat, { sortBy: "bet" });
+    const enriched = enrichMarketBreakdownWithPpm(breakdown, catalog);
+
+    expect(enriched.conservationVerified).toBe(true);
+    expect(enriched.totalProfitCents).toBe(breakdown.totalProfitCents);
+    expect(enriched.totalBetCents).toBe(breakdown.totalBetCents);
+
+    const byId = new Map(enriched.markets.map((m) => [m.marketId, m]));
+    expect(byId.get("6")).toMatchObject({
+      status: "resolved",
+      numericMarketId: 6,
+      marketName: "Spread",
+      shortName: "S",
+      category: "MAIN_LINES",
+      codec: "figureSpread",
+      isLineKeyedCodec: true,
+      isStandardLineMarket: true,
+    });
+    expect(byId.get("3")).toMatchObject({
+      status: "resolved",
+      marketName: "Money Line",
+      shortName: "ML",
+      codec: "figureLess",
+      isStandardLineMarket: false,
+    });
+    expect(byId.get("2373")).toMatchObject({
+      status: "resolved",
+      marketName: "Total Tackles",
+      shortName: "TOTAL_TACKLES",
+      category: "GAME_PROPS",
+      codec: "figureTotal",
+      resolvedTp: 5,
+      isLineKeyedCodec: true,
+    });
+    expect(byId.get("1")).toMatchObject({
+      status: "uncataloged_hardcoded",
+      numericMarketId: 1,
+      marketName: null,
+      codec: "figureLess",
+    });
+    expect(byId.get("MKT-SPREAD")).toMatchObject({
+      status: "non_numeric",
+      numericMarketId: null,
+      marketName: null,
+      codec: null,
+    });
+    expect(byId.get("UNASSIGNED")).toMatchObject({
+      status: "unassigned",
+      numericMarketId: null,
+      marketName: null,
+      codec: null,
+    });
+
+    expect(enriched.catalogCoverage).toEqual({
+      totalMarkets: 7,
+      resolvedCount: 4,
+      uncatalogedHardcodedCount: 1,
+      unknownCodecCount: 0,
+      destroyedCount: 0,
+      unassignedCount: 1,
+      nonNumericCount: 1,
+      resolvedRatio: 5 / 7,
+      unresolvedMarketIds: ["MKT-SPREAD", "UNASSIGNED"],
+    });
+  });
+
+  test("classifies all 2,820 union markets from wager-types.census.2026-12-11.json.gz with zero fabrication", () => {
+    const gz = new Uint8Array(
+      readFileSync(
+        resolve(
+          REPO_ROOT,
+          "tests/fixtures/ppm/wager-types.census.2026-12-11.json.gz",
+        ),
+      ),
+    );
+    const census = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(gz))) as {
+      prematchWagerTypes: Record<string, unknown>;
+      liveWagerTypes: Record<string, unknown>;
+    };
+    const mergedRaw: Record<string, unknown> = {
+      ...census.liveWagerTypes,
+      ...census.prematchWagerTypes,
+    };
+    const catalog = buildGSLivePpmMarketCatalog(mergedRaw);
+    expect(catalog.size).toBe(2820);
+
+    const rows = [
+      "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+      "p1,3,10.00,100.00,10%,1,90.00",
+      "p2,190,10.00,100.00,10%,1,90.00",
+      "p3,2425,10.00,100.00,10%,1,90.00",
+    ].join("\n");
+    const enriched = enrichMarketBreakdownWithPpm(
+      computeFlatMarketBreakdown(parseGSLiveFlatPlayerCsv(rows)),
+      catalog,
+    );
+
+    const byId = new Map(enriched.markets.map((m) => [m.marketId, m]));
+    expect(byId.get("3")?.status).toBe("resolved");
+    expect(byId.get("190")).toMatchObject({
+      status: "unknown_codec",
+      marketName: "Hole Score",
+      shortName: "HOLE_SCORE",
+      codec: "unknown",
+      isDestroyed: false,
+    });
+    expect(byId.get("2425")).toMatchObject({
+      status: "destroyed",
+      marketName: "delete me",
+      codec: "unknown",
+      isDestroyed: true,
+    });
+    expect(enriched.catalogCoverage.resolvedCount).toBe(1);
+    expect(enriched.catalogCoverage.unknownCodecCount).toBe(1);
+    expect(enriched.catalogCoverage.destroyedCount).toBe(1);
+    expect(enriched.catalogCoverage.unresolvedMarketIds.sort()).toEqual([
+      "190",
+      "2425",
+    ]);
+  });
+});
+
 describe("GSLive / F402 strict isolation boundary", () => {
   test("new GSLive reporting and pricing modules contain zero imports or references to F402, eval, or bun:ffi", () => {
     const isolatedFiles = [
@@ -1402,6 +1552,7 @@ describe("GSLive / F402 strict isolation boundary", () => {
       "src/reporting/clocks.ts",
       "src/reporting/gslive/routes.ts",
       "src/reporting/gslive/player-report.ts",
+      "src/reporting/gslive/market-catalog.ts",
       "src/reporting/gslive/sync-player-report.ts",
       "src/reporting/gslive/sync-users.ts",
     ];
