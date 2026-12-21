@@ -256,6 +256,20 @@ describe("connectPpmFeed", () => {
     expect(PPM_HERITAGE_TOPIC).toBe("prematch.main.U0VWU1NWUkJSMFU9.eventData");
   });
 
+  test("the line set is matched raw; decoding is display-only", () => {
+    // The portal's LINE_SET constant is double-base64: SEVSSVRBR0U= then HERITAGE.
+    // The subscription carries the raw string, so a decoder-first matcher would
+    // miss every coefficient topic.
+    const raw = "U0VWU1NWUkJSMFU9";
+    expect(PPM_HERITAGE_TOPIC).toContain(`.${raw}.`);
+    expect(PPM_COEFFICIENTS_TOPIC_PREFIX).toContain(`.${raw}.`);
+    expect(Buffer.from(raw, "base64").toString("utf8")).toBe("SEVSSVRBR0U=");
+    expect(Buffer.from("SEVSSVRBR0U=", "base64").toString("utf8")).toBe(
+      "HERITAGE",
+    );
+    expect(PPM_HERITAGE_TOPIC).not.toContain("HERITAGE");
+  });
+
   test("opens the production pandora host unless staging is requested", () => {
     const opened: string[] = [];
     const socket = new FakeSocket();
