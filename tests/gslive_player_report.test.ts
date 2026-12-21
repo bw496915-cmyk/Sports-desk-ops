@@ -37,6 +37,13 @@ import {
   schedulePlayerReportSync,
   syncPlayerReport,
 } from "../src/reporting/gslive/sync-player-report.ts";
+import {
+  GSLIVE_SYNC_USERS_COMPILE_CONTRACT,
+  GSLiveUsersRunner,
+  GSLiveUsersRunnerError,
+  runWindow,
+  type GSLiveUsersRedactedLogEntry,
+} from "../src/reporting/gslive/sync-users.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -1073,14 +1080,330 @@ describe("parseGSLiveFlatPlayerCsv & computeFlatMarketBreakdown (columnar SoA)",
   });
 });
 
+describe("hardened sync-users.ts runner (flat CSV, CLI, compile lockdown)", () => {
+  test("runWindow executes 2,522-row multi-market BOM CSV via FetchSession, writes append-only redacted R2 snapshot, and logs zero PII", async () => {
+    const marketIds = [
+      "MKT-SPREAD",
+      "MKT-ML",
+      "MKT-TOTAL",
+      "MKT-PROP",
+      "MKT-LIVE",
+    ];
+    const targetRecords = 2522;
+    const targetProfitCents = 12_337_055;
+    const targetBetCents = 269_566_411;
+    const baseProfit = Math.floor(targetProfitCents / targetRecords);
+    const remProfit = targetProfitCents - baseProfit * targetRecords;
+    const baseBet = Math.floor(targetBetCents / targetRecords);
+    const remBet = targetBetCents - baseBet * targetRecords;
+
+    const lines = [
+      "\uFEFFPlayer,Market ID,Profit,Bet,Hold %,Wager Count,To win",
+    ];
+    for (let i = 0; i < targetRecords; i += 1) {
+      const pCents = baseProfit + (i === 0 ? remProfit : 0);
+      const bCents = baseBet + (i === 0 ? remBet : 0);
+      lines.push(
+        `runner_secret_user_${i % 1500},${marketIds[i % marketIds.length]},${(pCents / 100).toFixed(2)},${(bCents / 100).toFixed(2)},0%,2,${(bCents / 100).toFixed(2)}`,
+      );
+    }
+    const csvText = lines.join("\n");
+
+    let putKey = "";
+    let putBody = "";
+    let putHeaders: Record<string, string> = {};
+    let fetchedUrl = "";
+    let tick = 0;
+    const logs: GSLiveUsersRedactedLogEntry[] = [];
+
+    const summary = await runWindow({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      searchBy: "agent",
+      bot: false,
+      session: makeFakeFetchSession(),
+      fetchCsvText: async (url) => {
+        fetchedUrl = url;
+        return csvText;
+      },
+      r2Put: async (key, body, headers) => {
+        putKey = key;
+        putBody = body;
+        putHeaders = headers;
+        return new Response("ok", { status: 200 });
+      },
+      summaryProfitCents: targetProfitCents,
+      summaryBetCents: targetBetCents,
+      summaryPlayerCount: targetRecords,
+      traceId: "trace-sync-users-01",
+      wallClock: { nowMs: () => 1_797_802_622_325 },
+      monotonicClock: {
+        nowNs: () => {
+          tick += 1;
+          return tick === 1 ? 1_000n : 6_500n;
+        },
+      },
+      onLog: (entry) => logs.push(entry),
+    });
+
+    expect(fetchedUrl).toBe(
+      "https://plive.sportswidgets.pro/manager-tools/#/reports/users?bot=false&eventId=&from=2026-12-13T05%3A00%3A00.000Z&partnerId=118&searchBy=agent&t=1797802622325&to=2026-12-21T04%3A59%3A59.000Z",
+    );
+    expect(summary.ok).toBe(true);
+    expect(summary.dryRun).toBe(false);
+    expect(summary.reconciled).toBe(true);
+    expect(summary.conservationVerified).toBe(true);
+    expect(summary.rowCount).toBe(targetRecords);
+    expect(summary.distinctPlayerCount).toBe(1500);
+    expect(summary.profitCents).toBe(targetProfitCents);
+    expect(summary.betCents).toBe(targetBetCents);
+    expect(summary.marketCount).toBe(5);
+    expect(summary.r2Status).toBe(200);
+    expect(summary.durationNs).toBe("5500");
+    expect(putKey).toBe(summary.r2Key);
+    expect(putHeaders["if-none-match"]).toBe("*");
+    expect(putHeaders["x-amz-meta-write-id"]).toMatch(/^[0-9a-f]{32}$/);
+    expect(putHeaders["x-amz-meta-captured-ms"]).toBe("1797802622325");
+    expect(putHeaders["x-amz-meta-duration-ns"]).toBe("5500");
+
+    // Zero raw player PII anywhere in return payload, R2 body, or log entry
+    expect(JSON.stringify(summary)).not.toContain("runner_secret_user_");
+    expect(putBody).not.toContain("runner_secret_user_");
+    expect(logs).toHaveLength(1);
+    expect(JSON.stringify(logs[0])).not.toContain("runner_secret_user_");
+    expect(logs[0]?.marketCount).toBe(5);
+  });
+
+  test("runWindow handles HTTP 412 replay, fails closed on HTTP 500, reconciliation drift, and missing inputs", async () => {
+    const csvText =
+      "Player,Market ID,Profit,Bet,Hold %,Wager Count,To win\np_1,MKT-A,10.00,100.00,10%,1,90.00\n";
+
+    const replay = await runWindow({
+      partnerId: 118,
+      fromIso: "2026-12-13T05:00:00.000Z",
+      toIso: "2026-12-21T04:59:59.000Z",
+      csvText,
+      r2Put: async () => new Response("exists", { status: 412 }),
+    });
+    expect(replay.r2Status).toBe(412);
+
+    let putCalled = false;
+    await expect(
+      runWindow({
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        csvText,
+        summaryProfitCents: 1001,
+        r2Put: async () => {
+          putCalled = true;
+          return new Response("ok", { status: 200 });
+        },
+      }),
+    ).rejects.toThrow(GSLivePlayerReportError);
+    expect(putCalled).toBe(false);
+
+    await expect(
+      runWindow({
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        csvText,
+        r2Put: async () => new Response("boom", { status: 500 }),
+      }),
+    ).rejects.toThrow(GSLivePlayerSyncError);
+
+    await expect(
+      runWindow({
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+      }),
+    ).rejects.toThrow(GSLiveUsersRunnerError);
+
+    await expect(
+      runWindow({
+        partnerId: 118,
+        fromIso: "2026-12-13T05:00:00.000Z",
+        toIso: "2026-12-21T04:59:59.000Z",
+        csvText,
+        dryRun: false,
+      }),
+    ).rejects.toThrow(GSLiveUsersRunnerError);
+  });
+
+  test("CLI parses flags, runs dry-run stdin/file modes, returns exit 65 on mismatch and exit 2 on usage errors", async () => {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+
+    const helpCode = await GSLiveUsersRunner.runCli(["--help"], {
+      writeStdout: (s) => stdout.push(s),
+      writeStderr: (s) => stderr.push(s),
+    });
+    expect(helpCode).toBe(0);
+    expect(stdout.join("")).toContain(
+      "build:compile --entry src/reporting/gslive/sync-users.ts",
+    );
+
+    stdout.length = 0;
+    stderr.length = 0;
+    const okCode = await GSLiveUsersRunner.runCli(
+      [
+        "--from",
+        "2026-12-13T05:00:00.000Z",
+        "--to",
+        "2026-12-21T04:59:59.000Z",
+        "--partner-id",
+        "118",
+        "--search-by",
+        "player",
+        "--sort-by",
+        "profit",
+        "--csv-stdin",
+        "--summary-profit-cents",
+        "5000",
+        "--summary-bet-cents",
+        "50000",
+        "--summary-player-count",
+        "2",
+      ],
+      {
+        readStdinText: async () =>
+          "\uFEFFPlayer,Market ID,Profit,Bet,Hold %,Wager Count,To win\ncli_secret_1,MKT-1,20.00,200.00,10%,2,180.00\ncli_secret_2,MKT-2,30.00,300.00,10%,3,270.00\n",
+        writeStdout: (s) => stdout.push(s),
+        writeStderr: (s) => stderr.push(s),
+        wallClock: { nowMs: () => 1_797_802_622_325 },
+        monotonicClock: { nowNs: () => 100n },
+      },
+    );
+    expect(okCode).toBe(0);
+    expect(stderr).toEqual([]);
+    const parsedOut = JSON.parse(stdout.join(""));
+    expect(parsedOut.ok).toBe(true);
+    expect(parsedOut.dryRun).toBe(true);
+    expect(parsedOut.reconciled).toBe(true);
+    expect(parsedOut.marketBreakdown[0].marketId).toBe("MKT-2");
+    expect(stdout.join("")).not.toContain("cli_secret_");
+
+    stderr.length = 0;
+    const mismatchCode = await GSLiveUsersRunner.runCli(
+      [
+        "--from",
+        "2026-12-13T05:00:00.000Z",
+        "--to",
+        "2026-12-21T04:59:59.000Z",
+        "--csv-file",
+        "/virtual/report.csv",
+        "--summary-profit-cents",
+        "9999",
+      ],
+      {
+        readFileText: async () => "Player,Profit,Bet\np1,10.00,100.00\n",
+        writeStdout: () => {},
+        writeStderr: (s) => stderr.push(s),
+      },
+    );
+    expect(mismatchCode).toBe(65);
+    expect(JSON.parse(stderr.join("")).code).toBe(
+      "ERR_GSLIVE_PLAYER_RECONCILIATION_MISMATCH",
+    );
+
+    stderr.length = 0;
+    const usageCode = await GSLiveUsersRunner.runCli(
+      ["--from", "2026-12-13T05:00:00.000Z"],
+      {
+        writeStdout: () => {},
+        writeStderr: (s) => stderr.push(s),
+      },
+    );
+    expect(usageCode).toBe(2);
+    expect(JSON.parse(stderr.join("")).code).toBe("ERR_GSLIVE_USERS_CLI_USAGE");
+
+    expect(() =>
+      GSLiveUsersRunner.parseCliArgs([
+        "--from",
+        "2026-12-13T05:00:00.000Z",
+        "--to",
+        "2026-12-21T04:59:59.000Z",
+        "--csv-file",
+        "a.csv",
+        "--csv-stdin",
+      ]),
+    ).toThrow(GSLiveUsersRunnerError);
+  });
+
+  test("matches lib/bun_compile.ts lockdown contract and runs live subprocess --help and --csv-stdin", () => {
+    const compileSrc = readFileSync(
+      resolve(REPO_ROOT, "lib/bun_compile.ts"),
+      "utf8",
+    );
+    expect(compileSrc).toContain(
+      GSLIVE_SYNC_USERS_COMPILE_CONTRACT.lockdownFlag,
+    );
+    expect(compileSrc).toContain("--no-compile-autoload-dotenv");
+    expect(compileSrc).toContain("--no-compile-autoload-bunfig");
+    expect(GSLIVE_SYNC_USERS_COMPILE_CONTRACT.entrypoint).toBe(
+      "src/reporting/gslive/sync-users.ts",
+    );
+
+    const helpProc = Bun.spawnSync(
+      [
+        process.execPath,
+        resolve(REPO_ROOT, GSLIVE_SYNC_USERS_COMPILE_CONTRACT.entrypoint),
+        "--help",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(helpProc.exitCode).toBe(0);
+    expect(helpProc.stdout.toString()).toContain("hardened compile:");
+
+    const stdinCsv =
+      '\uFEFF"Player","Market ID","Profit","Bet","Hold %","Wager Count","To win"\n"subproc_secret_player","MKT-101","$12.50","$100.00",12.50%,2,"$87.50"\n';
+    const stdinProc = Bun.spawnSync(
+      [
+        process.execPath,
+        resolve(REPO_ROOT, GSLIVE_SYNC_USERS_COMPILE_CONTRACT.entrypoint),
+        "--from",
+        "2026-12-13T05:00:00.000Z",
+        "--to",
+        "2026-12-21T04:59:59.000Z",
+        "--csv-stdin",
+        "--summary-profit-cents",
+        "1250",
+        "--summary-bet-cents",
+        "10000",
+        "--summary-player-count",
+        "1",
+      ],
+      {
+        stdin: new TextEncoder().encode(stdinCsv),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expect(stdinProc.exitCode).toBe(0);
+    const outText = stdinProc.stdout.toString();
+    expect(outText).not.toContain("subproc_secret_player");
+    const parsed = JSON.parse(outText);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.reconciled).toBe(true);
+    expect(parsed.conservationVerified).toBe(true);
+    expect(parsed.profitCents).toBe(1250);
+    expect(parsed.betCents).toBe(10_000);
+    expect(parsed.marketBreakdown[0].marketId).toBe("MKT-101");
+  });
+});
+
 describe("GSLive / F402 strict isolation boundary", () => {
-  test("new GSLive reporting and pricing modules contain zero imports or references to F402", () => {
+  test("new GSLive reporting and pricing modules contain zero imports or references to F402, eval, or bun:ffi", () => {
     const isolatedFiles = [
       "src/pricing/holdPercent.ts",
       "src/reporting/clocks.ts",
       "src/reporting/gslive/routes.ts",
       "src/reporting/gslive/player-report.ts",
       "src/reporting/gslive/sync-player-report.ts",
+      "src/reporting/gslive/sync-users.ts",
     ];
 
     for (const relPath of isolatedFiles) {
@@ -1092,8 +1415,11 @@ describe("GSLive / F402 strict isolation boundary", () => {
         .filter((line) => /^\s*(?:import|export)\b/.test(line));
       for (const line of importLines) {
         expect(/f402/i.test(line)).toBe(false);
+        expect(/bun:ffi/i.test(line)).toBe(false);
       }
       expect(/from\s+["'][^"']*f402/i.test(source)).toBe(false);
+      expect(/\beval\s*\(/.test(source)).toBe(false);
+      expect(/\bnew\s+Function\b/.test(source)).toBe(false);
     }
   });
 });
