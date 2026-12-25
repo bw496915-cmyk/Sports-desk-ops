@@ -9,6 +9,7 @@
  * Money is handled in USD and probabilities in [0,1]; every emitted number is finite by
  * construction (`null` where a book did not provide one). Ticks are 1¢ on both venues.
  */
+import type { ExternalExchangeVenueId } from "./domain_venue_registry.ts";
 import type { KalshiJoin } from "./kalshi_signal_join.ts";
 import type { PolymarketQuote, PolymarketOutcome } from "./polymarket_quote.ts";
 import {
@@ -18,7 +19,7 @@ import {
 import type { WatchlistSignal } from "./watchlist_signal_engine.ts";
 
 export type ExecutionMode = "paper" | "paused" | "live";
-export type ExecutionVenue = "kalshi" | "polymarket";
+export type ExecutionVenue = ExternalExchangeVenueId;
 export type ExecutionStyle = "taker" | "maker";
 export type ExecutionPosition = "yes" | "no";
 

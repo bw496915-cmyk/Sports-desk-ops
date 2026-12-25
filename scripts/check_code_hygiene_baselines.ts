@@ -9,9 +9,8 @@
  *   bun scripts/check_code_hygiene_baselines.ts --update  # regenerate committed baselines
  *
  * This CLI is the only repo-wide scan. Tests pass fixture source to the
- * `scan*` functions. A test that calls `scanRepoHygieneMetrics` or
- * `scanRepoHandwrittenVenueUnions` is a second copy of this gate
- * (`ERR_HYGIENE_DOUBLE_SCAN`).
+ * `scan*` functions. A test that calls `scanRepoHygieneMetrics` is a second
+ * copy of this gate (`ERR_HYGIENE_DOUBLE_SCAN`).
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,10 +30,6 @@ export const LOOPBACK_LITERALS_BASELINE_PATH = path.resolve(
 export const RAW_STRING_ID_FIELDS_BASELINE_PATH = path.resolve(
   REPO_ROOT,
   "config/raw-string-id-fields-baseline.json",
-);
-export const HANDWRITTEN_VENUE_UNIONS_BASELINE_PATH = path.resolve(
-  REPO_ROOT,
-  "config/handwritten-venue-unions-baseline.json",
 );
 
 const PRODUCTION_PREFIXES = [
@@ -287,19 +282,6 @@ export function listProductionSourceFiles(repoRoot = REPO_ROOT): string[] {
     .sort();
 }
 
-export function scanRepoHandwrittenVenueUnions(
-  repoRoot = REPO_ROOT,
-): Readonly<Record<string, number>> {
-  const files = listProductionSourceFiles(repoRoot);
-  const handwrittenVenueUnions: Record<string, number> = {};
-  for (const relPath of files) {
-    const sourceText = readFileSync(path.resolve(repoRoot, relPath), "utf8");
-    const vCount = scanHandwrittenVenueUnions(sourceText, relPath);
-    if (vCount > 0) handwrittenVenueUnions[relPath] = vCount;
-  }
-  return handwrittenVenueUnions;
-}
-
 export function scanRepoHygieneMetrics(repoRoot = REPO_ROOT): {
   readonly unknownCasts: Readonly<Record<string, number>>;
   readonly loopbackLiterals: Readonly<Record<string, number>>;
@@ -414,15 +396,7 @@ function readBaseline(filePath: string): RatchetBaseline {
 
 function assertNoDuplicateRepoScans(repoRoot = REPO_ROOT): void {
   const res = spawnSyncBounded(
-    [
-      "git",
-      "grep",
-      "-n",
-      "-E",
-      "scanRepoHygieneMetrics\\(|scanRepoHandwrittenVenueUnions\\(",
-      "--",
-      "*.test.ts",
-    ],
+    ["git", "grep", "-n", "-E", "scanRepoHygieneMetrics\\(", "--", "*.test.ts"],
     { cwd: repoRoot, stdout: "pipe", stderr: "pipe", timeout: 15_000 },
   );
   if (res.exitCode === 1) return;
@@ -457,10 +431,6 @@ function main(): void {
       "raw-string-id-fields",
       rawStringIdFields,
     );
-    const venueUnionBaseline = buildBaseline(
-      "handwritten-venue-unions",
-      handwrittenVenueUnions,
-    );
     writeFileSync(
       UNKNOWN_CAST_BASELINE_PATH,
       `${JSON.stringify(unknownBaseline, null, 2)}\n`,
@@ -476,13 +446,8 @@ function main(): void {
       `${JSON.stringify(rawIdBaseline, null, 2)}\n`,
       "utf8",
     );
-    writeFileSync(
-      HANDWRITTEN_VENUE_UNIONS_BASELINE_PATH,
-      `${JSON.stringify(venueUnionBaseline, null, 2)}\n`,
-      "utf8",
-    );
     console.log(
-      `Updated baselines: as-unknown-as=${unknownBaseline.total} (${Object.keys(unknownBaseline.files).length} files), hardcoded-loopback-literals=${loopbackBaseline.total} (${Object.keys(loopbackBaseline.files).length} files), raw-string-id-fields=${rawIdBaseline.total} (${Object.keys(rawIdBaseline.files).length} files), handwritten-venue-unions=${venueUnionBaseline.total} (${Object.keys(venueUnionBaseline.files).length} files)`,
+      `Updated baselines: as-unknown-as=${unknownBaseline.total} (${Object.keys(unknownBaseline.files).length} files), hardcoded-loopback-literals=${loopbackBaseline.total} (${Object.keys(loopbackBaseline.files).length} files), raw-string-id-fields=${rawIdBaseline.total} (${Object.keys(rawIdBaseline.files).length} files); handwritten-venue-unions is locked at 0`,
     );
     return;
   }
@@ -490,9 +455,7 @@ function main(): void {
   const unknownBaseline = readBaseline(UNKNOWN_CAST_BASELINE_PATH);
   const loopbackBaseline = readBaseline(LOOPBACK_LITERALS_BASELINE_PATH);
   const rawIdBaseline = readBaseline(RAW_STRING_ID_FIELDS_BASELINE_PATH);
-  const venueUnionBaseline = readBaseline(
-    HANDWRITTEN_VENUE_UNIONS_BASELINE_PATH,
-  );
+  const venueUnionBaseline = buildBaseline("handwritten-venue-unions", {});
   const unknownDiff = compareRatchetBaseline(unknownBaseline, unknownCasts);
   const loopbackDiff = compareRatchetBaseline(
     loopbackBaseline,

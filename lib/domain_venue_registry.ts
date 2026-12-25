@@ -493,6 +493,12 @@ export type TradeableVenueId = {
 /** Narrowed `VenueId` subtype for cross-venue combo observations (`"polymarket" | "f402"`). */
 export type ComboSourceVenueId = Extract<VenueId, "polymarket" | "f402">;
 
+/** Narrowed `VenueId` subtype for external prediction-market exchanges (`"kalshi" | "polymarket"`). */
+export type ExternalExchangeVenueId = Extract<VenueId, "kalshi" | "polymarket">;
+
+/** Narrowed `VenueId` subtype for combo wire payloads (`"desk" | "polymarket"`). */
+export type ComboWireVenueId = Extract<VenueId, "desk" | "polymarket">;
+
 /** Exhaustive summary of a `VenueEntry`'s finer `venueType` characteristics. */
 export function describeVenueEntryType(entry: VenueEntry): string {
   switch (entry.venueType) {

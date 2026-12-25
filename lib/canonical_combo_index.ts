@@ -7,6 +7,7 @@ import {
   normalizePaddedField,
 } from "./candidate_match_evaluation.ts";
 import { canonicalJsonString } from "./match_evaluation_canonical.ts";
+import type { ComboWireVenueId } from "./domain_venue_registry.ts";
 export type ComboMarketKind =
   "spread" | "moneyline" | "total_over" | "total_under" | "prop" | "unknown";
 
@@ -167,7 +168,7 @@ export function projectPolymarketCombo(
 }
 
 /** Which wire family a payload came from; not a VenueId (f402/gslive use the desk wire). */
-export type ComboWireSide = "desk" | "polymarket";
+export type ComboWireSide = ComboWireVenueId;
 
 export function canonicalComboFromWire(
   side: ComboWireSide,

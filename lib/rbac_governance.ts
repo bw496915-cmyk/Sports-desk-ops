@@ -26,6 +26,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { markdownTable, type DashboardSection } from "./dashboard_markdown.ts";
+import type {
+  ExternalExchangeVenueId,
+  VenueId,
+} from "./domain_venue_registry.ts";
 import {
   PER_OFFICE_IP_TRACKER_CLUSTERS,
   type IpTrackerModeCode,
@@ -1335,7 +1339,7 @@ export interface AutobetLayoffOpportunitySpec {
   readonly sourcePatternArchetype: WagerPatternArchetype;
   readonly marketSummary: string;
   readonly f402LineLabel: string;
-  readonly externalVenue: "kalshi" | "polymarket";
+  readonly externalVenue: ExternalExchangeVenueId;
   readonly executionStyle: "taker" | "maker";
   readonly fairProb: number;
   readonly venuePrice: number;
@@ -2422,7 +2426,7 @@ export interface DeskTradingToolSpec {
   readonly cordisPluginName: string | null;
   readonly httpOrMcpSurface: string;
   readonly targetVenues: readonly (
-    "f402" | "kalshi" | "polymarket" | "r2" | "local-sqlite"
+    Extract<VenueId, "f402"> | ExternalExchangeVenueId | "r2" | "local-sqlite"
   )[];
   readonly latencyOrThroughputSla: string;
   readonly traderEdgeCapability: string;
