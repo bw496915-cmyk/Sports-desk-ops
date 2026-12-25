@@ -7,3 +7,7 @@
 # name here in the same commit so CI guards against its return.
 test:colocated:coverage	deduped to test:colocated --coverage (see package.json)
 TENNIS_NPM_TOKEN	tennis-hq registry dropped 2026-11-10 (dotfiles c0afcb0); export removed from kalshi.sh 2026-12-18
+check_lint_warning_baseline	removed dead zero-entry lint baseline script (CI lint-native enforces --deny-warnings + config/lint-suppressions.json)
+known-lint-warnings	removed empty zero-entry lint baseline snapshots (replaced by --deny-warnings + config/lint-suppressions.json)
+lint:check:baseline	removed dead lint baseline npm scripts (use lint:check / lint:native:type-aware directly)
+lint:native:baseline	removed dead lint baseline npm scripts (use lint:native / lint:canary directly)
