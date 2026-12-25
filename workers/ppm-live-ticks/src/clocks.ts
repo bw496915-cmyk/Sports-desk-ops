@@ -23,11 +23,7 @@ export const defaultMonotonicClock: MonotonicClock = {
   },
 };
 
-export const defaultWallClock: WallClock = {
-  nowMs(): number {
-    return Date.now();
-  },
-};
+export const defaultWallClock: WallClock = { nowMs: Date.now };
 
 export function elapsedMsFromNs(startNs: bigint, endNs: bigint): number {
   const diff = endNs - startNs;
