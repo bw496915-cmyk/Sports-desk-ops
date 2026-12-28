@@ -992,3 +992,341 @@ export async function pollWatchedTickerOnce(
     watermark: drain.watermark,
   };
 }
+
+export type GsliveBetGroupId = string;
+
+const MAX_CANONICAL_BOARD_ROT = 4999 as const;
+const ROTATION_TABLE_LEN = MAX_CANONICAL_BOARD_ROT + 1;
+const ALT_SPREAD_ROT_MIN = 5000 as const;
+const ALT_SPREAD_ROT_MAX = 5999 as const;
+const ALT_SPREAD_ROT_OFFSET = 5000 as const;
+const DERIVATIVE_ROT_MIN = 9000 as const;
+const DERIVATIVE_ROT_MAX = 9999 as const;
+const DERIVATIVE_ROT_OFFSET = 9000 as const;
+const EMPTY_SLOT_SENTINEL = -1 as const;
+
+const F402_SELECTION_RE = /^([A-Za-z0-9_]+)\s+-\s+(\d+)\s+(.+)$/;
+const TRAILING_ODDS_RE = /\s+([+-]\d+|EV|EVEN)$/i;
+const ATTACHED_ML_RE = /(?:\s+|(?=[A-Z]{2}$))ML$/i;
+const TRAILING_SPREAD_RE = /\s+[+-]?\d+(?:\.\d+|½|¼|¾)?$/;
+
+export interface BoardMatchupEntry {
+  readonly awayRot?: number;
+  readonly homeRot?: number;
+  readonly awayTeam: string;
+  readonly homeTeam: string;
+  readonly subSport?: string;
+}
+
+export interface ParsedF402Selection {
+  readonly subSport: string;
+  readonly rotNum: number;
+  readonly periodAndMarket: string;
+}
+
+export interface ParsedGsliveSlashRow {
+  readonly betGroupId: GsliveBetGroupId;
+  readonly sport: string;
+  readonly awayTeam: string;
+  readonly homeTeam: string;
+  readonly event: string;
+  readonly period: string;
+  readonly market: string;
+  readonly selection: string;
+  readonly odds: string | null;
+}
+
+export interface CompactSingleEventRow {
+  readonly Event?: string;
+  readonly Game?: string;
+  readonly RotNum?: number | string;
+  readonly ChosenRotNum?: number | string;
+  readonly SummaryLine?: string;
+}
+
+/** Normalizes a board rotation into 1..4999, stripping +5000/+9000 offsets. */
+export function normalizeBoardRotation(rawRot: unknown): number | null {
+  let rot: number;
+  if (typeof rawRot === "number") {
+    if (!Number.isInteger(rawRot)) return null;
+    rot = rawRot;
+  } else if (typeof rawRot === "string") {
+    const trimmed = rawRot.trim();
+    if (trimmed.length === 0) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed)) return null;
+    rot = parsed;
+  } else {
+    return null;
+  }
+
+  if (rot >= ALT_SPREAD_ROT_MIN && rot <= ALT_SPREAD_ROT_MAX) {
+    rot -= ALT_SPREAD_ROT_OFFSET;
+  } else if (rot >= DERIVATIVE_ROT_MIN && rot <= DERIVATIVE_ROT_MAX) {
+    rot -= DERIVATIVE_ROT_OFFSET;
+  }
+
+  return rot >= 1 && rot <= MAX_CANONICAL_BOARD_ROT ? rot : null;
+}
+
+/** Normalizes team names ("Los Angeles Rams" -> "LOS ANGELES RAMS") for O(1) Map lookup. */
+export function normalizeTeamLookupKey(rawTeam: string): string {
+  return rawTeam.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+/**
+ * Extracts the team name from a compact F402 single summary line:
+ * - "Los Angeles RamsML +200" -> "Los Angeles Rams"
+ * - "New York Giants +9½ -105" -> "New York Giants"
+ * - "New York Jets +3 -105"    -> "New York Jets"
+ */
+export function extractTeamFromCompactSingle(
+  summaryLine: string,
+): string | null {
+  let s = summaryLine.trim();
+  if (s.length === 0) return null;
+
+  // 1. Strip trailing American odds (" -105", " +200", " EV")
+  s = s.replace(TRAILING_ODDS_RE, "").trim();
+
+  // 2. Strip attached or spaced "ML" ("Los Angeles RamsML" -> "Los Angeles Rams")
+  if (ATTACHED_ML_RE.test(s)) {
+    const stripped = s.replace(ATTACHED_ML_RE, "").trim();
+    return stripped.length > 0 ? stripped : null;
+  }
+
+  // 3. Strip trailing spread with ASCII or Unicode fractions (" +9½", " +3", " -2.5")
+  const withoutSpread = s.replace(TRAILING_SPREAD_RE, "").trim();
+  return withoutSpread.length > 0 ? withoutSpread : null;
+}
+
+/**
+ * Parses expanded F402 Selection field:
+ * "NFL                  - 123 Game Spread" -> { subSport: "NFL", rotNum: 123, periodAndMarket: "Game Spread" }
+ */
+export function parseF402SelectionField(
+  rawSelection: string,
+): ParsedF402Selection | null {
+  const m = F402_SELECTION_RE.exec(rawSelection.trim());
+  if (!m) return null;
+  const [, rawSubSport, rawRot, rawPeriodAndMarket] = m;
+  if (
+    rawSubSport === undefined ||
+    rawRot === undefined ||
+    rawPeriodAndMarket === undefined
+  ) {
+    return null;
+  }
+  const rotNum = Number(rawRot);
+  if (!Number.isInteger(rotNum) || rotNum < 1) return null;
+  const periodAndMarket = rawPeriodAndMarket.trim();
+  if (periodAndMarket.length === 0) return null;
+  return {
+    subSport: rawSubSport.toUpperCase(),
+    rotNum,
+    periodAndMarket,
+  };
+}
+
+/**
+ * Parses Partner 118 G<id> 4-segment slash string:
+ * "Hockey - Anaheim Ducks vs Toronto Maple Leafs / Match (Including OT) / Total Goals / Ryan Poehling Over 1.5 +5500"
+ */
+export function parseGsliveSlashPayload(
+  betGroupId: string,
+  slashLine: string,
+): ParsedGsliveSlashRow | null {
+  const cleanGroupId = betGroupId.trim();
+  if (cleanGroupId.length === 0) return null;
+
+  const parts = slashLine.split(" / ");
+  if (parts.length < 4) return null;
+
+  const rawHead = parts[0];
+  const rawPeriod = parts[1];
+  const rawMarket = parts[2];
+  if (
+    rawHead === undefined ||
+    rawPeriod === undefined ||
+    rawMarket === undefined
+  ) {
+    return null;
+  }
+
+  const head = rawHead.trim();
+  const dashIdx = head.indexOf(" - ");
+  if (dashIdx <= 0) return null;
+
+  const sport = head.slice(0, dashIdx).trim();
+  if (sport.length === 0) return null;
+
+  const matchupRaw = head.slice(dashIdx + 3).trim();
+  const vsParts = matchupRaw.split(/\s+vs\s+/i);
+  if (vsParts.length !== 2) return null;
+
+  const rawAway = vsParts[0];
+  const rawHome = vsParts[1];
+  if (rawAway === undefined || rawHome === undefined) return null;
+
+  const awayTeam = rawAway.trim();
+  const homeTeam = rawHome.trim();
+  const period = rawPeriod.trim();
+  const market = rawMarket.trim();
+  if (
+    awayTeam.length === 0 ||
+    homeTeam.length === 0 ||
+    period.length === 0 ||
+    market.length === 0
+  ) {
+    return null;
+  }
+
+  const rawSelectionWithOdds = parts.slice(3).join(" / ").trim();
+  const oddsMatch = TRAILING_ODDS_RE.exec(rawSelectionWithOdds);
+  const selection = oddsMatch
+    ? rawSelectionWithOdds.slice(0, oddsMatch.index).trim()
+    : rawSelectionWithOdds;
+  if (selection.length === 0) return null;
+
+  return {
+    betGroupId: cleanGroupId,
+    sport,
+    awayTeam,
+    homeTeam,
+    event: `${awayTeam} / ${homeTeam}`,
+    period,
+    market,
+    selection,
+    odds: oddsMatch?.[1] ?? null,
+  };
+}
+
+/**
+ * Dual-key board index resolving Event by BOTH:
+ * 1. Canonical rotation (1..4999, stripping +5000 / +9000 + sibling +/-1 fallback)
+ * 2. Normalized team key ("LOS ANGELES RAMS", "NEW YORK JETS") for collapsed singles lacking RotNum
+ */
+export class MatchupBoardIndex {
+  private readonly slotByRotI32 = new Int32Array(ROTATION_TABLE_LEN).fill(
+    EMPTY_SLOT_SENTINEL,
+  );
+  private readonly slotByTeamKey = new Map<string, number>();
+  private readonly slotByEventLabel = new Map<string, number>();
+  private readonly eventPool: string[] = [];
+
+  public clear(): void {
+    this.slotByRotI32.fill(EMPTY_SLOT_SENTINEL);
+    this.slotByTeamKey.clear();
+    this.slotByEventLabel.clear();
+    this.eventPool.length = 0;
+  }
+
+  public upsert(entry: BoardMatchupEntry): string | null {
+    const away = entry.awayTeam.trim();
+    const home = entry.homeTeam.trim();
+    if (away.length === 0 || home.length === 0) return null;
+
+    // Preserve Fantasy402's canonical "Away / Home" delimiter
+    const eventLabel = `${away} / ${home}`;
+    let slot = this.slotByEventLabel.get(eventLabel);
+    if (slot === undefined) {
+      slot = this.eventPool.length;
+      this.eventPool.push(eventLabel);
+      this.slotByEventLabel.set(eventLabel, slot);
+    }
+
+    this.slotByTeamKey.set(normalizeTeamLookupKey(away), slot);
+    this.slotByTeamKey.set(normalizeTeamLookupKey(home), slot);
+
+    const canonAway = normalizeBoardRotation(entry.awayRot);
+    const canonHome =
+      entry.homeRot !== undefined
+        ? normalizeBoardRotation(entry.homeRot)
+        : canonAway !== null &&
+            (canonAway & 1) === 1 &&
+            canonAway + 1 <= MAX_CANONICAL_BOARD_ROT
+          ? canonAway + 1
+          : null;
+
+    if (canonAway !== null) this.slotByRotI32[canonAway] = slot;
+    if (canonHome !== null) this.slotByRotI32[canonHome] = slot;
+
+    return eventLabel;
+  }
+
+  /** Learns matchup from an expanded F402 row ("Away / Home" + "NFL - 123 Game Spread"). */
+  public learnFromExpandedF402(
+    gameField: string,
+    selectionField?: string,
+  ): string | null {
+    const teams = gameField.split(" / ");
+    if (teams.length !== 2) return null;
+    const rawAway = teams[0];
+    const rawHome = teams[1];
+    if (rawAway === undefined || rawHome === undefined) return null;
+    const parsedSel =
+      selectionField !== undefined
+        ? parseF402SelectionField(selectionField)
+        : null;
+    return this.upsert({
+      awayTeam: rawAway,
+      homeTeam: rawHome,
+      ...(parsedSel === null
+        ? {}
+        : { awayRot: parsedSel.rotNum, subSport: parsedSel.subSport }),
+    });
+  }
+
+  /** Learns matchup from a Partner 118 G<id> row ("Hockey - Ducks vs Leafs / ..."). */
+  public learnFromGsliveRow(parsed: ParsedGsliveSlashRow): string | null {
+    return this.upsert({
+      awayTeam: parsed.awayTeam,
+      homeTeam: parsed.homeTeam,
+    });
+  }
+
+  public lookupByRotation(rawRot: unknown): string | undefined {
+    const canonRot = normalizeBoardRotation(rawRot);
+    if (canonRot === null) return undefined;
+
+    let slot = this.slotByRotI32[canonRot] ?? EMPTY_SLOT_SENTINEL;
+    if (slot === EMPTY_SLOT_SENTINEL) {
+      const sibling = (canonRot & 1) === 1 ? canonRot + 1 : canonRot - 1;
+      if (sibling >= 1 && sibling <= MAX_CANONICAL_BOARD_ROT) {
+        slot = this.slotByRotI32[sibling] ?? EMPTY_SLOT_SENTINEL;
+      }
+    }
+    return slot >= 0 ? this.eventPool[slot] : undefined;
+  }
+
+  public lookupByTeam(rawTeam: string): string | undefined {
+    const slot = this.slotByTeamKey.get(normalizeTeamLookupKey(rawTeam));
+    return slot !== undefined ? this.eventPool[slot] : undefined;
+  }
+
+  /**
+   * Resolves Event for a compact single row via:
+   * 1. Explicit wire Event/Game
+   * 2. Rotation lookup (with +5000/+9000 normalization) when RotNum is present
+   * 3. Team-name lookup extracted from summary line ("Los Angeles RamsML +200", "New York Jets +3 -105")
+   */
+  public resolveCompactSingleEvent(
+    row: CompactSingleEventRow,
+  ): string | undefined {
+    const explicit = (row.Event ?? row.Game)?.trim();
+    if (explicit && explicit.length > 0) return explicit;
+
+    const byRot =
+      this.lookupByRotation(row.ChosenRotNum) ??
+      this.lookupByRotation(row.RotNum);
+    if (byRot !== undefined) return byRot;
+
+    if (row.SummaryLine) {
+      const team = extractTeamFromCompactSingle(row.SummaryLine);
+      if (team) {
+        return this.lookupByTeam(team);
+      }
+    }
+    return undefined;
+  }
+}
