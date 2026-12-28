@@ -95,6 +95,23 @@ describe("readAgentTreeFile", () => {
     expect(readAgentTreeFile(file)?.agentCount).toBe(6);
   });
 
+  test("preserves validated collisions", () => {
+    const parsed = readAgentTreeFile({
+      schemaVersion: 1,
+      source: "scratch/test.json",
+      agentCount: 1,
+      roots: [],
+      collisions: [
+        { key: "BRANDON", agentIds: ["BRANDON.", "BRANDON.."] },
+        { key: 123, agentIds: ["BAD"] },
+      ],
+      nodes: { BRANDON: { l: null, p: "BLUEPPH", t: null, a: true } },
+    });
+    expect(parsed?.collisions).toEqual([
+      { key: "BRANDON", agentIds: ["BRANDON.", "BRANDON.."] },
+    ]);
+  });
+
   test("rejects foreign payloads", () => {
     expect(readAgentTreeFile(null)).toBeNull();
     expect(readAgentTreeFile({ nodes: {} })).toBeNull();

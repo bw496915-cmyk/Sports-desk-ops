@@ -50,6 +50,7 @@ export interface TicketInspectorPanelProps {
   readonly copiedTicketId: string | null;
   readonly onCopyText: (ticketId: string, text: string) => void;
   readonly onSelectCustomerById: (customerId: string) => void;
+  readonly onSelectAgent?: ((agentId: string) => void) | undefined;
   readonly onSelectWager?: ((wager: LiveWager) => void) | undefined;
   readonly onInspectPty: (customerId: string) => void;
   readonly onRunPtyCommand?: ((command: string) => void) | undefined;
@@ -75,6 +76,7 @@ export function TicketInspectorPanel({
   copiedTicketId,
   onCopyText,
   onSelectCustomerById,
+  onSelectAgent,
   onSelectWager,
   onInspectPty,
   onRunPtyCommand,
@@ -351,14 +353,79 @@ export function TicketInspectorPanel({
           <div style={styles.cardHeader}>AGENT & SYNDICATE ROUTING</div>
           <div style={styles.radarRow}>
             <span style={textTone("--sd-text-muted")}>Customer Login:</span>
-            <span style={textTone("--sd-state-accent", undefined, 700)}>
-              {wager.customerId}
-            </span>
+            {wager.customerId && wager.customerId !== "—" ? (
+              <button
+                type="button"
+                onClick={() => onSelectCustomerById(wager.customerId)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  font: "inherit",
+                  fontWeight: 700,
+                  color: "var(--sd-state-accent)",
+                  cursor: "pointer",
+                  textDecoration: "underline",
+                  textDecorationColor: tint("--sd-state-accent", 45),
+                }}
+                title={`Inspect customer ${wager.customerId}`}
+              >
+                {wager.customerId}
+              </button>
+            ) : (
+              <span style={textTone("--sd-state-accent", undefined, 700)}>
+                {wager.customerId}
+              </span>
+            )}
           </div>
           <div style={styles.radarRow}>
             <span style={textTone("--sd-text-muted")}>Sub-Agent / Master:</span>
             <span style={textTone("--sd-palette-slate-50", undefined, 600)}>
-              {wager.agentId} / {wager.masterAgent}
+              {onSelectAgent && wager.agentId && wager.agentId !== "—" ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectAgent(wager.agentId)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    font: "inherit",
+                    fontWeight: 600,
+                    color: "var(--sd-state-accent)",
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                    textDecorationColor: tint("--sd-state-accent", 45),
+                  }}
+                  title={`Inspect sub-agent ${wager.agentId}`}
+                >
+                  {wager.agentId}
+                </button>
+              ) : (
+                wager.agentId
+              )}{" "}
+              /{" "}
+              {onSelectAgent && wager.masterAgent && wager.masterAgent !== "—" ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectAgent(wager.masterAgent)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    font: "inherit",
+                    fontWeight: 600,
+                    color: "var(--sd-state-accent)",
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                    textDecorationColor: tint("--sd-state-accent", 45),
+                  }}
+                  title={`Inspect master agent ${wager.masterAgent}`}
+                >
+                  {wager.masterAgent}
+                </button>
+              ) : (
+                wager.masterAgent
+              )}
             </span>
           </div>
         </div>

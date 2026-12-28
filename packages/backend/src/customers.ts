@@ -9,6 +9,11 @@ import type {
   DashboardSourceProvenance,
 } from "@sportsdesk-ops/contracts";
 import { BoundedStampCache, statStamp } from "./cache.ts";
+import {
+  resolveWagerAgentKey,
+  WAGER_MISSING_AGENT_EVENT,
+  type WagerAgentWarningContext,
+} from "./wagers.ts";
 
 export interface GenericCustomerRow {
   readonly customer_id?: string | undefined;
@@ -48,6 +53,8 @@ export interface CustomerRowFinderOptions {
     | undefined;
   readonly rankedLookup?:
     ((id: string) => RankedPlayerLookupHit | null) | undefined;
+  readonly onWarning?:
+    ((warning: WagerAgentWarningContext) => void) | undefined;
 }
 
 /** Build a stat-cached customer row lookup function over enriched JSON corpora & profiles. */
@@ -197,7 +204,7 @@ export function createCustomerRowFinder<
     if (liveWagersStamp !== null) {
       try {
         const rows = liveWagerRows(await Bun.file(liveWagersPath).json());
-        const row = liveWagersCustomerRow(normId, rows);
+        const row = liveWagersCustomerRow(normId, rows, options.onWarning);
         if (row !== null) {
           const ranked = options.rankedLookup?.(normId) ?? null;
           const dod = options.dodLookup
@@ -546,6 +553,7 @@ function backtestCustomerRow(
 function liveWagersCustomerRow(
   customerId: string,
   rows: readonly JsonRow[],
+  onWarning?: ((warning: WagerAgentWarningContext) => void) | undefined,
 ): SourcedRow | null {
   const id = customerId.trim().toUpperCase();
   if (id === "") return null;
@@ -555,12 +563,25 @@ function liveWagersCustomerRow(
   }
   if (mine.length === 0) return null;
   let agent: string | null = null;
+  let hasMissingAgent = false;
   const tickets: Record<string, unknown>[] = [];
   for (const row of mine) {
-    agent ??=
-      nonEmptyText(row.AgentID) ??
-      nonEmptyText(row.agentId) ??
-      nonEmptyText(row.AgentLogin);
+    const rowAgent = resolveWagerAgentKey(row);
+    if (rowAgent === null) {
+      hasMissingAgent = true;
+      const ticketId =
+        typeof row.WagerNumber === "string" ||
+        typeof row.WagerNumber === "number"
+          ? String(row.WagerNumber)
+          : undefined;
+      onWarning?.({
+        event: WAGER_MISSING_AGENT_EVENT,
+        customerId: id,
+        ...(ticketId === undefined ? {} : { ticketId }),
+      });
+    } else {
+      agent ??= rowAgent;
+    }
     if (tickets.length < 10) tickets.push(liveTicket(row));
   }
   return {
@@ -568,6 +589,7 @@ function liveWagersCustomerRow(
     provenance: "live-wagers",
     status: "Active",
     ...(agent === null ? {} : { agent_id: agent }),
+    ...(hasMissingAgent ? { warnings: [WAGER_MISSING_AGENT_EVENT] } : {}),
     recent_tickets: tickets,
   };
 }

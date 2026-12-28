@@ -87,6 +87,25 @@ export function readAgentTreeFile(payload: unknown): AgentTreeFile | null {
   const record = payload as Partial<AgentTreeFile>;
   if (record.schemaVersion !== 1) return null;
   if (typeof record.nodes !== "object" || record.nodes === null) return null;
+  const collisions = Array.isArray(record.collisions)
+    ? record.collisions
+        .filter(
+          (
+            c,
+          ): c is {
+            readonly key: string;
+            readonly agentIds: readonly string[];
+          } =>
+            typeof c === "object" &&
+            c !== null &&
+            typeof (c as { key?: unknown }).key === "string" &&
+            Array.isArray((c as { agentIds?: unknown }).agentIds),
+        )
+        .map((c) => ({
+          key: c.key,
+          agentIds: c.agentIds.filter((id): id is string => typeof id === "string"),
+        }))
+    : undefined;
   return {
     schemaVersion: 1,
     source: typeof record.source === "string" ? record.source : "",
@@ -95,6 +114,7 @@ export function readAgentTreeFile(payload: unknown): AgentTreeFile | null {
         ? record.agentCount
         : Object.keys(record.nodes).length,
     roots: Array.isArray(record.roots) ? record.roots.map(String) : [],
+    ...(collisions !== undefined ? { collisions } : {}),
     nodes: record.nodes,
   };
 }

@@ -8,6 +8,7 @@ import { suggestTerminalCommands } from "../terminal_catalog.ts";
 import {
   formatTerminalTranscript,
   matchTerminalHistory,
+  stripAnsi,
   summarizeTerminalHistory,
   terminalTranscriptFilename,
 } from "../terminal_transcript.ts";
@@ -512,8 +513,8 @@ export function TerminalTabPanel({
                 <button
                   type="button"
                   style={ENTRY_ACTION_STYLE}
-                  title="Copy raw terminal output"
-                  onClick={() => onCopyOutput(idx, item.stdout)}
+                  title="Copy plain terminal output"
+                  onClick={() => onCopyOutput(idx, stripAnsi(item.stdout))}
                 >
                   {copiedTerminalIdx === idx ? "✓ Copied" : "📋 Copy"}
                 </button>

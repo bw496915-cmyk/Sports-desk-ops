@@ -698,6 +698,58 @@ export interface AutomationsSnapshot {
   readonly ticketVerification: TicketVerificationSummary | null;
 }
 
+export interface EdgeBucketSummary {
+  readonly name: string;
+  readonly creationDate?: string | null | undefined;
+  readonly topPrefixes?: readonly string[] | undefined;
+  readonly access?: "private" | "public" | "unknown" | undefined;
+}
+
+export interface EdgeWorkerSummary {
+  readonly name: string;
+  readonly modifiedOn?: string | null | undefined;
+  readonly compatibilityDate?: string | null | undefined;
+  readonly hasCron?: boolean | undefined;
+}
+
+export interface EdgePagesSummary {
+  readonly name: string;
+  readonly subdomain?: string | null | undefined;
+  readonly productionBranch?: string | null | undefined;
+  readonly latestDeployAt?: string | null | undefined;
+  readonly latestDeployStatus?: string | null | undefined;
+}
+
+export interface EdgeDatabaseSummary {
+  readonly name: string;
+  readonly numTables: number;
+  readonly fileSize?: number | null | undefined;
+}
+
+export interface EdgeKvSummary {
+  readonly title: string;
+}
+
+export interface EdgeZoneSummary {
+  readonly name: string;
+  readonly status: string;
+  readonly plan?: string | null | undefined;
+}
+
+/**
+ * Optional read-only edge & storage inventory metadata attached alongside R2 sinks.
+ * Carries resource names, dates, prefixes, and statuses only — never credentials or account IDs.
+ */
+export interface EdgeInventorySnapshot {
+  readonly capturedAt: string;
+  readonly buckets?: readonly EdgeBucketSummary[] | undefined;
+  readonly workers?: readonly EdgeWorkerSummary[] | undefined;
+  readonly pages?: readonly EdgePagesSummary[] | undefined;
+  readonly databases?: readonly EdgeDatabaseSummary[] | undefined;
+  readonly kvNamespaces?: readonly EdgeKvSummary[] | undefined;
+  readonly zones?: readonly EdgeZoneSummary[] | undefined;
+}
+
 export interface R2PipelineApiResponse {
   readonly schemaVersion: 1;
   readonly bucketPublicBase: string;
@@ -710,6 +762,7 @@ export interface R2PipelineApiResponse {
   readonly sinks: readonly R2SinkDetail[];
   readonly daemon4020: Daemon4020Status;
   readonly automations?: AutomationsSnapshot | undefined;
+  readonly edgeInventory?: EdgeInventorySnapshot | undefined;
 }
 
 /** One recorded freshness observation for a sink. */
@@ -787,6 +840,34 @@ export interface R2ImageProvenanceApiResponse {
   readonly report: ImageProvenanceReport;
 }
 
+export const AGENT_HIERARCHY_RATE_SPECS = [
+  { key: "amigoTechRate", label: "Amigo Tech", masterScoped: false },
+  { key: "betBuilderRate", label: "Bet Builder", masterScoped: false },
+  {
+    key: "casinoHeadCountRateM",
+    label: "Casino Headcount",
+    masterScoped: true,
+  },
+  { key: "crashRate", label: "Crash", masterScoped: false },
+  { key: "extPropsRate", label: "Ext Props", masterScoped: false },
+  { key: "fantasyRate", label: "Fantasy", masterScoped: false },
+  { key: "flashBetsRate", label: "Flash Bets", masterScoped: false },
+  { key: "gitCasinoRate", label: "Git Casino", masterScoped: false },
+  { key: "headCountRateM", label: "Headcount", masterScoped: true },
+  { key: "inetHeadCountRateM", label: "Inet Headcount", masterScoped: true },
+  { key: "liveBetting2RateM", label: "Live Betting 2", masterScoped: true },
+  { key: "liveBettingRateM", label: "Live Betting", masterScoped: true },
+  { key: "liveCasinoRateM", label: "Live Casino", masterScoped: true },
+  { key: "propBuilderRateM", label: "Prop Builder", masterScoped: true },
+] as const;
+
+export type AgentHierarchyRateKey =
+  (typeof AGENT_HIERARCHY_RATE_SPECS)[number]["key"];
+
+export type AgentHierarchyRates = Partial<
+  Readonly<Record<AgentHierarchyRateKey, number>>
+>;
+
 export interface AgentDetailApiResponse {
   readonly schemaVersion: 1;
   readonly agentId: string;
@@ -794,6 +875,12 @@ export interface AgentDetailApiResponse {
   readonly masterAgent: string | null;
   readonly level: number | null;
   readonly agentType: string | null;
+  readonly agentTypeLabel?: string | null | undefined;
+  readonly isAlias?: boolean | undefined;
+  readonly collisionAgentIds?: readonly string[] | undefined;
+  readonly seqNumber?: number | null | undefined;
+  readonly rates?: AgentHierarchyRates | null | undefined;
+  readonly provenance?: DashboardSourceProvenance | null | undefined;
   readonly childAgents: readonly string[];
   readonly conduit30d: {
     readonly handleUsd: number;

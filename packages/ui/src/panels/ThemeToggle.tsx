@@ -16,7 +16,9 @@ import {
   nextTheme,
   readStoredTheme,
   renderedTheme,
+  syncThemeToServer,
   toggleTheme,
+  writeThemeCookie,
 } from "../theme.ts";
 
 export interface ThemeToggleProps {
@@ -70,6 +72,10 @@ export function ThemeToggle({
       style={{ ...baseStyle, ...toggleChip(theme === "light") }}
       onClick={() => {
         const next = toggleTheme(theme, store, el).theme;
+        if (storage === undefined) {
+          writeThemeCookie(next);
+          syncThemeToServer(next);
+        }
         setThemeState(next);
         onChange?.(next);
       }}

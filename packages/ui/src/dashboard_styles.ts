@@ -73,7 +73,7 @@ export const styles = {
     top: 0,
     zIndex: 40,
     padding: "0.75rem 1.5rem",
-    backgroundColor: tint("--sd-palette-ink-436", 92),
+    backgroundColor: tint("--sd-surface-card", 92),
     backgroundImage: `radial-gradient(${tint("--sd-state-accent", 8)} 1px, transparent 1px)`,
     backgroundSize: "16px 16px",
     backdropFilter: "blur(12px)",
@@ -144,7 +144,7 @@ export const styles = {
   }),
   tabNav: {
     display: "flex",
-    flexWrap: "nowrap" as const,
+    flexWrap: "wrap" as const,
     overflowX: "auto" as const,
     gap: "6px",
     paddingBottom: "2px",

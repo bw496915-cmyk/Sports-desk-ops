@@ -66,6 +66,10 @@ describe("f402_agent_graph", () => {
         false,
       );
       expect(withWeekly.nodes.every((n) => n.data.metrics === null)).toBe(true);
+      const firstRoot = withWeekly.nodes.find((n) => n.data.id === "BILLY667");
+      expect(firstRoot?.data.agentType).toBe("A");
+      expect(firstRoot?.data.agentTypeLabel).toBe("Agent");
+      expect(firstRoot?.data.rates.headCountRateM).toBe(1);
     } finally {
       db.close();
     }

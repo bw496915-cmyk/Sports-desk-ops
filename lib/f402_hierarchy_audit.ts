@@ -62,7 +62,7 @@ export interface ProbeLogRow {
 export function recordProbeLog(path: string, row: ProbeLogRow): void {
   const conn = database(path);
   conn
-    .prepare(
+    .query(
       `INSERT INTO probe_log(ts,host,agent_id,agent_type,bust,status,bytes,players_mode,hash,trace_id)
        VALUES(?,?,?,?,?,?,?,?,?,?)`,
     )
@@ -82,7 +82,7 @@ export function recordProbeLog(path: string, row: ProbeLogRow): void {
 
 export function recordDrift(path: string, kind: string, detail: string): void {
   database(path)
-    .prepare("INSERT INTO drift(ts,kind,detail) VALUES(?,?,?)")
+    .query("INSERT INTO drift(ts,kind,detail) VALUES(?,?,?)")
     .run(Date.now(), kind, detail);
 }
 
@@ -93,7 +93,7 @@ export function recordQuarantine(
   agentId?: string,
 ): void {
   database(path)
-    .prepare("INSERT INTO quarantine(ts,kind,agent_id,detail) VALUES(?,?,?,?)")
+    .query("INSERT INTO quarantine(ts,kind,agent_id,detail) VALUES(?,?,?,?)")
     .run(Date.now(), kind, agentId ?? null, detail);
 }
 

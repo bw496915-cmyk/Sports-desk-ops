@@ -149,6 +149,23 @@ describe("SportsDesk Terminal Emulator & Query Engine", () => {
     expect(result.stdout).toContain("c-ares resolver");
   });
 
+  test("executeTerminalQuery exposes 'dns stats', 'dns caps', and 'dns records'", async () => {
+    const stats = await executeTerminalQuery("dns stats");
+    expect(stats.exitCode).toBe(0);
+    expect(stats.stdout).toContain("Bun.dns Cache Telemetry");
+    expect(stats.stdout).toContain("size / capacity");
+
+    const caps = await executeTerminalQuery("dns caps");
+    expect(caps.exitCode).toBe(0);
+    expect(caps.stdout).toContain("Bun.dns Runtime Surface");
+    expect(caps.stdout).toContain("ADDRCONFIG=");
+
+    const recs = await executeTerminalQuery("dns records bookdeskops.com");
+    expect(recs.exitCode).toBe(0);
+    expect(recs.stdout).toContain("Bun.dns Diagnostics — `bookdeskops.com`");
+    expect(recs.stdout).toContain("Runtime Surface:");
+  });
+
   test("executeTerminalQuery classifies IP address with 'reverse'", async () => {
     const result = await executeTerminalQuery("reverse 1.1.1.1");
     expect(result.exitCode).toBe(0);

@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import {
   openSportsdeskSqlite,
+  preparePersistent,
   sqlInt,
   sqlIntOrNull,
   truncateWalAndDisablePersist,
@@ -516,7 +517,8 @@ async function runIngestionReplayOnDatabase(
       : {}),
   };
 
-  const insertTrade = db.prepare(
+  const insertTrade = preparePersistent(
+    db,
     `INSERT INTO ingestion_trades (
             id, channel_id, channel_status, valid_from, valid_to, tx_from, tx_to,
             price, link_id, xml_hash, latency_ms
@@ -531,7 +533,9 @@ async function runIngestionReplayOnDatabase(
   let txAxisViolations = 0;
   const droppedByChannel: Partial<Record<SignalChannelCode, number>> = {};
 
-  const base = await replayHistoricalJsonlFile(options.path, {
+  let base: Awaited<ReturnType<typeof replayHistoricalJsonlFile>>;
+  try {
+    base = await replayHistoricalJsonlFile(options.path, {
     onRecord(value) {
       if (verifyXmlGolden) {
         accumulateIngestionJsonlXmlGoldenAst(value, xmlGoldenAst, goldenOpts);
@@ -670,7 +674,10 @@ async function runIngestionReplayOnDatabase(
     onCorruptedLine(err, byteOffset) {
       options.onCorruptedLine?.(byteOffset, err.message);
     },
-  });
+    });
+  } finally {
+    insertTrade.finalize();
+  }
 
   const physicalRowCount = Number(
     (

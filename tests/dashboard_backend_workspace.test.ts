@@ -17,6 +17,10 @@ import {
   parseRepriceMode,
   parseRouterAuditMode,
   projectLiveWagerRow,
+  resolveWagerAgentKey,
+  resolveWagerMasterAgent,
+  WAGER_MISSING_AGENT_EVENT,
+  type WagerAgentWarningContext,
 } from "@sportsdesk-ops/backend";
 
 const SCRATCH = mkdtempSync(path.join(tmpdir(), "sd-backend-ws-"));
@@ -309,6 +313,103 @@ describe("@sportsdesk-ops/backend workspace services", () => {
       hookSyndicateIds: [],
     });
     expect(emptyCohorts.provenance.kind).toBe("unavailable");
+  });
+
+  test("wager-row agent resolution unifies AgentLogin over AgentID and emits wager.missing_agent", async () => {
+    const divergedRow = {
+      WagerNumber: 9001,
+      CustomerID: "DIV_1",
+      Login: "CUST_LOGIN_NOT_AGENT",
+      AgentID: "ag_old",
+      AgentLogin: " ag_new ",
+      AmountWagered: 250,
+    };
+    const blankLoginRow = {
+      WagerNumber: 9002,
+      CustomerID: "DIV_2",
+      Login: "CUST_LOGIN_2",
+      AgentID: " ag_fallback ",
+      AgentLogin: "   ",
+      AmountWagered: 100,
+    };
+    const missingRow = {
+      WagerNumber: 9003,
+      CustomerID: "MISS_1",
+      Login: "CUST_MISS",
+      AgentID: "   ",
+      AgentLogin: "",
+      AmountWagered: 100,
+    };
+
+    expect(resolveWagerAgentKey(divergedRow)).toBe("AG_NEW");
+    expect(resolveWagerMasterAgent(divergedRow)).toBe("AG_NEW");
+    expect(resolveWagerAgentKey(blankLoginRow)).toBe("AG_FALLBACK");
+    expect(resolveWagerMasterAgent(blankLoginRow)).toBe("");
+    expect(resolveWagerAgentKey(missingRow)).toBeNull();
+    expect(resolveWagerAgentKey({ AgentLogin: [], AgentID: null })).toBeNull();
+
+    const projectedWarnings: WagerAgentWarningContext[] = [];
+    const deps = {
+      parseShortDesc: () => ({ isLive: false, legs: [] }),
+      sharpCustomerIds: new Set<string>(),
+      onWarning: (warning: WagerAgentWarningContext) =>
+        projectedWarnings.push(warning),
+    };
+    const projectedDiverged = projectLiveWagerRow(divergedRow, 0, deps);
+    expect(projectedDiverged.agentId).toBe("AG_NEW");
+    expect(projectedDiverged.masterAgent).toBe("AG_NEW");
+    expect(projectedDiverged.warnings).toBeUndefined();
+
+    const projectedMissing = projectLiveWagerRow(missingRow, 1, deps);
+    expect(projectedMissing.agentId).toBe("");
+    expect(projectedMissing.masterAgent).toBe("");
+    expect(projectedMissing.agentId).not.toBe("AG01");
+    expect(projectedMissing.agentId).not.toBe("UNKNOWN");
+    expect(projectedMissing.warnings).toEqual([WAGER_MISSING_AGENT_EVENT]);
+    expect(projectedWarnings).toEqual([
+      {
+        event: WAGER_MISSING_AGENT_EVENT,
+        ticketId: "9003",
+        customerId: "MISS_1",
+        idx: 1,
+      },
+    ]);
+
+    const liveDir = path.join(SCRATCH, "live-agent-unify");
+    mkdirSync(path.join(liveDir, "data"), { recursive: true });
+    writeFileSync(
+      path.join(liveDir, "data/live-wagers.json"),
+      JSON.stringify({ LIST: [divergedRow, missingRow] }),
+    );
+    const synthWarnings: WagerAgentWarningContext[] = [];
+    const { findCustomerRow } = createCustomerRowFinder<
+      Record<string, unknown> & {
+        customer_id?: string;
+        agent_id?: string;
+        warnings?: readonly string[];
+      }
+    >({
+      cwd: liveDir,
+      enrichedPaths: [],
+      profilesPath: path.join(liveDir, "missing-profiles.json"),
+      backtestPath: path.join(liveDir, "missing-backtest.json"),
+      onWarning: (warning) => synthWarnings.push(warning),
+    });
+
+    const synthDiverged = await findCustomerRow("DIV_1");
+    expect(synthDiverged?.agent_id).toBe("AG_NEW");
+    expect(synthDiverged?.warnings).toBeUndefined();
+
+    const synthMissing = await findCustomerRow("MISS_1");
+    expect(synthMissing?.agent_id).toBeUndefined();
+    expect(synthMissing?.warnings).toEqual([WAGER_MISSING_AGENT_EVENT]);
+    expect(synthWarnings).toEqual([
+      {
+        event: WAGER_MISSING_AGENT_EVENT,
+        customerId: "MISS_1",
+        ticketId: "9003",
+      },
+    ]);
   });
 
   test("DashboardHealthTracker throttles probes by interval", async () => {

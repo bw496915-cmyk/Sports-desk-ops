@@ -43,6 +43,41 @@ export function truncateWalAndDisablePersist(db: Database): void {
   db.run("PRAGMA wal_checkpoint(TRUNCATE);");
 }
 
+/**
+ * `bun:sqlite` `prepare()` bitmask flags (passed as the **3rd** argument: `db.prepare(sql, undefined, flags)`).
+ * Note: `db.query(sql)` already passes `SQLITE_PREPARE_PERSISTENT` internally while caching up to
+ * `Database.MAX_QUERY_CACHE_SIZE`.
+ */
+export const SQLITE_PREPARE_FLAGS = {
+  persistent: constants.SQLITE_PREPARE_PERSISTENT,
+  normalize: constants.SQLITE_PREPARE_NORMALIZE,
+  noVtab: constants.SQLITE_PREPARE_NO_VTAB,
+} as const;
+
+/**
+ * Prepare a long-lived statement with `constants.SQLITE_PREPARE_PERSISTENT` in the 3rd argument slot
+ * (never accidentally bound as `params`). Call `stmt.finalize()` when done with a batch loop.
+ */
+export function preparePersistent(
+  db: Database,
+  sql: string,
+  extraFlags = 0,
+) {
+  return db.prepare(
+    sql,
+    undefined,
+    constants.SQLITE_PREPARE_PERSISTENT | extraFlags,
+  );
+}
+
+/**
+ * Prepare a statement with `SQLITE_PREPARE_PERSISTENT | SQLITE_PREPARE_NO_VTAB` so virtual tables
+ * (e.g. FTS5/extensions) cannot be read or written through the compiled statement.
+ */
+export function prepareNoVtab(db: Database, sql: string) {
+  return preparePersistent(db, sql, constants.SQLITE_PREPARE_NO_VTAB);
+}
+
 /** Coerce bun:sqlite INTEGER (number | bigint with safeIntegers) to number. */
 export function sqlInt(value: number | bigint | null | undefined): number {
   if (value === null || value === undefined) return 0;

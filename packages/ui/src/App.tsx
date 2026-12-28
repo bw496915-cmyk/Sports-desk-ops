@@ -1012,6 +1012,22 @@ export function App(): React.ReactElement {
         fetchCustomerOnDemand(upper);
       }
     }
+    const queryAgent = resolveInitialUrlParam("agent");
+    const pathMatch =
+      typeof window !== "undefined"
+        ? /^\/agent\/([^/?#]+)/i.exec(window.location.pathname)
+        : null;
+    let rawDeepLinkAgent = queryAgent;
+    if (!rawDeepLinkAgent && pathMatch?.[1]) {
+      try {
+        rawDeepLinkAgent = decodeURIComponent(pathMatch[1]);
+      } catch {
+        rawDeepLinkAgent = "";
+      }
+    }
+    if (rawDeepLinkAgent && rawDeepLinkAgent.trim() !== "") {
+      setSelectedAgentId(rawDeepLinkAgent.trim().toUpperCase());
+    }
     void fetchTiersConfig();
     void fetchLiveWagers();
     void fetchCustomersCohorts();
@@ -1053,6 +1069,7 @@ export function App(): React.ReactElement {
   const [alertLoading, setAlertLoading] = useState(false);
   const [alertToast, setAlertToast] = useState<AlertToastState | null>(null);
   const [healthData, setHealthData] = useState<HealthData | null>(null);
+  const [healthChecked, setHealthChecked] = useState(false);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [shiftSummary, setShiftSummary] = useState<ShiftSummaryData | null>(
     null,
@@ -1074,7 +1091,10 @@ export function App(): React.ReactElement {
           setHealthData(health);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setHealthChecked(true);
+      });
   };
 
   const fetchAlerts = (filter = currentFilter.current) => {
@@ -1626,8 +1646,14 @@ export function App(): React.ReactElement {
     return () => clearInterval(interval);
   }, [activeTab, connected]);
 
+  const wsDisabledByServer = healthData?.capabilities?.ws === false;
+
   useEffect(() => {
     void fetchDashboard();
+  }, []);
+
+  useEffect(() => {
+    if (!healthChecked || wsDisabledByServer) return;
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const lifecycle = startDashboardWsLifecycle({
@@ -1681,7 +1707,7 @@ export function App(): React.ReactElement {
     return () => {
       lifecycle.dispose();
     };
-  }, []);
+  }, [healthChecked, wsDisabledByServer]);
 
   const scopedCustomers = useMemo(() => {
     const scopeMatched = (() => {

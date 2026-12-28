@@ -493,6 +493,69 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(filtered.localFeed.tickets[0]?.ticketId).toBe("T2");
   });
 
+  test("createBetTickerService resolves AgentLogin over AgentID and emits wager.missing_agent", async () => {
+    const dir = makeTempDir("sd-ticker-agent-");
+    const wagersPath = join(dir, "live-wagers.json");
+    writeFileSync(
+      wagersPath,
+      JSON.stringify({
+        LIST: [
+          {
+            WagerNumber: "T10",
+            CustomerID: "CUST10",
+            Login: "CUST_LOGIN_NOT_AGENT",
+            AgentID: "ag_old",
+            AgentLogin: " ag_new ",
+            TicketWriter: "Internet",
+            WagerType: "S",
+            AmountWagered: 100,
+            ToWinAmount: 90,
+            ShortDesc: "[NFL] - Bills -3 -110",
+          },
+          {
+            WagerNumber: "T11",
+            CustomerID: "CUST11",
+            Login: "CUST_11",
+            AgentID: "   ",
+            AgentLogin: "",
+            TicketWriter: "Internet",
+            WagerType: "S",
+            AmountWagered: 100,
+            ToWinAmount: 90,
+            ShortDesc: "[NFL] - Bills -3 -110",
+          },
+        ],
+      }),
+    );
+    const warnings: Array<{ event: string; ticketId?: string }> = [];
+    const ticker = createBetTickerService({
+      cwd: dir,
+      candidatePaths: [wagersPath],
+      pendingBetsPath: join(dir, "missing-pending.json"),
+      captureHealthPath: join(dir, "missing-health.json"),
+      parseShortDesc,
+      getSharpCustomerIds: () => new Set<string>(),
+      onWarning: (w) => warnings.push(w),
+    });
+
+    const payload = await ticker.getPayload();
+    const diverged = payload.localFeed.tickets.find((t) => t.ticketId === "T10");
+    expect(diverged?.agentId).toBe("AG_NEW");
+    expect(diverged?.masterAgent).toBe("AG_NEW");
+    expect(diverged?.alertFlags).not.toContain("wager.missing_agent");
+
+    const missing = payload.localFeed.tickets.find((t) => t.ticketId === "T11");
+    expect(missing?.agentId).toBe("");
+    expect(missing?.masterAgent).toBe("");
+    expect(missing?.agentId).not.toBe("AG01");
+    expect(missing?.agentId).not.toBe("UNKNOWN");
+    expect(missing?.alertFlags).toContain("wager.missing_agent");
+    expect(payload.localFeed.byRule["wager.missing_agent"]).toBe(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.event).toBe("wager.missing_agent");
+    expect(warnings[0]?.ticketId).toBe("T11");
+  });
+
   test("createAgentDetailService resolves agent hierarchy, conduit metrics, customers, and unknown agents", async () => {
     const dir = makeTempDir("sd-agents-");
     const treePath = join(dir, "agent-tree.json");
@@ -509,6 +572,24 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     const agentSvc = createAgentDetailService({
       cwd: dir,
       agentTreePath: treePath,
+      provenance: {
+        kind: "fixture",
+        label: "Test hierarchy oracle",
+        sourcePath: "tests/fixtures/f402-general-oracle-production.json",
+        observedAt: "2026-11-04T00:00:00.000Z",
+      },
+      getAgentMeta: (id) =>
+        id === "FAKEMONEY"
+          ? {
+              seqNumber: 5271,
+              agentType: "M",
+              rates: {
+                betBuilderRate: 0.5,
+                inetHeadCountRateM: 3.5,
+                liveBetting2RateM: 12.5,
+              },
+            }
+          : null,
       getConduits: async () => [
         {
           agentId: "FAKEMONEY",
@@ -544,6 +625,21 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
           alertTier: "CRITICAL",
           timestamp: "12:00",
         },
+        {
+          ticketId: "W-2",
+          customerId: "VIP2",
+          AgentID: "OLD_AGENT",
+          AgentLogin: " fakemoney ",
+          Login: "CUST_LOGIN_IGNORED",
+          sport: "NBA",
+          betType: "Spread",
+          selection: "Lakers -2",
+          riskUsd: 500,
+          toWinUsd: 450,
+          ticketWriter: "Internet",
+          alertTier: "RECREATIONAL",
+          timestamp: "12:05",
+        },
       ],
     });
 
@@ -551,15 +647,46 @@ describe("Bet-Ticker, R2 Pipeline & Agent Detail backend services", () => {
     expect(found.found).toBe(true);
     expect(found.agentId).toBe("FAKEMONEY");
     expect(found.masterAgent).toBe("NOLAWOLF");
+    expect(found.agentTypeLabel).toBe("Agent");
+    expect(found.seqNumber).toBe(5271);
+    expect(found.rates?.inetHeadCountRateM).toBe(3.5);
+    expect(found.rates?.liveBetting2RateM).toBe(12.5);
+    expect(found.provenance?.kind).toBe("fixture");
     expect(found.childAgents).toEqual(["SUB1"]);
     expect(found.conduit30d?.isProxyConduit).toBe(true);
     expect(found.customers.length).toBe(1);
-    expect(found.recentWagers.length).toBe(1);
+    expect(found.recentWagers.length).toBe(2);
+    expect(found.recentWagers.map((w) => w.ticketId)).toEqual(["W-1", "W-2"]);
     expect(found.autoExecute).toBe(false);
 
     const missing = await agentSvc.getAgentDetail("NONEXISTENT_AGENT_999");
     expect(missing.found).toBe(false);
     expect(missing.childAgents).toEqual([]);
+  });
+
+  test("createAgentDetailService flags untyped alias nodes with collisionAgentIds", async () => {
+    const dir = makeTempDir("sd-agents-alias-");
+    const treePath = join(dir, "agent-tree.json");
+    writeFileSync(
+      treePath,
+      JSON.stringify({
+        collisions: [{ key: "ALIAS1", agentIds: ["ALIAS1.", "ALIAS1.."] }],
+        nodes: {
+          ALIAS1: { l: null, p: "PARENTM", t: null, a: true },
+        },
+      }),
+    );
+    const agentSvc = createAgentDetailService({
+      cwd: dir,
+      agentTreePath: treePath,
+    });
+    const detail = await agentSvc.getAgentDetail("alias1");
+    expect(detail.found).toBe(true);
+    expect(detail.isAlias).toBe(true);
+    expect(detail.agentType).toBeNull();
+    expect(detail.agentTypeLabel).toBe("Alias (untyped)");
+    expect(detail.collisionAgentIds).toEqual(["ALIAS1.", "ALIAS1.."]);
+    expect(detail.masterAgent).toBe("PARENTM");
   });
 
   test("probeDaemon4020Status treats HTTP 503 /health JSON as reachable degraded instead of offline", async () => {

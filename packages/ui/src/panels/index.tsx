@@ -71,3 +71,7 @@ export {
   ThresholdsPanel,
   type ThresholdsPanelProps,
 } from "./ThresholdsPanel.tsx";
+export {
+  AgentHierarchySection,
+  type AgentHierarchySectionProps,
+} from "./AgentHierarchySection.tsx";

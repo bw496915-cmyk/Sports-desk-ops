@@ -1731,12 +1731,22 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       expect(empty).toContain('data-api-usage-card="true"');
       expect(empty).toContain("No API calls recorded this session");
 
-      endApiCall(beginApiCall("GET /api/kpis"), 200);
+      endApiCall(beginApiCall("GET /api/kpis", false, ["window"]), 200);
       endApiCall(beginApiCall("GET /api/kpis"), 503);
+      endApiCall(beginApiCall("GET /api/agent/:id", false, ["depth"]), 200);
       const html = renderToStaticMarkup(React.createElement(ApiUsageCard));
-      expect(html).toContain("GET /api/kpis");
-      expect(html).toContain("2 calls");
-      expect(html).toContain("1 ok");
+      expect(html).toContain('data-api-usage-row="GET /api/kpis"');
+      expect(html).toContain('data-api-usage-method="GET"');
+      expect(html).toContain('data-api-usage-endpoint="/api/kpis"');
+      expect(html).toContain('data-api-usage-endpoint="/api/agent/:id"');
+      expect(html).toContain(">Method<");
+      expect(html).toContain(">Endpoint<");
+      expect(html).toContain(">Params<");
+      expect(html).toContain("?window");
+      expect(html).toContain(":id");
+      expect(html).toContain("?depth");
+      expect(html).toContain("3 calls");
+      expect(html).toContain("2 ok");
       expect(html).toContain("1 failed");
       expect(html).toContain("Reset meter");
       // No request-specific values leak into the meter.
@@ -2420,6 +2430,186 @@ describe("@sportsdesk-ops/ui modular App & panels (renderToStaticMarkup)", () =>
       }),
     );
     expect(erroredHtml).toContain("Freshness history unavailable: HTTP 500");
+  });
+
+  test("R2PipelineTabPanel renders private buckets without empty href anchors, adds SLA composition and group filters, and compacts 1-sample trends", () => {
+    const noop = () => {};
+    const privateData = {
+      schemaVersion: 1 as const,
+      bucketPublicBase:
+        "r2://sportsdesk-ops-reports (private · MCP metadata snapshot)",
+      observedAt: "2026-12-18T02:35:00.000Z",
+      overallStatus: "stale" as const,
+      freshCount: 1,
+      totalCount: 2,
+      staleKeys: ["arbitrage/v1/reports/latest-all.json"],
+      dataStaleKeys: [],
+      sinks: [
+        {
+          id: "live-wagers",
+          key: "live-wagers/latest.json",
+          label: "Live Wagers",
+          description: "Private core metadata",
+          publicUrl: "",
+          resolvedRollupKey: null,
+          resolvedRollupUrl: null,
+          slaSeconds: 600,
+          state: "fresh" as const,
+          stale: false,
+          lastModified: "2026-12-18T02:30:00.000Z",
+          ageSeconds: 300,
+          dataAgeSeconds: null,
+          dataStale: false,
+          contentLength: 4923806,
+          sha256: null,
+          reason: "Metadata snapshot only",
+          remediationCommand: "bun run r2:verify",
+          sla: {
+            breachSeconds: 0,
+            utilizationPct: 50,
+            breachStartedAt: null,
+            remainingSeconds: 300,
+          },
+          metrics: [
+            { label: "Size", value: "4.92 MB" },
+            { label: "Group", value: "core" },
+          ],
+        },
+        {
+          id: "arbitrage-all",
+          key: "arbitrage/v1/reports/latest-all.json",
+          label: "Arbitrage Soak (all)",
+          description: "Private audit metadata",
+          publicUrl: "",
+          resolvedRollupKey: null,
+          resolvedRollupUrl: null,
+          slaSeconds: 86400,
+          state: "stale" as const,
+          stale: true,
+          lastModified: "2026-12-05T00:51:56.210Z",
+          ageSeconds: 1129000,
+          dataAgeSeconds: null,
+          dataStale: false,
+          contentLength: 10603,
+          sha256: null,
+          reason: "Metadata snapshot only",
+          remediationCommand: "bun run r2:verify",
+          sla: {
+            breachSeconds: 1042600,
+            utilizationPct: 1306.7,
+            breachStartedAt: "2026-12-06T00:51:56.210Z",
+            remainingSeconds: null,
+          },
+          metrics: [
+            { label: "Size", value: "10.6 KB" },
+            { label: "Group", value: "audit" },
+          ],
+        },
+      ],
+      daemon4020: {
+        online: false,
+        url: "http://127.0.0.1:4020/health",
+        status: null,
+        latencyMs: null,
+        checkedAt: "2026-12-18T02:35:00.000Z",
+        reason: "Starter Tier snapshot",
+      },
+    };
+    const oneSampleHistory = {
+      schemaVersion: 1 as const,
+      observedAt: "2026-12-18T02:35:00.000Z",
+      source: "process-memory" as const,
+      sampledSince: "2026-12-18T02:35:00.000Z",
+      minSampleIntervalSeconds: 0,
+      sinks: [
+        {
+          id: "live-wagers",
+          label: "Live Wagers",
+          slaSeconds: 600,
+          sampleCount: 1,
+          samples: [
+            {
+              at: "2026-12-18T02:35:00.000Z",
+              ageSeconds: 300,
+              state: "fresh" as const,
+              dataAgeSeconds: null,
+            },
+          ],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(R2PipelineTabPanel, {
+        data: privateData,
+        history: oneSampleHistory,
+        loading: false,
+        error: null,
+        onRefresh: noop,
+      }),
+    );
+    expect(html).toContain("Cloudflare R2 Private Metadata Pipeline");
+    expect(html).toContain("Refresh Ages");
+    expect(html).toContain("SLA Composition");
+    expect(html).toContain("All (2)");
+    expect(html).toContain("Overdue (1)");
+    expect(html).toContain("Fresh (1)");
+    expect(html).toContain("core 1/1");
+    expect(html).toContain("audit 0/1");
+    expect(html).toContain("Copy View (2)");
+    expect(html).toContain("Copy JSON");
+    expect(html).toContain("Cards");
+    expect(html).toContain("Table");
+    expect(html).toContain("🔒 live-wagers/latest.json");
+    expect(html).not.toContain('href=""');
+    expect(html).not.toContain("pub-d061f943df0e4477ba7ff200721eddb1.r2.dev");
+    expect(html).toContain("1 sample · awaiting 2nd probe");
+
+    const inventoryHtml = renderToStaticMarkup(
+      React.createElement(R2PipelineTabPanel, {
+        data: {
+          ...privateData,
+          edgeInventory: {
+            capturedAt: "2026-12-18T03:35:35.000Z",
+            buckets: [
+              {
+                name: "reports-bucket",
+                access: "private",
+                topPrefixes: ["core/", "manifests/"],
+              },
+            ],
+            workers: [
+              {
+                name: "ops-worker",
+                modifiedOn: "2026-12-17T09:00:00.000Z",
+                hasCron: true,
+              },
+            ],
+            pages: [
+              {
+                name: "ops-ui",
+                latestDeployAt: "2026-12-06T23:57:31.000Z",
+                latestDeployStatus: "success",
+              },
+            ],
+            databases: [{ name: "sample-db", numTables: 0, fileSize: 12288 }],
+            kvNamespaces: [{ title: "ops-cache" }],
+            zones: [
+              { name: "example.com", status: "active", plan: "Free Website" },
+            ],
+          },
+        },
+        loading: false,
+        error: null,
+        onRefresh: noop,
+      }),
+    );
+    expect(inventoryHtml).toContain("Edge &amp; Storage Inventory");
+    expect(inventoryHtml).toContain("reports-bucket");
+    expect(inventoryHtml).toContain("ops-worker");
+    expect(inventoryHtml).toContain("D1:sample-db");
+    expect(inventoryHtml).toContain("KV:ops-cache");
+    expect(inventoryHtml).toContain("example.com");
   });
 
   test("UI panels, ANSI renderer, and dashboard.md replace dead desk.bookdeskops.com/agent/ URLs with local links", () => {

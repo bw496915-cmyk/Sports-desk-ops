@@ -2,9 +2,15 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   apiUsageKey,
   beginApiCall,
+  classifyRouteSpecificity,
+  decodeBunRouteParam,
   endApiCall,
+  extractApiRequestMeta,
   getApiUsageSnapshot,
+  matchBunRoute,
   resetApiUsage,
+  resolveBunDispatch,
+  sortBunRoutesBySpecificity,
   subscribeApiUsage,
   trackedFetch,
 } from "../packages/ui/src/api_usage.ts";
@@ -198,5 +204,128 @@ describe("api_usage · trackedFetch", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("api_usage · Bun.serve route specificity & params", () => {
+  beforeEach(() => resetApiUsage());
+
+  test("orders routes most-specific-first matching Bun.serve({ routes })", () => {
+    const unordered = [
+      "/*",
+      "/api/*",
+      "/api/users/:id",
+      "/api/users/me",
+    ];
+    expect(sortBunRoutesBySpecificity(unordered)).toEqual([
+      "/api/users/me",
+      "/api/users/:id",
+      "/api/*",
+      "/*",
+    ]);
+    expect(classifyRouteSpecificity("/api/users/me")).toBe("static");
+    expect(classifyRouteSpecificity("/api/users/:id")).toBe("param");
+    expect(classifyRouteSpecificity("/api/*")).toBe("wildcard");
+    expect(classifyRouteSpecificity("/*")).toBe("catch-all");
+
+    expect(matchBunRoute("/api/users/me", unordered)).toEqual({
+      pattern: "/api/users/me",
+      specificity: "static",
+      params: {},
+    });
+    expect(matchBunRoute("/api/users/42", unordered)).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "42" },
+    });
+    expect(matchBunRoute("/api/other/thing", unordered)).toEqual({
+      pattern: "/api/*",
+      specificity: "wildcard",
+      params: {},
+    });
+    expect(matchBunRoute("/about", unordered)).toEqual({
+      pattern: "/*",
+      specificity: "catch-all",
+      params: {},
+    });
+  });
+
+  test("extracts method, path, route params, and query keys without storing values", () => {
+    const meta = extractApiRequestMeta(
+      "/api/dns/benchmark?host=fantasy402.com&window=24",
+      "get",
+    );
+    expect(meta).toEqual({
+      key: "GET /api/dns/benchmark",
+      method: "GET",
+      path: "/api/dns/benchmark",
+      routeParams: [],
+      queryParamNames: ["host", "window"],
+      specificity: "static",
+    });
+
+    const paramMeta = extractApiRequestMeta(
+      "/api/agent/GP301?depth=2&includeRates=true",
+    );
+    expect(paramMeta).toEqual({
+      key: "GET /api/agent/:id",
+      method: "GET",
+      path: "/api/agent/:id",
+      routeParams: [":id"],
+      queryParamNames: ["depth", "includeRates"],
+      specificity: "param",
+    });
+  });
+
+  test("trackedFetch records split method/path/params without leaking query values", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("ok", { status: 200 })) as unknown as typeof fetch;
+    try {
+      await trackedFetch("/api/bet-ticker?window=24&agent=SECRET1");
+      const row = getApiUsageSnapshot().rows[0];
+      expect(row?.method).toBe("GET");
+      expect(row?.path).toBe("/api/bet-ticker");
+      expect(row?.queryParamNames).toEqual(["agent", "window"]);
+      expect(JSON.stringify(row)).not.toContain("SECRET1");
+      expect(JSON.stringify(row)).not.toContain("window=24");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("resolveBunDispatch returns fetch fallback when no declared route matches", () => {
+    const routes = ["/theme.json", "/api/users/:id"];
+    expect(resolveBunDispatch("/api/users/99", routes)).toEqual({
+      kind: "route",
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "99" },
+    });
+    expect(resolveBunDispatch("/avatars/avatar.png", routes)).toEqual({
+      kind: "fetch",
+      pattern: null,
+      specificity: "fetch",
+      params: {},
+    });
+  });
+
+  test("decodeBunRouteParam decodes once without throwing on literal % or invalid UTF-8", () => {
+    expect(decodeBunRouteParam("50%25")).toBe("50%");
+    expect(decodeBunRouteParam("100%")).toBe("100%");
+    expect(decodeBunRouteParam("caf%C3%A9")).toBe("café");
+    expect(decodeBunRouteParam("%FF")).toBe("\uFFFD");
+    expect(decodeBunRouteParam("a%2Fb")).toBe("a/b");
+    expect(decodeBunRouteParam("a%252Fb")).toBe("a%2Fb");
+    expect(matchBunRoute("/api/users/50%25", ["/api/users/:id"])).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "50%" },
+    });
+    expect(matchBunRoute("/api/users/100%", ["/api/users/:id"])).toEqual({
+      pattern: "/api/users/:id",
+      specificity: "param",
+      params: { id: "100%" },
+    });
   });
 });

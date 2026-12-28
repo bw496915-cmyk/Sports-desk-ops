@@ -48,9 +48,17 @@ export interface EncodeOptions {
   readonly lossless?: boolean;
   /** Quantize PNG to a <=256-color indexed palette (3-5x smaller for UI screenshots). */
   readonly palette?: boolean;
+  /** Floyd-Steinberg dithering for palette PNGs (defaults to true when `palette` is true). */
+  readonly dither?: boolean;
+  /** PNG zlib compression level (0-9). */
+  readonly compressionLevel?: number;
   readonly resize?: ResizeSpec;
   /** Clockwise rotation in degrees, a multiple of 90 (applied after resize, before encode). */
   readonly rotate?: number;
+  /** Color modulation (`brightness` multiplier, `saturation` 0 = greyscale, 1 = unchanged). */
+  readonly modulate?: Bun.Image.ModulateOptions;
+  /** Apply JPEG EXIF Orientation before any other operation (default true). */
+  readonly autoOrient?: boolean;
   /** Maximum allowed source/target pixel count (`width * height`, default 16384 * 16384). */
   readonly maxPixels?: number;
 }
@@ -152,6 +160,69 @@ export async function computeImagePlaceholder(
   return await new Bun.Image(source, { maxPixels }).placeholder();
 }
 
+export interface PngEncodeOptions {
+  readonly palette?: boolean;
+  readonly dither?: boolean;
+  readonly compressionLevel?: number;
+}
+
+/** Validate and normalize `Bun.Image.png()` options from `EncodeOptions`. */
+export function buildPngOptions(options: EncodeOptions): PngEncodeOptions {
+  const out: {
+    palette?: boolean;
+    dither?: boolean;
+    compressionLevel?: number;
+  } = {};
+  if (options.compressionLevel !== undefined) {
+    if (
+      !Number.isInteger(options.compressionLevel) ||
+      options.compressionLevel < 0 ||
+      options.compressionLevel > 9
+    ) {
+      throw new Error(
+        `PNG compressionLevel must be an integer 0..9 (got ${options.compressionLevel})`,
+      );
+    }
+    out.compressionLevel = options.compressionLevel;
+  }
+  if (options.palette === true) {
+    out.palette = true;
+    out.dither = options.dither ?? true;
+  }
+  return out;
+}
+
+export interface ModulateEncodeOptions {
+  readonly brightness?: number;
+  readonly saturation?: number;
+}
+
+/** Validate and normalize `Bun.Image.ModulateOptions` from `EncodeOptions`. */
+export function buildModulateOptions(
+  options: EncodeOptions,
+): ModulateEncodeOptions | null {
+  const m = options.modulate;
+  if (m === undefined) return null;
+  const out: { brightness?: number; saturation?: number } = {};
+  if (m.brightness !== undefined) {
+    if (!Number.isFinite(m.brightness) || m.brightness < 0) {
+      throw new Error(
+        `modulate brightness must be finite and >= 0 (got ${m.brightness})`,
+      );
+    }
+    out.brightness = m.brightness;
+  }
+  if (m.saturation !== undefined) {
+    if (!Number.isFinite(m.saturation) || m.saturation < 0) {
+      throw new Error(
+        `modulate saturation must be finite and >= 0 (got ${m.saturation})`,
+      );
+    }
+    out.saturation = m.saturation;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /**
  * Configure a mutable `Bun.Image` pipeline (resize + format codec).
  * Can be passed directly to `new Response(buildConfiguredImage(input, options))` for automatic
@@ -162,9 +233,13 @@ export function buildConfiguredImage(
   options: EncodeOptions,
 ): Bun.Image {
   if (inputByteLength(input) === 0) throw new Error("screenshot is empty");
+  const maxPixels = options.maxPixels ?? DEFAULT_MAX_PIXELS;
+  if (!Number.isInteger(maxPixels) || maxPixels < 1) {
+    throw new Error(`maxPixels must be a positive integer (got ${maxPixels})`);
+  }
   const image = new Bun.Image(input, {
-    maxPixels: options.maxPixels ?? DEFAULT_MAX_PIXELS,
-    autoOrient: true,
+    maxPixels,
+    autoOrient: options.autoOrient ?? true,
   });
 
   if (options.resize !== undefined) {
@@ -194,10 +269,16 @@ export function buildConfiguredImage(
     image.rotate(assertQuarterTurn(options.rotate));
   }
 
+  const modulateOptions = buildModulateOptions(options);
+  if (modulateOptions !== null) {
+    image.modulate(modulateOptions);
+  }
+
   const quality = options.quality ?? 80;
   if (options.format === "png") {
-    return options.palette === true
-      ? image.png({ palette: true, dither: true })
+    const pngOptions = buildPngOptions(options);
+    return Object.keys(pngOptions).length > 0
+      ? image.png(pngOptions)
       : image.png();
   }
   if (options.format === "jpeg") {
