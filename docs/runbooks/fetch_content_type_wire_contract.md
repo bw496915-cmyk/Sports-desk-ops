@@ -31,7 +31,7 @@ bun test tests/fetch_content_type.test.ts \
 
 <!-- PROBE-SNAPSHOT-START -->
 
-### 1. Request Wire Matrix (Bun `1.4.5`, Raw TCP Socket)
+### 1. Request Wire Matrix (Bun `1.5.0`, Raw TCP Socket)
 
 | Case                                                    | Wire `Content-Type`                | Framing      |
 | ------------------------------------------------------- | ---------------------------------- | ------------ |
@@ -89,7 +89,7 @@ bun test tests/fetch_content_type.test.ts \
 | `Uint8Array + explicit mixed-case value (UTF-8)`        | `Text/Plain; Charset=UTF-8`        | `CL=2`       |
 | `Uint8Array PUT + Cache-Control`                        | `application/json`                 | `CL=2`       |
 
-### 2. Response Constructor Matrix (Bun `1.4.5`)
+### 2. Response Constructor Matrix (Bun `1.5.0`)
 
 | Constructor                           | `headers.get("content-type")`      |
 | ------------------------------------- | ---------------------------------- |
@@ -106,6 +106,21 @@ bun test tests/fetch_content_type.test.ts \
 | `new Response(ReadableStream)`        | _(none)_                           |
 | `new Response(Bun.file(sample.json))` | `application/json;charset=utf-8`   |
 | `new Response(Bun.file(icon.svg))`    | `image/svg+xml`                    |
+
+### 3. Cross-Runtime Matrix (Bun `1.5.0` vs Node `v26.14.0` `undici`)
+
+| Body                                   | Bun                                | Node (`undici`)                    | `workerd`  |
+| -------------------------------------- | ---------------------------------- | ---------------------------------- | ---------- |
+| `string`                               | _(none)_                           | `text/plain;charset=UTF-8`         | unmeasured |
+| `Uint8Array`                           | _(none)_                           | _(none)_                           | unmeasured |
+| `ArrayBuffer`                          | _(none)_                           | _(none)_                           | unmeasured |
+| `Buffer.from`                          | _(none)_                           | _(none)_                           | unmeasured |
+| `Blob(omitted type)`                   | _(none)_                           | _(none)_                           | unmeasured |
+| `Blob(application/json)`               | `application/json;charset=utf-8`   | `application/json`                 | unmeasured |
+| `Blob(application/json;charset=utf-8)` | `application/json;charset=utf-8`   | `application/json;charset=utf-8`   | unmeasured |
+| `Blob(image/svg+xml)`                  | `image/svg+xml`                    | `image/svg+xml`                    | unmeasured |
+| `URLSearchParams`                      | `...urlencoded;charset=UTF-8`      | `...urlencoded;charset=UTF-8`      | unmeasured |
+| `FormData`                             | `multipart; boundary=WebKit<rand>` | `multipart; boundary=undici<rand>` | unmeasured |
 
 <!-- PROBE-SNAPSHOT-END -->
 

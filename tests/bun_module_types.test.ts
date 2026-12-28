@@ -1,6 +1,6 @@
 /**
  * The `"bun"` module's type aliases ("Types 82" on bun.com/reference/bun) against the pinned
- * `@types/bun@1.4.5`: the repo's inventory (`BunModuleBindings.UPSTREAM_TYPES` and friends) is
+ * `@types/bun@1.5.0`: the repo's inventory (`BunModuleBindings.UPSTREAM_TYPES` and friends) is
  * re-derived from the installed `declare module "bun"` blocks with the TypeScript checker, so the
  * installed and upstream-only sides cannot drift apart silently. Also pins the docs section and the
  * sleeper types the repo imports. Deterministic and offline.
@@ -72,23 +72,23 @@ describe('the "bun" module type inventory (Types 82)', () => {
   test("installed @types/bun exports every upstream alias except the declared upstream-only ones", () => {
     const missing = upstream.filter((name) => !installed.has(name)).sort();
     expect(missing).toEqual([...BunModuleBindings.UPSTREAM_ONLY_TYPES].sort());
-    expect(missing).toEqual(["AotReport", "int32"]);
+    expect(missing).toEqual([]);
   });
 
-  test("80 of the 82 are installed, and installedTypes() is exactly those", () => {
-    expect(BunModuleBindings.installedTypes().length).toBe(80);
+  test("82 of the 82 are installed, and installedTypes() is exactly those", () => {
+    expect(BunModuleBindings.installedTypes().length).toBe(82);
     for (const name of BunModuleBindings.installedTypes()) {
       expect(installed.has(name), name).toBe(true);
     }
   });
 
-  test("the installed aliases the page does not list are the declared 13, so 93 in total", () => {
+  test("the installed aliases the page does not list are the declared 15, so 97 in total", () => {
     const extra = [...installed]
       .filter((name) => !upstream.includes(name))
       .sort();
     expect(extra).toEqual([...BunModuleBindings.INSTALLED_ONLY_TYPES].sort());
-    expect(extra.length).toBe(13);
-    expect(installed.size).toBe(93);
+    expect(extra.length).toBe(15);
+    expect(installed.size).toBe(97);
   });
 
   test("an upstream-only name that the pin starts exporting must leave UPSTREAM_ONLY_TYPES", () => {
@@ -101,9 +101,9 @@ describe('the "bun" module type inventory (Types 82)', () => {
     }
   });
 
-  test("the local shim covers only upstream-only names", () => {
+  test("the scanner shim set covers only page-listed type-only aliases", () => {
     for (const name of BunModuleBindings.SHIM_TYPES) {
-      expect(BunModuleBindings.UPSTREAM_ONLY_TYPES.has(name)).toBe(true);
+      expect(upstream).toContain(name);
     }
   });
 });
@@ -119,19 +119,19 @@ describe("the docs section tracks the same inventory", () => {
     return [...body.matchAll(/`([^`\s]+)`/g)].map((m) => m[1]!);
   }
 
-  test("the installed (80), upstream-only (2) and installed-only (13) bullets match the code", async () => {
+  test("the installed (82), upstream-only (0) and installed-only (15) bullets match the code", async () => {
     const doc = await read("docs/bun-upstream-reference.md");
     expect(doc).toContain('## `"bun"` module types — "Types 82"');
-    expect(bulletNames(doc, "Installed (80 of 82)")).toEqual(
+    expect(bulletNames(doc, "Installed (82 of 82)")).toEqual(
       BunModuleBindings.installedTypes(),
     );
     expect(
-      bulletNames(doc, "Upstream-only (2 of 82)").slice(0, 2).sort(),
+      bulletNames(doc, "Upstream-only (0 of 82)").slice(0, 2).sort(),
     ).toEqual([...BunModuleBindings.UPSTREAM_ONLY_TYPES].sort());
     expect(
       bulletNames(
         doc,
-        "Installed but not on the page's Types list (13)",
+        "Installed but not on the page's Types list (15)",
       ).sort(),
     ).toEqual([...BunModuleBindings.INSTALLED_ONLY_TYPES].sort());
   });

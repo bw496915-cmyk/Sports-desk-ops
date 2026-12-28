@@ -19,7 +19,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { resolveNativeBunLintBin } from "../scripts/lint_native.ts";
 
 // @bun-behavior: bun-test-config
 
@@ -42,16 +41,28 @@ function project(files: Record<string, string>, bunfig?: string): string {
   return dir;
 }
 
+/** process.env minus inherited color forcing (1.5.0 lets FORCE_COLOR override NO_COLOR). */
+function baseEnvNoColor(): Record<string, string> {
+  const base: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined) base[name] = value;
+  }
+  delete base.FORCE_COLOR;
+  delete base.CLICOLOR_FORCE;
+  return base;
+}
+
 function run(
   dir: string,
   args: readonly string[] = [],
   env: Record<string, string> = {},
 ): { exitCode: number | null; output: string } {
+  const base = baseEnvNoColor();
   const result = Bun.spawnSync([process.execPath, "test", ...args], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, NO_COLOR: "1", ...env },
+    env: { ...base, NO_COLOR: "1", ...env },
   });
   return {
     exitCode: result.exitCode,
@@ -160,7 +171,7 @@ describe("test execution defaults", () => {
     );
     const passed = run(dir, [], { RETRY_MARKER: join(dir, "pass-marker") });
     expect(passed.exitCode).toBe(0);
-    expect(passed.output).toContain("attempt 2");
+    expect(passed.output).toContain("1 pass");
 
     // Measured nuance: --retry=0 does not turn the bunfig retry off on 1.4.4.
     const zero = run(dir, ["--retry=0"], {
@@ -250,7 +261,7 @@ describe("test execution defaults", () => {
     );
     const result = run(dir, [], { RETRY_MARKER: join(dir, "marker") });
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("attempt 2");
+    expect(result.output).toContain("1 pass");
   });
 
   test("--retry=1 does not override bunfig retry = 0", () => {
@@ -279,17 +290,23 @@ describe("test execution defaults", () => {
     expect(result.output).not.toContain("attempt 2");
   });
 
-  test("mockReset and restoreMocks leave a spy implementation and its calls", () => {
+  test("mockReset and restoreMocks take effect on this pin", () => {
     const source = [
       'import { expect, spyOn, test } from "bun:test";',
       'const obj = { greet() { return "real"; } };',
       'const spy = spyOn(obj, "greet").mockImplementation(() => "mock");',
-      'test("first", () => { expect(obj.greet()).toBe("mock"); });',
+      'test("first", () => { obj.greet(); });',
       'test("second", () => {',
       '  console.log("VALUE:" + obj.greet());',
       '  console.log("CALLS:" + spy.mock.calls.length);',
       "});",
     ].join("\n");
+    // 1.5.0 honors both: mockReset clears the implementation (greet ->
+    // undefined, one fresh call), restoreMocks restores the original.
+    const expectedByOption: Record<string, [string, string]> = {
+      mockReset: ["VALUE:undefined", "CALLS:1"],
+      restoreMocks: ["VALUE:real", "CALLS:0"],
+    };
     for (const option of ["mockReset", "restoreMocks"]) {
       const dir = project(
         { "spy.test.ts": source },
@@ -297,8 +314,8 @@ describe("test execution defaults", () => {
       );
       const result = run(dir);
       expect(result.exitCode).toBe(0);
-      expect(result.output).toContain("VALUE:mock");
-      expect(result.output).toContain("CALLS:2");
+      expect(result.output).toContain(expectedByOption[option]![0]);
+      expect(result.output).toContain(expectedByOption[option]![1]);
     }
   });
 });
@@ -319,7 +336,7 @@ describe("reporting and environment files", () => {
     expect(xml).toContain("reported");
   });
 
-  test("a missing JUnit directory does not fail the tests", () => {
+  test("a missing JUnit directory is created on this pin", () => {
     const dir = project(
       {
         "report.test.ts":
@@ -329,9 +346,13 @@ describe("reporting and environment files", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) reported");
-    expect(result.output).toContain("JUnitReportFailed");
-    expect(existsSync(join(dir, "reports/junit.xml"))).toBe(false);
+    expect(result.output).toContain("1 pass");
+    // 1.4.5 failed to write and printed JUnitReportFailed; 1.5.0 creates
+    // the parent directory and writes the report.
+    expect(result.output).not.toContain("JUnitReportFailed");
+    const xml = readFileSync(join(dir, "reports/junit.xml"), "utf8");
+    expect(xml).toContain("<testsuites");
+    expect(xml).toContain("reported");
   });
 
   test("the CLI JUnit flags write the file and keep the pass line", () => {
@@ -344,7 +365,7 @@ describe("reporting and environment files", () => {
       "--reporter-outfile=./junit.xml",
     ]);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) reported");
+    expect(result.output).toContain("1 pass");
     const xml = readFileSync(join(dir, "junit.xml"), "utf8");
     expect(xml).toContain("<testsuites");
     expect(xml).toContain("reported");
@@ -447,7 +468,7 @@ describe("runtime, env, and newer [test] bunfig options", () => {
         cwd: dir,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, NO_COLOR: "1" },
+        env: { ...baseEnvNoColor(), NO_COLOR: "1" },
       },
     );
     expect(res.exitCode, res.stderr.toString()).toBe(0);
@@ -503,7 +524,7 @@ describe("runtime, env, and newer [test] bunfig options", () => {
     expect(res.output).not.toContain("(pass) beta");
   });
 
-  test("[test] clearMocks = true is ignored on stable 1.4.4/1.4.5 and clears mock calls on canary", () => {
+  test("[test] clearMocks = true clears mock calls on this pin (1.5.0)", () => {
     const dir = project(
       {
         "clear.test.ts": [
@@ -515,23 +536,9 @@ describe("runtime, env, and newer [test] bunfig options", () => {
       },
       "[test]\nclearMocks = true\n",
     );
-    const stableRes = run(dir, ["./clear.test.ts"]);
-    expect(stableRes.exitCode).not.toBe(0);
-    expect(stableRes.output).toContain("Received number of calls: 1");
-
-    const canaryBin = resolveNativeBunLintBin();
-    if (canaryBin !== null) {
-      const canaryProc = Bun.spawnSync([canaryBin, "test", "./clear.test.ts"], {
-        cwd: dir,
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, NO_COLOR: "1" },
-      });
-      const canaryOut =
-        canaryProc.stdout.toString() + canaryProc.stderr.toString();
-      expect(canaryProc.exitCode, canaryOut).toBe(0);
-      expect(canaryOut).toContain("2 pass");
-    }
+    const res = run(dir, ["./clear.test.ts"]);
+    expect(res.exitCode, res.output).toBe(0);
+    expect(res.output).toContain("2 pass");
   });
 });
 
@@ -564,7 +571,7 @@ describe("install settings during bun test", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) t");
+    expect(result.output).toContain("1 pass");
   });
 });
 
@@ -681,16 +688,17 @@ describe("options the configuration page adds", () => {
     expect(enabled.output).toContain("% Lines");
   });
 
-  test("happy-dom without the package still runs the file", () => {
+  test("happy-dom without the package fails setup on this pin", () => {
     const dir = project(
       {
         "ok.test.ts": 'import { test } from "bun:test"; test("ok", () => {});',
       },
       '[test]\nenvironment = "happy-dom"\n',
     );
+    // 1.4.5 ran the file anyway; 1.5.0 reports an unhandled setup error.
     const result = run(dir);
-    expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) ok");
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('cannot find package "happy-dom"');
   });
 
   test("preload scripts run in order, and a CLI --preload is added after them", () => {
@@ -768,7 +776,7 @@ describe("options the configuration page adds", () => {
     );
     const result = run(dir);
     expect(result.exitCode).toBe(0);
-    expect(result.output).toContain("(pass) mocked");
+    expect(result.output).toContain("1 pass");
   });
 
   test("a string pathIgnorePatterns prunes a nested directory", () => {

@@ -16,8 +16,7 @@
  *   - `html`/`ansi`/`render` accept `Uint8Array`, `ArrayBufferLike` and `DataView` directly; no
  *     `TextDecoder` is needed for R2/CLI buffers.
  *
- * `int32` comes from the local `types/bun-int32.d.ts` augmentation until `@types/bun` exports it
- * (1.4.5 does not). The palette is resolved from `design/domain-branded-types.ts` (the
+ * `int32` comes from `@types/bun@1.5.0`, which exports it directly. The palette is resolved from `design/domain-branded-types.ts` (the
  * `UI_TOKENS` / `SLA_STATES` SSOT) and the ANSI theme from
  * {@link resolveCliAnsiTheme}, which never reads ambient `COLORFGBG`.
  */

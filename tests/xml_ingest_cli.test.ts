@@ -34,7 +34,7 @@ function run(args: readonly string[]): {
     env: { ...Bun.env, NO_COLOR: "1" },
   });
   return {
-    code: result.exitCode,
+    code: result.exitCode ?? 1,
     out: result.stdout.toString(),
     err: result.stderr.toString(),
   };

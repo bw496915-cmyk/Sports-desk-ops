@@ -1,7 +1,7 @@
 {
   "_bun": {
     "note": "runtime",
-    "stdout": "v1.4.5 (a7733435c)",
+    "stdout": "v1.5.0 (9749a871a)",
     "stderr": "",
     "code": 0,
     "signal": null,
@@ -9,7 +9,7 @@
   },
   "ns.own": {
     "note": "typeof and own property names per Bun member",
-    "stdout": "[{\"k\":\"$\",\"t\":\"function\",\"own\":[\"Shell\",\"ShellError\",\"ShellPromise\",\"braces\",\"escape\",\"length\",\"name\"]},{\"k\":\"Build\",\"t\":\"undefined\",\"own\":null},{\"k\":\"CSRF\",\"t\":\"object\",\"own\":[\"generate\",\"verify\"]},{\"k\":\"dns\",\"t\":\"object\",\"own\":[\"ADDRCONFIG\",\"ALL\",\"V4MAPPED\",\"getCacheStats\",\"getServers\",\"lookup\",\"lookupService\",\"prefetch\",\"resolve\",\"resolveAny\",\"resolveCaa\",\"resolveCname\",\"resolveMx\",\"resolveNaptr\",\"resolveNs\",\"resolvePtr\",\"resolveSoa\",\"resolveSrv\",\"resolveTxt\",\"reverse\",\"setServers\"]},{\"k\":\"Image\",\"t\":\"function\",\"own\":[\"backend\",\"clipboardChangeCount\",\"fromClipboard\",\"hasClipboardImage\",\"length\",\"name\",\"prototype\"]},{\"k\":\"inspect\",\"t\":\"function\",\"own\":[\"custom\",\"length\",\"name\",\"table\"]},{\"k\":\"JSON5\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"JSONC\",\"t\":\"object\",\"own\":[\"parse\"]},{\"k\":\"JSONL\",\"t\":\"object\",\"own\":[\"parse\",\"parseChunk\"]},{\"k\":\"markdown\",\"t\":\"object\",\"own\":[\"ansi\",\"html\",\"react\",\"render\"]},{\"k\":\"Password\",\"t\":\"undefined\",\"own\":null},{\"k\":\"peek\",\"t\":\"function\",\"own\":[\"length\",\"name\",\"status\"]},{\"k\":\"RedisClient\",\"t\":\"function\",\"own\":[\"length\",\"name\",\"prototype\"]},{\"k\":\"Security\",\"t\":\"undefined\",\"own\":null},{\"k\":\"semver\",\"t\":\"object\",\"own\":[\"order\",\"satisfies\"]},{\"k\":\"Serve\",\"t\":\"undefined\",\"own\":null},{\"k\":\"Spawn\",\"t\":\"undefined\",\"own\":null},{\"k\":\"SQL\",\"t\":\"function\",\"own\":[\"MySQLError\",\"PostgresError\",\"SQLError\",\"SQLiteError\",\"camel\",\"fromCamel\",\"fromKebab\",\"fromPascal\",\"kebab\",\"length\",\"name\",\"pascal\",\"prototype\",\"toCamel\",\"toKebab\",\"toPascal\"]},{\"k\":\"TOML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"udp\",\"t\":\"undefined\",\"own\":null},{\"k\":\"unsafe\",\"t\":\"object\",\"own\":[\"arrayBufferToString\",\"gcAggressionLevel\",\"memoryFootprint\",\"mimallocDump\",\"setJITPolicy\"]},{\"k\":\"WebAssembly\",\"t\":\"undefined\",\"own\":null},{\"k\":\"WebView\",\"t\":\"function\",\"own\":[\"closeAll\",\"length\",\"name\",\"prototype\"]},{\"k\":\"XML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"YAML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]}]",
+    "stdout": "[{\"k\":\"$\",\"t\":\"function\",\"own\":[\"Shell\",\"ShellError\",\"ShellPromise\",\"braces\",\"escape\",\"length\",\"name\"]},{\"k\":\"Build\",\"t\":\"undefined\",\"own\":null},{\"k\":\"CSRF\",\"t\":\"object\",\"own\":[\"generate\",\"verify\"]},{\"k\":\"dns\",\"t\":\"object\",\"own\":[\"ADDRCONFIG\",\"ALL\",\"V4MAPPED\",\"getCacheStats\",\"getServers\",\"lookup\",\"lookupService\",\"prefetch\",\"resolve\",\"resolveAny\",\"resolveCaa\",\"resolveCname\",\"resolveMx\",\"resolveNaptr\",\"resolveNs\",\"resolvePtr\",\"resolveSoa\",\"resolveSrv\",\"resolveTlsa\",\"resolveTxt\",\"reverse\",\"setServers\"]},{\"k\":\"Image\",\"t\":\"function\",\"own\":[\"backend\",\"clipboardChangeCount\",\"fromClipboard\",\"hasClipboardImage\",\"length\",\"name\",\"prototype\"]},{\"k\":\"inspect\",\"t\":\"function\",\"own\":[\"custom\",\"length\",\"name\",\"table\"]},{\"k\":\"JSON5\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"JSONC\",\"t\":\"object\",\"own\":[\"parse\"]},{\"k\":\"JSONL\",\"t\":\"object\",\"own\":[\"parse\",\"parseChunk\"]},{\"k\":\"markdown\",\"t\":\"object\",\"own\":[\"ansi\",\"html\",\"react\",\"render\"]},{\"k\":\"Password\",\"t\":\"undefined\",\"own\":null},{\"k\":\"peek\",\"t\":\"function\",\"own\":[\"length\",\"name\",\"status\"]},{\"k\":\"RedisClient\",\"t\":\"function\",\"own\":[\"length\",\"name\",\"prototype\"]},{\"k\":\"Security\",\"t\":\"undefined\",\"own\":null},{\"k\":\"semver\",\"t\":\"object\",\"own\":[\"order\",\"satisfies\"]},{\"k\":\"Serve\",\"t\":\"undefined\",\"own\":null},{\"k\":\"Spawn\",\"t\":\"undefined\",\"own\":null},{\"k\":\"SQL\",\"t\":\"function\",\"own\":[\"MySQLError\",\"PostgresError\",\"SQLError\",\"SQLiteError\",\"camel\",\"fromCamel\",\"fromKebab\",\"fromPascal\",\"kebab\",\"length\",\"name\",\"pascal\",\"prototype\",\"toCamel\",\"toKebab\",\"toPascal\"]},{\"k\":\"TOML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"udp\",\"t\":\"undefined\",\"own\":null},{\"k\":\"unsafe\",\"t\":\"object\",\"own\":[\"arrayBufferToString\",\"gcAggressionLevel\",\"memoryFootprint\",\"mimallocDump\",\"setJITPolicy\"]},{\"k\":\"WebAssembly\",\"t\":\"undefined\",\"own\":null},{\"k\":\"WebView\",\"t\":\"function\",\"own\":[\"closeAll\",\"length\",\"name\",\"prototype\"]},{\"k\":\"XML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]},{\"k\":\"YAML\",\"t\":\"object\",\"own\":[\"parse\",\"stringify\"]}]",
     "stderr": "",
     "code": 0,
     "signal": null,
@@ -82,7 +82,7 @@
   "eval.mix": {
     "note": "require and import.meta together",
     "stdout": "",
-    "stderr": "SyntaxError: import.meta is only valid inside modules.\n      at /private<cwd>/[eval]:1\n\nBun v1.4.5 (macOS arm64)",
+    "stderr": "SyntaxError: import.meta is only valid inside modules.\n      at /private<cwd>/[eval]:1\n\nBun v1.5.0 (macOS arm64)",
     "code": 1,
     "signal": null,
     "timedOut": false
@@ -161,7 +161,7 @@
   },
   "archive.bunfile": {
     "note": "constructor given a BunFile instead of bytes",
-    "stdout": "Error Unrecognized archive format",
+    "stdout": "",
     "stderr": "",
     "code": 0,
     "signal": null,
@@ -266,14 +266,14 @@
   "proc.paths": {
     "note": "which/resolveSync/fileURLToPath/openInEditor shapes",
     "stdout": "",
-    "stderr": "error: Cannot find module './package.json' from '/private<cwd>'\n\nBun v1.4.5 (macOS arm64)",
+    "stderr": "error: Cannot find module './package.json' from '/private<cwd>'\n\nBun v1.5.0 (macOS arm64)",
     "code": 1,
     "signal": null,
     "timedOut": false
   },
   "proc.meta": {
     "note": "version, revision and version_with_sha shapes",
-    "stdout": "{\"version\":\"1.4.5\",\"revisionLen\":40,\"sha\":\"v1.4.5 (a7733435c)\"}",
+    "stdout": "{\"version\":\"1.5.0\",\"revisionLen\":40,\"sha\":\"v1.5.0 (9749a871a)\"}",
     "stderr": "",
     "code": 0,
     "signal": null,
@@ -378,7 +378,7 @@
   "storage.archive": {
     "note": "Archive round-trips through bytes and files()",
     "stdout": "",
-    "stderr": "1 | (async()=>{const b=await new Bun.Archive({\"a.txt\":\"hi\"}).bytes();const f=await new Bun.Archive(b).files();console.log(JSON.stringify([b.length>0,[...f.keys()],new TextDecoder().decode(f.get(\"a.txt\"))]))})()\n                                                                                                                                                                                     ^\nTypeError: TextDecoder.decode expects an ArrayBuffer or TypedArray\n code: \"ERR_INVALID_ARG_TYPE\"\n\n      at <anonymous> (/private<cwd>/[eval]:1:178)\n\nBun v1.4.5 (macOS arm64)",
+    "stderr": "1 | (async()=>{const b=await new Bun.Archive({\"a.txt\":\"hi\"}).bytes();const f=await new Bun.Archive(b).files();console.log(JSON.stringify([b.length>0,[...f.keys()],new TextDecoder().decode(f.get(\"a.txt\"))]))})()\n                                                                                                                                                                                     ^\nTypeError: TextDecoder.decode expects an ArrayBuffer or TypedArray\n code: \"ERR_INVALID_ARG_TYPE\"\n\n      at <anonymous> (/private<cwd>/[eval]:1:178)\n\nBun v1.5.0 (macOS arm64)",
     "code": 1,
     "signal": null,
     "timedOut": false

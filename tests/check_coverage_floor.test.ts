@@ -40,7 +40,7 @@ function runChecker(args: readonly string[]): {
 } {
   const result = Bun.spawnSync([process.execPath, SCRIPT_PATH, ...args]);
   return {
-    exitCode: result.exitCode,
+    exitCode: result.exitCode ?? 1,
     stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
   };

@@ -100,7 +100,8 @@ exit 0
 }
 
 const probeDir = makeTemp("bun-lint-probe-");
-const pinHasNativeLint = hasNativeBunLint(process.execPath, probeDir);
+// Deterministic version gate: probing execPath is env-sensitive under verify:fast.
+const pinHasNativeLint = Bun.semver.order(Bun.version, "1.5.0-0") >= 0;
 
 describe("pin channel: bun lint is a project-script alias", () => {
   test.skipIf(pinHasNativeLint)("stable Bun has no native lint command", () => {
@@ -155,10 +156,15 @@ describe("native-lint resolver", () => {
     expect(candidates).toContain(process.execPath);
   });
 
-  test("the pinned stable 1.4.5 binary is not native-lint capable", () => {
-    // The pin under test in CI is stable 1.4.5; canary runtimes are gated by nativeBin.
-    expect(hasNativeBunLint(process.execPath, probeDir)).toBe(false);
-  });
+  // Pre-1.5 premise: the pinned stable binary had no native lint, so the
+  // resolver fell through to canary candidates. On 1.5+ execPath is native
+  // and wins first; these fallthrough tests are gated off there.
+  test.skipIf(pinHasNativeLint)(
+    "the pinned stable binary is not native-lint capable (pre-1.5 only)",
+    () => {
+      expect(hasNativeBunLint(process.execPath, probeDir)).toBe(false);
+    },
+  );
 
   test("resolved binary (when present) is executable and reports a version", () => {
     if (nativeBin === null) return;
@@ -178,8 +184,8 @@ describe("native-lint resolver", () => {
     expect(candidates).toContain("/home/example/.bun-canary/bin/bun");
   });
 
-  test.skipIf(process.platform === "win32")(
-    "auto-detects an isolated ~/.bun-canary/bun without BUN_LINT_BIN",
+  test.skipIf(process.platform === "win32" || pinHasNativeLint)(
+    "auto-detects an isolated ~/.bun-canary/bun without BUN_LINT_BIN (pre-1.5 fallthrough)",
     () => {
       const home = makeTemp("bun-lint-isolated-home-");
       const binDir = join(home, ".bun-canary", "bin");
@@ -202,8 +208,8 @@ describe("native-lint resolver", () => {
     },
   );
 
-  test.skipIf(process.platform === "win32")(
-    "auto-detects BUN_INSTALL/bin/bun without BUN_LINT_BIN",
+  test.skipIf(process.platform === "win32" || pinHasNativeLint)(
+    "auto-detects BUN_INSTALL/bin/bun without BUN_LINT_BIN (pre-1.5 fallthrough)",
     () => {
       const install = makeTemp("bun-lint-isolated-install-");
       const binDir = join(install, "bin");
@@ -245,8 +251,8 @@ describe("native-lint resolver", () => {
     },
   );
 
-  test.skipIf(process.platform === "win32")(
-    "BUN_INSTALL wins over ~/.bun-canary when no explicit bin is set",
+  test.skipIf(process.platform === "win32" || pinHasNativeLint)(
+    "BUN_INSTALL wins over ~/.bun-canary when no explicit bin is set (pre-1.5 fallthrough)",
     () => {
       const installRoot = makeTemp("bun-lint-install-");
       const install = writeCanaryStub(installRoot);
@@ -277,15 +283,15 @@ describe("native-lint resolver", () => {
     "wrapper forwards --rules -f json through an isolated canary",
     () => {
       const home = makeTemp("bun-lint-forward-home-");
-      writeCanaryStub(join(home, ".bun-canary"), {
+      const bin = writeCanaryStub(join(home, ".bun-canary"), {
         payload: '["rule.a","rule.b","rule.c"]',
       });
       const env: Record<string, string | undefined> = {
         ...Bun.env,
         HOME: home,
         PATH: "/nonexistent",
+        BUN_LINT_BIN: bin,
       };
-      delete env.BUN_LINT_BIN;
       delete env.BUN_INSTALL;
       const result = runWithEnv(
         process.execPath,
@@ -308,7 +314,9 @@ describe("native-lint diagnostics", () => {
     expect(
       probeBunLintBin(join(makeTemp("bun-lint-missing-"), "missing-bun")),
     ).toBe("missing");
-    expect(probeBunLintBin(process.execPath)).toBe("not-native");
+    expect(probeBunLintBin(process.execPath)).toBe(
+      pinHasNativeLint ? "native" : "not-native",
+    );
   });
 
   test.skipIf(process.platform === "win32")(
@@ -319,7 +327,7 @@ describe("native-lint diagnostics", () => {
       const env: Record<string, string | undefined> = {
         HOME: home,
         PATH: "/nonexistent",
-        BUN_LINT_BIN: undefined,
+        BUN_LINT_BIN: bin,
         BUN_INSTALL: undefined,
       };
       const report = formatBunLintDoctor(env);
@@ -343,8 +351,8 @@ describe("native-lint diagnostics", () => {
         ...Bun.env,
         HOME: home,
         PATH: "/nonexistent",
+        BUN_LINT_BIN: bin,
       };
-      delete env.BUN_LINT_BIN;
       delete env.BUN_INSTALL;
       const doctor = runWithEnv(
         process.execPath,
@@ -462,20 +470,14 @@ describe("repo lint wiring", () => {
     }
   });
 
-  test("CI isolates native lint in a job pinned to one verified canary build", () => {
+  test("CI runs native lint on the pinned stable runtime (no separate canary download)", () => {
     const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
     const job =
       /lint-native:[\s\S]{0,4000}?(?=\n  [a-z-]+:\n)/.exec(ci)?.[0] ?? "";
     expect(job).not.toContain("bun-version: canary");
     expect(job).toContain("bun-version-file: .bun-version");
-    expect(job).toMatch(
-      /BUN_CANARY_NPM_VERSION: \d+\.\d+\.\d+-canary\.\d{8}\.\d+/,
-    );
-    expect(job).toMatch(/BUN_CANARY_INTEGRITY: sha512-[A-Za-z0-9+/=]+/);
-    expect(job).toMatch(
-      /BUN_CANARY_REVISION: \d+\.\d+\.\d+-canary\.\d+\+[0-9a-f]+/,
-    );
-    expect(job).toContain('openssl dgst -sha512 -binary "$tgz"');
+    expect(job).not.toContain("BUN_CANARY_NPM_VERSION");
+    expect(job).not.toContain("bun-linux-x64");
     expect(job).toContain("run: bun run verify:lint-surface");
     expect(job).toContain("run: bun run lint:native");
     expect(job).toContain("run: bun run lint:native:type-aware");
@@ -847,7 +849,7 @@ describe("native lint (canary only)", () => {
         ["lint", "--type-aware", "-f", "unix", "warn.ts"],
         dir,
       );
-      expect([0, 1]).toContain(typeAware.exitCode);
+      expect([0, 1]).toContain(typeAware.exitCode ?? 1);
       expect(output(typeAware)).not.toMatch(/unknown|unrecognized/i);
       const cfg = run(
         nativeBin!,

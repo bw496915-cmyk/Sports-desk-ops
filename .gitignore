@@ -3,6 +3,7 @@ node_modules/
 !tests/fixtures/bun-resolve-upstream/node_modules/
 !tests/fixtures/bun-resolve-upstream/node_modules/harness/
 !tests/fixtures/bun-resolve-upstream/node_modules/harness/**
+*.tsbuildinfo
 dist/
 /wrangler
 .env

@@ -240,7 +240,10 @@ describe("bun test snapshots and --changed scoping", () => {
 
     const res = runBunTest(dir, ["--changed=HEAD"]);
     expect(res.exitCode).toBe(0);
-    expect(res.output).toContain("a.test.ts");
+    // 1.5.0 no longer prints passing file names; the counts pin the scoping
+    // (1 of 2 files ran, and it passed).
+    expect(res.output).toContain("running 1/2 test files");
+    expect(res.output).toContain("Ran 1 test across 1 file");
     expect(res.output).not.toContain("b.test.ts");
   });
 });

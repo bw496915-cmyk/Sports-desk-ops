@@ -45,7 +45,7 @@ function run(
     stderr: "pipe",
   });
   return {
-    exitCode: result.exitCode,
+    exitCode: result.exitCode ?? 1,
     output: result.stdout.toString() + result.stderr.toString(),
   };
 }
@@ -129,7 +129,11 @@ describe("bun check CLI semantics", () => {
     const result = run(["check", "-b", "-p", "tsconfig.json"], repo);
     expect(result.exitCode).not.toBe(0);
     expect(result.output).toContain("pkg/index.ts");
-    expect(await listArtifacts(repo)).toEqual([]);
+    // 1.5.0 `bun check -b` writes incremental tsbuildinfo; that is checker
+    // state, not a build artifact. Emitted outputs (.d.ts) must stay absent.
+    expect(
+      (await listArtifacts(repo)).filter((f) => !f.endsWith(".tsbuildinfo")),
+    ).toEqual([]);
   });
 });
 

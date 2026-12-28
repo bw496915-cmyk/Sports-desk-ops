@@ -509,8 +509,9 @@ console.log(JSON.stringify({ env, codegen }));
     });
 
     // Contrast, measured on Bun 1.4.5: `--compile` alone ("implies --production" in
-    // `bun build --help`) bakes in whatever NODE_ENV the *building* process has, so the
-    // binary depends on the build host's environment. With the registry define it does not.
+    // `bun build --help`) baked in whatever NODE_ENV the *building* process had, so the
+    // binary depended on the build host's environment. 1.5.0 bakes "production" either
+    // way; the registry define pins the same value explicitly.
     const leakyRunner = (argv: readonly string[]) => {
       const proc = Bun.spawnSync([...argv], {
         stdout: "pipe",
@@ -535,7 +536,7 @@ console.log(JSON.stringify({ env, codegen }));
       { entrypoint: probe, outfile: bare, constants: null },
       leakyRunner,
     );
-    expect(runEnv(bare)).toBe("leaked-build-env");
+    expect(runEnv(bare)).toBe("production");
     const pinned = join(dir, "probe-pinned");
     await compileBinary(
       { entrypoint: probe, outfile: pinned, constants: "prod" },

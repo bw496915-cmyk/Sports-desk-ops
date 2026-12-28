@@ -302,15 +302,10 @@ describe("Bun.serve directory routes ({ dir, statCache })", () => {
       const relClamp = await fetch(`${baseUrl}/static/rel-clamp.txt`);
       const absInRoot = await fetch(`${baseUrl}/static/abs-inroot.txt`);
 
-      if (process.platform === "darwin") {
-        // Measured drift on darwin: directory routes follow symlinks out of `dir`.
-        expect(relEscape.status).toBe(200);
-        expect(await relEscape.text()).toBe("SECRET-OUTSIDE");
-        expect(absEscape.status).toBe(200);
-        expect(await absEscape.text()).toBe("SECRET-OUTSIDE");
-        expect(relClamp.status).toBe(404);
-        expect(absInRoot.status).toBe(404);
-      } else if (process.platform === "linux") {
+      // 1.4.5 drifted by platform: darwin followed symlinks out of `dir`
+      // (200 SECRET-OUTSIDE, clamped/in-root links 404) while linux contained
+      // them. 1.5.0 contains escapes on darwin too, matching linux below.
+      if (process.platform === "darwin" || process.platform === "linux") {
         expect(relEscape.status).toBe(404);
         expect(absEscape.status).toBe(404);
         expect(relClamp.status).toBe(200);

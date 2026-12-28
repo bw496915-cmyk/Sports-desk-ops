@@ -32,10 +32,10 @@ function runFilter(args: readonly string[]): {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...Bun.env, NO_COLOR: "1" },
+    env: { ...Bun.env, NO_COLOR: "1", FORCE_COLOR: "0" },
   });
   return {
-    code: result.exitCode,
+    code: result.exitCode ?? 1,
     out: result.stdout.toString(),
     err: result.stderr.toString(),
   };

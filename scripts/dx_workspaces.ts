@@ -1545,7 +1545,7 @@ export async function runWorkspacesCli(
         stdin: "inherit",
       });
       if (proc.exitCode !== 0) {
-        finalCode = proc.exitCode;
+        finalCode = proc.exitCode ?? 1;
         if (!noExitOnError) return finalCode;
       }
     }
@@ -1631,7 +1631,7 @@ export async function runWorkspacesCli(
       stdout: "inherit",
       stderr: "inherit",
     });
-    if (proc.exitCode !== 0) return proc.exitCode;
+    if (proc.exitCode !== 0) return proc.exitCode ?? 1;
 
     const depCheck = await lockWorkspaceDependencies(root);
     if (depCheck.drift.length > 0) {
@@ -1782,7 +1782,7 @@ export async function runWorkspacesCli(
             stderr: "inherit",
           },
         );
-        if (proc.exitCode !== 0) return proc.exitCode;
+        if (proc.exitCode !== 0) return proc.exitCode ?? 1;
       }
     }
 
@@ -1869,7 +1869,7 @@ export async function runWorkspacesCli(
       stdout: "inherit",
       stderr: "inherit",
     });
-    return proc.exitCode;
+    return proc.exitCode ?? 1;
   }
 
   if (sub === "x" || sub === "bunx") {
@@ -1987,7 +1987,7 @@ export async function runWorkspacesCli(
       stderr: "inherit",
       stdin: "inherit",
     });
-    return proc.exitCode;
+    return proc.exitCode ?? 1;
   }
 
   if (sub === "typecheck" || sub === "tc") {
@@ -2033,7 +2033,7 @@ export async function runWorkspacesCli(
       stdout: "inherit",
       stderr: "inherit",
     });
-    return proc.exitCode;
+    return proc.exitCode ?? 1;
   }
 
   console.error(`dx workspaces: unknown subcommand "${sub}"`);

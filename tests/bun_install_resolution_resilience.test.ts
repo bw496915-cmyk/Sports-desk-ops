@@ -279,7 +279,7 @@ function runLockbCommand(
   });
 
   return {
-    exitCode: result.exitCode,
+    exitCode: result.exitCode ?? 1,
     signalCode: result.signalCode ?? null,
     stderr: result.stderr.toString(),
   };

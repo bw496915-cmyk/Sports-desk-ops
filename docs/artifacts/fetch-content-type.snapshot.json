@@ -1,15 +1,17 @@
 {
   "schemaVersion": 3,
-  "pinnedBunVersion": "1.4.5",
-  "bunVersion": "1.4.5",
-  "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+  "pinnedBunVersion": "1.5.0",
+  "bunVersion": "1.5.0",
+  "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
   "runtime": {
     "bun": {
-      "version": "1.4.5",
-      "revision": "a7733435cf40429e3b35c36072769df2052b80f1",
-      "pinned": "1.4.5"
+      "version": "1.5.0",
+      "revision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+      "pinned": "1.5.0"
     },
-    "node": null
+    "node": {
+      "version": "v26.14.0"
+    }
   },
   "platform": "darwin",
   "arch": "arm64",
@@ -554,5 +556,60 @@
       "name": "new Response(Bun.file(icon.svg))",
       "contentType": "image/svg+xml"
     }
-  ]
+  ],
+  "nodeUndici": {
+    "nodeVersion": "v26.14.0",
+    "results": [
+      {
+        "name": "string",
+        "bun": null,
+        "nodeUndici": "text/plain;charset=UTF-8"
+      },
+      {
+        "name": "Uint8Array",
+        "bun": null,
+        "nodeUndici": null
+      },
+      {
+        "name": "ArrayBuffer",
+        "bun": null,
+        "nodeUndici": null
+      },
+      {
+        "name": "Buffer.from",
+        "bun": null,
+        "nodeUndici": null
+      },
+      {
+        "name": "Blob(omitted type)",
+        "bun": null,
+        "nodeUndici": null
+      },
+      {
+        "name": "Blob(application/json)",
+        "bun": "application/json;charset=utf-8",
+        "nodeUndici": "application/json"
+      },
+      {
+        "name": "Blob(application/json;charset=utf-8)",
+        "bun": "application/json;charset=utf-8",
+        "nodeUndici": "application/json;charset=utf-8"
+      },
+      {
+        "name": "Blob(image/svg+xml)",
+        "bun": "image/svg+xml",
+        "nodeUndici": "image/svg+xml"
+      },
+      {
+        "name": "URLSearchParams",
+        "bun": "application/x-www-form-urlencoded;charset=UTF-8",
+        "nodeUndici": "application/x-www-form-urlencoded;charset=UTF-8"
+      },
+      {
+        "name": "FormData",
+        "bun": "multipart/form-data; boundary=----WebKitFormBoundary<random>",
+        "nodeUndici": "multipart/form-data; boundary=----formdata-undici-<random>"
+      }
+    ]
+  }
 }

@@ -2,8 +2,9 @@
  * @file tests/bun_node_util_contract.test.ts
  * @description Re-measures the `node:util` reference page on the pinned runtime.
  * Measured 2026-12-04 on Bun 1.4.5+a7733435c. The page's implementation note is stale:
- * it says call-site and system-error helpers are missing; they exist, while `diff` and the
- * transferable AbortSignal helpers are the actual gaps.
+ * it says call-site and system-error helpers are missing; they exist. On 1.4.5 `diff`
+ * and the transferable AbortSignal helpers were the actual gaps; on 1.5.0 `diff`
+ * exists and only the transferable AbortSignal helpers remain missing.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -42,8 +43,8 @@ describe("node:util — surface", () => {
     }
   });
 
-  test("diff and the transferable AbortSignal helpers are the missing functions", () => {
-    expect(exported("diff")).toBeUndefined();
+  test("diff exists on 1.5.0; the transferable AbortSignal helpers are missing", () => {
+    expect(typeof exported("diff")).toBe("function");
     expect(exported("transferableAbortController")).toBeUndefined();
     expect(exported("transferableAbortSignal")).toBeUndefined();
   });
@@ -134,7 +135,19 @@ describe("node:util — measured behavior", () => {
   });
 
   test("styleText is plain when piped and ANSI when validation is disabled", () => {
-    expect(util.styleText("red", "x")).toBe("x");
+    // Inherited FORCE_COLOR (e.g. from verify:fast) would colour the piped
+    // case on 1.5.0; measure with color forcing removed, then restore.
+    const savedForce = process.env.FORCE_COLOR;
+    const savedClicolor = process.env.CLICOLOR_FORCE;
+    delete process.env.FORCE_COLOR;
+    delete process.env.CLICOLOR_FORCE;
+    try {
+      expect(util.styleText("red", "x")).toBe("x");
+    } finally {
+      if (savedForce !== undefined) process.env.FORCE_COLOR = savedForce;
+      if (savedClicolor !== undefined)
+        process.env.CLICOLOR_FORCE = savedClicolor;
+    }
     expect(util.styleText("red", "x", { validateStream: false })).toBe(
       "\u001b[31mx\u001b[39m",
     );

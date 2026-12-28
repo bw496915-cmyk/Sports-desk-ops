@@ -17,12 +17,9 @@
  * `isolatedDeclarations`-safe.
  */
 
-import {
-  wire,
-  limits,
-  bitsets,
-  colors,
-} from "./tokens.toml" with { type: "toml" };
+import tokensToml from "./tokens.toml" with { type: "toml" };
+
+const { wire, limits, bitsets, colors } = tokensToml;
 
 const HEX_RGBA = /^#[0-9A-Fa-f]{8}$/;
 
@@ -94,7 +91,7 @@ export function compileKernelTokens(): CompiledKernelTokens {
     wire.schema_version,
     "wire.schema_version",
   );
-  const supportedWireVersions = wire.supported_versions.map((version) =>
+  const supportedWireVersions = wire.supported_versions.map((version: number) =>
     assertPositiveInt32(version, "wire.supported_versions[]"),
   );
   if (!supportedWireVersions.includes(wireVersion)) {

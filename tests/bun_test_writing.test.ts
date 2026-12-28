@@ -193,14 +193,14 @@ describe("assertion counting", () => {
   });
 });
 
-describe("documented but absent on the pin", () => {
-  test("the newer writing helpers are undefined", () => {
+describe("writing helpers on this pin", () => {
+  test("the newer writing helpers are present on 1.5.0", () => {
     const testApi = test as unknown as Record<string, unknown>;
     for (const name of ["fails", "for", "extend", "override"]) {
-      expect(testApi[name], name).toBeUndefined();
+      expect(typeof testApi[name], name).toBe("function");
     }
     const describeApi = describe as unknown as Record<string, unknown>;
-    expect(describeApi.for).toBeUndefined();
+    expect(typeof describeApi.for).toBe("function");
 
     const expectApi = expect as unknown as Record<string, unknown>;
     for (const name of [
@@ -211,7 +211,7 @@ describe("documented but absent on the pin", () => {
       "getState",
       "setState",
     ]) {
-      expect(expectApi[name], name).toBeUndefined();
+      expect(typeof expectApi[name], name).toBe("function");
     }
   });
 });

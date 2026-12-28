@@ -226,7 +226,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           CI_BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: bun run check:closing-keywords --env PR_BODY --range "origin/${CI_BASE_BRANCH}..HEAD"
-      # Native `bun lint` runs in the `lint-native` job (canary) rather than on pinned 1.4.5.
+      # Native `bun lint` runs in the `lint-native` job on the pinned runtime.
       - name: Derived contract pins
         timeout-minutes: 2
         run: bun run check:derived-contracts
@@ -342,13 +342,11 @@ jobs:
         run: GITHUB_BASE_REF="$CI_BASE_BRANCH" bash scripts/ci/test-changed-nsh.sh
 
   lint-native:
-    # Native `bun lint` ships in the canary channel, not in the pinned 1.4.5 runtime (and the
-    # migrated `"lint": "bun lint"` script recurses there). This job is the parity check against
-    # config/oxlintrc.json; the repo pin and every other job stay on .bun-version.
-    #
-    # The canary is pinned to one immutable npm build (the GitHub `canary` release moves on every
-    # push, so rule results drifted between runs). config/lint-suppressions.json was generated
-    # with this exact build; bump both together.
+    # Native `bun lint` ships in stable Bun since 1.5.0 (the repo pin), so this
+    # job runs on the setup-bun binary from .bun-version — no separate canary
+    # download. This job is the parity check against config/oxlintrc.json.
+    # config/lint-suppressions.json is generated against the pinned runtime;
+    # regenerate it whenever the pin moves.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -358,20 +356,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
-      - name: Install pinned Bun canary for native lint
-        timeout-minutes: 2
-        env:
-          BUN_CANARY_NPM_VERSION: 1.4.5-canary.20261209.1
-          BUN_CANARY_INTEGRITY: sha512-s8oc82Jv6TncnUmuBXW/5tkVNrfz1Gjv/NmQwKUO7ApV9TXqWRt1yEr9NP5R89rDfvVjhugXMYXwemyTizhODg==
-          BUN_CANARY_REVISION: 1.4.6-canary.1+b05d24ecf
-        run: |
-          tgz="$RUNNER_TEMP/bun-canary.tgz"
-          curl -fsSL --retry 3 -o "$tgz" "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-${BUN_CANARY_NPM_VERSION}.tgz"
-          test "sha512-$(openssl dgst -sha512 -binary "$tgz" | base64 -w0)" = "$BUN_CANARY_INTEGRITY"
-          mkdir -p "$RUNNER_TEMP/bun-canary"
-          tar -xzf "$tgz" -C "$RUNNER_TEMP/bun-canary" --strip-components=2 package/bin/bun
-          test "$("$RUNNER_TEMP/bun-canary/bun" --revision)" = "$BUN_CANARY_REVISION"
-          echo "$RUNNER_TEMP/bun-canary" >> "$GITHUB_PATH"
       - name: Cache Bun install artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -531,7 +515,7 @@ jobs:
       - name: Agent-facing text (references and skill frontmatter)
         timeout-minutes: 1
         run: bun run check:agent-text
-      # Native `bun lint` runs in the `lint-native` job (canary) rather than on pinned 1.4.5.
+      # Native `bun lint` runs in the `lint-native` job on the pinned runtime.
       - name: Derived contract pins
         timeout-minutes: 2
         run: bun run check:derived-contracts

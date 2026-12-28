@@ -23,9 +23,9 @@ import { listSourceFiles } from "./source_files.ts";
 
 /** The exact upstream artifacts this table is written against. */
 export const BUN_SHAPE_PINS = {
-  bunVersion: "1.4.5",
-  bunCommit: "a7733435cf40429e3b35c36072769df2052b80f1",
-  typesVersion: "1.4.5",
+  bunVersion: "1.5.0",
+  bunCommit: "9749a871ac9f4fec0bc51eea60116890314e5e37",
+  typesVersion: "1.5.0",
 } as const;
 
 export const SHAPE_SUBSYSTEMS = [
@@ -526,7 +526,7 @@ export function scanBunShapeSource(
   const elementAccess: string[] = [];
   const bump = (name: string): void => {
     if (name === "default" || name === "__esModule") return;
-    // Type-only and shimmed in types/bun-int32.d.ts: no runtime member, no shape to snapshot.
+    // Type-only alias (SHIM_TYPES): no runtime member, no shape to snapshot.
     if (BunModuleBindings.SHIM_TYPES.has(name)) return;
     hits.set(name, (hits.get(name) ?? 0) + 1);
   };

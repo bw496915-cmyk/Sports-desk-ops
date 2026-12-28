@@ -68,7 +68,9 @@ describe("bun_runtime", () => {
     const snap = deskProvenanceSnapshot({ oracleManifestPath: false });
     expect(snap.bun.revision).toBe(Bun.revision);
     const sportsdesk = snap.repos.find((r) => r.name === "sportsdesk-ops");
-    expect(sportsdesk?.head).toBe(gitRepoHead(root));
+    // The snapshot resolves sportsdesk-ops under the code root, which is a
+    // sibling checkout in auxiliary worktrees — compare against that path.
+    expect(sportsdesk?.head).toBe(gitRepoHead(sportsdesk!.path));
   });
 
   test("resolveCodeRoot and deskRepoIdentities resolve capitalized CI checkouts without ~/code", () => {

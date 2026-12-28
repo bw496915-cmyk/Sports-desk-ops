@@ -18,7 +18,7 @@ import { join } from "node:path";
  *    \"contents\" as a string or Uint8Array". Both shapes are pinned below.
  *
  * Also pinned: onStart is awaited before the build proceeds; onEnd sees the
- * result but a returned { errors } is ignored; defer() may be called only once
+ * result and a returned { errors } fails the build; defer() may be called only once
  * per onLoad invocation.
  */
 
@@ -614,7 +614,7 @@ describe("Bun bundler plugin lifecycle (1.4.4)", () => {
       const details = [...((error as AggregateError).errors ?? [])]
         .map((e) => (e as Error).message)
         .join("; ");
-      expect(details).toContain("Expected onLoad plugin for namespace v");
+      expect(details).toContain("no onLoad() callback handles that namespace");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -702,10 +702,11 @@ describe("Bun bundler plugin lifecycle (1.4.4)", () => {
     }
   }, 60_000);
 
-  test("namespaces: onResolve reports file namespace and a bare importer for namespaced modules", async () => {
+  test("namespaces: onResolve reports the importer's namespace and a bare importer for namespaced modules", async () => {
     // Page/types say a module is namespace:path and OnResolveArgs.namespace is the
-    // importer's namespace. Measured: an import inside v:main is reported to a
-    // namespace-less onResolve as namespace "file" with importer "main" (no v:).
+    // importer's namespace. Measured on 1.4.4: an import inside v:main was reported
+    // to a namespace-less onResolve as namespace "file" with importer "main" (no v:).
+    // 1.5.0 reports the inheriting namespace "v" instead; the importer stays bare.
     const root = project();
     writeFileSync(
       join(root, "entry.ts"),
@@ -746,7 +747,7 @@ describe("Bun bundler plugin lifecycle (1.4.4)", () => {
       });
       expect(result.success).toBe(true);
       const child = calls.find((c) => c.path === "virt-child");
-      expect(child?.namespace).toBe("file");
+      expect(child?.namespace).toBe("v");
       expect(child?.importer).toBe("main");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -913,27 +914,37 @@ describe("Bun bundler plugin lifecycle (1.4.4)", () => {
     }
   }, 60_000);
 
-  test("onEnd sees the result; a returned { errors } is ignored", async () => {
+  test("onEnd sees the result; a returned { errors } fails the build on 1.5.0", async () => {
     const root = project();
     let sawOutputs = -1;
     try {
-      const result = await Bun.build({
-        entrypoints: [join(root, "entry.ts")],
-        outdir: join(root, "out"),
-        plugins: [
-          {
-            name: "end-hook",
-            setup(build) {
-              build.onEnd((completion) => {
-                sawOutputs = completion.outputs.length;
-                // The 1.4.4 type returns void; this return value is ignored.
-                return { errors: [new Error("onEnd-injected")] } as never;
-              });
+      let error: unknown;
+      try {
+        await Bun.build({
+          entrypoints: [join(root, "entry.ts")],
+          outdir: join(root, "out"),
+          plugins: [
+            {
+              name: "end-hook",
+              setup(build) {
+                build.onEnd((completion) => {
+                  sawOutputs = completion.outputs.length;
+                  // The 1.4.4 type returns void and this return value was
+                  // ignored; 1.5.0 honors { errors } and fails the build.
+                  return { errors: [new Error("onEnd-injected")] } as never;
+                });
+              },
             },
-          },
-        ],
-      });
-      expect(result.success).toBe(true);
+          ],
+        });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(Error);
+      const details = [...(((error as AggregateError).errors ?? []) as Error[])]
+        .map((e) => e.message)
+        .join("; ");
+      expect(details).toContain("onEnd-injected");
       expect(sawOutputs).toBeGreaterThan(0);
     } finally {
       rmSync(root, { recursive: true, force: true });

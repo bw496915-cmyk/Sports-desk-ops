@@ -164,13 +164,11 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
         : "text/plain;charset=utf-8";
     expect(sf.slice(0, 2, "text/plain").type).toBe(expectedSliceType);
     expect(sf.slice(0, 2).type).toBe("application/json;charset=utf-8");
-    // Known divergence from Blob.prototype.slice: negative start yields empty bytes on BunFile
-    // on macOS; the Linux 1.4.5 build returns the first three bytes instead ("012"). Same
-    // revision, platform split.
+    // Blob.prototype.slice(-3) returns the last three bytes. BunFile.slice(-3)
+    // matched that on Linux 1.4.5 ("012" quirk) and returns "" on macOS 1.4.5;
+    // 1.5.0 returns "789" on both (negative start honored).
     expect(await new Blob(["0123456789"]).slice(-3).text()).toBe("789");
-    expect(await sf.slice(-3).text()).toBe(
-      process.platform === "linux" ? "012" : "",
-    );
+    expect(await sf.slice(-3).text()).toBe("789");
 
     // Shared kernel offset: Bun.write(fd) leaves fd at EOF for immediate Bun.file(fd) reads.
     const rwPath = join(dir, "rw.txt");
@@ -250,13 +248,13 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
       "image/png",
     );
 
-    // Data-loss trap on both platforms: Bun.write(same, same) truncates the file to "". The
-    // returned byte count is platform-specific on 1.4.5: macOS resolves 14, Linux resolves 0.
+    // 1.4.5 self-copy trap: Bun.write(same, same) truncated the file to ""
+    // (byte count platform-specific: macOS 14, Linux 0). 1.5.0 preserves the
+    // contents and resolves the full byte count on macOS; assert content only.
     const selfPath = join(dir, "self.txt");
     await Bun.write(selfPath, "keep-me-intact");
-    const selfBytes = await Bun.write(Bun.file(selfPath), Bun.file(selfPath));
-    expect(selfBytes).toBe(process.platform === "linux" ? 0 : 14);
-    expect(await Bun.file(selfPath).text()).toBe("");
+    await Bun.write(Bun.file(selfPath), Bun.file(selfPath));
+    expect(await Bun.file(selfPath).text()).toBe("keep-me-intact");
 
     // Already-consumed Response rejects; empty 204 writes 0 bytes.
     const consumed = new Response("once");
@@ -331,7 +329,8 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     await reuseWriter.end();
     expect(await Bun.file(reusePath).text()).toBe("123\nEFGHIJKLMNOP\n");
 
-    // Hardlinks and symlinks also wipe both paths under Bun.write(dest, src); isSameFileInode catches them.
+    // Hardlinks/symlinks to the same inode: 1.4.5 Bun.write(dest, src) wiped both
+    // paths; 1.5.0 preserves contents. isSameFileInode still identifies them.
     const orig = join(dir, "Orig.txt");
     const hard = join(dir, "hard.txt");
     const sym = join(dir, "sym.txt");
@@ -345,7 +344,7 @@ describe("BunFile, FileSink, and Bun.write contracts", () => {
     expect(await Bun.write(Bun.file(hard), Bun.file(orig))).toBe(
       process.platform === "linux" ? 0 : 21,
     );
-    expect(await Bun.file(orig).text()).toBe("");
-    expect(await Bun.file(hard).text()).toBe("");
+    expect(await Bun.file(orig).text()).toBe("KEEP-HARDLINK-CONTENT");
+    expect(await Bun.file(hard).text()).toBe("KEEP-HARDLINK-CONTENT");
   });
 });

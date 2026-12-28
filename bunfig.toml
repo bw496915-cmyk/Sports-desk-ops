@@ -97,7 +97,7 @@ hoist = false
 [install.security]
 scanner = "./scripts/bun_security_scanner.ts"
 
-# Native Bun lint config (canary / 1.5+; ignored by stable 1.4.5). Pointing `config` at an
+# Native Bun lint config (stable since Bun 1.5.0; ignored by earlier stables). Pointing `config` at an
 # oxlint JSON file uses oxlint defaults (123 rules) whereas omitting it falls back to Bun's broader
 # defaults (225 rules / 466 problems). `ignorePatterns` stays here because patterns inside
 # `config/oxlintrc*.json` resolve relative to `config/` rather than the repo root.

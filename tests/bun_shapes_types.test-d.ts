@@ -32,7 +32,8 @@ export type ImportKindShape = Bun.ImportKind;
 
 /**
  * Exhaustive switch: a new Bun.ImportKind member fails `bun check` here, and a removed member
- * fails the case label comparison. This pins the documented 9-member union.
+ * fails the case label comparison. This pins the documented 10-member union (1.5.0 added
+ * "composes-from").
  */
 export function describeImportKind(kind: Bun.ImportKind): string {
   switch (kind) {
@@ -45,6 +46,7 @@ export function describeImportKind(kind: Bun.ImportKind): string {
     case "internal":
     case "entry-point-run":
     case "entry-point-build":
+    case "composes-from":
       return kind;
     default: {
       const unhandled: never = kind;

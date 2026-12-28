@@ -84,13 +84,17 @@ function trackedSourceFiles(): string[] {
   if (result.exitCode !== 0) {
     throw new Error(`git ls-files failed: ${result.stderr.toString()}`);
   }
-  return result.stdout
-    .toString()
-    .trim()
-    .split("\n")
-    .filter((path) =>
-      SOURCE_EXTENSIONS.some((extension) => path.endsWith(extension)),
-    );
+  return (
+    result.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .filter((path) => SOURCE_EXTENSIONS.some((e) => path.endsWith(e)))
+      // Vendored upstream suites are byte-identical blobs, never repo source.
+      .filter(
+        (path) => !path.startsWith("tests/fixtures/bun-resolve-upstream/"),
+      )
+  );
 }
 
 const VITE_ENV_KEYS = ["MODE", "DEV", "PROD", "SSR", "BASE_URL"] as const;

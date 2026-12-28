@@ -41,7 +41,7 @@ const MDN_CONSOLE_METHODS = [
 ] as const;
 
 /** MDN methods that are not functions on the pin. `exception` is documented as an alias of error. */
-const MISSING_ON_BUN = new Set(["context", "exception"]);
+const MISSING_ON_BUN = new Set(["context", "exception", "timeStamp"]);
 
 /** Own members Bun adds beyond the MDN list (all present on 1.4.5). */
 const BUN_EXTRA_MEMBERS = [
@@ -61,8 +61,21 @@ interface RunResult {
   readonly exitCode: number | null;
 }
 
+/** Inherited env minus color forcing: 1.5.0 lets FORCE_COLOR colour even piped output. */
+function plainEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[name] = value;
+  }
+  Object.assign(env, extra);
+  delete env.FORCE_COLOR;
+  delete env.CLICOLOR_FORCE;
+  return env;
+}
+
 function run(code: string): RunResult {
   const proc = Bun.spawnSync([process.execPath, "-e", code], {
+    env: plainEnv(),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -73,8 +86,8 @@ function run(code: string): RunResult {
   };
 }
 
-describe("MDN Console API on Bun 1.4.5", () => {
-  test("22 of 24 MDN instance methods exist; context/exception are absent; Bun extras are present", () => {
+describe("MDN Console API on Bun 1.5.0", () => {
+  test("21 of 24 MDN instance methods exist; context/exception/timeStamp are absent; Bun extras are present", () => {
     const present = MDN_CONSOLE_METHODS.filter(
       (name) => typeof consoleRecord[name] === "function",
     );
@@ -140,12 +153,12 @@ describe("MDN Console API on Bun 1.4.5", () => {
         'console.group("g"); console.log("in"); console.groupEnd(); console.log("out")',
       ).stdout,
     ).toBe("g\n  in\nout\n");
-    // Measured nuance: Bun prints a groupCollapsed heading without indenting its body (browser
-    // devtools indent a collapsed group until it is expanded).
+    // 1.4.5 printed a groupCollapsed heading without indenting its body;
+    // 1.5.0 indents the collapsed body like a normal group.
     expect(
       run('console.groupCollapsed("g"); console.log("in"); console.groupEnd()')
         .stdout,
-    ).toBe("g\nin\n");
+    ).toBe("g\n  in\n");
   });
 
   test("time/timeLog/timeEnd print [<elapsed>ms] <label> to stderr, not stdout", () => {
@@ -200,7 +213,7 @@ describe("MDN Console API on Bun 1.4.5", () => {
       const execIn = (args: string[], extraEnv: Record<string, string> = {}) =>
         Bun.spawnSync([process.execPath, ...args], {
           cwd: dir,
-          env: { ...process.env, BUN_OPTIONS: "", ...extraEnv },
+          env: plainEnv({ BUN_OPTIONS: "", ...extraEnv }),
           stdout: "pipe",
           stderr: "pipe",
         })
@@ -300,7 +313,7 @@ describe("MDN Console API on Bun 1.4.5", () => {
     );
   });
 
-  test("bun --console-depth N run <file> (space form) prints usage and exits 0 without running", () => {
+  test("bun --console-depth N run <file> (space form) is accepted and runs the file on 1.5.0", () => {
     const dir = mkdtempSync(join(tmpdir(), "bun-console-space-"));
     try {
       const script = join(dir, "probe.ts");
@@ -310,8 +323,9 @@ describe("MDN Console API on Bun 1.4.5", () => {
         { cwd: dir, stdout: "pipe", stderr: "pipe" },
       );
       expect(proc.exitCode).toBe(0);
-      expect(proc.stdout.toString().startsWith("Usage: bun run")).toBe(true);
-      expect(proc.stdout.toString()).not.toContain("RAN_MARKER");
+      // 1.4.5 treated the space form as a usage error and never ran the file;
+      // 1.5.0 parses the value and runs it.
+      expect(proc.stdout.toString()).toContain("RAN_MARKER");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -350,7 +364,7 @@ describe("MDN Console API on Bun 1.4.5", () => {
         "-e",
         "console.log({ a: { b: 1 } });",
       ],
-      { cwd: tmpdir(), stdout: "pipe", stderr: "pipe" },
+      { cwd: tmpdir(), env: plainEnv(), stdout: "pipe", stderr: "pipe" },
     );
     expect(d0.stdout.toString().replace(/\s+/g, " ").trim()).toBe(
       "{ a: { b: 1, }, }",
@@ -419,7 +433,7 @@ describe("MDN Console API on Bun 1.4.5", () => {
       run(
         'console.group("a"); console.groupCollapsed("b"); console.log("x"); console.groupEnd(); console.groupEnd()',
       ).stdout,
-    ).toBe("a\n  b\n  x\n");
+    ).toBe("a\n  b\n    x\n");
     expect(run("console.assert(false)").stderr).toBe("Assertion failed\n");
     expect(run('console.assert(false, "n=%d", 7)').stderr).toBe("n=7\n");
   });
@@ -529,13 +543,13 @@ describe("MDN Console API on Bun 1.4.5", () => {
     expect(customInspect.stdout).toContain("calls=1");
   });
 
-  test("1.4.5 console.table vs Console#table object cells; recursive logging does not hang", () => {
+  test("console.table vs Console#table object cells; recursive logging does not hang", () => {
     const globalTable = run("console.table([{a:{x:1}, b:2}])");
     expect(globalTable.stdout).toContain("{ x: 1 }");
     expect(globalTable.stderr).toBe("");
 
-    // Measured trap on 1.4.5: the node:console Console#table path throws for an object cell
-    // (the global console.table renders it). Bun main's Console#table object-cell test is newer.
+    // 1.4.5 trap: the node:console Console#table path threw TypeError for an object cell
+    // while the global console.table rendered it. 1.5.0 renders it without throwing.
     const customTable = run(
       [
         'const { Console } = require("node:console");',
@@ -543,7 +557,7 @@ describe("MDN Console API on Bun 1.4.5", () => {
         'try { c.table([{ a: { x: 1 } }]); console.error("no throw"); } catch (e) { console.error("THROW", e.name, e.message); }',
       ].join("\n"),
     );
-    expect(customTable.stderr).toContain("THROW TypeError");
+    expect(customTable.stderr).toContain("no throw");
 
     // A getter that logs while console.log inspects must not recurse forever.
     const recursive = Bun.spawnSync(

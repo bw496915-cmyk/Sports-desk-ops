@@ -1,7 +1,7 @@
 {
   "note": "Bun shape member surface — regenerate with bun scripts/bun_shape_members.ts --baseline",
-  "bunVersion": "1.4.5",
-  "bunCommit": "a7733435cf40429e3b35c36072769df2052b80f1",
+  "bunVersion": "1.5.0",
+  "bunCommit": "9749a871ac9f4fec0bc51eea60116890314e5e37",
   "shapes": {
     "$": [
       "Shell",
@@ -170,6 +170,7 @@
       "incr",
       "incrby",
       "incrbyfloat",
+      "increx",
       "info",
       "keys",
       "lastsave",
@@ -422,6 +423,7 @@
       "resolveSoa",
       "resolveSrv",
       "resolveTxt",
+      "resolveTlsa",
       "reverse",
       "setServers"
     ],
@@ -440,6 +442,17 @@
     "WebView": ["closeAll"]
   },
   "prototypes": {
+    "ArrayBufferSink": [
+      "_getFd",
+      "close",
+      "end",
+      "flush",
+      "ref",
+      "sinkId",
+      "start",
+      "unref",
+      "write"
+    ],
     "ModuleGraph": ["dispose", "import", "run"],
     "Terminal": [
       "close",
@@ -568,6 +581,7 @@
       "incr",
       "incrby",
       "incrbyfloat",
+      "increx",
       "info",
       "keys",
       "lastsave",
@@ -1142,7 +1156,6 @@
       "time",
       "timeEnd",
       "timeLog",
-      "timeStamp",
       "trace",
       "warn",
       "write"

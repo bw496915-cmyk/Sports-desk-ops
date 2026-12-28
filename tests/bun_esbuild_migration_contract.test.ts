@@ -196,9 +196,7 @@ describe("esbuild → Bun CLI migration", () => {
     const dir = project();
     const both = cli(dir, ["entry.ts", "--sourcemap=both", "--outdir=both"]);
     expect(both.code).not.toBe(0);
-    expect(both.stderr + both.stdout).toContain(
-      'Invalid sourcemap setting: "both"',
-    );
+    expect(both.stderr + both.stdout).toContain('Invalid --sourcemap: "both"');
 
     expect(
       cli(dir, ["entry.ts", "--sourcemap=linked", "--outdir=linked"]).code,
