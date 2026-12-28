@@ -1726,3 +1726,392 @@ describe("sportsdesk-fraud cross-ref governance & R2 lineage envelope", () => {
     expect((chunkErr as { exitCode?: number }).exitCode).toBe(65);
   });
 });
+
+describe("evaluateColumnarPairwiseCrossRef search-path equivalence & tie-breaking", () => {
+  test("Pass 1 & Pass 2 backward scans select closest line-sig match over closer line mismatch", () => {
+    const store = new PairwiseWagerColumnStore(16);
+    const keySpread = packSubSportComboKey15(1, 0, 0, 1);
+    const t0 = 1_763_300_000_000;
+
+    // Rotation 701 (Pass 1, A -> B): A bets at t+1s (-3.5), t+2s (-2.5), t+5s (-3.5), t+6s (-1.5), t+9s (-3.5).
+    // B bets at t+7s (-3.5): closest exact line-sig match before t+7s is t+5s (lag 2s), not t+6s (-1.5).
+    store.appendLeg(
+      "CUST_A",
+      1n,
+      701,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 1_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    store.appendLeg(
+      "CUST_A",
+      2n,
+      701,
+      keySpread,
+      asLineHundredths(-250),
+      -110,
+      10_000n,
+      t0 + 2_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    const rowAExact = store.appendLeg(
+      "CUST_A",
+      3n,
+      701,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 5_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    store.appendLeg(
+      "CUST_A",
+      4n,
+      701,
+      keySpread,
+      asLineHundredths(-150),
+      -110,
+      10_000n,
+      t0 + 6_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    const rowALater = store.appendLeg(
+      "CUST_A",
+      5n,
+      701,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 9_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    const rowB1 = store.appendLeg(
+      "CUST_B",
+      6n,
+      701,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 7_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    const rowB2 = store.appendLeg(
+      "CUST_B",
+      7n,
+      701,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 10_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+
+    // Rotation 702 (Pass 2, B -> A): B bets at t+1s (-4.5) and t+2.5s (-5.5); A follows at t+4s (-4.5).
+    const rowBLeadExact = store.appendLeg(
+      "CUST_B",
+      8n,
+      702,
+      keySpread,
+      asLineHundredths(-450),
+      -110,
+      10_000n,
+      t0 + 1_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    store.appendLeg(
+      "CUST_B",
+      9n,
+      702,
+      keySpread,
+      asLineHundredths(-550),
+      -110,
+      10_000n,
+      t0 + 2_500,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    const rowAFollow = store.appendLeg(
+      "CUST_A",
+      10n,
+      702,
+      keySpread,
+      asLineHundredths(-450),
+      -110,
+      10_000n,
+      t0 + 4_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+
+    const res = evaluateColumnarPairwiseCrossRef(store, "CUST_A", "CUST_B");
+    expect(res.sameSideCount).toBe(3);
+    expect(res.overlaps).toEqual([
+      {
+        canonicalRot20: 701,
+        packedComboKey15: keySpread,
+        rowIndexA: rowAExact,
+        rowIndexB: rowB1,
+        lagMsU32: 2_000,
+        overlapKind: OVERLAP_SAME_SIDE,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_A",
+        lineSigMatch: true,
+        broadcastSurgeSuppressed: false,
+      },
+      {
+        canonicalRot20: 701,
+        packedComboKey15: keySpread,
+        rowIndexA: rowALater,
+        rowIndexB: rowB2,
+        lagMsU32: 1_000,
+        overlapKind: OVERLAP_SAME_SIDE,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_A",
+        lineSigMatch: true,
+        broadcastSurgeSuppressed: false,
+      },
+      {
+        canonicalRot20: 702,
+        packedComboKey15: keySpread,
+        rowIndexA: rowAFollow,
+        rowIndexB: rowBLeadExact,
+        lagMsU32: 3_000,
+        overlapKind: OVERLAP_SAME_SIDE,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_B",
+        lineSigMatch: true,
+        broadcastSurgeSuppressed: false,
+      },
+    ]);
+  });
+
+  test("Pass 3 binary search breaks lo/hi and duplicate-timestamp ties identically to forward scan", () => {
+    const store = new PairwiseWagerColumnStore(32);
+    const keySpread = packSubSportComboKey15(1, 0, 0, 1);
+    const keyTotal = packSubSportComboKey15(1, 0, 0, 2);
+    const keyMoneyline = packSubSportComboKey15(1, 0, 0, 0);
+    const t0 = 1_763_300_100_000;
+
+    // Rot 801: Pass 3 OPPOSITE_SIDE tie-breaking.
+    // A has side=0 at t+2s, t+8s, t+8s (duplicate timestamp).
+    const rowALo = store.appendLeg(
+      "CUST_A",
+      1n,
+      801,
+      keySpread,
+      asLineHundredths(350),
+      -110,
+      10_000n,
+      t0 + 2_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    const rowAHiFirst = store.appendLeg(
+      "CUST_A",
+      2n,
+      801,
+      keySpread,
+      asLineHundredths(350),
+      -110,
+      10_000n,
+      t0 + 8_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    store.appendLeg(
+      "CUST_A",
+      3n,
+      801,
+      keySpread,
+      asLineHundredths(350),
+      -110,
+      10_000n,
+      t0 + 8_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    // B1 at t+5s (3s from both lo and hi -> smaller offset rowALo wins).
+    const rowB1 = store.appendLeg(
+      "CUST_B",
+      4n,
+      801,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 5_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+    // B2 at t+6s (2s from rowAHiFirst -> first duplicate hi offset wins).
+    const rowB2 = store.appendLeg(
+      "CUST_B",
+      5n,
+      801,
+      keySpread,
+      asLineHundredths(-350),
+      -110,
+      10_000n,
+      t0 + 6_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+
+    // Rot 802: Pass 3 DIFFERENT_MARKET neighbor search + duplicate lo-timestamp tie-breaking.
+    const rowADiffLoFirst = store.appendLeg(
+      "CUST_A",
+      6n,
+      802,
+      keyTotal,
+      asLineHundredths(21050),
+      -110,
+      10_000n,
+      t0 + 1_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    store.appendLeg(
+      "CUST_A",
+      7n,
+      802,
+      keyTotal,
+      asLineHundredths(21050),
+      -110,
+      10_000n,
+      t0 + 1_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    store.appendLeg(
+      "CUST_A",
+      8n,
+      802,
+      keyTotal,
+      asLineHundredths(21050),
+      -110,
+      10_000n,
+      t0 + 9_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    const rowBDiff = store.appendLeg(
+      "CUST_B",
+      9n,
+      802,
+      keyMoneyline,
+      asLineHundredths(0),
+      -140,
+      10_000n,
+      t0 + 5_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+
+    // Rot 803: Saturated-clamp corner (> U32_MAX ms apart) falls back to first-wins scan.
+    const rowASatFirst = store.appendLeg(
+      "CUST_A",
+      10n,
+      803,
+      keyTotal,
+      asLineHundredths(22050),
+      -110,
+      10_000n,
+      t0,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    store.appendLeg(
+      "CUST_A",
+      11n,
+      803,
+      keyTotal,
+      asLineHundredths(22050),
+      -110,
+      10_000n,
+      t0 + 1_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      0,
+    );
+    const rowBSat = store.appendLeg(
+      "CUST_B",
+      12n,
+      803,
+      keyMoneyline,
+      asLineHundredths(0),
+      -120,
+      10_000n,
+      t0 + 5_000_000_000,
+      SOURCE_BRIDGE_IDS.FANTASY_402_BRIDGE_3AB,
+      1,
+    );
+
+    const res = evaluateColumnarPairwiseCrossRef(store, "CUST_A", "CUST_B");
+    expect(res.oppositeSideCount).toBe(2);
+    expect(res.differentMarketCount).toBe(2);
+    expect(res.overlaps).toEqual([
+      {
+        canonicalRot20: 801,
+        packedComboKey15: keySpread,
+        rowIndexA: rowALo,
+        rowIndexB: rowB1,
+        lagMsU32: 3_000,
+        overlapKind: OVERLAP_OPPOSITE_SIDE,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_A",
+        lineSigMatch: false,
+        broadcastSurgeSuppressed: false,
+      },
+      {
+        canonicalRot20: 801,
+        packedComboKey15: keySpread,
+        rowIndexA: rowAHiFirst,
+        rowIndexB: rowB2,
+        lagMsU32: 2_000,
+        overlapKind: OVERLAP_OPPOSITE_SIDE,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_B",
+        lineSigMatch: false,
+        broadcastSurgeSuppressed: false,
+      },
+      {
+        canonicalRot20: 802,
+        packedComboKey15: keyTotal,
+        rowIndexA: rowADiffLoFirst,
+        rowIndexB: rowBDiff,
+        lagMsU32: 4_000,
+        overlapKind: OVERLAP_DIFFERENT_MARKET,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_A",
+        lineSigMatch: false,
+        broadcastSurgeSuppressed: false,
+      },
+      {
+        canonicalRot20: 803,
+        packedComboKey15: keyTotal,
+        rowIndexA: rowASatFirst,
+        rowIndexB: rowBSat,
+        lagMsU32: 0xffffffff,
+        overlapKind: OVERLAP_DIFFERENT_MARKET,
+        regimeMask2: REGIME_PREGAME,
+        initiatorCode: "CUSTOMER_A",
+        lineSigMatch: false,
+        broadcastSurgeSuppressed: false,
+      },
+    ]);
+  });
+});
