@@ -99,15 +99,16 @@ export async function fetchManagerJson(
     url,
     body: init?.body ?? undefined,
   });
+  const headers = new Headers({
+    accept: "application/json",
+    cookie,
+    referer: MANAGER_REFERER,
+    "user-agent": MANAGER_USER_AGENT,
+  });
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   return await fetch(url, {
     ...init,
-    headers: {
-      accept: "application/json",
-      cookie,
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     redirect: "manual",
   });
 }
@@ -120,18 +121,19 @@ export async function postManagerJson(
   init?: BunRequestInit,
 ): Promise<BunResponse> {
   assertManagerRequestAllowed({ method: "POST", url, body });
+  const headers = new Headers({
+    accept: "application/json",
+    "content-type": "application/json",
+    cookie,
+    origin: "https://plive.sportswidgets.pro",
+    referer: MANAGER_REFERER,
+    "user-agent": MANAGER_USER_AGENT,
+  });
+  new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
   return await fetch(url, {
     ...init,
     method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      cookie,
-      origin: "https://plive.sportswidgets.pro",
-      referer: MANAGER_REFERER,
-      "user-agent": MANAGER_USER_AGENT,
-      ...init?.headers,
-    },
+    headers,
     body: JSON.stringify(body),
     redirect: "manual",
   });

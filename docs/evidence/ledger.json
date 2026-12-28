@@ -734,7 +734,7 @@
           "note": "Report type is selected by the '?type=' QUERY PARAMETER (default EVENING_SETTLEMENT, validated by isReportType); returns {success, ok, reportType}. The spec has no parameter for it."
         },
         {
-          "source": "services/sportsdesk_telegram_bot.ts:80-84",
+          "source": "services/sportsdesk_telegram_bot.ts:286-290",
           "kind": "implementation",
           "note": "REPORT_TYPES = MORNING_BRIEFING, MIDDAY_STEAM, EVENING_SETTLEMENT."
         },
@@ -2523,7 +2523,7 @@
     "services/blob_and_live_bets_server.ts:801-819": "DELETE: async (request: BunRequest<\"/api/v1/blobs/:key\">) => {",
     "services/blob_and_live_bets_server.ts:820-849": "\"/ws/live-bets\": (request: Request",
     "services/sportsdesk_webview_server.ts:3498-3507": "if (pathname === \"/api/agents/search\") {",
-    "services/sportsdesk_telegram_bot.ts:80-84": "export const REPORT_TYPES = [",
+    "services/sportsdesk_telegram_bot.ts:286-290": "export const REPORT_TYPES = [",
     "catalog/fantasy402_sport_catalog.ts:133-140": "export type CatalogDigestSet = {",
     "catalog/fantasy402_sport_catalog.ts:229-245": "export function makeDeskLinkId(",
     "catalog/fantasy402_sport_catalog.ts:448-625": "export function validateFantasy402SportCatalog(",
@@ -2588,7 +2588,7 @@
     "services/simulate_bettor_churn_suite.ts:130-136": "export interface RawWebLogEntry {",
     "services/simulate_bettor_churn_suite.ts:135": "'path' field is omitted by contract to prevent POISONED_PATH_500",
     "services/simulate_bettor_churn_suite.ts:94-102": "export interface RawGradingLegRow {",
-    "services/sportsdesk_telegram_bot.ts:80-84": "export const REPORT_TYPES = [",
+    "services/sportsdesk_telegram_bot.ts:286-290": "export const REPORT_TYPES = [",
     "services/sportsdesk_webview_server.ts:1323-1345": "const healthRoute = async (req: Request): Promise<Response> => {",
     "services/sportsdesk_webview_server.ts:2046-2053": "if (pathname === \"/\" || pathname === \"/dashboard\") {",
     "services/sportsdesk_webview_server.ts:2066-2073": "if (pathname === \"/miniapp\" || pathname === \"/miniapp/\") {",
