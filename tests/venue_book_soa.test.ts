@@ -19,6 +19,7 @@ import {
   EXPOSURE_SOA_BYTES_PER_ROW,
   EXPOSURE_VENDOR_ID,
   EXPOSURE_VENDOR_TYPE,
+  type ExposureRowInput,
   ExposurePositionsSoA,
   KALSHI_TAKER_RATE_BPS,
   LIQUIDITY_SOA_BYTES_PER_ROW,
@@ -209,6 +210,111 @@ describe("ExposurePositionsSoA", () => {
     expect(soa.totalRiskCents(SOA_VENUE_TYPE.HOUSE_SPORTSBOOK)).toBe(220_000n);
     expect(soa.totalWinCents(SOA_VENUE_TYPE.HOUSE_SPORTSBOOK)).toBe(202_727n);
     expect(soa.totalRiskCents(SOA_VENUE_TYPE.PREDICTION_CLOB)).toBe(0n);
+  });
+
+  test("appendRaw rejects out-of-int32 lineHundredths instead of wrapping", () => {
+    const soa = new ExposurePositionsSoA(1);
+    const append = (lineHundredths: number): number =>
+      soa.appendRaw(
+        0,
+        0,
+        MARKET_TYPE.TOTAL,
+        EXPOSURE_VENDOR_ID.FANTASY_402,
+        EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+        SOA_VENUE_ID.FANTASY_402,
+        SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+        0n,
+        0n,
+        lineHundredths,
+        0,
+        0n,
+      );
+    // 4294967298 | 0 === 2: previously stored silently as 2.
+    expect(() => append(4294967298)).toThrow(
+      "t_lineHundredths must be an int32",
+    );
+    expect(() => append(2147483648)).toThrow(RangeError);
+    // Truncate-then-check still catches wraparound fractions.
+    expect(() => append(4294967298.9)).toThrow(RangeError);
+    expect(() => append(Number.NaN)).toThrow(RangeError);
+    expect(() => append(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(soa.length).toBe(0);
+
+    const idx = append(-350);
+    expect(soa.t_lineHundredths[idx]).toBe(-350);
+    // Fractional input truncates (the old | 0 tolerance), including float
+    // dust from value * 100 producers (1.1 * 100 === 110.00000000000001).
+    // Separate statements: reading soa.t_lineHundredths before append()
+    // would index the pre-growth array.
+    const fracIdx = append(1.5);
+    expect(soa.t_lineHundredths[fracIdx]).toBe(1);
+    const dustIdx = append(1.1 * 100);
+    expect(soa.t_lineHundredths[dustIdx]).toBe(110);
+    const negIdx = append(-350.5);
+    expect(soa.t_lineHundredths[negIdx]).toBe(-350);
+  });
+
+  test("appendRow tolerates omitted lineHundredths; tally batch is all-or-nothing", () => {
+    const soa = new ExposurePositionsSoA(2);
+    const baseRow = {
+      marketHiKey: 0,
+      marketLoKey: 0,
+      marketType: MARKET_TYPE.TOTAL,
+      vendorId: EXPOSURE_VENDOR_ID.FANTASY_402,
+      vendorType: EXPOSURE_VENDOR_TYPE.PPH_PLATFORM,
+      venueId: SOA_VENUE_ID.FANTASY_402,
+      venueType: SOA_VENUE_TYPE.HOUSE_SPORTSBOOK,
+      riskCents: 0n,
+      winCents: 0n,
+      flags: 0,
+      updatedMs: 0n,
+    };
+    // Runtime JS callers may omit the field despite the required type;
+    // appendRow defaults it to 0 like the tally path instead of throwing.
+    const omittedIdx = soa.appendRow({
+      ...baseRow,
+    } as unknown as ExposureRowInput);
+    expect(soa.t_lineHundredths[omittedIdx]).toBe(0);
+    // Out-of-range still fails closed through appendRow.
+    expect(() =>
+      soa.appendRow({ ...baseRow, lineHundredths: 4294967298 }),
+    ).toThrow("t_lineHundredths must be an int32");
+    expect(soa.length).toBe(1);
+
+    const defaults = {
+      marketHiKey: 0,
+      marketLoKey: 0,
+      marketType: MARKET_TYPE.SPREAD,
+      updatedMs: 0n,
+    };
+    // A bad cell late in the batch rolls back the cells already appended.
+    expect(() =>
+      soa.appendFromGsliveTallyCells(
+        [
+          { riskCents: 100n, lineHundredths: -350 },
+          { riskCents: 100n, lineHundredths: 4294967298 },
+        ],
+        defaults,
+      ),
+    ).toThrow("t_lineHundredths must be an int32");
+    expect(soa.length).toBe(1);
+
+    // A bad default fails the same way, before anything is appended.
+    expect(() =>
+      soa.appendFromGsliveTallyCells([{ riskCents: 100n }], {
+        ...defaults,
+        lineHundredths: 4294967298,
+      }),
+    ).toThrow(RangeError);
+    expect(soa.length).toBe(1);
+
+    const added = soa.appendFromGsliveTallyCells(
+      [{ riskCents: 100n, lineHundredths: 700 }],
+      defaults,
+    );
+    expect(added).toBe(1);
+    expect(soa.length).toBe(2);
+    expect(soa.t_lineHundredths[1]).toBe(700);
   });
 
   test("target-contracts and breakeven bigint edge cases (0, boundaries, huge values, negatives)", () => {
