@@ -25,6 +25,7 @@ Evidence ledger and OpenAPI citations use **filename only** (for example `operat
 | [graded_archive.md](./graded_archive.md)                                                           | Archive both raw graded exports to R2 and recover a verified ledger batch                  |
 | [incident_artifacts.md](./incident_artifacts.md)                                                   | Incident cards, chart evidence, media uploads and shift handoff bundles                    |
 | [live_desk_reads_runbook.md](./live_desk_reads_runbook.md)                                         | Live desk reads — bet ticker and pending wagers                                            |
+| [nhl_pretip_odds_watcher.md](./nhl_pretip_odds_watcher.md)                                         | NHL T-60m multi-book odds movement, first/last-mover lead-lag, and 3-runtime watchers      |
 | [operational_guardrails_runbook.md](./operational_guardrails_runbook.md)                           | Fantasy402 Manager wire evidence, capture guardrails, getWebLog modes                      |
 | [os_bun_cron_integration_guide.md](./os_bun_cron_integration_guide.md)                             | Crontab / systemd / native Bun cron schedules for `bun run reports`                        |
 | [r2_staleness_alert.md](./r2_staleness_alert.md)                                                   | R2 staleness alert operator runbook                                                        |

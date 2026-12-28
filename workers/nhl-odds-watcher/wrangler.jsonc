@@ -1,0 +1,67 @@
+/**
+ * NHL Pre-Tip (T-60m) Multi-Book Odds Movement & Lead-Lag Watcher (`nhl-odds-watcher`).
+ *
+ * - Reads `4c-odds-archive` (`4c/board/<date>/<stamp>/ticks.jsonl.zst`), `desk-archive`
+ *   (`desk/v1/4c/board/latest.json`), and `sportsdesk-ops-reports` live PPM Partner 118
+ *   prematch overlay (`manifests/ppm-catalog-prematch/latest` + `manifests/ppm-prematch-lines/latest`).
+ * - Persists cached NHL runs, state (strong-ETag CAS), latest report, Nov 10-12 backtest, and
+ *   deduped move-wave alerts under `sportsdesk-ops-reports/nhl-odds-watcher/`.
+ * - Served via Custom Domain `nhl-watcher.bookdeskops.com` (`workers_dev: false`).
+ *
+ * Provision bearer token via: `wrangler secret put WATCHER_API_TOKEN`
+ */
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
+  "name": "nhl-odds-watcher",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "nhl-watcher.bookdeskops.com",
+      "custom_domain": true,
+    },
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1,
+      "persist": true,
+    },
+  },
+  "r2_buckets": [
+    {
+      "binding": "FOURC_ARCHIVE",
+      "bucket_name": "4c-odds-archive",
+    },
+    {
+      "binding": "DESK_ARCHIVE",
+      "bucket_name": "desk-archive",
+    },
+    {
+      "binding": "REPORTS_BUCKET",
+      "bucket_name": "sportsdesk-ops-reports",
+    },
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"],
+  },
+  "vars": {
+    "WINDOW_BEFORE_TIP_MIN": "60",
+    "MIN_TOTAL_LINE_DELTA": "0.5",
+    "MIN_PROB_DELTA_PCT": "1.5",
+    "WAVE_CLUSTER_MIN": "20",
+    "MAX_RUNS_PER_TICK": "120",
+    "BACKTEST_DATES": "2026-11-10,2026-11-11,2026-11-12,2026-11-13",
+  },
+}
