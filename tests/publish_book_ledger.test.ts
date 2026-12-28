@@ -16,6 +16,7 @@ import {
   parseLedgerWindowDays,
   selectionKeyFromDescription,
   classifyWagerMarket,
+  computeBreakdownFillRates,
   leagueLabelFromDescription,
   parseTicketFields,
   postLedgerBatch,
@@ -901,5 +902,64 @@ describe("ledger IDs", () => {
   test("rejects blank identifiers at construction", () => {
     expect(() => ledgerCustomerId("  ")).toThrow(TypeError);
     expect(() => ledgerWagerId("")).toThrow(TypeError);
+  });
+});
+
+describe("classifier bounds and fill-rate observability", () => {
+  test("harden: oversized event labels and inputs fail closed", () => {
+    const longTeamA = "A".repeat(100);
+    const longTeamB = "B".repeat(100);
+    const longEvent = classifyWagerMarket(
+      `M.G1 Tennis - ${longTeamA} vs ${longTeamB} / Match / Winner (2 way) / ${longTeamA} -110`,
+      "M",
+      1,
+    );
+    expect(longEvent.eventLabel).toBeNull();
+
+    const padded =
+      "M.G1 Tennis - Player A vs Player B / Match / Winner (2 way) / Player A -110 " +
+      "x".repeat(9000);
+    const huge = classifyWagerMarket(padded, "M", 1);
+    expect(huge.marketType).toBeNull();
+    expect(huge.eventLabel).toBeNull();
+  });
+
+  test("computeBreakdownFillRates reports non-null rates; empty input is 0", () => {
+    expect(computeBreakdownFillRates([])).toEqual({
+      period: 0,
+      marketType: 0,
+      subjectKind: 0,
+      statLabel: 0,
+      sideKind: 0,
+      leagueLabel: 0,
+      eventLabel: 0,
+    });
+    const full = {
+      period: "GAME",
+      marketType: "total",
+      subjectKind: "event",
+      statLabel: "tackles",
+      sideKind: "over",
+      leagueLabel: "Top Soccer",
+      eventLabel: "A vs B",
+    };
+    const sparse = {
+      period: null,
+      marketType: null,
+      subjectKind: null,
+      statLabel: null,
+      sideKind: null,
+      leagueLabel: null,
+      eventLabel: null,
+    };
+    expect(computeBreakdownFillRates([full, sparse])).toEqual({
+      period: 0.5,
+      marketType: 0.5,
+      subjectKind: 0.5,
+      statLabel: 0.5,
+      sideKind: 0.5,
+      leagueLabel: 0.5,
+      eventLabel: 0.5,
+    });
   });
 });
