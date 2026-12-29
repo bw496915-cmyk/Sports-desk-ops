@@ -35,7 +35,6 @@ export type AgentIndexKind = (typeof AGENT_INDEX_KINDS)[number];
 export const AGENT_MCP_SERVERS = [
   "sportsdesk-desk",
   "sportsdesk-ops",
-  "dx",
   "bun-docs",
 ] as const;
 
@@ -422,24 +421,18 @@ export class AgentSearchIndex {
     }));
   }
 
-  /** Collect live MCP tool contracts from all 3 local servers + the `bun-docs` client. */
+  /** Collect live MCP tool contracts from both local servers + the `bun-docs` client. */
   static async collectMcpTools(root: string): Promise<AgentMcpToolRecord[]> {
-    const [deskMod, dxMod, opsMod, bunDocsMod] = await Promise.all([
+    const [deskMod, opsMod, bunDocsMod] = await Promise.all([
       import("../scripts/mcp_desk_server.ts"),
-      import("../scripts/mcp_dx_server.ts"),
       import("./sportsdesk_mcp_server.ts"),
       import("../scripts/bun_docs_mcp.ts"),
     ]);
-    const [deskTools, dxTools, opsTools] = await Promise.all([
+    const [deskTools, opsTools] = await Promise.all([
       introspectMcpServer(
         deskMod.createDeskMcpServer({ repoPath: root }),
         "sportsdesk-desk",
         "scripts/mcp_desk_server.ts",
-      ),
-      introspectMcpServer(
-        dxMod.createDxMcpServer(),
-        "dx",
-        "scripts/mcp_dx_server.ts",
       ),
       introspectMcpServer(
         opsMod.createSportsdeskMcpServer(),
@@ -459,8 +452,8 @@ export class AgentSearchIndex {
       }),
     ).sort((a, b) => compareLex(a.name, b.name));
 
-    return [...deskTools, ...opsTools, ...dxTools, ...bunDocsTools].sort(
-      (a, b) => compareLex(`${a.server}:${a.name}`, `${b.server}:${b.name}`),
+    return [...deskTools, ...opsTools, ...bunDocsTools].sort((a, b) =>
+      compareLex(`${a.server}:${a.name}`, `${b.server}:${b.name}`),
     );
   }
 

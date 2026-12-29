@@ -15,7 +15,6 @@ import {
   DESK_MCP_TOOL_NAMES,
   createDeskMcpServer,
 } from "../scripts/mcp_desk_server.ts";
-import { DX_MCP_TOOL_NAMES } from "../scripts/mcp_dx_server.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const REPO_SCAN_TIMEOUT_MS = 30_000;
@@ -128,7 +127,6 @@ describe("agent search index policy", () => {
         ...SPORTSDESK_MCP_TOOL_NAMES.map(
           (name) => `mcp_tool:sportsdesk-ops:${name}`,
         ),
-        ...DX_MCP_TOOL_NAMES.map((name) => `mcp_tool:dx:${name}`),
         ...BUN_DOCS_MCP_TOOL_NAMES.map((name) => `mcp_tool:bun-docs:${name}`),
       ];
       const missingMcpTools = expectedMcpIds.filter(
@@ -198,7 +196,7 @@ describe("agent search index policy", () => {
       const res = await client.callTool({
         name: "sportsdesk_search",
         arguments: {
-          query: "verify-sportsdesk-ops",
+          query: "sportsdesk-desk-tools",
           kinds: ["skill"],
           limit: 5,
           offset: 0,
@@ -210,7 +208,7 @@ describe("agent search index policy", () => {
         results: Array<{ id: string; kind: string }>;
       };
       expect(structured.ok).toBe(true);
-      expect(structured.results[0]?.id).toBe("skill:verify-sportsdesk-ops");
+      expect(structured.results[0]?.id).toBe("skill:sportsdesk-desk-tools");
       expect(structured.results[0]?.kind).toBe("skill");
 
       const rejected = await client.callTool({

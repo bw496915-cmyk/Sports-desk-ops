@@ -245,7 +245,6 @@
     "dashboard-session:login": "bun --no-env-file scripts/run_dashboard_session.ts login",
     "dashboard-session:status": "bun --no-env-file scripts/run_dashboard_session.ts status",
     "dashboard-session:logout": "bun --no-env-file scripts/logout_dashboard_session.ts",
-    "mcp:dx": "bun run scripts/mcp_dx_server.ts",
     "mcp:serve": "bun --env-file=.env --env-file=.env.local --no-orphans run cli/sportsdesk_mcp_cli.ts",
     "cli": "bun run cli/sportsdesk_cli.ts",
     "replay": "bun run cli/sportsdesk_replay_cli.ts",

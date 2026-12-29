@@ -4,7 +4,7 @@
 
 **Harm:** Stale or hand-edited generated token files ship while CI is green.
 
-**Tool:** TLA+ checked with TLC via pstack [`/statechart`](https://github.com/cursor/plugins) (see project skill `verify-gen-tokens-zero-drift`).
+**Tool:** TLA+ checked with TLC via pstack [`/statechart`](https://github.com/cursor/plugins).
 
 ## Run
 

@@ -11,3 +11,5 @@ check_lint_warning_baseline	removed dead zero-entry lint baseline script (CI lin
 known-lint-warnings	removed empty zero-entry lint baseline snapshots (replaced by --deny-warnings + config/lint-suppressions.json)
 lint:check:baseline	removed dead lint baseline npm scripts (use lint:check / lint:native:type-aware directly)
 lint:native:baseline	removed dead lint baseline npm scripts (use lint:native / lint:canary directly)
+scripts/mcp_dx_server.ts	retired unmounted dx stdio MCP server (use ./bin/dx shot directly)
+mcp:dx	removed npm script for retired unmounted dx stdio MCP server (use ./bin/dx shot directly)

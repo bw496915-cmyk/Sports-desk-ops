@@ -36,9 +36,6 @@ questions.
   check; it does not call a live process.
 - `sportsdesk_weblogs` — getWebLog evidence. Counts only; it never calls the
   live manager API and never returns a customer id or an IP address.
-- `sportsdesk_console_depth` — the console-depth chain the terminal resolves.
-- `sportsdesk_terminal_profile` — the persisted terminal profile store. A
-  missing database is `db.exists=false`, never zero profiles.
 - `sportsdesk_search` — ranked, paginated, read-only search over the checked-in
   agent discovery index (`docs/agent-index.json`): skills, runbooks, docs,
   `package.json` scripts, `./bin/dx` subcommands, and all local/Bun MCP tools.
@@ -102,7 +99,9 @@ exposes selected upstreams through `portal_codemode_search` and
 ## Closed
 
 This server does not deploy, capture feeds, dump the customer or downline
-book, run the security or dev gates, or call the Fantasy402 manager API.
+book, run the security or dev gates, inspect local terminal config
+(`bun run console:depth`, `bun run terminal:profile`), or call the Fantasy402
+manager API.
 `SPORTSDESK_ADMIN_TOKEN` is for the separate HTTP spine (`bun run mcp:serve` on
 `:4021`), not for these tools.
 
