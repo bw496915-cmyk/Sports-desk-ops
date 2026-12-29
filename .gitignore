@@ -85,6 +85,7 @@ audit/
 /.agents/*
 !/.agents/skills/
 !/.agents/skills/**
+!/.agents/environment.json
 # Git worktrees checked out beside the main checkout.
 .worktrees/
 
