@@ -141,7 +141,6 @@
     "tests/signals_api.test.ts": 119,
     "tests/bun_xml_contract.test.ts": 116,
     "tests/combo_uniqueness.test.ts": 116,
-    "tests/mcp_dx_server.test.ts": 116,
     "scripts/r2_manifest_cas_promote.test.ts": 115,
     "tests/cli_terminal_automation.test.ts": 115,
     "tests/f402_bet_ticker_delta.test.ts": 115,
