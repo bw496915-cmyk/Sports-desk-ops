@@ -1,18 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import ts from "typescript";
-import {
-  CodeModeRunner,
-  createSportsdeskCodeModeHostRunner,
-} from "../lib/code_mode.ts";
+import { CodeModeRunner } from "../lib/code_mode.ts";
 import { runGuestCell } from "../lib/quickjs_code_mode.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
@@ -184,7 +174,7 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
     expect(violations).toEqual([]);
   }, 30_000);
 
-  test("CodeModeRunner and createSportsdeskCodeModeHostRunner execute guest code in an isolated sandbox with no network/fs/env globals", async () => {
+  test("CodeModeRunner executes guest code in an isolated sandbox with no network/fs/env globals", async () => {
     const probeScript = `
         const globals = {};
         for (const name of ${JSON.stringify(FORBIDDEN_SANDBOX_GLOBALS)}) {
@@ -197,25 +187,21 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
         };
       `;
 
-    for (const runner of [
-      new CodeModeRunner(),
-      createSportsdeskCodeModeHostRunner(),
-    ]) {
-      const res = await runner.execute<{
-        globals: Record<string, string>;
-        hasTools: boolean;
-        hasMcp: boolean;
-      }>(probeScript);
-      expect(res.success).toBe(true);
-      expect(res.result?.hasTools).toBe(true);
-      expect(res.result?.hasMcp).toBe(true);
-      for (const name of FORBIDDEN_SANDBOX_GLOBALS) {
-        expect(res.result?.globals[name]).toBe("undefined");
-      }
+    const runner = new CodeModeRunner();
+    const res = await runner.execute<{
+      globals: Record<string, string>;
+      hasTools: boolean;
+      hasMcp: boolean;
+    }>(probeScript);
+    expect(res.success).toBe(true);
+    expect(res.result?.hasTools).toBe(true);
+    expect(res.result?.hasMcp).toBe(true);
+    for (const name of FORBIDDEN_SANDBOX_GLOBALS) {
+      expect(res.result?.globals[name]).toBe("undefined");
     }
   }, 30_000);
 
-  test("CodeModeRunner enforces timeouts, call budgets, output caps, fail-closed tools, redaction, and read_json_file confinement", async () => {
+  test("CodeModeRunner enforces timeouts, call budgets, output caps, fail-closed tools, and error redaction", async () => {
     const runner = new CodeModeRunner();
     runner.registerTool({
       name: "leaky",
@@ -259,50 +245,6 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
     const hung = await runner.execute(`while (true) {}`, { timeoutMs: 80 });
     expect(hung.success).toBe(false);
     expect(hung.error?.message).toContain("ERR_CODE_MODE_TIMEOUT");
-
-    // read_json_file confinement on desk host runner (including secret filenames
-    // and non-existent leaves under symlinked parent directories).
-    const deskRunner = createSportsdeskCodeModeHostRunner();
-    for (const badPath of [
-      "../package.json",
-      "/etc/passwd",
-      "/Users/operator/secret.json",
-      "/home/ci/.env",
-      "package.json",
-      "docs/engineering-standards.md",
-      "data/secret-token.json",
-      "data/auth.json",
-      "data/cookies.json",
-      "data/session.json",
-      "data/id_rsa.json",
-    ]) {
-      const res = await deskRunner.execute(
-        `return await tools.read_json_file({ path: ${JSON.stringify(badPath)} });`,
-      );
-      expect(res.success).toBe(false);
-      expect(res.error?.message).toContain("ERR_CODE_MODE_PATH_FORBIDDEN");
-    }
-
-    // Symlink parent escape for a non-existent file must fail closed on
-    // read_json_file.
-    const externalTmp = mkdtempSync(join(tmpdir(), "path-guard-escape-"));
-    const scratchDir = resolve(REPO_ROOT, "scratch");
-    mkdirSync(scratchDir, { recursive: true });
-    const symlinkName = `.tmp-escape-link-${process.pid}-${Date.now()}`;
-    const symlinkPath = join(scratchDir, symlinkName);
-    symlinkSync(externalTmp, symlinkPath);
-    try {
-      const symlinkJson = await deskRunner.execute(
-        `return await tools.read_json_file({ path: ${JSON.stringify(`scratch/${symlinkName}/missing.json`)} });`,
-      );
-      expect(symlinkJson.success).toBe(false);
-      expect(symlinkJson.error?.message).toContain(
-        "ERR_CODE_MODE_PATH_FORBIDDEN",
-      );
-    } finally {
-      rmSync(symlinkPath, { force: true });
-      rmSync(externalTmp, { recursive: true, force: true });
-    }
   }, 30_000);
 
   test("QuickJS sandboxes share SSOT primitives, ban ctx.resolvePromise handle leaks, redact errors, and cap runGuestCell output", async () => {

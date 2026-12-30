@@ -17,7 +17,7 @@ fi
 
 CHANGED=$(git diff --name-only "$RANGE" 2>/dev/null || true)
 
-if ! echo "$CHANGED" | grep -qE '^(packages/nsh-desk/|scripts/nsh_desk_cli\.ts$|tests/nsh_desk_contract\.test\.ts$|scripts/ci/(install|test-changed)-nsh\.sh$|\.agents/skills/nsh|\.github/workflows/ci\.yml$)'; then
+if ! echo "$CHANGED" | grep -qE '^(packages/nsh-desk/|scripts/nsh_desk_cli\.ts$|tests/nsh_desk_contract\.test\.ts$|scripts/ci/(install|test-changed)-nsh\.sh$|\.github/workflows/ci\.yml$)'; then
   echo "test-changed-nsh: no NSH desk paths in diff; skip"
   exit 0
 fi

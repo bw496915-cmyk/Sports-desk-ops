@@ -87,21 +87,12 @@ Two Code Mode runtimes coexist:
 
 | Path                            | Realm                                                 | Compile / trim                                                                                                                                                                         |
 | ------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lib/code_mode_host.ts`         | Host desk spine (`Bun.Transpiler`, `AsyncFunction`)   | Full Bun; see [Smaller executables](https://bun.com/docs/compiler/size). `--trim` (1.4.5 canary only) drops unused APIs; **not** guest-safe. No profile tools.                         |
-| `lib/profile_code_mode_host.ts` | Profile tools on insecure host                        | Env `SPORTSDESK_PROFILE_CODE_MODE_HOST=1`; not mixed into desk host.                                                                                                                   |
+| `lib/profile_code_mode_host.ts` | Profile tools on insecure host                        | Env `SPORTSDESK_PROFILE_CODE_MODE_HOST=1`.                                                                                                                                             |
 | `lib/code_mode_profile.ts`      | Profile API (`PROFILE_CODE_MODE_DEFAULT_REALM=guest`) | `executeProfileCodeMode(code)` / `bun run code-mode:profile`.                                                                                                                          |
 | `lib/quickjs_code_mode.ts`      | QuickJS WASM guest                                    | No `bun:ffi`; fits **`remove: ["native-code"]`** AOT profiles. FFI QuickJS (`@tanstack/ai-isolate-quickjs-bun`) is a separate, faster lane that **requires** `allow: ["native-code"]`. |
 
 Reference URLs use the canonical form (`https://bun.com/reference/bun/<Symbol>` — not
-`/reference/globals/bun/...`, which 404s). Local catalog: `lib/bun_shapes.ts`; docs MCP:
-`bun run bun:docs-mcp search "compile standalone"`.
-
-Audit (runtime + docs grep + `--explain=trim` when supported):
-
-```sh
-bun run code-mode:binary-reference
-bun run code-mode:binary-reference --offline
-```
+`/reference/globals/bun/...`, which 404s). Local catalog: `lib/bun_shapes.ts`.
 
 Official trim feature name for FFI sandboxes: **`native-code`** (~0.7 MB) — see
 `bun check --aot --explain=trim` on Bun builds that support it — the 1.4.5 canary, not the pinned
@@ -119,8 +110,7 @@ host memory through `ctx.dump`. The probe asserts `Bun`, `process`, `require` an
 reachable, that cells cannot see each other's globals, and that guest mutation of a tool result
 cannot reach the host snapshot.
 Stack overflow, heap exhaustion, runaway tool loops and awaited rejections are all pinned to guest
-failures rather than host crashes. The broad MCP toolset runs through `createSportsdeskCodeModeHostRunner()` (`lib/code_mode_host.ts`).
-Profile snapshot tools are **not** on that runner. Production uses the guest bridge (`code-mode:profile`
+failures rather than host crashes. Production uses the guest bridge (`code-mode`, `code-mode:profile`,
 or `executeProfileCodeMode`). The **factory** `createProfileQueryHostRunner()` is env-gated
 (`SPORTSDESK_PROFILE_CODE_MODE_HOST=1`); `registerProfileCodeModeHostTools()` is ungated so tests can
 wire a bare runner via `tests/helpers/attachProfileHostTools.ts` (importable only from `*.test.ts`);
@@ -143,27 +133,21 @@ governs _external_ consumers. Neither replaces the other — do not drop one whe
 | Bypass option              | Outcome                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
 | Env-gate the registrar     | Superseded by import allowlist (below) — tests use `attachProfileHostTools` instead. |
-| Type-seal `CodeModeRunner` | Declined — desk/MCP legitimately constructs runners everywhere.                      |
+| Type-seal `CodeModeRunner` | Declined — bare runners are constructed in tests and gated factories.                |
 | AST import allowlist (now) | Enforced in CI; registrar helper is the sole widen point for tests.                  |
 
 ### CLI vs library defaults
 
-| Entry                          | Default realm | Why                                                                |
-| ------------------------------ | ------------- | ------------------------------------------------------------------ |
-| `bun run code-mode`            | `host`        | Operator orchestration over the desk MCP spine (superset tooling). |
-| `bun run code-mode:profile`    | `guest`       | Hardened profile cells (matches production).                       |
-| `executeProfileCodeMode(code)` | `guest`       | Same as production path; realm arg optional.                       |
+| Entry                          | Default realm | Why                                          |
+| ------------------------------ | ------------- | -------------------------------------------- |
+| `bun run code-mode`            | `guest`       | Hardened profile cells (matches production). |
+| `bun run code-mode:profile`    | `guest`       | Hardened profile cells (matches production). |
+| `executeProfileCodeMode(code)` | `guest`       | Same as production path; realm arg optional. |
 
-`code-mode:profile` may pass `--realm profile-host` (gated) or `--realm host` (desk spine); defaults pick
-the usual path, not a hard exclusion.
+`code-mode` and `code-mode:profile` also accept `--realm profile-host` (env-gated via
+`SPORTSDESK_PROFILE_CODE_MODE_HOST=1`).
 
 `qs` / `minimatch` overrides (audit gate): retire when MCP/Stryker bump — https://github.com/bw496915-cmyk/Sports-desk-ops/issues/228
-
-Deprecated aliases (remove after **2026-06-01**, target **v0.2.0**): `createSportsdeskCodeModeRunner`,
-`registerProfileQueryCodeModeTools`. Prefer `createSportsdeskCodeModeHostRunner` and
-`registerProfileCodeModeHostTools`. Tracked: https://github.com/bw496915-cmyk/Sports-desk-ops/issues/227
-
-the allowlist failure is the backstop, the issue is the reminder.
 
 ### CI
 

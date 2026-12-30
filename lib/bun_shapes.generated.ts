@@ -393,7 +393,7 @@ export const BUN_SHAPES: readonly BunShape[] = [
       "test:lib/wagers_capture_config.test.ts",
       "test:packages/sportsdesk-ops/tests/linepros_docs_r2_transport.test.ts",
       "test:tests/agent_guards.test.ts",
-      "test:tests/agent_text.test.ts",
+      "test:tests/ansi_color.test.ts",
     ],
   },
   {
@@ -1652,9 +1652,9 @@ export const BUN_SHAPES: readonly BunShape[] = [
     heading: "Bun.WebView",
     evidence: [
       "surface:WebView",
-      "test:scripts/bun_docs_mcp.test.ts",
       "test:tests/bun_surface_cli.test.ts",
       "test:tests/bun_urls.test.ts",
+      "test:tests/bun_webview_chrome.test.ts",
     ],
   },
   {

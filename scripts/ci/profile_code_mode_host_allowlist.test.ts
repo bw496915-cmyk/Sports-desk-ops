@@ -70,7 +70,6 @@ describe("profile_code_mode_host allowlist checker", () => {
         [
           "export function createProfileQueryHostRunner(): void {}",
           "export function registerProfileCodeModeHostTools(): void {}",
-          "export function registerProfileQueryCodeModeTools(): void {}",
         ].join("\n"),
       );
       const violation =

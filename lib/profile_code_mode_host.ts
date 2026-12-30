@@ -75,13 +75,3 @@ export function createProfileQueryHostRunner(): CodeModeRunner {
   registerProfileCodeModeHostTools(runner);
   return runner;
 }
-
-/**
- * @deprecated Use {@link registerProfileCodeModeHostTools}. Removal: first release after
- * **2026-06-01** (target sportsdesk-ops **v0.2.0**) — https://github.com/bw496915-cmyk/Sports-desk-ops/issues/227
- */
-export function registerProfileQueryCodeModeTools(
-  runner: CodeModeRunner,
-): void {
-  registerProfileCodeModeHostTools(runner);
-}

@@ -19,15 +19,6 @@ import { McpToolHandler } from "./mcp_tool_handler.ts";
  * timeouts, tool-call budgets, output size caps, and error/log redaction.
  */
 
-/**
- * Sandboxed desk-spine factory: `lib/code_mode_host.ts`.
- * Profile cells: `lib/code_mode_profile.ts` + `lib/quickjs_code_mode.ts`.
- */
-export {
-  createSportsdeskCodeModeHostRunner,
-  createSportsdeskCodeModeRunner,
-} from "./code_mode_host.ts";
-
 export interface CodeModeTool<
   TArgs = Record<string, unknown>,
   TResult = unknown,

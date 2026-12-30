@@ -1354,7 +1354,6 @@ describe("packages/nsh-desk model and capability contracts", () => {
     const {
       formatCliReportOutput,
       InspectableNshVerifyReport,
-      parseSkillFrontmatterYaml,
       resolveCliReportFormat,
     } = await import("../scripts/nsh_desk_cli.ts");
 
@@ -1363,28 +1362,6 @@ describe("packages/nsh-desk model and capability contracts", () => {
     expect(resolveCliReportFormat(["--yaml"])).toBe("yaml");
     expect(resolveCliReportFormat(["--format=yaml"])).toBe("yaml");
     expect(resolveCliReportFormat(["--format", "yaml"])).toBe("yaml");
-
-    const repoRoot = path.join(import.meta.dir, "..");
-    const nshSkillMd = await Bun.file(
-      path.join(repoRoot, ".agents", "skills", "nsh", "SKILL.md"),
-    ).text();
-    const guidesSkillMd = await Bun.file(
-      path.join(repoRoot, ".agents", "skills", "nsh-design-guides", "SKILL.md"),
-    ).text();
-
-    const nshFm = parseSkillFrontmatterYaml(nshSkillMd);
-    const guidesFm = parseSkillFrontmatterYaml(guidesSkillMd);
-    expect(nshFm.name).toBe("nsh");
-    expect(nshFm.description.length).toBeGreaterThan(20);
-    expect(guidesFm.name).toBe("nsh-design-guides");
-    expect(guidesFm.description.length).toBeGreaterThan(20);
-
-    expect(() => parseSkillFrontmatterYaml("# no frontmatter")).toThrow(
-      /missing YAML frontmatter/,
-    );
-    expect(() => parseSkillFrontmatterYaml("---\n- abc\n---\n")).toThrow(
-      /must parse to a key-value mapping/,
-    );
 
     const sampleReport = {
       ok: true,

@@ -1,6 +1,6 @@
 # Repository layout (root)
 
-The root holds **workspace metadata and tool-discovered dotfiles** (`package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`, `tsconfig.workspaces.json`, `.bun-version`, `.env*.example`, `.git*`, `.mailmap`, `.1password/`, `.agents/`), live root docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `ROOT_LAYOUT.md`, and runtime-read `dashboard.md`), and the top-level source/ops directories listed below. Executable CLIs, scripts, and SSOT live in subdirectories (`cli/`, `scripts/`, `bin/`, `packages/sportsdesk-ops/bin/`) and link into `node_modules/.bin/` for `bun x <cli>` execution.
+The root holds **workspace metadata and tool-discovered dotfiles** (`package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`, `tsconfig.workspaces.json`, `.bun-version`, `.env*.example`, `.git*`, `.mailmap`, `.1password/`), live root docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `ROOT_LAYOUT.md`, and runtime-read `dashboard.md`), and the top-level source/ops directories listed below. Executable CLIs, scripts, and SSOT live in subdirectories (`cli/`, `scripts/`, `bin/`, `packages/sportsdesk-ops/bin/`) and link into `node_modules/.bin/` for `bun x <cli>` execution.
 
 `tests/root_layout_policy.test.ts` enforces an explicit allowlist over every tracked top-level entry so dead or misplaced files cannot creep back into the repository root.
 

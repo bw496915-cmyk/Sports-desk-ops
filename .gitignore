@@ -83,8 +83,6 @@ audit/
 
 # Agent worktrees and scratch: DSH agents create these under .agents/.
 /.agents/*
-!/.agents/skills/
-!/.agents/skills/**
 # Git worktrees checked out beside the main checkout.
 .worktrees/
 

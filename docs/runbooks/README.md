@@ -8,7 +8,6 @@ Evidence ledger and OpenAPI citations use **filename only** (for example `operat
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | [../engineering-standards.md](../engineering-standards.md)                                         | Landed engineering standards (Bun 1.4.5, `Bun.semver`, `int32`, `ClvSlab`, MCP, pipelines) |
 | [../architecture/signal-honesty.md](../architecture/signal-honesty.md)                             | Signal honesty ADR, cron audit, operator triage matrix                                     |
-| [agent_tool_friction.md](./agent_tool_friction.md)                                                 | Agent tool-call friction audit and smoothing workflow (`bun run audit:tool-calls`)         |
 | [bun-pm-policy.md](./bun-pm-policy.md)                                                             | `bun install`, `bun.lock`, machine bunfig, `bun-deps`, `pm:doctor`                         |
 | [bun_runtime_regressions.md](./bun_runtime_regressions.md)                                         | Bun runtime regression checks and pin verification                                         |
 | [bun_server_runtime_shapes_runbook.md](./bun_server_runtime_shapes_runbook.md)                     | Bun `Server`, WebSocket handlers, TLS, replay shapes                                       |
