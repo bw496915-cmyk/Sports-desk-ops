@@ -96,14 +96,14 @@ until a later, explicit rename; this rule is about not adding more coupling.
 ## Landed surfaces
 
 The modules are the source of truth. `tests/mcp_handler_policy.test.ts` requires
-the desk and `dx` tool names below to stay in this file, in backticks, matching
-`SPORTSDESK_MCP_TOOL_NAMES` and `DX_MCP_TOOL_NAMES`.
+the `sportsdesk-ops` tool names below to stay in this file, in backticks, matching
+`SPORTSDESK_MCP_TOOL_NAMES`.
 
 - `int32`: [`types/bun-int32.d.ts`](../types/bun-int32.d.ts), [`lib/int32.ts`](../lib/int32.ts), `tests/bun_int32.test.ts`
 - `ClvSlab`: [`lib/clv_slab_view.ts`](../lib/clv_slab_view.ts), [`lib/clv_bit_planes.ts`](../lib/clv_bit_planes.ts), [`lib/clv_slab_kernel.ts`](../lib/clv_slab_kernel.ts), `tests/clv_slab.test.ts`
 - WebP metadata: [`lib/webp_metadata.ts`](../lib/webp_metadata.ts)
 - Keychain signing and `--define`: [`scripts/build_signed.ts`](../scripts/build_signed.ts), [`lib/macos_codesign.ts`](../lib/macos_codesign.ts), [`lib/build_constants.ts`](../lib/build_constants.ts)
-- MCP registry: [`lib/sportsdesk_mcp_server.ts`](../lib/sportsdesk_mcp_server.ts). Tool names: `get_channel_provenance`, `get_bridge_channel_catalog`, `check_sor_slippage`, `decode_nsh_frame`, `get_trading_desk_kpis_and_sport_tree`, `get_live_line_trading_board`, `get_active_bet_blotter`, `get_liability_and_polymarket_liquidity`, `resolve_ppm_feed_endpoint`, `inspect_f402_server_timestamp`, `get_r2_manifest_contract`. The `dx` server ([`scripts/mcp_dx_server.ts`](../scripts/mcp_dx_server.ts)) exposes `shot`.
+- MCP registry: [`lib/sportsdesk_mcp_server.ts`](../lib/sportsdesk_mcp_server.ts). Tool names: `get_channel_provenance`, `get_bridge_channel_catalog`, `check_sor_slippage`, `decode_nsh_frame`, `get_trading_desk_kpis_and_sport_tree`, `get_live_line_trading_board`, `get_active_bet_blotter`, `get_liability_and_polymarket_liquidity`, `resolve_ppm_feed_endpoint`, `inspect_f402_server_timestamp`, `get_r2_manifest_contract`.
 - F402 read-only pipeline: [`lib/f402_readonly_pipeline.ts`](../lib/f402_readonly_pipeline.ts)
 - PLIVE / PPM read-only pipeline: [`lib/plive_ppm_readonly.ts`](../lib/plive_ppm_readonly.ts)
 

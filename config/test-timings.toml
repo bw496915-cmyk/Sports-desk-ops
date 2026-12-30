@@ -141,7 +141,6 @@ version = 1
 "tests/signals_api.test.ts" = 1970-01-01T00:00:00.119Z
 "tests/bun_xml_contract.test.ts" = 1970-01-01T00:00:00.116Z
 "tests/combo_uniqueness.test.ts" = 1970-01-01T00:00:00.116Z
-"tests/mcp_dx_server.test.ts" = 1970-01-01T00:00:00.116Z
 "scripts/r2_manifest_cas_promote.test.ts" = 1970-01-01T00:00:00.115Z
 "tests/cli_terminal_automation.test.ts" = 1970-01-01T00:00:00.115Z
 "tests/f402_bet_ticker_delta.test.ts" = 1970-01-01T00:00:00.115Z

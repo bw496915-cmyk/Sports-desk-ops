@@ -1,12 +1,4 @@
----
-name: f402-point-buy-taxonomy
-description: >-
-  Audits, detects, and reprices point purchases (BuyPoints) across Fantasy402 feeds, figure reports,
-  and settlement ledgers. Covers football key-number leaks (3, 7, 14, 21), basketball hold dynamics,
-  period taxonomy (Game=0 restriction), fractional odds (FinalNumerator), and syndicate profiling.
----
-
-# Fantasy402 Point-Buy & Period Taxonomy Skill
+# Fantasy402 Point-Buy & Period Taxonomy (Empirical Audit)
 
 Operational knowledge and procedures for auditing, detecting, and mitigating point-purchase (`BuyPoints`) flow, SubSport taxonomies, and period-scoped betting across Fantasy402 feeds, the live intake socket, and settled ledgers.
 
@@ -183,7 +175,7 @@ Detection requires understanding how the three Fantasy402 tiers encode wagers:
 
 ### SubSport Classifier & Point Parser
 
-Use `classifySubSport` and `parseBuyPointsFromDesc` in [`lib/f402_figure_date_enricher.ts`](../../../lib/f402_figure_date_enricher.ts):
+Use `classifySubSport` and `parseBuyPointsFromDesc` in [`lib/f402_figure_date_enricher.ts`](../lib/f402_figure_date_enricher.ts):
 
 ```typescript
 export function isLiveSubSport(

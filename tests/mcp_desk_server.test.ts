@@ -421,11 +421,6 @@ describe("sportsdesk-desk MCP server", () => {
         ],
         ["sportsdesk_endpoints", { report: "summary" }],
         ["sportsdesk_weblogs", {}],
-        ["sportsdesk_console_depth", {}],
-        [
-          "sportsdesk_terminal_profile",
-          { db: "scratch/mcp-desk-missing.sqlite" },
-        ],
         [
           "sportsdesk_search",
           { query: "weblog", kinds: ["runbook", "mcp_tool"], limit: 5 },
@@ -438,6 +433,15 @@ describe("sportsdesk-desk MCP server", () => {
         expect(result.isError).not.toBe(true);
         const body = jsonObject(result);
         expect(result.structuredContent).toEqual(body);
+      }
+      const { tools } = await client.listTools();
+      const exposed = new Set(tools.map((tool) => tool.name));
+      for (const retired of [
+        "sportsdesk_console_depth",
+        "sportsdesk_terminal_profile",
+      ] as const) {
+        expect(exposed.has(retired)).toBe(false);
+        expect(DESK_MCP_CLOSED_TOOLS).toContain(retired);
       }
     } finally {
       await client.close();

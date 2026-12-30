@@ -314,22 +314,10 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
         "ERR_CODE_MODE_PATH_FORBIDDEN",
       );
 
-      for (const badDb of [
-        "/etc/passwd",
-        "/Users/operator/secret.sqlite",
-        "../package.json",
-        "package.json",
-        "scratch/secret-token.sqlite",
-        "scratch/auth.sqlite",
-        `scratch/${symlinkName}/missing.sqlite`,
-      ]) {
-        const res = await client.callTool({
-          name: "sportsdesk_terminal_profile",
-          arguments: { db: badDb },
-        });
-        expect(res.isError, `db=${badDb} should fail closed`).toBe(true);
-        expect(JSON.stringify(res)).toContain("ERR_MCP_PATH_FORBIDDEN");
-      }
+      const { tools } = await client.listTools();
+      expect(
+        tools.some((tool) => tool.name === "sportsdesk_terminal_profile"),
+      ).toBe(false);
     } finally {
       await client.close();
       rmSync(symlinkPath, { force: true });

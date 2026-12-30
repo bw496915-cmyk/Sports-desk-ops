@@ -41,8 +41,6 @@ export const CODEMODE_MACRO_TOOL_ALLOWLIST = [
   "sportsdesk_links",
   "sportsdesk_endpoints",
   "sportsdesk_weblogs",
-  "sportsdesk_console_depth",
-  "sportsdesk_terminal_profile",
   "sportsdesk_search",
 ] as const;
 

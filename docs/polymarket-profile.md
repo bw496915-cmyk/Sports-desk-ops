@@ -1,10 +1,3 @@
----
-name: polymarket-profile
-description: >-
-  Profile a Polymarket address with the repo's Bun CLI (`dx profile`): PnL, win rate, open
-  positions, category mix, activity summary and strategy pattern from public APIs, no key.
----
-
 # Polymarket address profile (SportsDesk adaptation)
 
 Adapted from the public `runesleo/polymarket-toolkit` skill. The upstream skill used `curl`/`node`

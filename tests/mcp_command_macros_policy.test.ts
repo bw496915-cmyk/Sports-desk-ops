@@ -20,7 +20,6 @@ import {
   DESK_MCP_TOOL_NAMES,
   createDeskMcpServer,
 } from "../scripts/mcp_desk_server.ts";
-import { createDxMcpServer } from "../scripts/mcp_dx_server.ts";
 
 type ListedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
 
@@ -114,17 +113,15 @@ describe("MCP command macros & codemode sandbox repo policy", () => {
     }
   }, 30_000);
 
-  test("every MCP tool across sportsdesk-desk, sportsdesk-ops, and dx carries explicit readOnlyHint and destructiveHint annotations", async () => {
-    const [deskTools, opsTools, dxTools] = await Promise.all([
+  test("every MCP tool across sportsdesk-desk and sportsdesk-ops carries explicit readOnlyHint and destructiveHint annotations", async () => {
+    const [deskTools, opsTools] = await Promise.all([
       listToolsFromServer(createDeskMcpServer()),
       listToolsFromServer(createSportsdeskMcpServer()),
-      listToolsFromServer(createDxMcpServer()),
     ]);
 
     for (const [serverName, tools] of [
       ["sportsdesk-desk", deskTools],
       ["sportsdesk-ops", opsTools],
-      ["dx", dxTools],
     ] as const) {
       expect(tools.length).toBeGreaterThan(0);
       for (const tool of tools) {

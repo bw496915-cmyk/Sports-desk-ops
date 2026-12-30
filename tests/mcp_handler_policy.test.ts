@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
 import { formatStandaloneMcpHelp } from "../cli/sportsdesk_mcp_cli.ts";
 import { McpToolHandler } from "../lib/mcp_tool_handler.ts";
 import {
@@ -19,12 +18,6 @@ import {
   createDeskMcpServer,
   runDeskMacroTool,
 } from "../scripts/mcp_desk_server.ts";
-import {
-  DX_MCP_TOOL_NAMES,
-  SHOT_INPUT,
-  createDxMcpServer,
-  runShotTool,
-} from "../scripts/mcp_dx_server.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -120,15 +113,13 @@ function assertToolContracts(
 }
 
 describe("MCP handler policy", () => {
-  test("all three local MCP servers expose typed schemas, explicit annotations, and match their SSOT tool tuples", async () => {
-    const [deskTools, dxTools, opsTools] = await Promise.all([
+  test("both local MCP servers expose typed schemas, explicit annotations, and match their SSOT tool tuples", async () => {
+    const [deskTools, opsTools] = await Promise.all([
       listServerTools(createDeskMcpServer()),
-      listServerTools(createDxMcpServer()),
       listServerTools(createSportsdeskMcpServer()),
     ]);
 
     assertToolContracts("sportsdesk-desk", deskTools, DESK_MCP_TOOL_NAMES);
-    assertToolContracts("dx", dxTools, DX_MCP_TOOL_NAMES);
     assertToolContracts("sportsdesk-ops", opsTools, SPORTSDESK_MCP_TOOL_NAMES);
 
     const helpText = formatStandaloneMcpHelp();
@@ -161,11 +152,6 @@ describe("MCP handler policy", () => {
     );
     expect(missingOpsDocs).toEqual([]);
 
-    const missingDxDocs = DX_MCP_TOOL_NAMES.filter(
-      (name) => !standardsDoc.includes(`\`${name}\``),
-    );
-    expect(missingDxDocs).toEqual([]);
-
     const missingBunDocs = BUN_DOCS_MCP_TOOL_NAMES.filter(
       (name) => !bunMcpDoc.includes(name),
     );
@@ -175,10 +161,6 @@ describe("MCP handler policy", () => {
   test("every registered local MCP tool is exercised in its server test suite", () => {
     const deskTest = readFileSync(
       resolve(REPO_ROOT, "tests/mcp_desk_server.test.ts"),
-      "utf8",
-    );
-    const dxTest = readFileSync(
-      resolve(REPO_ROOT, "tests/mcp_dx_server.test.ts"),
       "utf8",
     );
     const opsTests = [
@@ -196,11 +178,6 @@ describe("MCP handler policy", () => {
       (name) => !deskTest.includes(`"${name}"`),
     );
     expect(untestedDeskTools).toEqual([]);
-
-    const untestedDxTools = DX_MCP_TOOL_NAMES.filter(
-      (name) => !dxTest.includes(`"${name}"`),
-    );
-    expect(untestedDxTools).toEqual([]);
 
     const untestedOpsTools = SPORTSDESK_MCP_TOOL_NAMES.filter(
       (name) => !opsTests.includes(`"${name}"`),
@@ -282,27 +259,7 @@ describe("MCP handler policy", () => {
     expect(badFrameText).not.toContain("secret-frame-token-7777");
     expect(badFrameText).not.toContain("/home/ci/key.txt");
 
-    // 2. dx runShotTool redacts unexpected thrown errors before propagating.
-    let shotErr: unknown;
-    try {
-      await runShotTool({ url: "https://example.com" }, () =>
-        Promise.reject(
-          new Error(
-            "failed Bearer shot-secret-token-8888 at /Users/operator/.env",
-          ),
-        ),
-      );
-    } catch (error) {
-      shotErr = error;
-    }
-    expect(shotErr).toBeInstanceOf(Error);
-    const shotMsg = (shotErr as Error).message;
-    expect(shotMsg).not.toContain("shot-secret-token-8888");
-    expect(shotMsg).not.toContain("/Users/operator/.env");
-    expect(shotMsg).toContain("Bearer [REDACTED]");
-    expect(shotMsg).toContain("[REDACTED_PATH]");
-
-    // 3. McpToolHandler.execute enforces fail-closed output size cap.
+    // 2. McpToolHandler.execute enforces fail-closed output size cap.
     const oversized = await McpToolHandler.execute(
       {
         toolName: "bounded_probe",
@@ -316,7 +273,7 @@ describe("MCP handler policy", () => {
     expect(oversized.isError).toBe(true);
     expect(JSON.stringify(oversized)).toContain("ERR_MCP_OUTPUT_TOO_LARGE");
 
-    // 4. Input bounds reject oversized sportsdesk_macro params and dx shot selectors/URLs.
+    // 3. Input bounds reject oversized sportsdesk_macro params.
     const tooManyKeys: Record<string, string> = {};
     for (let i = 0; i < 40; i += 1) tooManyKeys[`k${i}`] = "v";
     const macroOverflow = await runDeskMacroTool(
@@ -330,24 +287,10 @@ describe("MCP handler policy", () => {
     expect(macroOverflow.isError).toBe(true);
     expect(JSON.stringify(macroOverflow)).toContain("ERR_MCP_INVALID_INPUT");
 
-    const shotSchema = z.object(SHOT_INPUT);
-    expect(
-      shotSchema.safeParse({
-        url: `https://example.com/${"a".repeat(2500)}`,
-      }).success,
-    ).toBe(false);
-    expect(
-      shotSchema.safeParse({
-        url: "https://example.com",
-        waitSelector: `.${"x".repeat(600)}`,
-      }).success,
-    ).toBe(false);
-
-    // 5. Static guard: MCP server entrypoints must redact startup/shutdown errors
+    // 4. Static guard: MCP server entrypoints must redact startup/shutdown errors
     // and sportsdesk_mcp_server.ts must not emit raw unredacted isError blocks.
     for (const relPath of [
       "scripts/mcp_desk_server.ts",
-      "scripts/mcp_dx_server.ts",
       "cli/sportsdesk_mcp_cli.ts",
     ]) {
       const source = readFileSync(resolve(REPO_ROOT, relPath), "utf8");

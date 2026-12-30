@@ -45,33 +45,8 @@ import {
   McpToolHandler,
   type JsonSchemaPropertySpec,
 } from "../lib/mcp_tool_handler.ts";
-import { WorkspacePathGuard } from "../lib/workspace_path_guard.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
-const TERMINAL_PROFILE_ALLOWED_DIRS = [
-  "scratch",
-  "data",
-  "tests/fixtures",
-] as const;
-
-function validateDeskToolPathArgs(
-  toolName: string,
-  validated: Readonly<Record<string, unknown>>,
-  repoPath: string,
-): void {
-  if (
-    toolName === "sportsdesk_terminal_profile" &&
-    typeof validated.db === "string"
-  ) {
-    WorkspacePathGuard.resolveAllowlistedPath(validated.db, {
-      repoRoot: repoPath,
-      allowedDirs: TERMINAL_PROFILE_ALLOWED_DIRS,
-      allowedExtensions: [".sqlite", ".db"],
-      bindingName: "sportsdesk_terminal_profile",
-      errorCode: "ERR_MCP_PATH_FORBIDDEN",
-    });
-  }
-}
 
 /** Path of this server, relative to the checkout. Both MCP configs end with it. */
 export const DESK_MCP_RELATIVE_SCRIPT = "scripts/mcp_desk_server.ts";
@@ -86,8 +61,6 @@ export const DSH_DESK_TOOL_NAMES = [
   "sportsdesk_links",
   "sportsdesk_endpoints",
   "sportsdesk_weblogs",
-  "sportsdesk_console_depth",
-  "sportsdesk_terminal_profile",
 ] as const;
 
 /**
@@ -251,13 +224,11 @@ export const DESK_MCP_CLOSED_TOOLS = [
   "sportsdesk_customer",
   "sportsdesk_downline",
   "sportsdesk_sharp",
-] as const;
-
-const OPEN_WORLD_TOOLS = new Set<string>([
-  "sportsdesk_status",
   "sportsdesk_console_depth",
   "sportsdesk_terminal_profile",
-]);
+] as const;
+
+const OPEN_WORLD_TOOLS = new Set<string>(["sportsdesk_status"]);
 
 export interface DeskToolDefinition {
   readonly name: string;
@@ -299,7 +270,7 @@ export function runDeskTool(
   tool: DeskToolDefinition,
   args: Readonly<Record<string, unknown>>,
   timeoutMs: number = DEFAULT_MCP_TOOL_TIMEOUT_MS,
-  repoPath: string = REPO_ROOT,
+  _repoPath: string = REPO_ROOT,
 ): Promise<CallToolResult> {
   return McpToolHandler.execute<Readonly<Record<string, unknown>>>(
     {
@@ -308,10 +279,7 @@ export function runDeskTool(
       fallbackErrorCode: "ERR_DESK_TOOL_FAILED",
       timeoutMs,
       strictInput: tool.parameters.additionalProperties === false,
-      handler: (validated) => {
-        validateDeskToolPathArgs(tool.name, validated, repoPath);
-        return tool.execute(validated);
-      },
+      handler: (validated) => tool.execute(validated),
     },
     args,
   );
@@ -385,7 +353,6 @@ function buildDeskMacroContext(
           `Invalid arguments for '${tool.name}': ${parsed.error.message}`,
         );
       }
-      validateDeskToolPathArgs(tool.name, parsed.data, repoPath);
       return tool.execute(parsed.data);
     };
   }
