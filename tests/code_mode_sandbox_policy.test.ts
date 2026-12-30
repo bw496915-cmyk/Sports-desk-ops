@@ -8,15 +8,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import ts from "typescript";
 import {
   CodeModeRunner,
   createSportsdeskCodeModeHostRunner,
 } from "../lib/code_mode.ts";
 import { runGuestCell } from "../lib/quickjs_code_mode.ts";
-import { createDeskMcpServer } from "../scripts/mcp_desk_server.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -286,25 +283,14 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
       expect(res.error?.message).toContain("ERR_CODE_MODE_PATH_FORBIDDEN");
     }
 
-    // Symlink parent escape for a non-existent file must fail closed on both
-    // read_json_file and sportsdesk_terminal_profile.
+    // Symlink parent escape for a non-existent file must fail closed on
+    // read_json_file.
     const externalTmp = mkdtempSync(join(tmpdir(), "path-guard-escape-"));
     const scratchDir = resolve(REPO_ROOT, "scratch");
     mkdirSync(scratchDir, { recursive: true });
     const symlinkName = `.tmp-escape-link-${process.pid}-${Date.now()}`;
     const symlinkPath = join(scratchDir, symlinkName);
     symlinkSync(externalTmp, symlinkPath);
-    const client = new Client({
-      name: "path-guard-policy-test",
-      version: "1.0.0",
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const deskServer = createDeskMcpServer();
-    await Promise.all([
-      deskServer.connect(serverTransport),
-      client.connect(clientTransport),
-    ]);
     try {
       const symlinkJson = await deskRunner.execute(
         `return await tools.read_json_file({ path: ${JSON.stringify(`scratch/${symlinkName}/missing.json`)} });`,
@@ -313,13 +299,7 @@ describe("code-mode sandbox & host-realm eval repo policy", () => {
       expect(symlinkJson.error?.message).toContain(
         "ERR_CODE_MODE_PATH_FORBIDDEN",
       );
-
-      const { tools } = await client.listTools();
-      expect(
-        tools.some((tool) => tool.name === "sportsdesk_terminal_profile"),
-      ).toBe(false);
     } finally {
-      await client.close();
       rmSync(symlinkPath, { force: true });
       rmSync(externalTmp, { recursive: true, force: true });
     }

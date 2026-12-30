@@ -3,11 +3,15 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadDeskToolDefinitions } from "../dsh-plugin/index.js";
-import type { DeskToolDefinition } from "../scripts/mcp_desk_server.ts";
 import {
   buildLiveWagerReport,
   toLiveWagers,
 } from "../scripts/gslive_wagers_by_state.ts";
+
+interface DeskToolDefinition {
+  readonly name: string;
+  execute(args: Readonly<Record<string, unknown>>): Promise<unknown>;
+}
 
 const window = {
   fromEpochSec: 100,

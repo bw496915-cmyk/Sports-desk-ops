@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "sportsdesk-desk": {
-      "type": "stdio",
-      "command": "bun",
-      "args": ["${workspaceFolder}/scripts/mcp_desk_server.ts"]
-    }
-  }
-}

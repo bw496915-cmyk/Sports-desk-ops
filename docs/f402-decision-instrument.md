@@ -1,11 +1,3 @@
----
-name: f402-decision-instrument
-description: >-
-  Build, audit, and run pre-registered, power-gated, cost-matrix-calibrated F402 customer decision
-  instruments and book-wide sharp/bot/syndicate rankings. Use when evaluating suspected bots,
-  closing-line sharps, whitelisted exemptions, or multi-account agent-office syndicates.
----
-
 # F402 Customer Decision-Instrument & Ranking (`v3.0.0`)
 
 Produce a **decision instrument** (not a narrative report) for single-customer adjudications (`lib/f402_ccc88412_decision_instrument.ts`) and book-wide rankings (`lib/f402_customer_decision_ranking.ts`). Every output must satisfy these nine guardrails:

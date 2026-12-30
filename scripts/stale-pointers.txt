@@ -13,3 +13,15 @@ lint:check:baseline	removed dead lint baseline npm scripts (use lint:check / lin
 lint:native:baseline	removed dead lint baseline npm scripts (use lint:native / lint:canary directly)
 scripts/mcp_dx_server.ts	retired unmounted dx stdio MCP server (use ./bin/dx shot directly)
 mcp:dx	removed npm script for retired unmounted dx stdio MCP server (use ./bin/dx shot directly)
+docs/agent-index.json	retired checked-in agent search index (use git grep / direct paths)
+lib/agent_search_index.ts	retired agent search index library
+scripts/agent_search_index.ts	retired agent search index CLI
+agent:index	removed npm script for retired agent search index
+check:agent-index	removed npm script for retired agent search index
+agent:search	removed npm script for retired agent search index
+sportsdesk_search	retired local desk MCP search tool
+lib/mcp_command_macros.ts	retired QuickJS MCP command macro registry
+sportsdesk_macro	retired local desk MCP command macro tool
+scripts/mcp_desk_server.ts	retired local sportsdesk-desk stdio MCP server
+.cursor-plugin/plugin.json	retired Cursor plugin manifest for removed desk stdio MCP server
+skills/sportsdesk-desk-tools/SKILL.md	retired Cursor plugin skill for removed desk stdio MCP server

@@ -692,9 +692,9 @@ export const BUN_SHAPES: readonly BunShape[] = [
     heading: "Bun.Glob",
     evidence: [
       "test:tests/agent_guards.test.ts",
-      "test:tests/agent_text.test.ts",
       "test:tests/audit_bun_glob_scan.test.ts",
       "test:tests/bun_builtin_replacements.test.ts",
+      "test:tests/bun_capabilities.test.ts",
     ],
   },
   {

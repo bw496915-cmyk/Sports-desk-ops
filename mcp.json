@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "sportsdesk-desk": {
-      "type": "stdio",
-      "command": "bun",
-      "args": ["${CURSOR_PLUGIN_ROOT}/scripts/mcp_desk_server.ts"]
-    }
-  }
-}
