@@ -64,8 +64,6 @@ export const DEFAULT_SCAN_SKIP_PREFIXES = [
   "Scratch/",
   "out/",
   "verification/",
-  /** External Bun Docs MCP transport; not bun-types blob citations. */
-  "docs/bun-mcp.md",
   "tests/code_mode/README.md",
 ] as const;
 

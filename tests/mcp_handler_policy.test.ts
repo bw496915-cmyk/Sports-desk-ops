@@ -12,7 +12,6 @@ import {
   runDecodeNshFrameTool,
   runGetChannelProvenanceTool,
 } from "../lib/sportsdesk_mcp_server.ts";
-import { MCP_TOOL_NAMES as BUN_DOCS_MCP_TOOL_NAMES } from "../scripts/bun_docs_mcp.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -124,20 +123,11 @@ describe("MCP handler policy", () => {
       resolve(REPO_ROOT, "docs/engineering-standards.md"),
       "utf8",
     );
-    const bunMcpDoc = readFileSync(
-      resolve(REPO_ROOT, "docs/bun-mcp.md"),
-      "utf8",
-    );
 
     const missingOpsDocs = SPORTSDESK_MCP_TOOL_NAMES.filter(
       (name) => !standardsDoc.includes(`\`${name}\``),
     );
     expect(missingOpsDocs).toEqual([]);
-
-    const missingBunDocs = BUN_DOCS_MCP_TOOL_NAMES.filter(
-      (name) => !bunMcpDoc.includes(name),
-    );
-    expect(missingBunDocs).toEqual([]);
   });
 
   test("every registered local MCP tool is exercised in its server test suite", () => {

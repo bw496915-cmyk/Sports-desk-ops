@@ -216,9 +216,6 @@ jobs:
       - name: Agent guards
         timeout-minutes: 1
         run: bun run check:agent-guards
-      - name: Agent-facing text (references and skill frontmatter)
-        timeout-minutes: 1
-        run: bun run check:agent-text
       - name: Closing keywords (PR body and branch commits)
         if: github.event_name == 'pull_request'
         timeout-minutes: 1
@@ -259,9 +256,9 @@ jobs:
         env:
           CI_BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: bun run check:changed-test-coverage -- --base "origin/${CI_BASE_BRANCH}" --head HEAD
-      - name: Bun docs & shape manifest baselines
+      - name: Bun shape manifest baselines
         timeout-minutes: 3
-        run: bun run bun:docs-mcp surfaces --check tests/bun_docs_surface_baseline.json && bun test tests/bun_shapes_manifest.test.ts tests/bun_shapes_coverage.test.ts tests/language_coverage.test.ts
+        run: bun test tests/bun_shapes_manifest.test.ts tests/bun_shapes_coverage.test.ts tests/language_coverage.test.ts
       # Two cheap gates that ran only on main and turned it red after green PRs
       # (2026-11-14: the innerHTML sink scan in #188 and the bundled VPS tree in
       # #189). Both take seconds, so PRs can check them too.
@@ -528,9 +525,6 @@ jobs:
       - name: Agent guards
         timeout-minutes: 1
         run: bun run check:agent-guards
-      - name: Agent-facing text (references and skill frontmatter)
-        timeout-minutes: 1
-        run: bun run check:agent-text
       # Native `bun lint` runs in the `lint-native` job (canary) rather than on pinned 1.4.5.
       - name: Derived contract pins
         timeout-minutes: 2
@@ -550,9 +544,6 @@ jobs:
       - name: "Every secret-like env var is in lib/secret_manifest.ts"
         timeout-minutes: 2
         run: bun run audit:secrets
-      - name: "Bun docs coverage baseline (catalog vs bun-docs MCP audit, offline)"
-        timeout-minutes: 2
-        run: bun run bun:docs-mcp surfaces --check tests/bun_docs_surface_baseline.json
       - name: "Ops audit (release registry, archive provenance)"
         timeout-minutes: 2
         run: bun run audit:ops

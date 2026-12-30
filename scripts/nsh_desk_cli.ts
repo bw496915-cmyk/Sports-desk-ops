@@ -10,7 +10,7 @@
  *   - `Bun.stripANSI(...)` output stream parser (`✓`, `→`, `•`, `warn`, `error`, logs)
  *   - `Bun.Transpiler` (`scanImports`) static NSH guest/UI module-graph boundary audit
  *   - `[Bun.inspect.custom]` + `Bun.inspect.table(...)` + `Bun.stringWidth` (`padDisplay`)
- *   - `import { YAML } from "bun"` (`YAML.parse` skill frontmatter & `YAML.stringify` `--yaml` reports)
+ *   - `import { YAML } from "bun"` (`YAML.stringify` `--yaml` reports)
  */
 
 import { Transpiler, YAML, type Import, type ImportKind } from "bun";
@@ -152,38 +152,6 @@ export interface NshVerifyLoopReportData {
 }
 
 export type CliReportFormat = "inspect" | "json" | "yaml";
-
-export interface ParsedSkillFrontmatter {
-  readonly name: string;
-  readonly description: string;
-}
-
-/**
- * Parses YAML 1.2 frontmatter (`--- ... ---`) from a `SKILL.md` document via
- * `import { YAML } from "bun"` (`YAML.parse`).
- */
-export function parseSkillFrontmatterYaml(
-  markdown: string,
-): ParsedSkillFrontmatter {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
-  if (!match || match[1] === undefined) {
-    throw new Error("missing YAML frontmatter delimiter (---)");
-  }
-  const parsed: unknown = YAML.parse(match[1]);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error("YAML frontmatter must parse to a key-value mapping");
-  }
-  const rec = parsed as Record<string, unknown>;
-  const name = typeof rec["name"] === "string" ? rec["name"].trim() : "";
-  const description =
-    typeof rec["description"] === "string" ? rec["description"].trim() : "";
-  if (name.length === 0 || description.length === 0) {
-    throw new Error(
-      "YAML frontmatter requires non-empty 'name' and 'description'",
-    );
-  }
-  return { name, description };
-}
 
 export function resolveCliReportFormat(
   tokens: readonly string[],
@@ -1190,44 +1158,6 @@ export async function runNshDoctor(
       : "missing .nsh/types/nsh/index.d.ts (run bun run nsh:check)",
   });
 
-  const requiredSkills = ["nsh", "nsh-design-guides"] as const;
-  const parsedSkillNames: string[] = [];
-  let skillFailure: string | null = null;
-  for (const skillDirName of requiredSkills) {
-    const skillCandidates = [
-      path.join(repoRoot, ".agents", "skills", skillDirName, "SKILL.md"),
-      path.join(commonRoot, ".agents", "skills", skillDirName, "SKILL.md"),
-    ];
-    let skillFileFound: string | null = null;
-    for (const candidate of skillCandidates) {
-      if (await Bun.file(candidate).exists()) {
-        skillFileFound = candidate;
-        break;
-      }
-    }
-    if (skillFileFound === null) {
-      skillFailure = `missing .agents/skills/${skillDirName}/SKILL.md`;
-      break;
-    }
-    try {
-      const md = await Bun.file(skillFileFound).text();
-      const fm = parseSkillFrontmatterYaml(md);
-      parsedSkillNames.push(fm.name);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      skillFailure = `${skillDirName}/SKILL.md: ${msg}`;
-      break;
-    }
-  }
-  checks.push({
-    check: "NSH skills YAML",
-    status: skillFailure === null ? "ok" : "warn",
-    detail:
-      skillFailure === null
-        ? `verified YAML frontmatter [${parsedSkillNames.join(", ")}]`
-        : skillFailure,
-  });
-
   if (manifest?.mode !== "rust") {
     const graphAudit = await auditNshModuleGraph(appDir);
     checks.push({
@@ -1729,7 +1659,7 @@ Usage:
   ./bin/dx nsh <command> [flags...]
 
 Wrapper commands (Bun-native diagnostics & verification):
-  doctor [--json|--yaml]               Inspect nsh binary, semver, nsh.json mode/caps, skills YAML & origin
+  doctor [--json|--yaml]               Inspect nsh binary, semver, nsh.json mode/caps & origin
   artifacts [--json|--yaml]            Inventory .nsh/out bytecode/JS/web artifacts with SHA-256 digests
   sign-verify [--json|--yaml]          Ephemeral keygen -> certify -> publish (.nshpkg) -> verify -> revoke check
   verify-loop [--allow-warnings] [--skip-web] [--json|--yaml]

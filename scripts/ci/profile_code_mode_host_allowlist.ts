@@ -8,8 +8,8 @@
  * `import("…profile_code_mode_host…")`, and imports of `tests/helpers/attachProfileHostTools.ts`.
  * `import type { … }` skips type-only clauses. Unparseable files fail the run (`kind=parse-error`).
  *
- * Deprecation coupling: gated symbols include deprecated aliases removed on **2026-06-01**
- * (sportsdesk-ops **v0.2.0**). Owner: https://github.com/bw496915-cmyk/Sports-desk-ops/issues/227
+ * Deprecation coupling: the deprecated registrar alias was retired after
+ * **2026-06-01** (sportsdesk-ops **v0.2.0**). Owner: https://github.com/bw496915-cmyk/Sports-desk-ops/issues/227
  * `assertGatedSymbolsExist` hard-fails stale allowlist entries.
  *
  * Re-export of the factory from an allowed file (e.g. `code_mode_profile.ts`) is permitted: it remains
@@ -27,10 +27,7 @@ const ATTACH_HELPER_PATTERN = /(^|\/)attachProfileHostTools(\.ts)?$/;
 export const ATTACH_PROFILE_HOST_TOOLS_HELPER =
   "tests/helpers/attachProfileHostTools.ts";
 
-export const REGISTRAR_SYMBOLS = [
-  "registerProfileCodeModeHostTools",
-  "registerProfileQueryCodeModeTools",
-] as const;
+export const REGISTRAR_SYMBOLS = ["registerProfileCodeModeHostTools"] as const;
 
 export const FACTORY_SYMBOLS = ["createProfileQueryHostRunner"] as const;
 

@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { WagerSoAMetrics } from "../lib/bridge_3c_reader.ts";
-import {
-  CodeModeRunner,
-  createSportsdeskCodeModeRunner,
-} from "../lib/code_mode.ts";
+import { CodeModeRunner } from "../lib/code_mode.ts";
 import { executeProfileCodeMode } from "../lib/code_mode_profile.ts";
 
 describe("CodeModeRunner", () => {
@@ -157,27 +153,6 @@ describe("CodeModeRunner", () => {
     );
   });
 
-  test("desk host runner does not register profile tools", () => {
-    const runner = createSportsdeskCodeModeRunner();
-    const names = new Set(runner.listTools().map((t) => t.name));
-    expect(names.has("query_profiles")).toBe(false);
-    expect(names.has("get_profile")).toBe(false);
-    expect(names.has("get_profile_summary")).toBe(false);
-  });
-
-  test("executes pre-wired sportsdesk toolset", async () => {
-    const runner = createSportsdeskCodeModeRunner();
-    const script = `
-      const prov = await tools.get_channel_provenance({ channel: 'GSLIVE' });
-      const channels = prov.structuredContent.channels;
-      return channels.find(c => c.channelCode === 'GSLIVE')?.operationalRole;
-    `;
-
-    const result = await runner.execute(script);
-    expect(result.success).toBe(true);
-    expect(result.result).toBe("Whale Sizing Anomaly & In-Play Live Move");
-  });
-
   test("isolates guest scripts from Bun/process/fetch/fs/env and redacts console logs", async () => {
     const runner = new CodeModeRunner();
     const script = `
@@ -254,23 +229,7 @@ describe("CodeModeRunner", () => {
     expect(oversized.error?.code).toBe("ERR_CODE_MODE_OUTPUT_TOO_LARGE");
   });
 
-  test("read_json_file host binding reads allowlisted JSON and blocks path escape", async () => {
-    const runner = createSportsdeskCodeModeRunner();
-    const ok = await runner.execute<{ version: number }>(`
-      const lock = await tools.read_json_file({ path: "docs/artifacts.lock.json" });
-      return { version: lock.version };
-    `);
-    expect(ok.success).toBe(true);
-    expect(ok.result?.version).toBe(1);
-
-    const blocked = await runner.execute(`
-      return await tools.read_json_file({ path: "../package.json" });
-    `);
-    expect(blocked.success).toBe(false);
-    expect(blocked.error?.message).toContain("ERR_CODE_MODE_PATH_FORBIDDEN");
-  });
-
-  test("handles transpile errors, perCallTimeoutMs, console levels, read-only namespaces, and compute_wager_metrics", async () => {
+  test("handles transpile errors, perCallTimeoutMs, console levels, and read-only namespaces", async () => {
     const runner = new CodeModeRunner();
     runner.registerTool({
       name: "slow_call",
@@ -314,19 +273,5 @@ describe("CodeModeRunner", () => {
     expect(consoleAndFreeze.logs[1]).toContain("Bearer [REDACTED]");
     expect(consoleAndFreeze.logs[2]).toContain("[ERROR]");
     expect(consoleAndFreeze.logs[2]).toContain("[REDACTED_PATH]");
-
-    const desk = createSportsdeskCodeModeRunner();
-    const metrics = await desk.execute<WagerSoAMetrics>(`
-      return await tools.compute_wager_metrics({
-        spreads: [-3, 7],
-        totals: [45, 52],
-        odds: [-110, -105],
-      });
-    `);
-    expect(metrics.success).toBe(true);
-    expect(metrics.result?.rowCount).toBe(2);
-    expect(metrics.result?.minSpread).toBe(-3);
-    expect(metrics.result?.maxSpread).toBe(7);
-    expect(metrics.result?.avgSpread).toBe(2);
   });
 });

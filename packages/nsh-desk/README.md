@@ -2,6 +2,7 @@
 
 Native Shell (`nsh`) operator workspace connected read-only to the local `:4020` Sportsdesk daemon.
 Structured per [`nsh.dev/docs/project-structure`](https://nsh.dev/docs/project-structure/#the-root-component)
+(upstream agent/LLM reference: [`nsh.dev/llms.txt`](https://nsh.dev/llms.txt))
 with a single `mount(App)` root component ([`App.tsx`](./App.tsx)) composing feature panels in
 [`components/`](./components/), reactive state & persistence in [`store.ts`](./store.ts), pure
 parsers & typed-array sort arenas in [`desk_model.ts`](./desk_model.ts), and an app-owned semantic
@@ -13,7 +14,7 @@ over `nsh/base` and `nsh/base/plot`.
 Ensure the `:4020` Sportsdesk server is running, then from the repository root:
 
 ```sh
-./bin/dx nsh doctor           # Inspect nsh binary, semver, nsh.json mode/caps, skills YAML & origin (--json|--yaml)
+./bin/dx nsh doctor           # Inspect nsh binary, semver, nsh.json mode/caps & origin (--json|--yaml)
 ./bin/dx nsh verify-loop      # Run nsh check -> nsh build (zero-warning gate) -> nsh test with timings (--json|--yaml)
 ./bin/dx nsh artifacts        # Inventory packages/nsh-desk/.nsh/out with byte sizes & SHA-256 digests (--json|--yaml)
 bun run nsh -- -V             # Print NSH version and Git revision (e.g. nsh 0.5.0 (f4d68f7))

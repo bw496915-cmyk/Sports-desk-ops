@@ -25,3 +25,21 @@ sportsdesk_macro	retired local desk MCP command macro tool
 scripts/mcp_desk_server.ts	retired local sportsdesk-desk stdio MCP server
 .cursor-plugin/plugin.json	retired Cursor plugin manifest for removed desk stdio MCP server
 skills/sportsdesk-desk-tools/SKILL.md	retired Cursor plugin skill for removed desk stdio MCP server
+.agents/skills/nsh	retired vendored NSH agent skills (use upstream https://nsh.dev/llms.txt)
+lib/agent_text.ts	retired agent prose budget and dead-reference checker
+scripts/agent_text.ts	retired agent prose checker CLI
+check:agent-text	removed npm script for retired agent prose checker
+agent:text	removed npm script for retired agent prose checker
+scripts/audit_tool_calls.ts	retired DSH session transcript tool-call friction auditor
+audit:tool-calls	removed npm script for retired DSH session friction auditor
+agent_tool_friction.md	retired DSH tool-call friction runbook
+lib/code_mode_host.ts	retired host-side desk Code Mode runner (use live HTTP /mcp or guest profile Code Mode)
+scripts/code_mode_binary_reference.ts	retired Code Mode binary reference audit script
+code-mode:binary-reference	removed npm script for retired Code Mode binary reference audit
+lib/workspace_path_guard.ts	retired host-only workspace JSON path guard used solely by lib/code_mode_host.ts
+createSportsdeskCodeModeHostRunner	retired host-side desk Code Mode runner factory
+createSportsdeskCodeModeRunner	retired deprecated alias for host-side desk Code Mode runner
+registerProfileQueryCodeModeTools	retired expired deprecated alias (use registerProfileCodeModeHostTools)
+scripts/bun_docs_mcp.ts	retired Bun docs MCP proxy CLI
+bun:docs-mcp	removed npm script for retired Bun docs MCP proxy CLI
+docs/bun-mcp.md	retired Bun docs MCP reference doc

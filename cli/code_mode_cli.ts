@@ -4,20 +4,17 @@
  * @description Code Mode CLI for executing JavaScript/TypeScript tool-orchestration scripts.
  *
  * Usage:
- *   bun run code-mode -e "const blotter = await tools.get_active_bet_blotter({ limit: 10 }); return blotter.length;"
+ *   bun run code-mode -e "return (await tools.query_profiles({ field: 'clv', limit: 3 })).rows.length"
  *   bun run code-mode:profile -e "return (await tools.query_profiles({ field: 'clv', limit: 3 })).rows.length"
  *   bun run code-mode script.ts [--json]
- *   bun run code-mode --types
+ *   bun run code-mode --realm profile-host --types
  *   bun run code-mode --list-tools
  */
 
 import { parseArgs } from "node:util";
-import { createSportsdeskCodeModeRunner } from "../lib/code_mode.ts";
+import type { CodeModeRunner } from "../lib/code_mode.ts";
 import { createProfileQueryHostRunner } from "../lib/profile_code_mode_host.ts";
-import {
-  executeProfileCodeMode,
-  type ProfileCodeModeRealm,
-} from "../lib/code_mode_profile.ts";
+import { executeProfileCodeMode } from "../lib/code_mode_profile.ts";
 
 const { values, positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -35,28 +32,24 @@ const { values, positionals } = parseArgs({
 });
 
 if (values.help) {
-  console.log(`sportsdesk code-mode — Programmatic Tool Orchestration Engine
+  console.log(`sportsdesk code-mode — Programmatic Profile Tool Engine
 
 Usage:
-  bun run code-mode -e "<code>" [options]        # desk MCP spine (--realm host default)
+  bun run code-mode -e "<code>" [options]        # profile cells (--realm guest default)
   bun run code-mode:profile -e "<code>"          # profile cells (--realm guest default)
   bun run code-mode <script.ts> [options]
-  bun run code-mode --types
+  bun run code-mode --realm profile-host --types
   bun run code-mode --list-tools
 
-Realm defaults (intentional split):
-  code-mode         → host  = full desk tool spine (operator CLI; not hardened)
-  code-mode:profile → guest = production profile QuickJS cells
-
-  code-mode:profile still accepts --realm profile-host (gated env) or --realm host (desk spine);
-  defaults are not exclusions — they pick the usual path for each script.
+Realms:
+  guest        (default) QuickJS WASM profile bridge (matches production)
+  profile-host           Dev/parity profile tools on insecure host; requires SPORTSDESK_PROFILE_CODE_MODE_HOST=1
 
 Options:
   -e, --eval <code>      Execute inline JavaScript/TypeScript snippet
   -f, --file <path>      Path to script file to execute
-      --realm <host|guest|profile-host>
-                         host (default on code-mode) = desk MCP spine
-                         guest (default on code-mode:profile / library) = QuickJS profile bridge
+      --realm <guest|profile-host>
+                         guest (default) = QuickJS profile bridge
                          profile-host = dev/parity profile on insecure host; SPORTSDESK_PROFILE_CODE_MODE_HOST=1
   -t, --types            Output ambient TypeScript (.d.ts) declarations for LLM prompt injection
   -l, --list-tools       List all registered tools and signatures
@@ -67,24 +60,18 @@ Options:
   process.exit(0);
 }
 
-const realmRaw = values.realm ?? "host";
-if (
-  realmRaw !== "host" &&
-  realmRaw !== "guest" &&
-  realmRaw !== "profile-host"
-) {
+const realmRaw = values.realm ?? "guest";
+if (realmRaw !== "guest" && realmRaw !== "profile-host") {
   console.error(
-    `Error: invalid --realm '${realmRaw}' (use host, guest, or profile-host).`,
+    `Error: invalid --realm '${realmRaw}' (use guest or profile-host).`,
   );
   process.exit(1);
 }
-type CliRealm = ProfileCodeModeRealm | "profile-host" | "host";
+type CliRealm = "guest" | "profile-host";
 const realm = realmRaw as CliRealm;
 
-let runner = null as ReturnType<typeof createSportsdeskCodeModeRunner> | null;
-if (realm === "guest") {
-  runner = null;
-} else if (realm === "profile-host") {
+let runner: CodeModeRunner | null = null;
+if (realm === "profile-host") {
   try {
     runner = createProfileQueryHostRunner();
   } catch (e) {
@@ -92,13 +79,11 @@ if (realm === "guest") {
     console.error(message);
     process.exit(1);
   }
-} else {
-  runner = createSportsdeskCodeModeRunner();
 }
 
 if (values.types) {
   if (!runner) {
-    console.error("Error: --types requires --realm host or profile-host.");
+    console.error("Error: --types requires --realm profile-host.");
     process.exit(1);
   }
   console.log(runner.generateTypeDeclarations());
