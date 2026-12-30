@@ -108,7 +108,6 @@ describe("env reference file selection", () => {
       "build/a.js",
       "bun.lock",
       "config/desk-credential-registry.json",
-      "docs/agent-index.json",
     ]) {
       expect(isEnvRefCandidate(skipped)).toBe(false);
     }

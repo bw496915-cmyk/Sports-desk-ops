@@ -32,7 +32,6 @@ export const ENV_REF_SKIP_DIRS: readonly string[] = [
 export const ENV_REF_SKIP_FILES: readonly string[] = [
   "bun.lock",
   "config/desk-credential-registry.json",
-  "docs/agent-index.json",
 ];
 
 export type EnvRefForm =

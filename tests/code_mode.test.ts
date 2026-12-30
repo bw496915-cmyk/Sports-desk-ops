@@ -256,12 +256,12 @@ describe("CodeModeRunner", () => {
 
   test("read_json_file host binding reads allowlisted JSON and blocks path escape", async () => {
     const runner = createSportsdeskCodeModeRunner();
-    const ok = await runner.execute<{ schemaVersion: number }>(`
-      const idx = await tools.read_json_file({ path: "docs/agent-index.json" });
-      return { schemaVersion: idx.schemaVersion };
+    const ok = await runner.execute<{ version: number }>(`
+      const lock = await tools.read_json_file({ path: "docs/artifacts.lock.json" });
+      return { version: lock.version };
     `);
     expect(ok.success).toBe(true);
-    expect(ok.result?.schemaVersion).toBe(1);
+    expect(ok.result?.version).toBe(1);
 
     const blocked = await runner.execute(`
       return await tools.read_json_file({ path: "../package.json" });

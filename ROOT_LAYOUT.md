@@ -1,6 +1,6 @@
 # Repository layout (root)
 
-The root holds **workspace metadata and tool-discovered dotfiles** (`package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`, `tsconfig.workspaces.json`, `.bun-version`, `.env*.example`, `.git*`, `.mailmap`, `.1password/`, `.agents/`, `.cursor/`, `.cursor-plugin/`, `mcp.json`, `skills/`), live root docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `ROOT_LAYOUT.md`, and runtime-read `dashboard.md`), and the top-level source/ops directories listed below. Executable CLIs, scripts, and SSOT live in subdirectories (`cli/`, `scripts/`, `bin/`, `packages/sportsdesk-ops/bin/`) and link into `node_modules/.bin/` for `bun x <cli>` execution.
+The root holds **workspace metadata and tool-discovered dotfiles** (`package.json`, `bun.lock`, `bunfig.toml`, `tsconfig.json`, `tsconfig.workspaces.json`, `.bun-version`, `.env*.example`, `.git*`, `.mailmap`, `.1password/`, `.agents/`), live root docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `ROOT_LAYOUT.md`, and runtime-read `dashboard.md`), and the top-level source/ops directories listed below. Executable CLIs, scripts, and SSOT live in subdirectories (`cli/`, `scripts/`, `bin/`, `packages/sportsdesk-ops/bin/`) and link into `node_modules/.bin/` for `bun x <cli>` execution.
 
 `tests/root_layout_policy.test.ts` enforces an explicit allowlist over every tracked top-level entry so dead or misplaced files cannot creep back into the repository root.
 
@@ -24,7 +24,6 @@ The root holds **workspace metadata and tool-discovered dotfiles** (`package.jso
 | `schema/`       | SQLite/JSON schemas, `seed-profiles.sql`, and `preload/schema-inspect.ts` ([schema/README.md](schema/README.md)) |
 | `scripts/`      | Generators, Manager Tools fetchers, capture, audits, CI scripts; `scripts/deploy/` for VPS/docs                  |
 | `services/`     | Daemon, bot, R2, churn engine, webview server, ingestion ([services/README.md](services/README.md))              |
-| `skills/`       | Bundled Cursor plugin skill (`skills/sportsdesk-desk-tools/SKILL.md`) paired with `.cursor-plugin/`              |
 | `src/`          | SoA analytics, telemetry, pricing, and dashboard source modules                                                  |
 | `static/`       | Token-compiled daemon HTML dashboards                                                                            |
 | `tests/`        | Bun test suites and fixtures                                                                                     |

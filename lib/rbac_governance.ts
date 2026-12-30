@@ -2636,14 +2636,13 @@ export const DESK_TRADING_TOOLING_SUITE: readonly DeskTradingToolSpec[] = [
     supportingModules: [
       "scripts/desk_doctor.ts",
       "scripts/agent_env_doctor.ts",
-      "scripts/mcp_desk_server.ts",
       "services/sportsdesk_telegram_bot.ts",
     ],
     primaryCliCommand:
       "./bin/dx status | bun run desk:doctor | bun run agent:doctor | bun cli/sportsdesk_mcp_cli.ts --help",
     cordisPluginName: "dsh-plugin-sportsdesk-desk-status",
     httpOrMcpSurface:
-      "MCP stdio (sportsdesk-desk: status, data, wagers, markets, ticker, links, endpoints, weblogs, search, macro) · Telegram @SportsDeskBot",
+      "MCP StreamableHTTP (sportsdesk-ops: /mcp) · Telegram @SportsDeskBot",
     targetVenues: ["f402", "r2", "local-sqlite"],
     latencyOrThroughputSla:
       "<= 2s full workstation doctor probe + headless WebKit visual proof",

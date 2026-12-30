@@ -23,13 +23,9 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   ".1password":
     "1Password environments.toml wired by code-project sync-environments for local .env pipe.",
   ".agents":
-    "Workspace agent skills (bun-cron, f402-decision-instrument, f402-point-buy-taxonomy, nsh, nsh-design-guides) read by coding agents.",
+    "Vendored TSX NSH agent skills (nsh, nsh-design-guides) read by coding agents and nsh:doctor.",
   ".bun-version":
     "Pinned Bun runtime version (1.4.5) read implicitly by Bun tooling and CI setup-bun.",
-  ".cursor":
-    "Cursor workspace rules, skills, and stdio MCP configuration read implicitly by Cursor.",
-  ".cursor-plugin":
-    "Cursor plugin manifest (plugin.json) pointing to root mcp.json for sportsdesk-desk stdio MCP.",
   ".env.example":
     "Operator environment template documenting required/optional env vars without secrets.",
   ".env.op.example":
@@ -72,7 +68,7 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
     "Design token SSOT (tokens.toml), branded types, and preview tooling.",
   docs: "Evidence portal, operational runbooks, architecture docs, and artifacts.lock.json.",
   "dsh-plugin":
-    "DSH Discover plugin (dsh-plugin-sportsdesk-ops) indexed in market/index.json and read by mcp_desk_server.",
+    "DSH Discover plugin (dsh-plugin-sportsdesk-ops) indexed in market/index.json.",
   "dsh-plugin-security":
     "DSH Discover plugin (dsh-plugin-sportsdesk-security) indexed in market/index.json and contract-tested.",
   "dsh-plugin-sidebar":
@@ -88,8 +84,6 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
   lib: "Core TypeScript libraries for ingestion, settlement, R2 CAS, governance, and policy checks.",
   market:
     "Format-1 DSH Discover plugin catalog (market/index.json) gated by required market-index CI check.",
-  "mcp.json":
-    "Cursor plugin stdio MCP server descriptor referenced by .cursor-plugin/plugin.json.",
   migrations:
     "PostgreSQL SQL migrations (001_operators.sql, 002_sessions.sql) executed by test:db.",
   "package.json":
@@ -101,8 +95,6 @@ export const ROOT_ENTRY_ALLOWLIST: Readonly<Record<string, string>> = {
     "Generators, capture pipelines, deploy scripts, CI helpers, and baseline ratchet verifiers.",
   services:
     "Long-running daemon, scheduler, Telegram bot, webview server, and ingestion services.",
-  skills:
-    "Cursor plugin skill directory (skills/sportsdesk-desk-tools/SKILL.md) paired with .cursor-plugin/.",
   src: "SoA analytics, telemetry, pricing, risk, and dashboard source modules.",
   static: "Token-compiled standalone HTML dashboards served by the daemon.",
   tests: "Bun automated test suites, policy guards, and test fixtures.",

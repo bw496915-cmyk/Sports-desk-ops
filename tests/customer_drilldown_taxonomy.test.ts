@@ -12,9 +12,38 @@ import { join } from "node:path";
 
 import { loadDeskToolDefinitions } from "../dsh-plugin/index.js";
 import {
-  runDeskTool,
-  type DeskToolDefinition,
-} from "../scripts/mcp_desk_server.ts";
+  McpToolHandler,
+  type JsonSchemaPropertySpec,
+} from "../lib/mcp_tool_handler.ts";
+
+interface DeskToolDefinition {
+  readonly name: string;
+  readonly parameters: {
+    readonly properties?: Readonly<Record<string, JsonSchemaPropertySpec>>;
+    readonly required?: readonly string[];
+    readonly additionalProperties?: boolean;
+  };
+  execute(args: Readonly<Record<string, unknown>>): Promise<unknown>;
+}
+
+function runDeskTool(
+  tool: DeskToolDefinition,
+  args: Readonly<Record<string, unknown>>,
+  timeoutMs: number,
+  _repoPath: string,
+) {
+  return McpToolHandler.execute<Readonly<Record<string, unknown>>>(
+    {
+      toolName: tool.name,
+      inputSchema: McpToolHandler.jsonSchemaToZodShape(tool.parameters),
+      fallbackErrorCode: "ERR_DESK_TOOL_FAILED",
+      timeoutMs,
+      strictInput: tool.parameters.additionalProperties === false,
+      handler: (validated) => tool.execute(validated),
+    },
+    args,
+  );
+}
 
 const BOOK = [
   {

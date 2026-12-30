@@ -97,6 +97,23 @@ Repo install/remove: `bun run artifacts:cron --install-os --schedule "0 6 * * *"
 
 **Bun v1.4 ship note:** in-process schedules and `parse()` default to **local time**; pass `{ tz }` on in-process `Bun.cron(schedule, handler, { tz })` or `Bun.cron.parse(expr, from, { tz })`. Constants: `BUN_CRON_V14_BLOG_LOCAL_TZ_URL` / `BUN_CRON_V14_BLOG_LOCAL_TZ_SHIP_NOTE` in `lib/bun_cron.ts`.
 
+### 2.4 Repo-Specific Footguns & Bun 1.4+ Invariants
+
+`Bun.cron` is a **scheduler**, not a process supervisor: OS-level `Bun.cron(path, schedule, title)` spawns a subprocess per tick that exits as soon as `scheduled()` resolves. Use `launchd` (`KeepAlive=true`) or `systemd.service` for long-running daemons (`:4020`).
+
+**Repo-specific footguns:**
+
+1. **Port mismatch (`:4020` vs `:3000`):** `resolveSportsdeskDaemonPort` (`lib/bun_serve_port.ts`) defaults to `4020`, whereas bare `services/sportsdesk_webview_server.ts` falls back to `:3000` when `PORT` is unset. Always pass explicit `PORT=4020`.
+2. **Plist regeneration wipes hand-edits:** Re-registering `bun.cron.<title>.plist` overwrites the file in place (dropping custom `EnvironmentVariables`). Read config from a committed file in `lib/health_watcher.ts` or use a custom non-`bun.cron` launchd agent.
+3. **`--dry-run` still writes state:** `workers/health_watcher.ts --once --dry-run` suppresses Telegram delivery but still updates `scratch/health-watcher-state.json`. Test with an isolated path: `HEALTH_WATCHER_STATE_PATH=/tmp/hw-test.json bun run workers/health_watcher.ts --once --dry-run`.
+
+**Additional Bun 1.4+ invariants:**
+
+- **Local-time default:** `Bun.cron.parse` and in-process `Bun.cron` evaluate in host local time unless `{ tz }` is passed.
+- **No `{ tz }` on OS registration:** `installOsCronJob` refuses `{ tz }` because `launchd`/`crontab` run in host local time.
+- **Zero-overlap & survival:** Next tick is computed only after the handler settles. An uncaught throw exits the tick process (`1`) without cancelling future ticks.
+- **macOS logs & Windows cap:** Hardcoded to `/tmp/bun.cron.<title>.{stdout,stderr}.log` (wiped on reboot); write durable audit logs under `~/Library/Logs/<app>/`. Windows Task Scheduler caps tasks at 48 triggers.
+
 ---
 
 ## 3. In-Process `Bun.cron()` Engine (v1.4+ Callback Overload)

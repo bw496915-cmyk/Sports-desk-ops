@@ -382,4 +382,34 @@ describe("negative coverage — the ledger gate bites", () => {
       CODES.LEDGER_COUNT_MISMATCH,
     );
   });
+
+  test("every tracked runbook under docs/runbooks/ is listed in docs/runbooks/README.md", () => {
+    const proc = Bun.spawnSync(["git", "ls-files", "docs/runbooks/"], {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    const runbookFiles = proc.stdout
+      .toString()
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(
+        (p) =>
+          p.startsWith("docs/runbooks/") &&
+          p.endsWith(".md") &&
+          p !== "docs/runbooks/README.md",
+      );
+    expect(runbookFiles.length).toBeGreaterThan(0);
+
+    const runbooksReadme = readFileSync(
+      join(ROOT, "docs/runbooks/README.md"),
+      "utf8",
+    );
+    const unlistedRunbooks = runbookFiles.filter((p) => {
+      const fileName = p.slice("docs/runbooks/".length);
+      return !runbooksReadme.includes(fileName);
+    });
+    expect(unlistedRunbooks).toEqual([]);
+  });
 });

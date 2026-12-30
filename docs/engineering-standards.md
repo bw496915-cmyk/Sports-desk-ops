@@ -93,6 +93,21 @@ brand or tenant identifiers into core modules, schemas, or fault codes. Brand
 copy belongs in the brand layer only. Existing identifiers are left in place
 until a later, explicit rename; this rule is about not adding more coupling.
 
+## Data-handling budgets
+
+- Keep live captures `data/live-bets.json` and `data/live-wagers.json` **untracked**; tests use
+  `tests/fixtures/fraud/live-*.json` or `tests/fixtures/live-wagers.partial.json`
+  (`tests/data_artifacts_tracking.test.ts`).
+- Hot aggregation (10k+ rows) uses fixed-capacity TypedArray arenas and `Uint32Array` bitsets (no
+  `Map`, `Set`, `boolean[]`, or growing `T[]`); DOD6 loops use `lookupInto(login, target)` (opaque
+  handles via `rowOfHandle`). Stream >1 MB fixtures in request paths and check
+  `bun run audit:data-handling` (`tests/tally_allocation_invariant.test.ts`).
+- Canonical R2 CAS promotion (`lib/r2_manifest_cas.ts`): `If-None-Match: *` (gen 1) / `If-Match`
+  (gen > 1), zero rebases on HTTP `412` (`ERR_R2_MANIFEST_CAS_REJECTED`, exit `74`), zero
+  `unresolved_gap_cents` (`ERR_OPS_RECONCILIATION_GAP`, exit `65`), token-bleed isolation
+  (`ERR_CF_TOKEN_BLEED_10000`, exit `77`). `bun cli/sportsdesk_fraud_cli.ts cross-ref` reads R2 SoA
+  chunks directly and rejects local files (`ERR_OPS_LOCAL_JSON_FORBIDDEN`, exit `78`).
+
 ## Landed surfaces
 
 The modules are the source of truth. `tests/mcp_handler_policy.test.ts` requires
@@ -103,7 +118,7 @@ the `sportsdesk-ops` tool names below to stay in this file, in backticks, matchi
 - `ClvSlab`: [`lib/clv_slab_view.ts`](../lib/clv_slab_view.ts), [`lib/clv_bit_planes.ts`](../lib/clv_bit_planes.ts), [`lib/clv_slab_kernel.ts`](../lib/clv_slab_kernel.ts), `tests/clv_slab.test.ts`
 - WebP metadata: [`lib/webp_metadata.ts`](../lib/webp_metadata.ts)
 - Keychain signing and `--define`: [`scripts/build_signed.ts`](../scripts/build_signed.ts), [`lib/macos_codesign.ts`](../lib/macos_codesign.ts), [`lib/build_constants.ts`](../lib/build_constants.ts)
-- MCP registry: [`lib/sportsdesk_mcp_server.ts`](../lib/sportsdesk_mcp_server.ts). Tool names: `get_channel_provenance`, `get_bridge_channel_catalog`, `check_sor_slippage`, `decode_nsh_frame`, `get_trading_desk_kpis_and_sport_tree`, `get_live_line_trading_board`, `get_active_bet_blotter`, `get_liability_and_polymarket_liquidity`, `resolve_ppm_feed_endpoint`, `inspect_f402_server_timestamp`, `get_r2_manifest_contract`.
+- MCP registry: [`lib/sportsdesk_mcp_server.ts`](../lib/sportsdesk_mcp_server.ts). Tool names: `get_channel_provenance`, `get_bridge_channel_catalog`, `check_sor_slippage`, `decode_nsh_frame`, `get_trading_desk_kpis_and_sport_tree`, `get_live_line_trading_board`, `get_active_bet_blotter`, `get_liability_and_polymarket_liquidity`, `resolve_ppm_feed_endpoint`, `inspect_f402_server_timestamp`, `get_r2_manifest_contract`. Remote read-only HTTP endpoints: `desk-mcp.bookdeskops.com/mcp`, `mcp.bookdeskops.com/mcp`, and `mcp-portal.bookdeskops.com/mcp?codemode=search_and_execute`.
 - F402 read-only pipeline: [`lib/f402_readonly_pipeline.ts`](../lib/f402_readonly_pipeline.ts)
 - PLIVE / PPM read-only pipeline: [`lib/plive_ppm_readonly.ts`](../lib/plive_ppm_readonly.ts)
 
